@@ -1,4 +1,5 @@
-import type { BrowserControl } from "./platform";
+import type { BrowserControlRequest } from "./platform";
+import type { Context as ToolContext } from "../../buzz-mcp/client";
 import type { ComponentType } from "react";
 
 /** One signed-in Builderlab lifetime; never passed to website JavaScript.
@@ -26,14 +27,26 @@ export type BrowserViewProps = Readonly<{
   /** Opens where `builderlab`'s sign-in is renewed, for an app that refused
    * it. Without it, that page offers only Try again. */
   openSignIn?: (() => void) | undefined;
+  /** The conversation this website was opened beside. */
+  conversation?:
+    | Readonly<{ channel: string; root?: string | undefined }>
+    | undefined;
 }>;
 
 export interface Browser {
   readonly available: boolean;
   readonly View: ComponentType<BrowserViewProps>;
-  /** Internal preview: unavailable without the native Cargo opt-in. A grant
-   * token comes only from the owner's browser toolbar. */
-  readonly control?: Pick<BrowserControl, "available" | "execute"> | undefined;
+  /** Internal preview. Caller identity/context come from the host's tool call. */
+  readonly control?:
+    | Readonly<{
+        available(): Promise<boolean>;
+        execute(
+          agent: string,
+          context: ToolContext,
+          request: BrowserControlRequest,
+        ): Promise<unknown>;
+      }>
+    | undefined;
 }
 
 declare module "@deepseek-ai/cordis" {
