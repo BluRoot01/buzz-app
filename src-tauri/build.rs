@@ -304,6 +304,10 @@ fn main() {
             "mesh_compute_prepare_inference",
             "mesh_compute_inference_current",
             "mesh_compute_chat",
+            "browser_control_available",
+            "browser_control_grant",
+            "browser_control_revoke",
+            "browser_control_execute",
         ])),
     )
     .expect("Could not build Tauri resources")

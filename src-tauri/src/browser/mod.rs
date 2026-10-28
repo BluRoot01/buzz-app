@@ -1,6 +1,8 @@
 //! Remote website content embedded in the main window without a Tauri bridge.
 
 mod builderlab;
+#[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+pub(crate) mod control;
 mod platform;
 mod policy;
 
@@ -76,6 +78,8 @@ pub struct BrowserSnapshot {
     pub notice: Option<String>,
     /// The page asked to open a Builderlab page, which Open in browser opens.
     pub held: bool,
+    pub control_granted: bool,
+    pub control_revision: u64,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -103,6 +107,11 @@ struct BrowserSession {
     // WebKit requires suspend and resume calls in pairs.
     media_suspended: Cell<bool>,
     presentation: Presentation,
+    visible: std::cell::Cell<bool>,
+    #[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+    control: RefCell<Option<String>>,
+    #[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+    control_revision: std::cell::Cell<u64>,
 }
 
 /// The latest presentation the host asked for while WebKit owned a fullscreen
@@ -132,6 +141,13 @@ impl Presentation {
 }
 
 impl BrowserSession {
+    #[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+    fn revoke_control(&self) {
+        if self.control.borrow_mut().take().is_some() {
+            self.control_revision.set(self.control_revision.get() + 1);
+        }
+    }
+
     /// Loading a page is not a user action by itself: callers acting for one,
     /// such as a typed address, also reset the approvals.
     fn navigate(&self, target: &str, fallback_to_http: bool) -> Result<(), String> {
@@ -169,6 +185,11 @@ impl BrowserSession {
         {
             snapshot.loading = platform::loading(&self.guest);
         }
+        #[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+        {
+            snapshot.control_granted = self.control.borrow().is_some();
+            snapshot.control_revision = self.control_revision.get();
+        }
         Ok(snapshot)
     }
 
@@ -204,13 +225,24 @@ impl BrowserSession {
         self.guest
             .set_visible(false)
             .map_err(|error| error.to_string())?;
+        self.visible.set(false);
         if !visible {
+            #[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+            self.revoke_control();
             return Ok(());
         }
-        platform::resize_guest(&self.guest, &self.host, bounds)?;
-        self.guest
-            .set_visible(true)
-            .map_err(|error| error.to_string())
+        let shown = platform::resize_guest(&self.guest, &self.host, bounds).and_then(|()| {
+            self.guest
+                .set_visible(true)
+                .map_err(|error| error.to_string())
+        });
+        #[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+        if shown.is_err() {
+            self.revoke_control();
+        }
+        shown?;
+        self.visible.set(true);
+        Ok(())
     }
 }
 
@@ -296,6 +328,9 @@ pub(crate) fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
                     if platform::fullscreen(&browser.guest) {
                         continue;
                     }
+                    browser.visible.set(false);
+                    #[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+                    browser.revoke_control();
                     if let Err(error) = browser.guest.set_visible(false) {
                         browser.snapshot.borrow_mut().error = Some(error.to_string());
                     }
@@ -590,6 +625,11 @@ fn build_contents(
         handoff,
         media_suspended: Cell::new(false),
         presentation: Presentation::default(),
+        visible: std::cell::Cell::new(false),
+        #[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+        control: RefCell::new(None),
+        #[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+        control_revision: std::cell::Cell::new(0),
     };
     platform::resize_guest(&browser.guest, &browser.host, bounds)?;
     if !defer_navigation {
@@ -1155,4 +1195,12 @@ mod presentation_tests {
         );
         assert_eq!(presentation.after_fullscreen(), None);
     }
+}
+
+#[tauri::command]
+pub fn browser_control_available() -> bool {
+    cfg!(all(
+        feature = "experimental-browser-control",
+        target_os = "macos"
+    ))
 }

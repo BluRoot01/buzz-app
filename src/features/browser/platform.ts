@@ -60,6 +60,8 @@ export type BrowserStatus = Readonly<{
   notice?: string | null;
   /** The page asked to open a page in the web browser, which `open` opens. */
   held?: boolean;
+  control_granted?: boolean;
+  control_revision?: number;
 }>;
 
 export type BrowserAction = "back" | "forward" | "reload" | "open";
@@ -91,6 +93,7 @@ export interface BrowserPlatform {
   detach(sessionId: string): Promise<void>;
   /** Opens `url` in the system browser, outside Buzz. */
   openExternal(url: string): Promise<void>;
+  control?: BrowserControl;
 }
 
 /** A page the browser view shows in place of the website when attach fails. */
@@ -121,6 +124,21 @@ function attachError(error: unknown): unknown {
       ? (page as BrowserViewerPage)
       : undefined,
   );
+}
+
+export type BrowserControlRequest =
+  | { action: "observe" }
+  | { action: "navigate"; url: string }
+  | { action: "click"; selector: string }
+  | { action: "fill"; selector: string; text: string };
+
+export type BrowserControlGrant = Readonly<{ token: string; revision: number }>;
+
+export interface BrowserControl {
+  available(): Promise<boolean>;
+  grant(sessionId: string): Promise<BrowserControlGrant>;
+  revoke(sessionId: string): Promise<void>;
+  execute(token: string, request: BrowserControlRequest): Promise<unknown>;
 }
 
 function normalizedUrl(url: string): string {
@@ -192,5 +210,14 @@ export function createBrowserPlatform(): BrowserPlatform {
     detach: (sessionId) => invoke("browser_detach", { sessionId }),
     openExternal: async (url) =>
       invoke("plugin:opener|open_url", { url: normalizedUrl(url) }),
+    control: {
+      available: async () =>
+        available && invoke<boolean>("browser_control_available"),
+      grant: (sessionId) =>
+        invoke<BrowserControlGrant>("browser_control_grant", { sessionId }),
+      revoke: (sessionId) => invoke("browser_control_revoke", { sessionId }),
+      execute: (token, request) =>
+        invoke("browser_control_execute", { token, request }),
+    },
   };
 }
