@@ -61,36 +61,3 @@
     padding-inline: var(--space-1);
   }
 }
-
-.control {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  max-width: 33%;
-}
-
-.control button {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.controlContent {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  max-width: 100%;
-  gap: var(--space-1);
-}
-
-.controlContent svg {
-  flex: none;
-}
-
-.controlName {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
