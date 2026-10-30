@@ -1355,7 +1355,7 @@ pub fn run() {
                 if request.message.command().starts_with("mesh_compute_") {
                     return mesh_commands(request);
                 }
-                #[cfg(all(feature = "experimental-browser-control", target_os = "macos"))]
+                #[cfg(target_os = "macos")]
                 if request.message.command().starts_with("browser_control_")
                     && request.message.command() != "browser_control_available"
                 {
