@@ -4,15 +4,17 @@ import { parseBuzzLink } from "../navigation/buzz-links";
 import { safeLinkUrl } from "../relay/message-content";
 import type { MarkdownProfile } from "./profiles";
 
-const COMMENT = /^<!--[\s\S]*-->$/;
+const COMMENT = /<!--[\s\S]*?-->/g;
 
 /** Drops `<!-- comments -->`, which Markdown leaves unseen; other raw HTML still shows as text. */
 function remarkDropComments() {
   const drop = (node: Nodes) => {
     if (!("children" in node)) return;
-    node.children = node.children.filter(
-      (child) => !(child.type === "html" && COMMENT.test(child.value.trim())),
-    ) as typeof node.children;
+    node.children = node.children.filter((child) => {
+      if (child.type !== "html") return true;
+      child.value = child.value.replace(COMMENT, "");
+      return child.value.trim() !== "";
+    }) as typeof node.children;
     node.children.forEach(drop);
   };
   return drop;

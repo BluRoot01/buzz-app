@@ -315,11 +315,17 @@ it("hides HTML comments", () => {
         "### Status",
         "<!-- What belongs in this tile. -->",
         "Phase: Build <!-- inline note --> on track",
+        "",
+        "<!-- a --> Between comments <!-- b -->",
+        "",
+        "<!-- a --> After a comment",
       ].join("\n")}
     />,
   );
   expect(container).not.toHaveTextContent("<!--");
   expect(container).toHaveTextContent("Phase: Build on track");
+  expect(container).toHaveTextContent("Between comments");
+  expect(container).toHaveTextContent("After a comment");
 });
 
 it("renders every Canvas within the save limit", () => {
