@@ -14,6 +14,11 @@ import { CodexRuntime } from "./runtime";
 import { CodexSetup, explainTurn, reviewHome, withScript } from "./setup";
 import { CodexProvider, createTabs } from "./tabs";
 import { readUsage } from "./usage";
+import { withWakes } from "../../features/agents/session-usage";
+import {
+  standaloneSessions,
+  usageOn,
+} from "../../features/agents/standalone-sessions";
 import { reviewModel } from "./security-review";
 import {
   candidatesFor,
@@ -100,6 +105,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
       ),
     CODEX_ROUTES,
   );
+  runtime.usageOn = usageOn(ctx.settingsCards);
   // Failed turns' notices link to where Codex signs in.
   runtime.explain = (notice) =>
     explainTurn(
@@ -303,7 +309,23 @@ export const apply: PluginModule["apply"] = (ctx) => {
         usage: async (agent, { since, signal }) => {
           if (await ctx.agents.inspectExecution(agent.key))
             throw new Error("Usage is unavailable for remote Codex agents.");
-          return readUsage({ spawn, readFile }, agent, since, signal);
+          // A watch's or timer's turn started its thread outside any
+          // conversation; the record of those says so, and which one.
+          const starts = standaloneSessions(
+            ctx.agents.storage,
+            "codex",
+            agent.key,
+          ).list();
+          return withWakes(
+            await readUsage(
+              { spawn, readFile },
+              agent,
+              since,
+              signal,
+              new Set(starts.map(({ id }) => id)),
+            ),
+            starts,
+          );
         },
       }),
     provider: {

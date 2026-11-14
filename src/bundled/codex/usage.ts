@@ -146,17 +146,24 @@ function read(file: string, agent: string, observations: UsageObservation[]) {
 
 /** A thread's usage, with the subagent threads it spawned (undefined when
  * one's rollout is gone), when Buzz started it for `agent` in this
- * community: its threads in the agent's other communities are theirs. */
+ * community: its threads in the agent's other communities are theirs. A
+ * `standalone` thread, one a watch's or timer's turn started for this
+ * membership, joins no conversation, so its prompt names none; the record
+ * that listed it says whose it is. */
 export function rolloutUsage(
   id: string,
   file: string,
   subagents: readonly (string | undefined)[],
   agent: Readonly<{ key: string; pubkey: string }>,
+  standalone = false,
 ): Omit<SessionUsage, "revision"> | undefined {
   const observations: UsageObservation[] = [];
   const thread = read(file, agent.pubkey, observations);
-  if (!thread.mine || !thread.start || !thread.last) return undefined;
-  if ((thread.start.agent ?? agent.pubkey) !== agent.key) return undefined;
+  if (!thread.mine || !thread.last) return undefined;
+  if (!standalone) {
+    if (!thread.start) return undefined;
+    if ((thread.start.agent ?? agent.pubkey) !== agent.key) return undefined;
+  }
   let { first, last, unreadable } = thread;
   const gaps: string[] = [];
   for (const subagent of subagents) {
@@ -175,7 +182,7 @@ export function rolloutUsage(
     );
   return {
     id,
-    ...thread.start.place,
+    ...(standalone ? {} : thread.start?.place),
     startedAt: first,
     lastAt: last,
     gaps,
@@ -221,12 +228,14 @@ export type UsageHost = Readonly<{
 
 /** The agent's Codex threads in use since `since`, found by the agent's name
  * in their thread names and kept when their rollout names its pubkey and
- * was started for this membership. */
+ * was started for this membership, by a conversation or, for the threads in
+ * `standalone`, by a watch's or timer's turn. */
 export async function readUsage(
   host: UsageHost,
   agent: Readonly<{ key: string; pubkey: string; name: string }>,
   since: number,
   signal: AbortSignal,
+  standalone: ReadonlySet<string> = new Set(),
 ): Promise<SessionUsage[]> {
   const { spawn } = host;
   const queue = await withServer(spawn, signal, async (rpc) => {
@@ -265,15 +274,23 @@ export async function readUsage(
   const worker = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const threads = [next.thread, ...next.subagents];
-      const stamp = JSON.stringify(
+      const once = standalone.has(next.thread.id);
+      const stamp = JSON.stringify([
+        once,
         threads.map(({ id, path, updatedAt }) => [id, path, updatedAt]),
-      );
+      ]);
       let read = earlier.get(next.thread.id);
       if (read?.stamp !== stamp) {
         const file = await rollout(next.thread);
         if (file === undefined) continue;
         const subagents = await Promise.all(next.subagents.map(rollout));
-        const session = rolloutUsage(next.thread.id, file, subagents, agent);
+        const session = rolloutUsage(
+          next.thread.id,
+          file,
+          subagents,
+          agent,
+          once,
+        );
         read = { stamp, session: session && (await withRevision(session)) };
       }
       // A thread updated within the last moments is read again next time.

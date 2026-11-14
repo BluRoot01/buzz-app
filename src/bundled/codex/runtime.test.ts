@@ -28,6 +28,10 @@ import {
 import { ownerReads, readyOwnerReads } from "../../features/agents/reads";
 import { ReadError } from "../../features/relay/errors";
 import {
+  STANDALONE_PREFIX,
+  standaloneSessions,
+} from "../../features/agents/standalone-sessions";
+import {
   localStore,
   fileStore,
   type AgentStore,
@@ -4497,15 +4501,13 @@ it("describes the session that started: a huddle's room, and a watch's run", asy
   f.huddleChannels.add("channel");
   await f.runtime.run(f.delivery("@Codex work", root));
   await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
-  const started = (ephemeral: boolean) =>
-    f.sent.find(
-      (wire) =>
-        wire.method === "thread/start" &&
-        ((wire.params as { ephemeral?: boolean }).ephemeral === true) ===
-          ephemeral,
-    )?.params as { developerInstructions: string } | undefined;
+  // The conversation's thread starts first, then the watch's run.
+  const started = (nth: number) =>
+    f.sent.filter((wire) => wire.method === "thread/start")[nth]?.params as
+      | { developerInstructions: string }
+      | undefined;
   // A thread-scoped agent's huddle is one conversation, not a thread.
-  expect(started(false)?.developerInstructions).toContain(
+  expect(started(0)?.developerInstructions).toContain(
     "This session is one whole conversation",
   );
   await f.complete(0, "");
@@ -4515,8 +4517,8 @@ it("describes the session that started: a huddle's room, and a watch's run", asy
     signal: new AbortController().signal,
     prompt: async () => "check",
   });
-  await vi.waitFor(() => expect(started(true)).toBeDefined());
-  expect(started(true)?.developerInstructions).toContain(
+  await vi.waitFor(() => expect(started(1)).toBeDefined());
+  expect(started(1)?.developerInstructions).toContain(
     "This run joins no conversation",
   );
   await f.complete(1, "");
@@ -6488,8 +6490,9 @@ it("offers the tools plugins add, runs them as the agent here, and starts a new 
   await f.complete();
 });
 
-it("runs a watch or timer as a one-off ephemeral turn with the attention tools, and saves nothing", async () => {
+it("runs a watch or timer as a one-off turn with the attention tools, joining and saving no conversation", async () => {
   const f = fixture();
+  f.runtime.usageOn = () => true;
   f.attention.on = true;
   f.objects.set("interest/ops", {
     type: "interest",
@@ -6519,7 +6522,17 @@ it("runs a watch or timer as a one-off ephemeral turn with the attention tools, 
     ephemeral?: boolean;
     dynamicTools: { tools: { name: string }[] }[];
   };
-  expect(started.ephemeral).toBe(true);
+  // Codex keeps its rollout so Usage can count it, under a name Usage finds
+  // by the agent's name, recorded as this agent's, started by the watch.
+  expect(started.ephemeral).toBe(false);
+  expect(
+    f.sent.find((wire) => wire.method === "thread/name/set")?.params,
+  ).toEqual({ threadId: "thread-1", name: "Buzz watch/deploys · Codex" });
+  expect(
+    standaloneSessions(f.store, "codex", pubkey)
+      .list()
+      .map(({ id, wake }) => [id, wake]),
+  ).toEqual([["thread-1", "watch/deploys"]]);
   expect(started.dynamicTools[0]?.tools.map((tool) => tool.name)).toContain(
     "watch_update",
   );
@@ -6553,7 +6566,13 @@ it("runs a watch or timer as a one-off ephemeral turn with the attention tools, 
     ),
   );
   expect(f.runtime.sessions(pubkey)).toEqual([]);
-  expect([...f.storage.values()].join()).not.toContain("thread-1");
+  // No conversation binds the thread; only the record of one-off turns has it.
+  expect(
+    [...f.storage]
+      .filter(([key]) => !key.startsWith(STANDALONE_PREFIX))
+      .map(([, value]) => value)
+      .join(),
+  ).not.toContain("thread-1");
   // After the turn, its tools no longer answer.
   const late = await f.tool("interest_show", { id: "ops" }, 0);
   expect(JSON.stringify(late)).toContain("No active Buzz tool");
@@ -6588,6 +6607,48 @@ it("runs a watch or timer as a one-off ephemeral turn with the attention tools, 
   await expect(f.workingUntil.mock.calls[1]?.[0]).resolves.toEqual({
     ok: true,
   });
+  expect(
+    standaloneSessions(f.store, "codex", pubkey)
+      .list()
+      .map(({ id, wake }) => [id, wake]),
+  ).toEqual([
+    ["thread-1", "watch/deploys"],
+    ["thread-2", "timer/daily"],
+  ]);
+});
+
+it("records a one-off thread without its turn's key while Usage is off", async () => {
+  const f = fixture();
+  f.attention.on = true;
+  f.objects.set("interest/ops", {
+    type: "interest",
+    instructions: "Watch ops",
+  });
+  const timer = {
+    type: "timer",
+    enabled: true,
+    interest_id: "ops",
+    prompt: "Check the deploys",
+  };
+  f.objects.set("watch/daily", timer);
+  const base = f.delivery("someone else's message");
+  f.wake({
+    ...base,
+    trigger: {
+      type: "timer",
+      slug: "watch/daily",
+      timer,
+      spent: false,
+    } as unknown as Delivery["trigger"],
+  });
+  await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+  await f.complete(0, "");
+  // The thread is still the agent's, so Usage counts it; its key is not kept.
+  expect(
+    standaloneSessions(f.store, "codex", pubkey)
+      .list()
+      .map(({ id, wake }) => [id, wake]),
+  ).toEqual([["thread-1", undefined]]);
 });
 
 it("drops a wake that is no longer current", async () => {
@@ -14446,7 +14507,8 @@ describe("gateway turns", () => {
     });
     await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
     const started = methods(f, "thread/start")[0];
-    expect(started?.params).toMatchObject({ ephemeral: true });
+    // On this device Codex keeps the thread's rollout, for Usage.
+    expect(started?.params).toMatchObject({ ephemeral: false });
     expect(headersOf(started)).toEqual({
       "x-team": "t",
       ...identity,

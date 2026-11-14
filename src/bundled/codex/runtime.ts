@@ -56,6 +56,7 @@ import {
   EACH_TURN,
   sessionPrompts,
 } from "../../features/agents/session-prompts";
+import { standaloneSessions } from "../../features/agents/standalone-sessions";
 import { localStore, type AgentStore } from "../../features/agents/store";
 import {
   conversationFolder,
@@ -129,6 +130,7 @@ import { buzzHome } from "./setup";
 import {
   contextText,
   developerInstructions,
+  onceName,
   rootOf,
   sessionName,
   sessionPlace,
@@ -628,6 +630,9 @@ export class CodexRuntime {
   /** A failed turn's notice as the thread reads it, such as where to sign
    * Codex in again. */
   explain: (notice: string) => string = (notice) => notice;
+  /** Whether the Usage plugin is on, asked as each one-off turn starts: only
+   * then is the turn's key kept with its thread, for Usage. */
+  usageOn: () => boolean = () => false;
   constructor(
     private readonly spawn: Spawn,
     /** What each agent's turns read of its community, while it can be read. */
@@ -2979,8 +2984,15 @@ export class CodexRuntime {
   }
 
   /** Runs an unaddressed wake without a default posting destination. Community
-   * scope retains it in the shared session; other scopes use an ephemeral
-   * thread. Asks for its prompt when admitted and logs failures without posting. */
+   * scope retains it in the shared session; other scopes use a new thread
+   * that joins no conversation and is never resumed. Asks for its prompt when
+   * admitted and logs failures without posting.
+   *
+   * On this device Codex keeps that thread's rollout, in Buzz's own Codex
+   * home, so Usage can count the turn: the thread's name lets Usage find it,
+   * and the agent's standalone sessions record that it is the agent's and
+   * which watch or timer started it. On an execution target it stays
+   * ephemeral, since Usage reads only this device's threads. */
   async runOnce(
     turn: StandaloneTurn,
     published?: () => void,
@@ -3194,17 +3206,29 @@ export class CodexRuntime {
       if (text === undefined) return { ok: true };
       const memory = await this.core(agent.key, signal);
       signal.throwIfAborted();
+      const kept = !this.target;
       const started = await rpc.request<{ thread: { id: string } }>(
         "thread/start",
         {
           ...params,
-          ephemeral: true,
+          ephemeral: !kept,
           dynamicTools: dynamicTools(this.added()),
         },
       );
       once.threadId = started.thread.id;
       bridge?.bind(once.threadId);
       server.threads.set(once.threadId, agent.key);
+      if (kept) {
+        // Its key is kept only while Usage is on.
+        await standaloneSessions(this.storage, "codex", agent.key).add(
+          once.threadId,
+          this.usageOn() ? key : undefined,
+        );
+        await rpc.request("thread/name/set", {
+          threadId: once.threadId,
+          name: onceName(agent, key),
+        });
+      }
       signal.throwIfAborted();
       if (!delivery.current()) return { ok: true };
       const turnStarted = await rpc.request<{ turn: { id: string } }>(
