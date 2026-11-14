@@ -9,7 +9,7 @@ import type {
 } from "../../features/agents/service";
 import { limited, withRevision } from "../../features/agents/session-usage";
 import type { Host } from "../../features/host/service";
-import type { AppServer, Spawn } from "./rpc";
+import { type AppServer, Refused, type Spawn } from "./rpc";
 import { withServer } from "./transcript";
 
 type Json = Record<string, unknown>;
@@ -27,6 +27,8 @@ type Read = Readonly<{ stamp: string; session?: SessionUsage | undefined }>;
 /** Per host and agent, by thread id; a plugin that reloads starts over. */
 const cache = new WeakMap<Spawn, Map<string, Map<string, Read>>>();
 const reader = limited(READERS);
+/** Recorded threads looked up at once, by every agent's read together. */
+const lookup = limited(8);
 
 const object = (value: unknown): Json | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value)
@@ -227,9 +229,10 @@ export type UsageHost = Readonly<{
 }>;
 
 /** The agent's Codex threads in use since `since`, found by the agent's name
- * in their thread names and kept when their rollout names its pubkey and
- * was started for this membership, by a conversation or, for the threads in
- * `standalone`, by a watch's or timer's turn. */
+ * in their thread names, and the threads in `standalone` by their ids, and
+ * kept when their rollout names its pubkey and was started for this
+ * membership: by a conversation or, for the threads in `standalone`, by a
+ * watch's or timer's turn. */
 export async function readUsage(
   host: UsageHost,
   agent: Readonly<{ key: string; pubkey: string; name: string }>,
@@ -240,8 +243,28 @@ export async function readUsage(
   const { spawn } = host;
   const queue = await withServer(spawn, signal, async (rpc) => {
     const named = await list(rpc, { searchTerm: `· ${agent.name}` });
+    // A one-off thread is named for the agent as it was then; the record
+    // still lists it after a rename.
+    const seen = new Set(named.map(({ id }) => id));
+    const recorded = await Promise.all(
+      [...standalone]
+        .filter((id) => !seen.has(id))
+        .map((threadId) =>
+          lookup(() =>
+            rpc
+              .request<{ thread: Thread }>("thread/read", { threadId })
+              .then(({ thread }) => [thread])
+              .catch((error: unknown) => {
+                // Codex no longer has it, or not yet.
+                if (error instanceof Refused) return [];
+                throw error;
+              }),
+          ),
+        ),
+    );
+    signal.throwIfAborted();
     return Promise.all(
-      named
+      [...named, ...recorded.flat()]
         .filter((thread) => thread.updatedAt * 1000 >= since)
         .map(async (thread) => ({
           thread,
