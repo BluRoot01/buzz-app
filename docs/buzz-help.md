@@ -468,6 +468,11 @@ Keyring.
 
 ### Notifications aren't appearing (macOS)
 
+The Dock shows an unread dot by default. An enabled plugin can replace it with
+its own bounded attention count; the plugin's description explains what the
+number counts. Buzz still owns badge permission, and disabling that plugin
+restores the ordinary unread dot.
+
 Buzz shows the system permission prompt the first time you are in the app with
 a community and the Buzz window is in front. It asks this way only once on a
 Mac. Alerts that arrive while the prompt is up appear if you allow within a
