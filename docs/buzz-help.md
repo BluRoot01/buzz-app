@@ -179,6 +179,20 @@ if that desktop app is up and running.
   **Activity** (its past sessions) and plugin tabs such as **Attention**.
   Local Claude and Codex transcripts can open on recent activity. Choose
   **Load earlier activity** to see more history.
+- **Agents → Marketplace** lists the agents your community has shared. Search
+  matches names, instructions, model, harness and creator; filter by
+  **Creator** and sort by **Most starred** (the default), **Most imported**,
+  **Newest** or **Name**, with **Best match** while searching. Each card shows
+  who shared it, the start of its instructions, how many people imported it
+  from the Marketplace, and a star button: one star per person, and starring
+  again removes yours. Click the import count to import the agent, or **More**
+  to open it in the side panel, with its full instructions, when it was last
+  updated and **Import**. Search matches are highlighted on the card and in
+  the panel. If stars and imports can't load, or take more than a few
+  seconds, the Marketplace still lists agents, without them. Counts are
+  self-reported: they show who starred or imported, not proof of use. Stars
+  and imports are public to the community; an owner's own imports aren't
+  counted.
 - **Settings → Agent details → Environment variables** sets variables one local
   Claude Code, Codex, Goose or Pi agent starts with, such as API keys. They're
   kept in the OS credential store on this computer, never synced, and values
