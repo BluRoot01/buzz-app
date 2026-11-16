@@ -55,7 +55,9 @@ if that desktop app is up and running.
 ## Where things are
 
 - **Left nav**: the icons at the top of the far left switch between
-  **Messages**, **Agents** and any pages plugins add. Your communities are at
+  **Messages**, **Agents** and any pages plugins add. Switching to another app
+  there returns to where you last were in it, in the same community; choosing
+  the app you are already in opens its main view. Your communities are at
   the bottom, and your profile picture below them opens **Settings**.
 - **Threads and tabs**: threads, profiles and link panels open by default as a
   sheet over the conversation's message box; Back or **X** closes it. **Move to

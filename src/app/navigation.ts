@@ -27,6 +27,7 @@ import type {
 import { isBuiltInSettingsSection } from "./settings-sections";
 import { linkedPage, linkedPageTarget } from "../features/pages/plugin-link";
 import { offerMessageLink } from "../features/pages/message-link";
+import { dockOwner, dockReturn } from "./dock-return";
 
 const channelsKey = "buzz.channels/channels";
 const isMessageLink = (target: OpenTarget) =>
@@ -663,6 +664,38 @@ export function useAppNavigation(
       void navigation.retry();
     }
   }, [navigation, state, failure, offline, relay.status]);
+  // The last visit opened inside each dock app, for the dock to return to.
+  const dockVisits = useRef(
+    new Map<string, { id: string; target: OpenTarget }>(),
+  );
+  const dockPages = useRef(pages);
+  dockPages.current = pages;
+  useEffect(() => {
+    const remember = () => {
+      const { status, entry } = navigation.snapshot();
+      if (status !== "opened") return;
+      const owner = dockOwner(dockPages.current, entry.target);
+      if (!owner) return;
+      // A page opened with no scope (an Activity shortcut, say) opened in the
+      // account and community selected when it opened, not on a later update.
+      const known = dockVisits.current.get(owner);
+      const target =
+        entry.target.kind === "page" && entry.target.scope === undefined
+          ? {
+              ...entry.target,
+              scope:
+                known?.id === entry.id &&
+                known.target.kind === "page" &&
+                known.target.scope !== undefined
+                  ? known.target.scope
+                  : dockScope(services),
+            }
+          : entry.target;
+      dockVisits.current.set(owner, { id: entry.id, target });
+    };
+    remember();
+    return navigation.subscribe(remember);
+  }, [navigation, services]);
   // Stable, so the shell's page navigation renders only when pages change.
   const select = useCallback(
     (
@@ -670,42 +703,29 @@ export function useAppNavigation(
       options?: Pick<NavigationOpenOptions, "focus" | "replace"> & {
         /** Settings only: open at this section. */
         section?: string;
+        /** Return to the app's last visit when it is still in scope. */
+        resume?: boolean;
       },
     ) => {
-      const selectedClient = services.communities.snapshot();
+      const scope = dockScope(services);
       let destination: OpenTarget;
       if (key === "settings")
         destination = {
           version: 1,
           kind: "settings",
           ...(options?.section ? { section: options.section } : {}),
-          ...(selectedClient.viewer && selectedClient.selected
-            ? {
-                scope: {
-                  viewer: selectedClient.viewer,
-                  communityOrigin: communityDestination(selectedClient.selected)
-                    .url,
-                },
-              }
-            : { scope: null }),
+          scope,
         };
       else {
         const selected = pages.find((page) => page.key === key);
         if (!selected) return;
-        destination = {
+        const last = options?.resume ? dockVisits.current.get(key) : undefined;
+        destination = (last && dockReturn(pages, key, last.target, scope)) || {
           version: 1,
           kind: "page",
           pluginId: selected.pluginId,
           pageId: selected.id,
-          ...(selectedClient.viewer && selectedClient.selected
-            ? {
-                scope: {
-                  viewer: selectedClient.viewer,
-                  communityOrigin: communityDestination(selectedClient.selected)
-                    .url,
-                },
-              }
-            : { scope: null }),
+          scope,
         };
       }
       void navigation.open(
@@ -939,4 +959,12 @@ function sameVisitBeneath(
     targetKey(joinBeneath(retained.address ?? retained.entry.target)) ===
     targetKey(joinBeneath(join.address ?? join.entry.target))
   );
+}
+
+/** The account and community a dock visit belongs to: those selected now. */
+function dockScope(services: AppServices): NavigationScope | null {
+  const { viewer, selected } = services.communities.snapshot();
+  return viewer && selected
+    ? { viewer, communityOrigin: communityDestination(selected).url }
+    : null;
 }
