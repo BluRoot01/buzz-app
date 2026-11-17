@@ -262,6 +262,9 @@ if that desktop app is up and running.
 - Each harness reads its own variable names: Codex uses its own sign-in, not
   `OPENAI_API_KEY`, and a credential under a different name can still outrank
   the one an agent's list sets.
+- If Codex downloads but its setup test finds an expired or rejected sign-in,
+  choose **Sign in** in the setup dialog. Buzz signs in with the downloaded
+  copy and tests it again before using it.
 - **Instructions** change how an agent behaves. They don't give it new tools,
   accounts or permissions.
 - **Settings → Agent setup → Base instructions** shows the instructions Buzz
