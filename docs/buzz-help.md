@@ -317,12 +317,16 @@ mentions still work.
 ## Connecting other tools
 
 - **The `buzz` CLI** comes with the desktop app. `buzz auth desktop pair` asks
-  you to **Allow** it, and then it can read and post as you.
+  you to **Allow** it, and then it can read and post as you. Before it changes
+  your profile, contacts or memberships, deletes, or moderates, Buzz asks you:
+  **Deny**, **Allow once**, or allow that action for 5 minutes. Destructive
+  actions are only ever allowed once.
 - **External apps** connect from the app's side: you approve them in Buzz, for
   one community and agent, and they get that agent's full access. Approve only
   setups you started.
 - **Settings → Security** and **Settings → External apps** list connections and
-  revoke them.
+  revoke them. Security also lists what each paired tool is allowed to do for
+  now; **Stop** ends one early.
 
 ## Troubleshooting
 
