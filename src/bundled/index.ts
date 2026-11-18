@@ -77,6 +77,8 @@ import * as pluginDevelopment from "./plugin-development";
 import performanceDiagnosticsManifest from "./performance-diagnostics/manifest.json";
 import * as performanceDiagnostics from "./performance-diagnostics";
 
+import bittiesManifest from "./bitties/manifest.json";
+import * as bitties from "./bitties";
 import docsManifest from "./docs/manifest.json";
 import * as docs from "./docs";
 
@@ -97,6 +99,12 @@ export const bundledPlugins: readonly BundledPlugin[] = [
     module: mesh,
     // Opt-in: it reads community membership in the background once enabled.
     enabledByDefault: false,
+  },
+  {
+    manifest: { ...bittiesManifest, apiVersion: 1 },
+    module: bitties,
+    // The first avatar source: a Bitties tab in the avatar picker.
+    enabledByDefault: true,
   },
   {
     manifest: { ...huddlesManifest, apiVersion: 1 },

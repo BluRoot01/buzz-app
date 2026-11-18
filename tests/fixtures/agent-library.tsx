@@ -503,8 +503,10 @@ Object.assign(window, {
     for (const listener of listeners) listener();
   },
 });
+const noAvatarSources: readonly never[] = [];
 const agents = {
   snapshot: () => snapshot,
+  avatarSources: () => noAvatarSources,
   subscribe: (listener: () => void) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
