@@ -804,6 +804,7 @@ function ThreadMessages({
       )
     : undefined;
   const replyParent = useReplyTarget(session, scope, targetKey);
+  const [alsoSendRoot, setAlsoSendRoot] = useState<string>();
   const resolveName = useChannelIdentityNames(session, channelId);
   const senderName = (row: ChannelMessage) => {
     const id = row.workflowOwnerId ?? row.authorId;
@@ -2447,6 +2448,11 @@ function ThreadMessages({
       reveal.ready();
   });
   const sourceRootId = subthreadId ? composerRoot?.threadRootId : undefined;
+  const alsoSendToChannel =
+    !!composerRoot &&
+    !sourceRootId &&
+    !replyParent &&
+    alsoSendRoot === composerRoot.id;
   const retryThread = () => {
     if (showOlderPageStatus) {
       if (scroller.current) captureOlderAnchor(scroller.current);
@@ -2781,6 +2787,15 @@ function ThreadMessages({
           replyParentId={
             replyParent ?? (sourceRootId ? composerRoot.id : undefined)
           }
+          alsoSendToChannel={
+            replyParent || sourceRootId
+              ? undefined
+              : {
+                  pressed: alsoSendToChannel,
+                  onPressedChange: (pressed) =>
+                    setAlsoSendRoot(pressed ? composerRoot.id : undefined),
+                }
+          }
           disabled={
             disabled ||
             (requireReadyRoot &&
@@ -2830,6 +2845,10 @@ function ThreadMessages({
           onSend={(id) => {
             onSend?.(id);
             restSheet();
+            if (alsoSendToChannel)
+              setAlsoSendRoot((current) =>
+                current === composerRoot.id ? undefined : current,
+              );
             targetAnchor.current = undefined;
             positioned.current = true;
             follow.current = !selectedParent;
