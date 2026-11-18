@@ -366,14 +366,15 @@ function OwnedAgentProfile({
         openLink={context && openLink}
         canOpenLink={context && ((link) => context.canOpen(link))}
         conversation={openedFrom(session, context)}
-        notice={
+        notice={(hidden) => (
           <ProfileArchiveNotice
             session={session}
             pubkey={pubkey}
             context={context}
             open={openLink}
+            hidden={hidden}
           />
-        }
+        )}
         messageAction={(variant) => (
           <AgentMessageButton
             variant={variant}
