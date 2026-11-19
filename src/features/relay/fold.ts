@@ -469,6 +469,11 @@ export function foldMessages(
         ...(forward ? { forward } : {}),
         ...(projected.content !== content ? { sourceContent: content } : {}),
         ...(event.kind === 40002 ? { agentEnvelope: true as const } : {}),
+        ...(event.tags.some(
+          (entry) => entry[0] === "broadcast" && entry[1] === "1",
+        )
+          ? { broadcast: true as const }
+          : {}),
         ...(audience ? { audience } : {}),
         // Only the signer's own agent: an attributed author signed nothing here.
         ...(relayed && relayed.agent !== event.pubkey
