@@ -115,6 +115,12 @@ if that desktop app is up and running.
 - **Messages.** Hover or right-click a message to react, **Reply**, copy a link,
   forward it, or start a chat about it. On an agent's reply, **View activity**
   shows what it did.
+- **Also send to #channel.** The `#→` button beside Send in a thread's reply
+  box posts your reply once, in both the thread and the channel, so reactions,
+  edits and deletion apply in both places. It shows only when replying to the
+  thread's first message, and reads **Also send to conversation** in a DM or
+  Solo chat. **Send to channel** in your own reply's More menu instead posts a
+  copy, with its own reactions, that your edits and deletion follow.
 - **Pins.** **Pin to channel** (**Pin to DM** in a DM) in a message's More
   menu adds it to the pin list, up to 250; the pin button in the header lists
   them. Solo chats have no pins.
