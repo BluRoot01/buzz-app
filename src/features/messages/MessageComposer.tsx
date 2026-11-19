@@ -87,6 +87,7 @@ import { isApplePlatform } from "../shortcuts/format";
 import { useChosenAgent } from "../solo/default-agent";
 import { soloAudience } from "../solo/recipients";
 import { agentUnavailable } from "../agents/choices";
+import { ownAgentDm } from "../solo/labels";
 import { useAgentChoices } from "../agents/use-choices";
 import {
   soloAgentsOnly,
@@ -216,6 +217,7 @@ import { followUpBehaviorPreference } from "./follow-up-preference";
 import { followUpQueue } from "./follow-up-queue";
 import { followUpMessage } from "./follow-up-message";
 import { heldBySendGate } from "./outgoing-message";
+import type { FollowUpMessage } from "./follow-up-storage";
 import { QueuedFollowUps } from "./QueuedFollowUps";
 
 const noChannels: ReturnType<ComposerSession["channels"]["list"]> = {
@@ -3363,9 +3365,18 @@ function Composer({
         (person) =>
           !captured.recipients.some((item) => item.pubkey === person.pubkey),
       );
+    // The owner's DM with their own agent queues as their Solo chats do.
+    const dmAgent =
+      host && !ownSoloConversation && !threadRootId
+        ? ownAgentDm(
+            host.channels.list().channels.find((row) => row.id === channelId),
+            host.viewer,
+            host.agentChoices.snapshot(),
+          )
+        : undefined;
     const queueable =
       !!host &&
-      ownSoloConversation &&
+      (ownSoloConversation || !!dmAgent) &&
       !threadRootId &&
       followUpBehaviorPreference() === "queue";
     try {
@@ -3717,11 +3728,14 @@ function Composer({
         // a shared chat, go out now; recipients still being classified keep
         // the owner's queue preference. The recipients are the fresh ones,
         // without references: someone may have joined or left since.
+        // In the owner's agent DM an untagged message (plain text, a removed
+        // mention, references only) is for that agent: the row waits on it.
+        // Publication keeps the typed mentions, as an immediate DM send does.
         const profiles = session.profiles.snapshot();
         if (
           !queueable ||
           !host ||
-          !recipients.length ||
+          (!recipients.length && !dmAgent) ||
           soloHasPeople(
             recipients,
             session.viewer,
@@ -3758,11 +3772,12 @@ function Composer({
           if (gate) throw new Error(gate.refuse);
           return publishNow(uploaded, session);
         }
-        const message = {
+        const message: FollowUpMessage = {
           channelId,
           ...(captured.forward ? { forward: captured.forward } : {}),
           text: content,
           recipients,
+          ...(dmAgent ? { dmAgent } : {}),
           attachments: uploaded,
           references,
           picks: sentPicks,
@@ -4180,6 +4195,7 @@ function Composer({
           disabled={disabled || !active || !!editing.target}
           onEdit={startQueuedEdit}
           focusComposer={() => input.current?.focus()}
+          agentName={(pubkey) => session.profiles.snapshot().get(pubkey)?.name}
         />
       )}
       {/* Stay inside a modal host, but outside workspace modal-isolation boundaries. */}
