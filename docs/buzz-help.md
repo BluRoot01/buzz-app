@@ -133,6 +133,8 @@ if that desktop app is up and running.
   shows what it did. **Reply** on a reply copied to the channel with **Send to
   channel** continues the thread it came from, unless the copy has replies or a
   draft reply of its own, or its original thread was found deleted.
+  Editing your own message shows its files as tiles; remove one to take it out
+  of the message.
 - **Message links** open the message in Channels by default. An enabled plugin
   can open a message it recognizes in its own page after Buzz checks access.
 - **Pins.** **Pin to channel** (**Pin to DM** in a DM) in a message's More
