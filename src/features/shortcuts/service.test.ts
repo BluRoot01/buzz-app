@@ -530,3 +530,139 @@ it("calls plugin predicates without arguments so default parameters retain their
     await root.fiber.dispose();
   }
 });
+
+const dockChord: KeyBinding = { key: "d", mod: true };
+const focusChord: KeyBinding = { key: "l", mod: true };
+const homeChord: KeyBinding = { key: "h", mod: true };
+
+/** A dispatcher on an Apple platform whose native menu may own chords. */
+function nativeRig(
+  native: readonly KeyBinding[],
+  saved: Record<string, readonly KeyBinding[]> = {},
+) {
+  const b = browser(true),
+    root = new Context();
+  root.provide("pluginStatus", {
+    isActive: () => true,
+    subscribe: () => () => {},
+  });
+  const service = new ShortcutsService(
+    root,
+    b.host,
+    { resolve: (key) => saved[key] },
+    native,
+  );
+  const host = (id: string, binding: KeyBinding, order = 0) => {
+    const run = vi.fn();
+    service.registerHost({
+      id,
+      title: id,
+      binding,
+      order,
+      run,
+    });
+    return run;
+  };
+  return { b, root, service, host };
+}
+
+it.each([
+  ["a host shortcut bound to it", "host"],
+  ["a plugin contribution bound to it", "plugin"],
+  ["an override that moves a host shortcut onto it", "override"],
+] as const)(
+  "leaves ⌘D to the native menu, with %s, and runs it when nothing is native",
+  async (_name, subject) => {
+    for (const native of [[dockChord], []]) {
+      const rig = nativeRig(
+        native,
+        subject === "override" ? { subject: [dockChord] } : {},
+      );
+      const run = vi.fn();
+      try {
+        if (subject === "plugin")
+          await rig.root
+            .extend({ pluginOwner: { id: "a", revision: "one" } })
+            .plugin((ctx) => {
+              ctx.shortcuts.register({ ...shortcut(run), binding: dockChord });
+            })
+            .await();
+        else
+          rig.service.registerHost({
+            ...shortcut(run),
+            id: "subject",
+            binding: subject === "host" ? dockChord : homeChord,
+          });
+        const event = rig.b.key("d");
+        expect(run).toHaveBeenCalledTimes(native.length ? 0 : 1);
+        expect(event.defaultPrevented).toBe(native.length === 0);
+        // Native does not stop other chords from reaching their actions.
+        if (subject !== "plugin") {
+          const other = rig.host("other", focusChord);
+          rig.b.key("l");
+          expect(other).toHaveBeenCalledTimes(1);
+        }
+      } finally {
+        await rig.root.fiber.dispose();
+      }
+    }
+  },
+);
+
+it("upgrade profile: an override that put ⌘D on a focus action falls back to its default, and ⌘D runs nothing", async () => {
+  const rig = nativeRig([dockChord], { "focus-composer": [dockChord] });
+  try {
+    const run = rig.host("focus-composer", focusChord, 10);
+    const other = rig.host("open-home", homeChord, 20);
+    expect(rig.b.key("d").defaultPrevented).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    expect(other).not.toHaveBeenCalled();
+    expect(rig.b.key("l").defaultPrevented).toBe(true);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+  } finally {
+    await rig.root.fiber.dispose();
+  }
+});
+
+it("upgrade profile: a masked action stays unbound when another action's override holds its default", async () => {
+  const saved = {
+    "focus-composer": [dockChord],
+    "open-home": [focusChord],
+  };
+  const rig = nativeRig([dockChord], saved);
+  try {
+    const focus = rig.host("focus-composer", focusChord, 10);
+    const home = rig.host("open-home", homeChord, 20);
+    expect(rig.b.key("l").defaultPrevented).toBe(true);
+    expect(home).toHaveBeenCalledTimes(1);
+    expect(focus).not.toHaveBeenCalled();
+    expect(rig.b.key("d").defaultPrevented).toBe(false);
+    // Home's old default is free, since it was overridden away from it.
+    expect(rig.b.key("h").defaultPrevented).toBe(false);
+    expect([focus, home].map((run) => run.mock.calls.length)).toEqual([0, 1]);
+    // Dispatch resolves without writing anything back.
+    expect(saved).toEqual({
+      "focus-composer": [dockChord],
+      "open-home": [focusChord],
+    });
+  } finally {
+    await rig.root.fiber.dispose();
+  }
+});
+
+it("keeps a masked action's default free for the first of two masked actions and unbinds the second", async () => {
+  const rig = nativeRig([dockChord], {
+    first: [dockChord],
+    second: [dockChord],
+  });
+  try {
+    const first = rig.host("first", focusChord, 10);
+    const second = rig.host("second", focusChord, 20);
+    rig.b.key("l");
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+  } finally {
+    await rig.root.fiber.dispose();
+  }
+});
