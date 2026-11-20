@@ -1,4 +1,49 @@
+import { inflateSync } from "node:zlib";
 import { test, expect } from "./source-fixture.mjs";
+
+// The pixels of a PNG `data:` URL, decoded here in Node rather than in the
+// page, so no engine's image decoding or colour management can drift.
+const pngPixels = (url) => {
+  const png = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
+  const compressed = [];
+  let width = 0;
+  let height = 0;
+  let channels = 0;
+  for (let at = 8; at < png.length; ) {
+    const length = png.readUInt32BE(at);
+    const type = png.toString("latin1", at + 4, at + 8);
+    const data = png.subarray(at + 8, at + 8 + length);
+    if (type === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      channels = { 2: 3, 6: 4 }[data[9]] ?? 0;
+      if (data[8] !== 8 || !channels || data[12] !== 0)
+        throw new Error("Expected an 8-bit RGB(A) PNG without interlacing.");
+    }
+    if (type === "IDAT") compressed.push(data);
+    at += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(compressed));
+  const stride = width * channels;
+  const pixels = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    if (filter > 4) throw new Error(`Unknown PNG filter ${filter}.`);
+    for (let x = 0; x < stride; x++) {
+      const left = x >= channels ? pixels[y * stride + x - channels] : 0;
+      const up = y > 0 ? pixels[(y - 1) * stride + x] : 0;
+      const corner =
+        x >= channels && y > 0 ? pixels[(y - 1) * stride + x - channels] : 0;
+      const guess = left + up - corner;
+      const [a, b, c] = [left, up, corner].map((v) => Math.abs(guess - v));
+      const paeth = a <= b && a <= c ? left : b <= c ? up : corner;
+      const predicted = [0, left, up, (left + up) >> 1, paeth][filter];
+      pixels[y * stride + x] =
+        (raw[y * (stride + 1) + 1 + x] + predicted) & 255;
+    }
+  }
+  return { size: [width, height], channels, pixels };
+};
 
 // The saved PNG's size and a few decoded pixels.
 const savedPixels = async (page) => {
@@ -103,14 +148,28 @@ test("saves the Bitty picked just before Save, after its encode finishes", async
     "src",
     /^data:image\/png;base64,/,
   );
+  // The preview is the pick's PNG read as a `data:` URL.
   const original = await selectedSource(page).getAttribute("src");
-  // Hold the next 480 px encode, so Save starts before the new preview.
+  // Hold the next 480 px encode, so Save starts before the new preview. The
+  // encode runs now, but its PNG reaches the picker only on release; that
+  // PNG's pixels are what Save must store.
   await page.evaluate(() => {
     const toBlob = HTMLCanvasElement.prototype.toBlob;
     HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
       if (this.width !== 480) return toBlob.call(this, callback, ...args);
-      window.heldBitty = this.toDataURL();
-      window.releaseBitty = () => toBlob.call(this, callback, ...args);
+      HTMLCanvasElement.prototype.toBlob = toBlob;
+      toBlob.call(
+        this,
+        (blob) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            window.heldBitty = reader.result;
+            window.releaseBitty = () => callback(blob);
+          };
+          reader.readAsDataURL(blob);
+        },
+        ...args,
+      );
     };
   });
   await page.getByRole("button", { name: "Bitty 3", exact: true }).focus();
@@ -119,36 +178,39 @@ test("saves the Bitty picked just before Save, after its encode finishes", async
     .poll(() => page.evaluate(() => typeof window.releaseBitty))
     .toBe("function");
   const held = await page.evaluate(() => window.heldBitty);
+  expect(held).toMatch(/^data:image\/png;base64,/);
   expect(held).not.toBe(original);
   await page.getByRole("button", { name: "Save" }).click();
   // Save waits for the held Bitty rather than saving the one shown.
   await page.evaluate(() => window.releaseBitty());
   const saved = page.getByRole("img", { name: "Saved avatar" });
   await expect(saved).toBeVisible();
-  const same = await saved.evaluate(
-    async (image, [held, original]) => {
-      const load = async (src) => {
-        const other = new Image();
-        other.src = src;
-        await other.decode();
-        return other;
-      };
-      await image.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = canvas.height = 480;
-      const context = canvas.getContext("2d");
-      const sample = (input) => {
-        context.clearRect(0, 0, 480, 480);
-        context.drawImage(input, 0, 0, 480, 480);
-        return canvas.toDataURL();
-      };
-      const savedPixels = sample(image);
-      return {
-        held: savedPixels === sample(await load(held)),
-        original: savedPixels === sample(await load(original)),
-      };
-    },
-    [held, original],
+  // Read the stored file itself, not a redraw: redraws can drift by engine.
+  const stored = await saved.evaluate(
+    (image) =>
+      new Promise((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open("GET", image.src);
+        request.responseType = "blob";
+        request.onerror = () => reject(new Error("Could not read the save."));
+        request.onload = () => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.readAsDataURL(request.response);
+        };
+        request.send();
+      }),
   );
-  expect(same).toEqual({ held: true, original: false });
+  // The upload drops the PNG's metadata, so compare the decoded pixels.
+  const [savedImage, heldImage, originalImage] = [stored, held, original].map(
+    pngPixels,
+  );
+  expect(savedImage.size).toEqual([480, 480]);
+  const same = (other) =>
+    other.channels === savedImage.channels &&
+    other.pixels.equals(savedImage.pixels);
+  expect({ held: same(heldImage), original: same(originalImage) }).toEqual({
+    held: true,
+    original: false,
+  });
 });
