@@ -11,6 +11,7 @@ import {
 } from "../../plugins/contributions";
 import {
   inEditable,
+  isBindingList,
   matches,
   normalizeShortcut,
   resolveBindings,
@@ -29,7 +30,7 @@ export type RegisteredShortcut = Contribution<NormalizedShortcut>;
 /** Host-only: a field matches it itself, so it is listed in Settings but never reserved or run. */
 export type HostShortcut = NormalizedShortcut &
   Pick<HostShortcutDefinition, "whenKeyboard"> &
-  Readonly<{ local: boolean }>;
+  Readonly<{ local: boolean; yields: boolean }>;
 export type Shortcuts = {
   register(shortcut: Shortcut): void;
   snapshot(): readonly RegisteredShortcut[];
@@ -238,7 +239,7 @@ export class ShortcutsService extends Service implements Shortcuts {
           key: shortcut.id,
           defaults: shortcut.binding,
           local: shortcut.local,
-          host: true,
+          yields: shortcut.yields,
         })),
       ...[...this.contributions.snapshot()]
         .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
@@ -251,11 +252,19 @@ export class ShortcutsService extends Service implements Shortcuts {
     this.contributions.register(this.ctx, normalizeShortcut(shortcut));
   }
   /** Host composition only; not part of the injected plugin contract. */
-  registerHost(shortcut: HostShortcutDefinition, { local = false } = {}) {
+  registerHost(
+    shortcut: HostShortcutDefinition,
+    {
+      local = false,
+      /** The default gives way to a saved shortcut on the same chord. */
+      yields = false,
+    } = {},
+  ) {
     const entry: HostShortcut = Object.freeze({
       ...normalizeShortcut(shortcut),
       local,
       whenKeyboard: shortcut.whenKeyboard,
+      yields,
     });
     if (this.hostBindings.has(entry.id))
       throw new Error(`Host shortcut already registered: ${entry.id}`);
