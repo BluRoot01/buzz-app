@@ -112,6 +112,10 @@ if that desktop app is up and running.
     Owners delete an archived hosted community on the web: in Builderlab,
     open **Communities → Archived**, open the community's menu and pick
     **Delete on the web**.
+- **Search settings**, above the Settings section list, finds individual
+  settings by name or related words (for example "font size") and opens them.
+  If a setting is hidden behind another option, it lands on that option
+  without changing it.
 
 ## Getting started
 
