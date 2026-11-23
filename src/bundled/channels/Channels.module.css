@@ -340,9 +340,9 @@
   content: "";
   position: absolute;
   inset-inline: 0;
-  height: calc(var(--space-1) / 2 + 1px);
+  height: var(--size-drop-line);
   border-radius: var(--radius-pill);
-  background: var(--border-accent);
+  background: var(--border-drop-line);
   pointer-events: none;
 }
 .channelSection[data-drop-edge="before"]::before {
@@ -389,9 +389,9 @@
   position: absolute;
   inset-inline: var(--space-3);
   top: 50%;
-  height: calc(var(--space-1) / 2 + 1px);
+  height: var(--size-drop-line);
   border-radius: var(--radius-pill);
-  background: var(--border-accent);
+  background: var(--border-drop-line);
   transform: translateY(-50%);
 }
 .channelDragOverlay {
