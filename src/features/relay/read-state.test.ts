@@ -31,6 +31,7 @@ import {
   type ReadStateSigning,
 } from "./read-state-host";
 import { acceptReadStatePublish } from "./transport";
+import { PublishNotSent } from "./outbox";
 import vectors from "../../../tests/fixtures/read-state-vectors.json";
 
 const owners: ReturnType<typeof createReadState>[] = [];
@@ -293,6 +294,26 @@ describe("durable read-state owner", () => {
     expect(owner.snapshot().status).toBe("reconciled");
     expect(f.journal()?.pending).toBeUndefined();
     expect(f.host.publish).toHaveBeenCalledTimes(1);
+  });
+  it("sends a save the relay did not take again on its own", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const f = fixture();
+    const owner = f.make();
+    await owner.ready;
+    await owner.read("room", 12, () => true);
+    f.host.publish.mockRejectedValueOnce(
+      new PublishNotSent("Relay request failed (503)"),
+    );
+    await owner.flush();
+    expect(owner.snapshot()).toMatchObject({
+      status: "error",
+      error: "Relay request failed (503)",
+    });
+    const pending = f.journal()?.pending?.event.id;
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(owner.snapshot().status).toBe("reconciled"));
+    expect(f.host.publish).toHaveBeenCalledTimes(2);
+    expect(f.host.publish.mock.calls[1]?.[0].id).toBe(pending);
   });
   it("does not sign/publish after a durability failure", async () => {
     const f = fixture();

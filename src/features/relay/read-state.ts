@@ -58,6 +58,8 @@ import {
   type Priority,
   type RelayReader,
 } from "./reader";
+import { PublishNotSent } from "./outbox";
+import { RECOVERY_DELAYS_MS } from "./recovery";
 
 export type ReadSyncSnapshot = Readonly<{
   capability: "unsupported" | "read-only" | "frontier-sync";
@@ -407,9 +409,13 @@ export function createReadState({
   let timer: ReturnType<typeof setTimeout> | undefined;
   let refreshing: Promise<void> | undefined;
   let publishing: Promise<void> | undefined;
-  // Loading a peer revision is not attempting it. Failed attempts wait for explicit retry.
+  // Loading a peer revision is not attempting it. Failed attempts wait for
+  // explicit retry, except a send the relay proved it did not take.
   let attemptedRevision = -1;
   let failedRevision: number | undefined;
+  /** Sends the relay proved it did not take since it last accepted one. */
+  let notSent = 0;
+  let resend: number | undefined;
   let work: Promise<unknown> = Promise.resolve();
   let epoch = 0;
   let requested = false;
@@ -1781,6 +1787,13 @@ export function createReadState({
       } catch (error) {
         if (!closed) {
           health({ status: "error", error: errorText(error) });
+          // Proven non-delivery, such as while the relay reconnects, is safe
+          // to send again, so it retries on its own with backoff.
+          if (error instanceof PublishNotSent)
+            resend =
+              RECOVERY_DELAYS_MS[
+                Math.min(notSent++, RECOVERY_DELAYS_MS.length - 1)
+              ];
           failedRevision =
             journal &&
             (journal.pending || journal.revision > journal.acceptedRevision)
@@ -1798,6 +1811,13 @@ export function createReadState({
       }
       // Peer intent may have arrived during signing/readback, ahead of its broadcast.
       reconcileJournal();
+      const delay = resend;
+      resend = undefined;
+      if (delay !== undefined && !closed && !timer)
+        timer = setTimeout(() => {
+          timer = undefined;
+          void flush();
+        }, delay);
     });
     return publishing;
   }
@@ -1847,6 +1867,7 @@ export function createReadState({
     signal.throwIfAborted();
     // Acknowledgement is not coordinate observation. An expired retry may also
     // have been stored before its original response was lost.
+    notSent = 0;
     if (!expired) health({ status: "accepted" });
     const coordinate = readCoordinate(pending.event);
     if (!coordinate) throw new Error("Read-state coordinate missing");

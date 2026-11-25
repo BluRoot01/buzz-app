@@ -59,6 +59,7 @@ import {
   CircleNotchIcon,
   EnvelopeIcon,
   EnvelopeOpenIcon,
+  WarningCircleIcon,
 } from "../../shared/design-system/icons";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import {
@@ -1018,7 +1019,21 @@ function InboxList({
         }
         status={
           <div className={styles.refreshSlot}>
-            {loading ? (
+            {failure ? (
+              <span className={styles.refreshIndicator} role="alert">
+                <span className="sr-only">{failure}</span>
+                <IconButton
+                  ref={retryButton}
+                  size="xs"
+                  variant="destructive-quiet"
+                  aria-label="Retry activity"
+                  title={failure}
+                  loading={pending}
+                  icon={<WarningCircleIcon aria-hidden="true" />}
+                  onClick={retry}
+                />
+              </span>
+            ) : loading ? (
               <span
                 className={`${styles.refreshStatus} text-caption text-subtle`}
                 role="status"
@@ -1026,7 +1041,6 @@ function InboxList({
                 Checking recent activity…
               </span>
             ) : (
-              !failure &&
               (stale || inbox.status === "idle" || feed.status === "idle") && (
                 <span className={styles.refreshIndicator}>
                   <IconButton
@@ -1060,14 +1074,6 @@ function InboxList({
   );
   return (
     <div data-buzz-ui="" className={styles.page}>
-      {failure && (
-        <div className={styles.notice} role="alert">
-          <p className="text-body">{failure}</p>
-          <Button ref={retryButton} size="sm" loading={pending} onClick={retry}>
-            Retry activity
-          </Button>
-        </div>
-      )}
       <div ref={workspace} className={styles.workspace}>
         <div className={styles.listPane}>
           {toolbar}
