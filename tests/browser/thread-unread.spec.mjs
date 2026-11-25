@@ -168,9 +168,9 @@ test.describe("mentioned reply priority", () => {
       .click();
     await expect(panel).toBeVisible();
     await page.clock.runFor(1000);
-    // Collapse Alpha's pane around its selected thread, then leave the channel.
+    // Close Alpha's pane and its selected thread, then leave the channel.
     await page
-      .getByRole("button", { name: "Toggle tab pane", exact: true })
+      .getByRole("button", { name: "Close tab pane", exact: true })
       .click();
     await page.locator("button[data-channel-id=beta]").click();
     await expect(
@@ -1072,7 +1072,7 @@ for (const { paneOpen, width } of [
   { paneOpen: true, width: 1280 },
   { paneOpen: false, width: 1440 },
 ])
-  test(`returning to a channel ${paneOpen ? "reads it and its already-open thread" : "leaves its hidden thread unread"} at ${width}px`, async ({
+  test(`returning to a channel ${paneOpen ? "reads it and its already-open thread" : "leaves its closed thread unread"} at ${width}px`, async ({
     page,
     app,
   }) => {
@@ -1117,7 +1117,7 @@ for (const { paneOpen, width } of [
     await page.clock.runFor(1000);
     if (!paneOpen)
       await page
-        .getByRole("button", { name: "Toggle tab pane", exact: true })
+        .getByRole("button", { name: "Close tab pane", exact: true })
         .click();
     await beta.click();
     await expect(

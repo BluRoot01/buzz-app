@@ -59,9 +59,9 @@ test("channel settings owns its responsive side panel and returns keyboard focus
   await expect(settingsTab).toHaveClass(/navigation-item/);
   await expect(settingsTab).toHaveAttribute("aria-selected", "true");
   await workspace
-    .getByRole("button", { name: "Toggle tab pane", exact: true })
+    .getByRole("button", { name: "Close tab pane", exact: true })
     .click();
-  await expect(workspace).toBeHidden();
+  await expect(workspace).toHaveCount(0);
   await openChannelDetails(page);
   await expect(settingsTab).toBeFocused();
   expect(

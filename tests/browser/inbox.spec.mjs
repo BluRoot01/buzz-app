@@ -639,7 +639,7 @@ test("narrow Inbox keeps a rejected read save and its captured Retry behind an o
     const retry = alert.getByRole("button", { name: "Retry activity" });
     // Closing the pane uncovers the list and its Retry; the failure survives.
     await inbox
-      .getByRole("button", { name: "Toggle tab pane", exact: true })
+      .getByRole("button", { name: "Close tab pane", exact: true })
       .click();
     await expect
       .poll(async () => {
