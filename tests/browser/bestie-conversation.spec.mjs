@@ -226,11 +226,31 @@ test("the agent tabs API and Bestie operate on the same workspace", async ({
       }),
     )
     .toContain("Agent-opened thread");
+  // Agents cannot close the tab the person is looking at, only one behind it.
+  expect(
+    await page.evaluate(() => {
+      const f = window.bestieFixture;
+      return f.tabs.close(f.channelId, f.rootIds[0]);
+    }),
+  ).toBe("shown");
   await page.evaluate(() => {
     const f = window.bestieFixture;
-    f.tabs.close(f.channelId, f.rootIds[0]);
+    f.tabs.open(f.channelId, f.rootIds[1]);
+    f.tabs.rename(f.channelId, f.rootIds[1], "Second agent thread");
   });
-  await expect(tab).toHaveCount(0);
+  const second = page.getByRole("tab", {
+    name: "Second agent thread",
+    exact: true,
+  });
+  await expect(second).toBeVisible();
+  expect(
+    await page.evaluate(() => {
+      const f = window.bestieFixture;
+      return f.tabs.close(f.channelId, f.rootIds[1]);
+    }),
+  ).toBe("closed");
+  await expect(second).toHaveCount(0);
+  await expect(tab).toBeVisible();
 });
 
 test("the pane's close button closes its tabs and keeps the chat", async ({
