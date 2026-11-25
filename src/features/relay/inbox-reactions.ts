@@ -377,6 +377,13 @@ export function createInboxReactions({
       if (changed) void refresh();
     },
     clear,
+    /** A dropped stream cancels the running read; reconnect reads again. */
+    stale() {
+      controller?.abort();
+      controller = undefined;
+      work = undefined;
+      publish({ ...snapshot, status: "idle", error: undefined });
+    },
     reconnect() {
       if (requested) void refresh();
     },
