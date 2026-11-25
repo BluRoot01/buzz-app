@@ -53,8 +53,10 @@ import {
   PanelHeaderLabel,
 } from "../../shared/design-system/ui/PanelHeader";
 import {
+  ArrowClockwiseIcon,
   BellIcon,
   CheckIcon,
+  CircleNotchIcon,
   EnvelopeIcon,
   EnvelopeOpenIcon,
 } from "../../shared/design-system/icons";
@@ -990,6 +992,7 @@ function InboxList({
     if (failure || pending || document.activeElement !== document.body) return;
     focusToolbar();
   }, [failure, pending, focusToolbar]);
+  const stale = inbox.freshness === "stale";
   const filtered =
     activity !== "all" || senderFilter !== "everyone" || unreadOnly;
   // Nothing unread anywhere: say so, rather than suggest a filter hid it.
@@ -1015,13 +1018,40 @@ function InboxList({
         }
         status={
           <div className={styles.refreshSlot}>
-            {loading && (
+            {loading ? (
               <span
                 className={`${styles.refreshStatus} text-caption text-subtle`}
                 role="status"
               >
                 Checking recent activity…
               </span>
+            ) : (
+              !failure &&
+              (stale || inbox.status === "idle" || feed.status === "idle") && (
+                <span className={styles.refreshIndicator}>
+                  <IconButton
+                    size="xs"
+                    aria-label="Refresh"
+                    title={
+                      stale
+                        ? "Reconnecting. Activity refreshes when the connection is back."
+                        : "Check recent activity"
+                    }
+                    loading={pending}
+                    icon={
+                      stale ? (
+                        <CircleNotchIcon
+                          aria-hidden="true"
+                          className="motion-safe:animate-spin"
+                        />
+                      ) : (
+                        <ArrowClockwiseIcon aria-hidden="true" />
+                      )
+                    }
+                    onClick={() => refresh()}
+                  />
+                </span>
+              )
             )}
           </div>
         }
@@ -1058,38 +1088,6 @@ function InboxList({
               });
             }}
           >
-            {inbox.freshness === "stale" && !failure && (
-              <div className={styles.notice} role="status">
-                <span className="text-body text-subtle">
-                  Showing retained activity.
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  loading={pending}
-                  onClick={() => refresh()}
-                >
-                  Refresh
-                </Button>
-              </div>
-            )}
-            {(inbox.status === "idle" || feed.status === "idle") &&
-              !loading &&
-              !failure && (
-                <div className={styles.notice} role="status">
-                  <span className="text-body text-subtle">
-                    Check recent activity.
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    loading={pending}
-                    onClick={() => refresh()}
-                  >
-                    Refresh
-                  </Button>
-                </div>
-              )}
             {!rows.length &&
               (inbox.status === "ready" || feed.status === "ready") &&
               !loading &&

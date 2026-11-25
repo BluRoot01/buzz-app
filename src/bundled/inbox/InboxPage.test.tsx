@@ -3433,7 +3433,7 @@ it("cache clear shows explicit refresh instead of a spinner with no pending work
   // a spinner with nothing pending.
   await screen.findByText("Please review this");
   expect(h.owner.session.inboxFeed.snapshot().status).toBe("idle");
-  expect(screen.getByText("Check recent activity.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
   expect(
     screen.queryByText("Checking recent activity…"),
   ).not.toBeInTheDocument();
@@ -5127,7 +5127,7 @@ it("shows All caught up only while the unread list is complete", async () => {
   stale = true;
   await chooseFilter("All", "Attention");
   await chooseFilter("Unread only", "Attention");
-  await screen.findByText("Showing retained activity.");
+  await screen.findByRole("button", { name: "Refresh" });
   expect(screen.queryByText("All caught up")).not.toBeInTheDocument();
 });
 
