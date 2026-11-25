@@ -29,6 +29,7 @@ import { IconButton } from "../../shared/design-system/ui/IconButton";
 import {
   DotsThreeIcon,
   SidebarRightIcon,
+  XIcon,
 } from "../../shared/design-system/icons";
 import {
   MenuRoot,
@@ -444,22 +445,6 @@ export function PageTabs({
     key: JSON.stringify([scope, id]),
     closeAll,
   };
-  const paneToggle = (
-    onClick: () => void,
-    ref?: typeof secondary.splitTrigger,
-  ) => (
-    <IconButton
-      hint="familiar"
-      ref={ref}
-      data-tab-pane-toggle=""
-      size="toolbar"
-      aria-label="Toggle tab pane"
-      title={showingPanel ? "Close tab pane" : "Open tab pane"}
-      aria-expanded={showingPanel}
-      onClick={onClick}
-      icon={<SidebarRightIcon size="1rem" aria-hidden="true" />}
-    />
-  );
   return (
     <LinkThreadTabContext value={secondary.openLinkedThread}>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Focus within records the control in use, restored if an update removes it. */}
@@ -505,10 +490,17 @@ export function PageTabs({
                 hasTabs &&
                 !showingPanel && (
                   <span className={panelStyles.paneToggle}>
-                    {paneToggle(
-                      () => tabState.setPaneOpen(true),
-                      secondary.splitTrigger,
-                    )}
+                    <IconButton
+                      hint="familiar"
+                      ref={secondary.splitTrigger}
+                      data-tab-pane-toggle=""
+                      size="toolbar"
+                      aria-label="Toggle tab pane"
+                      title="Open tab pane"
+                      aria-expanded={false}
+                      onClick={() => tabState.setPaneOpen(true)}
+                      icon={<SidebarRightIcon size="1rem" aria-hidden="true" />}
+                    />
                   </span>
                 )
               }
@@ -631,7 +623,16 @@ export function PageTabs({
               <div className={styles.retainedPanel}>
                 <PanelWorkspace
                   drag={secondary.drag.side}
-                  actions={paneToggle(secondary.closePane)}
+                  actions={
+                    <IconButton
+                      hint="familiar"
+                      size="toolbar"
+                      aria-label="Close tab pane"
+                      title="Close tab pane"
+                      onClick={secondary.closeSidePane}
+                      icon={<XIcon size="1rem" aria-hidden="true" />}
+                    />
+                  }
                   tabMenu={tabMenu}
                   value={secondary.selectedTab}
                   select={secondary.selectPanelTab}

@@ -419,6 +419,26 @@ test("moving a thread reorders it within a pane and across panes", () => {
   ).toMatchObject({ replyRequest: 1, focusRequest: 2 });
 });
 
+// The pane's close button empties the side pane only; a thread moved to the
+// main pane keeps its place and selection.
+test("closing the side pane's tabs leaves main-pane tabs open", () => {
+  const session = {} as RelaySession;
+  const h = renderHook(() => useChannelTabState(session, "alpha"));
+  act(() => {
+    h.result.current.openThreadTab("alpha", "a", "a");
+    h.result.current.openThreadTab("alpha", "b", "b");
+    h.result.current.openThreadTab("alpha", "c", "c");
+  });
+  act(() => h.result.current.moveTab("thread:alpha:a", "main", 0));
+  act(() => h.result.current.closeSideTabs());
+  expect(h.result.current.tabs.map((tab) => tab.id)).toEqual([
+    "thread:alpha:a",
+  ]);
+  expect(h.result.current.mainSelected).toBe("thread:alpha:a");
+  expect(h.result.current.selected).toBe("");
+  expect(h.result.current.paneOpen).toBe(false);
+});
+
 // A link's root hint is not identity: the reader's verified root merges a
 // duplicate into the tab that already holds the thread.
 test("a tab opened from a wrong hint merges into the verified thread's tab", () => {
