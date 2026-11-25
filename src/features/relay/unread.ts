@@ -1723,6 +1723,7 @@ export function createUnread({
             ...(row.attachmentSeams
               ? { attachmentSeams: row.attachmentSeams }
               : {}),
+            ...(row.emoji?.length && !row.diff ? { emoji: row.emoji } : {}),
           };
         };
         // A session's top-level row shows its newest message from someone
