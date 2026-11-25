@@ -214,9 +214,10 @@ if that desktop app is up and running.
   only the community's results, newest first.
   People search ignores word order: `okafor in` finds "Ines Okafor". `@`
   mentions still match from the start of a name.
-- **Voice Jump.** With the Voice Jump plugin on (it's off by default), ⇧⌘K
-  (Shift+Ctrl+K) listens through your speech provider and opens the
-  conversation you name, listing the likeliest as you talk.
+- **Voice Jump.** With the Voice Jump plugin on (it's off by default), ⇧⌘J
+  (Shift+Ctrl+J) or the mic beside Search listens through your speech
+  provider and opens the conversation you name, listing the likeliest as you
+  talk.
 - **Charts.** With the Charts plugin on, a `buzz-chart` code block of JSON
   draws a chart, for example
   `{"version":1,"type":"bar","title":"…","x":"team","y":"issues","data":[…]}`.
