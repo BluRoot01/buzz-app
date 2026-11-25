@@ -1832,7 +1832,7 @@ function ChannelWorkspace({
       !!conversationAddress && conversationAddress.channelId === currentId,
     channelId: currentId,
     composes: !!composes && current?.channelType !== "solo",
-    threadsInPane: !!threadPane,
+    threadsInPane: false,
   };
   // The repeated opening whose thread was last reselected: once each.
   const reselected = useRef<string>(undefined);
