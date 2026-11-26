@@ -378,10 +378,8 @@ test("message actions reveal, copy, restore focus and reply across responsive la
   await expect(actions).toHaveCSS("opacity", "1");
   await page.keyboard.press("Enter");
   await expect(menu).toBeVisible();
-  // Keyboard opening focuses the first item; Mark unread leads a managed row.
-  await expect(
-    page.getByRole("menuitem", { name: "Mark as unread", exact: true }),
-  ).toBeFocused();
+  // Keyboard opening focuses the first item.
+  await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   // Pointer-only selection still leaves the bar free to follow hover.

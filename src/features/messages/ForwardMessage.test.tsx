@@ -963,7 +963,7 @@ it.each(["Cancel", "Escape"])(
     const item = await screen.findByRole("menuitem", {
       name: "Forward message",
     });
-    await user.keyboard("{End}");
+    await user.keyboard("{Home}");
     expect(item).toHaveFocus();
     await user.keyboard("{Enter}");
     await screen.findByRole("dialog", { name: "Forward message" });
@@ -1043,7 +1043,7 @@ it.each([
       const item = await screen.findByRole("menuitem", {
         name: "Forward message",
       });
-      await user.keyboard("{End}");
+      await user.keyboard("{Home}");
       expect(item).toHaveFocus();
       await user.keyboard("{Enter}");
       await screen.findByRole("dialog", { name: "Forward message" });

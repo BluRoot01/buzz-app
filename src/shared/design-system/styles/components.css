@@ -2902,10 +2902,16 @@
     color: var(--text-metadata);
   }
   .buzz-menu-separator,
-  .buzz-select-separator {
+  .buzz-select-separator,
+  .buzz-menu-section:not(:empty) ~ .buzz-menu-section:not(:empty)::before {
     height: 1px;
     margin: var(--space-1) 0;
     background: var(--border-standard);
+  }
+  /* Between two sections that have items; an empty one takes no divider. */
+  .buzz-menu-section:not(:empty) ~ .buzz-menu-section:not(:empty)::before {
+    display: block;
+    content: "";
   }
   .buzz-menu-note {
     margin: 0;

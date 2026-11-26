@@ -523,17 +523,24 @@ export function MessageReadStateItem({
   );
 }
 
+/** A message's management items for one group of its menu: follow in `track`,
+ * pin in `more`, edit and delete in `edit`. */
 export function MessageManagementItems({
-  row,
-  session,
+  group,
+  ...props
 }: {
   row: ChannelMessage;
   session: RelaySession;
+  group: "track" | "more" | "edit";
 }) {
-  return unsent(row) ? (
-    <UnsentMessageItems row={row} session={session} />
+  if (unsent(props.row))
+    return group === "edit" ? <UnsentMessageItems {...props} /> : null;
+  return group === "track" ? (
+    <FollowThreadItem {...props} />
+  ) : group === "more" ? (
+    <PinMessageItem {...props} />
   ) : (
-    <ManagedMessageItems row={row} session={session} />
+    <EditMessageItems {...props} />
   );
 }
 
@@ -577,7 +584,7 @@ function UnsentMessageItems({
   );
 }
 
-function ManagedMessageItems({
+function FollowThreadItem({
   row,
   session,
 }: {
@@ -585,8 +592,45 @@ function ManagedMessageItems({
   session: RelaySession;
 }) {
   const management = useManagedMessage(row, session);
-  const editor = useMessageEditScope();
-  const afterClose = useAfterMessageMenuClose();
+  const dm = useListedChannel(
+    session.channels,
+    row.channelId,
+    (channel) => channel?.channelType === "dm",
+  );
+  const threadRootId = row.threadRootId ?? row.id;
+  const following = useSyncExternalStore(session.unread.subscribeSync, () =>
+    session.unread.following(row.channelId, threadRootId),
+  );
+  if (!management || dm) return null;
+  return (
+    <MenuItem
+      onClick={() => {
+        management.report(undefined);
+        session.unread
+          .follow(row.channelId, threadRootId, !following)
+          .catch((cause: unknown) =>
+            management.report(
+              cause instanceof Error
+                ? cause.message
+                : "Could not save thread follow. Try again.",
+            ),
+          );
+      }}
+    >
+      <MenuIcon>{following ? <BellSlashIcon /> : <BellIcon />}</MenuIcon>
+      {following ? "Unfollow thread" : "Follow thread"}
+    </MenuItem>
+  );
+}
+
+function PinMessageItem({
+  row,
+  session,
+}: {
+  row: ChannelMessage;
+  session: RelaySession;
+}) {
+  const management = useManagedMessage(row, session);
   const archived = useListedChannel(
     session.channels,
     row.channelId,
@@ -608,16 +652,6 @@ function ManagedMessageItems({
     row.channelId,
     (channel) => channel?.channelType === "solo",
   );
-  const threadRootId = row.threadRootId ?? row.id;
-  const following = useSyncExternalStore(session.unread.subscribeSync, () =>
-    session.unread.following(row.channelId, threadRootId),
-  );
-  const ownership = useAgentOwnerEvidence(
-    session,
-    management && !archived && row.authorId !== session.viewer
-      ? row.authorId
-      : undefined,
-  );
   const canPin =
     !!management &&
     writable &&
@@ -625,6 +659,60 @@ function ManagedMessageItems({
     !solo &&
     !!session.outbox?.supports(PIN_KIND);
   const pins = usePinnedMessages(session, canPin ? row.channelId : undefined);
+  if (!management || !canPin || pins.status !== "ready") return null;
+  return (
+    <MenuItem
+      disabled={management.operations.some(
+        (item) =>
+          ["sending", "accepted"].includes(item.delivery) &&
+          [PIN_KIND, UNPIN_KIND].includes(item.event.kind) &&
+          item.event.tags.some(([name, id]) => name === "e" && id === row.id),
+      )}
+      onClick={() => {
+        management.report(undefined);
+        try {
+          session.messages.pin(row.channelId, row.id, !pins.set.has(row.id));
+        } catch (cause) {
+          management.report(
+            cause instanceof Error
+              ? cause.message
+              : "Could not update the pin. Try again.",
+          );
+        }
+      }}
+    >
+      <MenuIcon>{pins.set.has(row.id) ? <PinOffIcon /> : <PinIcon />}</MenuIcon>
+      {`${pins.set.has(row.id) ? "Unpin from" : "Pin to"} ${dm ? "DM" : "channel"}`}
+    </MenuItem>
+  );
+}
+
+function EditMessageItems({
+  row,
+  session,
+}: {
+  row: ChannelMessage;
+  session: RelaySession;
+}) {
+  const management = useManagedMessage(row, session);
+  const editor = useMessageEditScope();
+  const afterClose = useAfterMessageMenuClose();
+  const archived = useListedChannel(
+    session.channels,
+    row.channelId,
+    (channel) => !!channel?.archived,
+  );
+  const writable = useListedChannel(
+    session.channels,
+    row.channelId,
+    (channel) => !!channel && !channel.readOnly && !channel.cached,
+  );
+  const ownership = useAgentOwnerEvidence(
+    session,
+    management && !archived && row.authorId !== session.viewer
+      ? row.authorId
+      : undefined,
+  );
   if (!management) return null;
   const busy = management.operations.some(
     (item) =>
@@ -648,39 +736,6 @@ function ManagedMessageItems({
     afterClose ? afterClose(action) : action();
   return (
     <>
-      {canPin && pins.status === "ready" && (
-        <MenuItem
-          disabled={management.operations.some(
-            (item) =>
-              ["sending", "accepted"].includes(item.delivery) &&
-              [PIN_KIND, UNPIN_KIND].includes(item.event.kind) &&
-              item.event.tags.some(
-                ([name, id]) => name === "e" && id === row.id,
-              ),
-          )}
-          onClick={() => {
-            management.report(undefined);
-            try {
-              session.messages.pin(
-                row.channelId,
-                row.id,
-                !pins.set.has(row.id),
-              );
-            } catch (cause) {
-              management.report(
-                cause instanceof Error
-                  ? cause.message
-                  : "Could not update the pin. Try again.",
-              );
-            }
-          }}
-        >
-          <MenuIcon>
-            {pins.set.has(row.id) ? <PinOffIcon /> : <PinIcon />}
-          </MenuIcon>
-          {`${pins.set.has(row.id) ? "Unpin from" : "Pin to"} ${dm ? "DM" : "channel"}`}
-        </MenuItem>
-      )}
       {canEdit && (
         <MenuItem
           disabled={
@@ -728,25 +783,6 @@ function ManagedMessageItems({
             <TrashIcon size={14} />
           </MenuIcon>
           Delete message
-        </MenuItem>
-      )}
-      {!dm && (
-        <MenuItem
-          onClick={() => {
-            management.report(undefined);
-            session.unread
-              .follow(row.channelId, threadRootId, !following)
-              .catch((cause: unknown) =>
-                management.report(
-                  cause instanceof Error
-                    ? cause.message
-                    : "Could not save thread follow. Try again.",
-                ),
-              );
-          }}
-        >
-          <MenuIcon>{following ? <BellSlashIcon /> : <BellIcon />}</MenuIcon>
-          {following ? "Unfollow thread" : "Follow thread"}
         </MenuItem>
       )}
     </>
