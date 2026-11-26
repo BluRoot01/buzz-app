@@ -91,6 +91,7 @@ import {
   ChannelUnarchiveButton,
 } from "./ChannelLifecycleActions";
 import { lifecycleNoun } from "./ChannelLifecycleDialog";
+import type { PagesReader } from "../../features/pages/service";
 import type { PageNavigation } from "../../features/navigation/service";
 import type { Navigation } from "../../features/navigation/controller";
 import { targetKey, type OpenTarget } from "../../features/navigation/targets";
@@ -183,6 +184,7 @@ export function ChannelsPage({
   chatMenus,
   relay,
   panels,
+  pages,
   companion,
   navigation,
   navigator,
@@ -204,6 +206,7 @@ export function ChannelsPage({
   navigation?: PageNavigation | undefined;
   navigator: Navigation;
   panels: Panels;
+  pages?: PagesReader | undefined;
   /** The open Solo conversation's Archive, for the Archive chat shortcut. */
   archive?: ArchiveShortcut | undefined;
   /** The open conversation's Mark as read, for the Escape shortcut. */
@@ -358,6 +361,7 @@ export function ChannelsPage({
           navigator={navigator}
           viewer={session.viewer}
           panels={panels}
+          pages={pages}
           archive={archive}
           read={read}
           companion={companion}
@@ -386,6 +390,7 @@ function ChannelWorkspace({
   cached,
   relay,
   panels,
+  pages,
   scope,
   companion,
   navigation,
@@ -412,6 +417,7 @@ function ChannelWorkspace({
   cached: boolean;
   relay: RelayData;
   panels: Panels;
+  pages?: PagesReader | undefined;
   archive?: ArchiveShortcut | undefined;
   read?: ReadShortcut | undefined;
   seen?: Seen | undefined;
@@ -2284,15 +2290,27 @@ function ChannelWorkspace({
   );
   // Availability follows active contributions; dispatch still re-resolves at click time.
   const canOpenLink = useCallback(
-    (target: string) =>
-      available.some((candidate) => {
+    (target: string) => {
+      const link = parseBuzzLink(target);
+      if (link?.format === "plugin")
+        return (
+          pages
+            ?.snapshot()
+            .some(
+              (page) =>
+                page.pluginId === link.pluginId &&
+                (!link.pageId || page.id === link.pageId),
+            ) ?? false
+        );
+      return available.some((candidate) => {
         try {
           return candidate.matches(target);
         } catch {
           return false;
         }
-      }),
-    [available],
+      });
+    },
+    [available, pages],
   );
   const linkContext = useRef({
     channelId: currentId,

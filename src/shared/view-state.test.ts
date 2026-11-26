@@ -5,12 +5,17 @@ import {
   clearViewScope,
   conflictDraftKey,
   draftCoordinates,
+  draftMoveKey,
+  stageDraftMove,
   draftRetirementCursor,
   draftWasRetired,
   listDraftViews as enumerateDrafts,
   readView,
   replaceView,
   retireViewDraft,
+  retireAttachmentView,
+  retireScheduledCaption,
+  materializeScheduledCaption,
   viewRevision,
   subscribeView,
   writeView,
@@ -271,4 +276,68 @@ it("records the write phase when a subscriber fails after storage accepts a draf
     stop();
     vi.unstubAllGlobals();
   }
+});
+
+it("a newer uploaded selection retains its caption even after a scheduled retirement receipt", () => {
+  const scope = "https://example.org:person";
+  const key = "draft:room";
+  writeView(scope, key, { text: "A caption" });
+  writeView(scope, `${key}:files`, [{ name: "Original.pdf" }]);
+  const files = viewRevision(scope, `${key}:files`);
+  const caption = viewRevision(scope, key);
+  if (!files || !caption) throw new Error("Expected a saved source draft");
+  expect(retireAttachmentView(scope, `${key}:files`, files)).toBe("saved");
+  expect(
+    retireScheduledCaption(scope, key, caption, JSON.stringify({ text: "" })),
+  ).toBe("saved");
+  expect(readView(scope, key, null)).toEqual({ text: "" });
+  writeView(scope, `${key}:files`, [{ name: "Newer.pdf" }]);
+  expect(
+    materializeScheduledCaption(scope, key, JSON.stringify({ text: "" })),
+  ).toBe(false);
+  expect(readView(scope, key, null)).toEqual({ text: "A caption" });
+  expect(readView(scope, `${key}:files`, null)).toEqual([
+    { name: "Newer.pdf" },
+  ]);
+});
+
+it.each([false, true])(
+  "keeps new attachments when the next caption is typed before the first upload finishes: %s",
+  (captionFirst) => {
+    const scope = "https://example.org:person";
+    const key = "draft:room";
+    const source = JSON.stringify({ text: "Previously scheduled" });
+    const cleared = JSON.stringify({ text: "" });
+    const next = { text: "New caption" };
+    const fresh = { name: "Fresh.pdf" };
+    const second = { name: "Second.pdf" };
+    writeView(scope, key, JSON.parse(source));
+    expect(retireScheduledCaption(scope, key, source, cleared)).toBe("saved");
+    if (captionFirst)
+      expect(replaceView(scope, key, cleared, next)).toBe("saved");
+    expect(materializeScheduledCaption(scope, key, cleared)).toBe(true);
+    writeView(scope, `${key}:files`, [fresh]);
+    if (!captionFirst) {
+      expect(readView(scope, key, null)).toEqual({ text: "" });
+      expect(replaceView(scope, key, cleared, next)).toBe("saved");
+    }
+    expect(materializeScheduledCaption(scope, key, cleared)).toBe(true);
+    writeView(scope, `${key}:files`, [fresh, second]);
+    expect(readView(scope, key, null)).toEqual(next);
+    expect(readView(scope, `${key}:files`, null)).toEqual([fresh, second]);
+  },
+);
+
+it("typing after rescheduling a moved draft consumes its former transfer", () => {
+  const scope = "https://example.org:person";
+  const key = "draft:room";
+  const moved = JSON.stringify({ text: "Moved" });
+  const cleared = JSON.stringify({ text: "" });
+  expect(stageDraftMove(scope, key, null, { confirmed: true }, moved)).toBe(
+    "saved",
+  );
+  expect(retireScheduledCaption(scope, key, moved, cleared)).toBe("saved");
+  expect(replaceView(scope, key, cleared, { text: "New draft" })).toBe("saved");
+  expect(viewRevision(scope, draftMoveKey(key))).toBeNull();
+  expect(readView(scope, key, null)).toEqual({ text: "New draft" });
 });

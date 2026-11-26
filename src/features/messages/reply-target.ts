@@ -1,4 +1,12 @@
-import { useSyncExternalStore } from "react";
+import { flushPendingDraft } from "./draft-writes";
+import {
+  readView,
+  replaceView,
+  subscribeView,
+  viewRevision,
+} from "../../shared/view-state";
+import type { MentionDraft } from "./mention-draft";
+import { useCallback, useSyncExternalStore } from "react";
 
 /** The key a thread's reply box saves its draft under: the thread's root, or
  * one invocation's branch (`threadRootId`) of the thread `sourceRootId`. */
@@ -17,7 +25,10 @@ export const threadDraftKey = (
  * and through a close and reopen. It is held in memory only, so a reload
  * starts without one. */
 type Targets = {
-  ids: Map<string, string>;
+  ids: Map<
+    string,
+    { id?: string; suppressedRevision?: string | null | undefined }
+  >;
   subscribe(listener: () => void): () => void;
   changed(): void;
 };
@@ -44,8 +55,27 @@ function targetsFor(session: object) {
 }
 const name = (scope: string, draftKey: string) => `${scope}:${draftKey}`;
 
-export const replyTarget = (session: object, scope: string, draftKey: string) =>
-  targets.get(session)?.ids.get(name(scope, draftKey));
+const movedDraft = (scope: string, draftKey: string) =>
+  readView<Pick<MentionDraft, "scheduledTransfer"> | null>(
+    scope,
+    draftKey,
+    null,
+  )?.scheduledTransfer;
+
+export function replyTarget(session: object, scope: string, draftKey: string) {
+  const target = targets.get(session)?.ids.get(name(scope, draftKey));
+  const moved = movedDraft(scope, draftKey);
+  if (!moved) return target?.id;
+  if (
+    target &&
+    target.suppressedRevision !== undefined &&
+    target.suppressedRevision === viewRevision(scope, draftKey)
+  )
+    return undefined;
+  return moved?.parent && /^[a-f0-9]{64}$/.test(moved.parent)
+    ? moved.parent
+    : undefined;
+}
 
 /** Aims the draft at the reply `id`, or at its thread when undefined. */
 export function setReplyTarget(
@@ -54,11 +84,32 @@ export function setReplyTarget(
   draftKey: string,
   id: string | undefined,
 ) {
-  if (replyTarget(session, scope, draftKey) === id) return;
+  if (replyTarget(session, scope, draftKey) === id) return true;
+  const moved = movedDraft(scope, draftKey);
+  if (moved) {
+    if (!flushPendingDraft(scope, draftKey)) return false;
+    const revision = viewRevision(scope, draftKey);
+    const current = readView<MentionDraft | null>(scope, draftKey, null);
+    if (
+      !current?.scheduledTransfer ||
+      current.scheduledTransfer.id !== moved.id
+    )
+      return false;
+    const { parent: _oldParent, ...transfer } = current.scheduledTransfer;
+    const scheduledTransfer = { ...transfer, ...(id ? { parent: id } : {}) };
+    if (
+      replaceView(scope, draftKey, revision, {
+        ...current,
+        scheduledTransfer,
+      }) !== "saved"
+    )
+      return false;
+  }
   const held = targetsFor(session);
-  if (id) held.ids.set(name(scope, draftKey), id);
+  if (id && !moved) held.ids.set(name(scope, draftKey), { id });
   else held.ids.delete(name(scope, draftKey));
   held.changed();
+  return true;
 }
 
 /** A send answered `id`: the draft it cleared no longer aims at it. A target
@@ -69,8 +120,15 @@ export function retireReplyTarget(
   draftKey: string,
   id: string | undefined,
 ) {
-  if (id && replyTarget(session, scope, draftKey) === id)
-    setReplyTarget(session, scope, draftKey, undefined);
+  if (!id || replyTarget(session, scope, draftKey) !== id) return;
+  const held = targetsFor(session);
+  const moved = movedDraft(scope, draftKey);
+  if (moved)
+    held.ids.set(name(scope, draftKey), {
+      suppressedRevision: viewRevision(scope, draftKey),
+    });
+  else held.ids.delete(name(scope, draftKey));
+  held.changed();
 }
 
 /** The target of the draft at `draftKey`; none until the key is known. */
@@ -81,5 +139,18 @@ export function useReplyTarget(
 ) {
   const read = () =>
     draftKey === undefined ? undefined : replyTarget(session, scope, draftKey);
-  return useSyncExternalStore(targetsFor(session).subscribe, read, read);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const stop = targetsFor(session).subscribe(listener);
+      const stopDraft = draftKey
+        ? subscribeView(scope, listener, draftKey)
+        : undefined;
+      return () => {
+        stop();
+        stopDraft?.();
+      };
+    },
+    [session, scope, draftKey],
+  );
+  return useSyncExternalStore(subscribe, read, read);
 }

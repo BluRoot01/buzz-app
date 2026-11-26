@@ -1,4 +1,5 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: The thread region supports keyboard scrolling and Escape.
+import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { DialogBarMaterial } from "../../shared/design-system/ui/DialogBarMaterial";
 import { hostComposerProvenance } from "./mention-draft";
 import { useComposerScope } from "./composer-overlay";
@@ -1335,6 +1336,17 @@ function ThreadMessages({
   }, [navigation, failure]);
   const [sent, setSent] = useState<string>();
   const [replyFocus, setReplyFocus] = useState(0);
+  const notify = useToastNotification();
+  const changeReplyTarget = useCallback(
+    (target: string | undefined) => {
+      if (targetKey && !setReplyTarget(session, scope, targetKey, target))
+        notify(
+          "The reply target could not be saved. Review the draft and try again.",
+          "error",
+        );
+    },
+    [session, scope, targetKey, notify],
+  );
   useEffect(() => {
     if (!joining || (channelAccess !== "member" && channelAccess !== "guest"))
       return;
@@ -1346,21 +1358,18 @@ function ThreadMessages({
     }
   }, [joining, channelAccess, active]);
   const focusReply = useCallback(() => {
-    if (targetKey) setReplyTarget(session, scope, targetKey, undefined);
+    changeReplyTarget(undefined);
     setReplyFocus((value) => value + 1);
-  }, [session, scope, targetKey]);
+  }, [changeReplyTarget]);
   const targetReply = useCallback(
     (id: string) => {
       if (targetKey)
-        setReplyTarget(
-          session,
-          scope,
-          targetKey,
+        changeReplyTarget(
           replyTarget(session, scope, targetKey) === id ? undefined : id,
         );
       setReplyFocus((value) => value + 1);
     },
-    [session, scope, targetKey],
+    [session, scope, targetKey, changeReplyTarget],
   );
   useEffect(() => {
     if (replyRequest) setReplyFocus((value) => value + 1);
@@ -1372,8 +1381,8 @@ function ThreadMessages({
     if (!replyRequest || !targetKey || untargeted.current === replyRequest)
       return;
     untargeted.current = replyRequest;
-    setReplyTarget(session, scope, targetKey, undefined);
-  }, [replyRequest, session, scope, targetKey]);
+    changeReplyTarget(undefined);
+  }, [replyRequest, targetKey, changeReplyTarget]);
   useEffect(() => {
     if (focusRequest) setReplyFocus((value) => value + 1);
   }, [focusRequest]);

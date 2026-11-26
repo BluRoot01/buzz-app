@@ -120,6 +120,13 @@ if that desktop app is up and running.
   Markdown formats as you type; **Settings → Appearance → Disable formatting
   while typing** leaves it as plain characters until you send, and hides the
   formatting toolbar.
+- **Scheduled messages.** When the community supports scheduling, use the arrow
+  beside **Send** to pick a send time. The relay delivers the message even when
+  Buzz is closed. Choose **View scheduled messages** from the same menu or open
+  **Drafts & sent → Scheduled**. Edit a message to keep its send time, change the
+  time, cancel it, or move it to drafts. A move saves the draft on this device
+  after the relay confirms cancellation. Resolve any existing draft at that
+  destination before retrying the move.
 - **Drafts.** Every message box open on a conversation shares its draft. A box
   you aren't working in follows a draft edited, sent or cleared elsewhere. If
   that could lose your work, **This draft changed elsewhere** offers **Keep my

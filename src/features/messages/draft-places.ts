@@ -8,6 +8,7 @@ import {
 } from "../../shared/view-state";
 import {
   attachmentDraftCount,
+  uploadedDraftFiles,
   subscribeAttachmentDraftCounts,
 } from "./attachment-draft";
 import type { ComposerSession } from "./composer-session";
@@ -25,9 +26,17 @@ type DraftPlace = Readonly<{
 /** The one rule for whether a saved draft counts: Drafts & sent and every
  * draft marker read through it, so they cannot disagree. */
 export function draftCounts(session: Session, key: string, value: unknown) {
+  const draft = mentionDraft(value);
+  const files = attachmentDraftCount(
+    session as ComposerSession,
+    `${session.scope}:${key}`,
+  );
   return hasDraftContent(
-    mentionDraft(value),
-    attachmentDraftCount(session as ComposerSession, `${session.scope}:${key}`),
+    draft,
+    files ||
+      (draft.scheduledTransfer
+        ? uploadedDraftFiles(session.scope, key).length
+        : 0),
   );
 }
 

@@ -3,9 +3,72 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { traceDraft } from "./draft-diagnostics";
 
 // View intent is durable and explicitly partitioned; connection generations are not storage keys.
-type RemovedView = { key: string; revision: string };
+type RemovedView = {
+  key: string;
+  revision: string;
+  expectedFiles?: string | null;
+  transferId?: string | undefined;
+};
 type ViewListener = (key?: string, removed?: readonly RemovedView[]) => void;
 const viewListeners = new Map<string, Set<ViewListener>>();
+const draftMovePrefix = "scheduled-move:";
+export const draftMoveKey = (key: string) => `${draftMovePrefix}${key}`;
+const draftKeyForMove = (key: string) =>
+  key.startsWith(draftMovePrefix)
+    ? key.slice(draftMovePrefix.length)
+    : undefined;
+const storageKeyOf = (scope: string, key: string) =>
+  `buzz-view.v1:${JSON.stringify([scope, key])}`;
+const scheduledCaptionPrefix = "buzz-scheduled-caption.v1:";
+const scheduledCaptionKey = (scope: string, key: string) =>
+  `${scheduledCaptionPrefix}${JSON.stringify([scope, key])}`;
+type ScheduledCaption = {
+  expected: string | null;
+  replacement: string;
+};
+function scheduledCaption(scope: string, key: string) {
+  if (!draftCoordinates(key)) return;
+  const serialized = localStorage.getItem(scheduledCaptionKey(scope, key));
+  if (serialized)
+    return { ...(JSON.parse(serialized) as ScheduledCaption), serialized };
+}
+const uploadRetirementPrefix = "buzz-upload-retired.v1:";
+const uploadRetirementKey = (scope: string, key: string) =>
+  `${uploadRetirementPrefix}${JSON.stringify([scope, key])}`;
+function uploadRetirement(scope: string, key: string) {
+  const raw = localStorage.getItem(uploadRetirementKey(scope, key));
+  return raw
+    ? (JSON.parse(raw) as {
+        expected: string | null;
+        removed: string;
+        transferId?: string;
+      })
+    : undefined;
+}
+const isDraftFiles = (key: string) =>
+  key.endsWith(":files") && Boolean(draftCoordinates(key.slice(0, -6)));
+type DraftMoveStage = Readonly<{ expected: string | null; revision: string }>;
+function draftMoveStage(
+  scope: string,
+  key: string,
+): DraftMoveStage | undefined {
+  if (!draftCoordinates(key)) return;
+  const raw = localStorage.getItem(storageKeyOf(scope, draftMoveKey(key)));
+  if (!raw) return;
+  let stage: DraftMoveStage | undefined;
+  try {
+    const move = JSON.parse(raw);
+    if (move?.confirmed === true) stage = move.stage;
+  } catch {
+    return undefined;
+  }
+  if (
+    stage &&
+    (stage.expected === null || typeof stage.expected === "string") &&
+    typeof stage.revision === "string"
+  )
+    return stage;
+}
 const composerDraftKey =
   /^draft:([a-zA-Z0-9][a-zA-Z0-9._-]{0,255})(?::thread:([0-9a-f]{64})(?::subthread:([0-9a-f]{64}))?)?$/;
 export function draftCoordinates(key: string) {
@@ -25,7 +88,12 @@ const changed = (
   removed?: readonly RemovedView[],
 ) => {
   if (key) traceDraft(scope, key, "notify");
-  for (const listener of viewListeners.get(scope) ?? []) listener(key, removed);
+  const destination = key ? draftKeyForMove(key) : undefined;
+  for (const listener of viewListeners.get(scope) ?? []) {
+    listener(key, removed);
+    if (destination) listener(destination);
+    if (key && isDraftFiles(key)) listener(key.slice(0, -6));
+  }
 };
 /** Same durable view keys as the composer; no parallel draft store or index. */
 export function subscribeView(
@@ -64,6 +132,51 @@ export function subscribeView(
         notify();
         return;
       }
+      if (event.key.startsWith(scheduledCaptionPrefix)) {
+        const pair: unknown = JSON.parse(
+          event.key.slice(scheduledCaptionPrefix.length),
+        );
+        if (
+          Array.isArray(pair) &&
+          pair[0] === scope &&
+          typeof pair[1] === "string"
+        ) {
+          const key = pair[1];
+          const retired = scheduledCaption(scope, key);
+          notify(
+            key,
+            retired?.expected &&
+              viewRevision(scope, key) === retired.replacement
+              ? [{ key, revision: retired.expected }]
+              : undefined,
+          );
+        }
+        return;
+      }
+      if (event.key.startsWith(uploadRetirementPrefix)) {
+        const pair: unknown = JSON.parse(
+          event.key.slice(uploadRetirementPrefix.length),
+        );
+        if (
+          Array.isArray(pair) &&
+          pair[0] === scope &&
+          typeof pair[1] === "string" &&
+          event.newValue !== null
+        ) {
+          const key = pair[1];
+          const retired = JSON.parse(event.newValue);
+          if (typeof retired?.removed === "string") notify(key.slice(0, -6));
+          notify(key, [
+            {
+              key,
+              revision: retired.removed,
+              expectedFiles: retired.expected,
+              transferId: retired.transferId,
+            },
+          ]);
+        }
+        return;
+      }
       const prefix = event.key.startsWith(draftRetirementPrefix)
         ? draftRetirementPrefix
         : "buzz-view.v1:";
@@ -81,6 +194,9 @@ export function subscribeView(
             ? [{ key, revision: event.oldValue }]
             : undefined,
         );
+        const destination = key ? draftKeyForMove(key) : undefined;
+        if (destination) notify(destination);
+        if (key && isDraftFiles(key)) notify(key.slice(0, -6));
       }
     } catch {
       /* Storage may be unavailable while a window is closing. */
@@ -102,9 +218,26 @@ export function readView<T>(scope: string, key: string, fallback: T): T {
   }
 }
 /** Exact serialized revision; undefined means storage could not be read. */
-export function viewRevision(scope: string, key: string) {
+export function viewRevision(
+  scope: string,
+  key: string,
+): string | null | undefined {
   try {
-    return localStorage.getItem(`buzz-view.v1:${JSON.stringify([scope, key])}`);
+    const stored = localStorage.getItem(storageKeyOf(scope, key));
+    if (
+      stored !== null &&
+      isDraftFiles(key) &&
+      uploadRetirement(scope, key)?.expected === stored
+    )
+      return null;
+    const stage = draftMoveStage(scope, key);
+    const draft = stage?.expected === stored ? stage.revision : stored;
+    const retired = scheduledCaption(scope, key);
+    return retired &&
+      retired.expected === draft &&
+      viewRevision(scope, `${key}:files`) === null
+      ? retired.replacement
+      : draft;
   } catch {
     return undefined;
   }
@@ -123,12 +256,37 @@ function writeViewRevision(
   key: string,
   revision: string,
   retired?: string,
+  expected?: string | null,
 ) {
   let phase: "write-failed" | "notify-failed" = "write-failed";
   try {
     traceDraft(scope, key, "write");
-    const storageKey = `buzz-view.v1:${JSON.stringify([scope, key])}`;
+    const storageKey = storageKeyOf(scope, key);
+    const stage = draftMoveStage(scope, key);
+    const retiredCaption = scheduledCaption(scope, key);
+    const adopting =
+      stage &&
+      stage.expected === localStorage.getItem(storageKey) &&
+      (stage.revision === expected ||
+        (retiredCaption?.expected === stage.revision &&
+          retiredCaption.replacement === expected &&
+          viewRevision(scope, key) === expected));
     localStorage.setItem(storageKey, revision);
+    // An editor can explicitly write the same caption again as a new draft.
+    if (
+      retiredCaption?.expected === revision &&
+      localStorage.getItem(storageKey) === revision &&
+      localStorage.getItem(scheduledCaptionKey(scope, key)) ===
+        retiredCaption.serialized
+    )
+      localStorage.removeItem(scheduledCaptionKey(scope, key));
+    // A fresh attachment save may intentionally reuse the same descriptors.
+    if (
+      isDraftFiles(key) &&
+      localStorage.getItem(storageKey) === revision &&
+      uploadRetirement(scope, key)?.expected === revision
+    )
+      localStorage.removeItem(uploadRetirementKey(scope, key));
     const current = viewRevision(scope, key);
     if (current !== revision) {
       traceDraft(scope, key, "write-mismatch", 0, {
@@ -140,6 +298,12 @@ function writeViewRevision(
       return false;
     }
     phase = "notify-failed";
+    // A normal draft save can adopt the staged move. A conflicting write
+    // leaves the journal intact so its confirmed-cancelled payload survives.
+    if (adopting && current !== stage?.revision) {
+      localStorage.removeItem(storageKeyOf(scope, draftMoveKey(key)));
+      changed(scope, draftMoveKey(key));
+    }
     if (retired !== undefined) recordDraftRetirement(scope, key, retired);
     changed(
       scope,
@@ -164,7 +328,19 @@ export function replaceView(
   const current = viewRevision(scope, key);
   if (current === undefined) return "failed";
   if (current !== expected) return "changed";
-  return writeView(scope, key, value) ? "saved" : "failed";
+  try {
+    return writeViewRevision(
+      scope,
+      key,
+      JSON.stringify(value),
+      undefined,
+      expected,
+    )
+      ? "saved"
+      : "failed";
+  } catch {
+    return "failed";
+  }
 }
 
 /** Compare and save a draft that already holds its exact serialized revision. */
@@ -177,7 +353,26 @@ export function replaceViewRevision(
   const current = viewRevision(scope, key);
   if (current === undefined) return "failed";
   if (current !== expected) return "changed";
-  return writeViewRevision(scope, key, revision) ? "saved" : "failed";
+  return writeViewRevision(scope, key, revision, undefined, expected)
+    ? "saved"
+    : "failed";
+}
+
+/** Stage a cancelled schedule in the one ordinary draft slot. The journal
+ * supplies the revision only while the underlying destination is unchanged.
+ * A concurrent commit therefore wins without overwriting either draft. */
+export function stageDraftMove(
+  scope: string,
+  key: string,
+  expected: string | null,
+  journal: object,
+  revision: string,
+) {
+  if (viewRevision(scope, key) !== expected) return "changed";
+  const stage: DraftMoveStage = { expected, revision };
+  if (!writeView(scope, draftMoveKey(key), { ...journal, stage }))
+    return "failed";
+  return viewRevision(scope, key) === revision ? "saved" : "changed";
 }
 
 /** Outbox admission retires the sent revision without overwriting peer edits. */
@@ -200,9 +395,143 @@ export function retireViewDraft(
     }
     return current === replacement ? "saved" : "changed";
   }
-  return writeViewRevision(scope, key, replacement, expected ?? undefined)
+  return writeViewRevision(
+    scope,
+    key,
+    replacement,
+    expected ?? undefined,
+    expected,
+  )
     ? "saved"
     : "failed";
+}
+
+/** Retire only the caption whose submitted upload selection is now absent.
+ * Peer uploads can appear before or after this receipt without losing their caption. */
+export function retireScheduledCaption(
+  scope: string,
+  key: string,
+  expected: string | null,
+  replacement: string,
+): "saved" | "changed" | "failed" {
+  const current = viewRevision(scope, key);
+  const files = viewRevision(scope, `${key}:files`);
+  if (current === undefined || files === undefined) return "failed";
+  if (current !== expected || files !== null) return "changed";
+  try {
+    localStorage.setItem(
+      scheduledCaptionKey(scope, key),
+      JSON.stringify({ expected, replacement }),
+    );
+    if (viewRevision(scope, key) !== replacement) return "changed";
+    if (expected !== null) recordDraftRetirement(scope, key, expected);
+    changed(
+      scope,
+      key,
+      expected === null ? undefined : [{ key, revision: expected }],
+    );
+    return "saved";
+  } catch {
+    return "failed";
+  }
+}
+
+export function scheduledCaptionWasRetired(
+  scope: string,
+  key: string,
+  submitted: string,
+) {
+  try {
+    const retired = scheduledCaption(scope, key);
+    return (
+      retired?.expected === submitted &&
+      viewRevision(scope, key) === retired.replacement
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** A new file selected on the cleared caption belongs to the next draft. An
+ * upload that started on the submitted caption can still preserve its draft. */
+export function materializeScheduledCaption(
+  scope: string,
+  key: string,
+  seen: string | null,
+) {
+  try {
+    const retired = scheduledCaption(scope, key);
+    if (!retired || retired.replacement !== seen) return true;
+    const stage = draftMoveStage(scope, key);
+    const storageKey = storageKeyOf(scope, key);
+    const stored = localStorage.getItem(storageKey);
+    const source = stage?.expected === stored ? stage.revision : stored;
+    // Once the user replaces the cleared caption, this receipt no longer
+    // protects that source. A peer upload can still uncover the original.
+    if (source !== retired.expected) return true;
+    if (viewRevision(scope, key) !== seen) return false;
+    if (replaceViewRevision(scope, key, seen, retired.replacement) !== "saved")
+      return false;
+    if (
+      stage?.revision === retired.expected &&
+      draftMoveStage(scope, key)?.revision === stage.revision
+    )
+      clearView(scope, draftMoveKey(key));
+    const receiptKey = scheduledCaptionKey(scope, key);
+    if (
+      localStorage.getItem(storageKey) === retired.replacement &&
+      localStorage.getItem(receiptKey) === retired.serialized
+    )
+      localStorage.removeItem(receiptKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Recover a confirmed schedule interrupted between retiring files and the caption. */
+export function attachmentViewWasRetired(
+  scope: string,
+  key: string,
+  expected: string | null,
+) {
+  try {
+    return (
+      expected !== null &&
+      uploadRetirement(scope, key)?.expected === expected &&
+      localStorage.getItem(storageKeyOf(scope, key)) === expected
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Hide only the uploaded revision that was accepted. Keeping the underlying
+ * value prevents a concurrent upload from being overwritten by retirement. */
+export function retireAttachmentView(
+  scope: string,
+  key: string,
+  expected: string | null,
+  removed = expected,
+  transferId?: string,
+): "saved" | "changed" | "failed" {
+  if (!isDraftFiles(key)) return "failed";
+  const current = viewRevision(scope, key);
+  if (current === undefined) return "failed";
+  if (current !== expected) return "changed";
+  if (removed === null) return "saved";
+  try {
+    localStorage.setItem(
+      uploadRetirementKey(scope, key),
+      JSON.stringify({ expected, removed, transferId }),
+    );
+    changed(scope, key, [
+      { key, revision: removed, expectedFiles: expected, transferId },
+    ]);
+    return viewRevision(scope, key) === null ? "saved" : "changed";
+  } catch {
+    return "failed";
+  }
 }
 
 // Rich snapshots contain structure as well as text (up to 32,001 nodes).
@@ -224,6 +553,27 @@ export function parseDraftView(
   }
 }
 
+/** Read a bounded collection of scoped recovery records. */
+export function listViewKeys(scope: string, prefix: string, limit: number) {
+  const base = `buzz-view.v1:${JSON.stringify([scope]).slice(0, -1)},`;
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < localStorage.length && keys.length < limit; i++) {
+      const name = localStorage.key(i);
+      if (!name?.startsWith(base)) continue;
+      try {
+        const key: unknown = JSON.parse(name.slice(base.length, -1));
+        if (typeof key === "string" && key.startsWith(prefix)) keys.push(key);
+      } catch {
+        // Skip a malformed storage key without hiding other recovery records.
+      }
+    }
+  } catch {
+    // The next checked journal write reports inaccessible storage.
+  }
+  return keys;
+}
+
 /** Snapshot of a viewer's existing composer drafts, never other view coordinates. */
 export function listDraftViews(
   scope: string,
@@ -236,6 +586,7 @@ export function listDraftViews(
 }> {
   const prefix = "buzz-view.v1:";
   const drafts: { key: string; value: unknown }[] = [];
+  const seen = new Set<string>();
   let limited = false;
   let unavailable = 0;
   try {
@@ -252,23 +603,25 @@ export function listDraftViews(
         !Array.isArray(pair) ||
         pair.length !== 2 ||
         pair[0] !== scope ||
-        typeof pair[1] !== "string" ||
-        !draftCoordinates(pair[1])
+        typeof pair[1] !== "string"
       )
         continue;
-      const draft = parseDraftView(localStorage.getItem(storageKey));
+      const key = draftKeyForMove(pair[1]) ?? pair[1];
+      if (seen.has(key) || !draftCoordinates(key)) continue;
+      seen.add(key);
+      const draft = parseDraftView(viewRevision(scope, key));
       if (draft === "oversized") {
         unavailable++;
         continue;
       }
       if (!draft) continue;
       try {
-        if (!meaningful(draft.value, pair[1])) continue;
+        if (!meaningful(draft.value, key)) continue;
         if (drafts.length === 500) {
           limited = true;
           break;
         }
-        drafts.push({ key: pair[1], value: draft.value });
+        drafts.push({ key, value: draft.value });
       } catch {
         /* Malformed old draft. */
       }
@@ -283,9 +636,7 @@ export function listDraftViews(
     !drafts.some((entry) => entry.key === selected)
   ) {
     try {
-      const raw = localStorage.getItem(
-        `${prefix}${JSON.stringify([scope, selected])}`,
-      );
+      const raw = viewRevision(scope, selected);
       if (raw && raw.length <= MAX_DRAFT_VIEW_LENGTH)
         drafts.push({ key: selected, value: JSON.parse(raw) });
     } catch {
@@ -394,6 +745,8 @@ export function clearViewScope(scope: string) {
   }
   clearScopedStorage(localStorage, `buzz-view.v1:${keyPrefix}`);
   clearScopedStorage(localStorage, `${draftRetirementPrefix}${keyPrefix}`);
+  clearScopedStorage(localStorage, `${uploadRetirementPrefix}${keyPrefix}`);
+  clearScopedStorage(localStorage, `${scheduledCaptionPrefix}${keyPrefix}`);
   try {
     if (retry) localStorage.setItem(purgeKey, token);
   } finally {
@@ -439,11 +792,20 @@ export function clearView(scope: string, ...keys: string[]) {
   const removed: RemovedView[] = [];
   for (const key of keys) {
     const storageKey = `buzz-view.v1:${JSON.stringify([scope, key])}`;
-    const revision = localStorage.getItem(storageKey);
+    const revision = viewRevision(scope, key);
+    const stage = draftMoveStage(scope, key);
+    if (stage && stage.revision === revision) {
+      localStorage.removeItem(storageKeyOf(scope, draftMoveKey(key)));
+      changed(scope, draftMoveKey(key));
+    }
     localStorage.removeItem(storageKey);
+    if (isDraftFiles(key))
+      localStorage.removeItem(uploadRetirementKey(scope, key));
+    if (draftCoordinates(key))
+      localStorage.removeItem(scheduledCaptionKey(scope, key));
     if (localStorage.getItem(storageKey) !== null)
       throw new Error("Could not clear the saved message. Try again.");
-    if (revision !== null) removed.push({ key, revision });
+    if (revision != null) removed.push({ key, revision });
   }
   for (const { key, revision } of removed)
     if (draftCoordinates(key)) recordDraftRetirement(scope, key, revision);

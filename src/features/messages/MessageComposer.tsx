@@ -1,8 +1,21 @@
+import type { ScheduledDraftRevision } from "../relay/scheduled-messages";
+import {
+  flushPendingDraft,
+  registerDraftSave,
+  type DraftSaveResult,
+} from "./draft-writes";
+export { flushPendingDraft } from "./draft-writes";
 import { createPortal } from "react-dom";
 import { ForwardDisclosure } from "./ForwardDisclosure";
 import { pastedForward } from "./forward-clipboard";
 import { ComposerForward, useComposerForward } from "./ComposerForward";
 import { draftEditorId, traceDraft } from "../../shared/draft-diagnostics";
+import { ScheduleMessageDialog } from "./ScheduleMessageDialog";
+import { ScheduleMessageMenu } from "./ScheduleMessageMenu";
+import { scheduledLabel } from "./schedule-time";
+import { Dialog } from "../../shared/design-system/ui/Dialog";
+import { ScheduledMessagesPanel } from "./ScheduledMessagesList";
+import scheduledStyles from "./ScheduledMessages.module.css";
 import {
   soloModelPicksKey,
   parseSoloModelPicks,
@@ -26,7 +39,7 @@ import { TypingIndicator } from "./TypingIndicator";
 import { useComposerDockRef, useComposerScope } from "./composer-overlay";
 import { useComposerWrites } from "./composer-writes";
 import { LayerAddressContext, layerInView } from "./view-layer";
-import { retireReplyTarget, threadDraftKey } from "./reply-target";
+import { replyTarget, retireReplyTarget, threadDraftKey } from "./reply-target";
 import { useEffectEvent } from "react";
 import { useMessageEditScope } from "./MessageEditScope";
 import { selectNewestMessage } from "./message-selection";
@@ -96,6 +109,7 @@ import {
 } from "../solo/people";
 import {
   ArrowUpIcon,
+  ClockIcon,
   ChatCircleIcon,
   LockIcon,
   PaperclipIcon,
@@ -108,6 +122,8 @@ import { useVoiceCapture } from "./useVoiceCapture";
 import { ComposerAttachments } from "./ComposerAttachments";
 import {
   attachmentDraft,
+  scheduledAttachmentRevision,
+  scheduledAttachmentTransfer,
   unsupportedTypes,
   useAttachmentDraft,
   type AttachmentDraft,
@@ -151,6 +167,8 @@ import {
   replaceView,
   replaceViewRevision,
   retireViewDraft,
+  retireAttachmentView,
+  retireScheduledCaption,
   subscribeView,
 } from "../../shared/view-state";
 import styles from "./Messages.module.css";
@@ -225,32 +243,6 @@ const noChannels: ReturnType<ComposerSession["channels"]["list"]> = {
 const noSubscription = () => () => {};
 const noAgents: readonly string[] = [];
 const cannotOpen = () => false;
-
-type DraftSaveResult = "saved" | "changed" | "failed";
-type FlushDraft = () => DraftSaveResult | undefined;
-const pendingDraftSaves = new Map<string, Set<FlushDraft>>();
-
-function registerDraftSave(key: string, flush: FlushDraft) {
-  let pending = pendingDraftSaves.get(key);
-  if (!pending) {
-    pending = new Set();
-    pendingDraftSaves.set(key, pending);
-  }
-  pending.add(flush);
-  return () => {
-    pending.delete(flush);
-    if (!pending.size) pendingDraftSaves.delete(key);
-  };
-}
-
-/** Operations that retire or replace a saved draft must see pending edits. */
-export function flushPendingDraft(scope: string, key: string) {
-  for (const flush of pendingDraftSaves.get(`${scope}:${key}`) ?? []) {
-    const result = flush();
-    if (result === "changed" || result === "failed") return false;
-  }
-  return true;
-}
 
 type AcceptedDraft = {
   next: MentionDraft;
@@ -422,6 +414,16 @@ export type MessageComposerProps = {
   submission?: {
     draftKey: string;
     initialDraft?: MentionDraft | string | undefined;
+    scheduledEdit?: {
+      attachments: readonly UploadedAttachment[];
+      recipients: readonly string[];
+      references: readonly string[];
+      save(input: {
+        content: string;
+        mentions: readonly string[];
+        references: readonly string[];
+      }): Promise<void>;
+    };
     /** A durable operation overrides disposable view state during recovery. */
     recoveredDraft?: MentionDraft | undefined;
     locked: boolean;
@@ -438,7 +440,7 @@ export type MessageComposerProps = {
     /** Hears each edit, whether or not saving it succeeded. */
     onDraftChange?: ((draft: MentionDraft) => void) | undefined;
     /** `addressed`: the toolbar's agents, when they are held apart from the text. */
-    submit: (
+    submit?: (
       draft: MentionDraft,
       attachments: AttachmentDraft,
       addressed?: readonly MentionRecipient[],
@@ -559,7 +561,8 @@ function untouchedDraft(draft: MentionDraft) {
     !draft.recipients.length &&
     !draft.chatCards?.length &&
     !draft.gifs?.length &&
-    !draft.forward
+    !draft.forward &&
+    !draft.scheduledTransfer
   );
 }
 
@@ -877,7 +880,9 @@ function Composer({
     // A follow-up an earlier release saved is this composer's prefill, not
     // the user's draft: history seeds it now, and the first save replaces it.
     const saved = restoreChatLinks(
-      legacyFollowupDraft(stored) ? mentionDraft("") : stored,
+      !submission?.scheduledEdit && legacyFollowupDraft(stored)
+        ? mentionDraft("")
+        : stored,
     );
     // An own Solo chat alone with agents seeds its toolbar, not the text.
     const source =
@@ -1318,8 +1323,29 @@ function Composer({
   useLayoutEffect(() => {
     if (!presented) flushDraft();
   }, [presented, flushDraft]);
+  function retireMountedSchedule(draft: ScheduledDraftRevision) {
+    if (
+      revision.current !== draft.revision ||
+      dirty.current ||
+      attachments.store.knownFileRevision() !== draft.files
+    )
+      return;
+    const files = scheduledAttachmentRevision(draft.files, draft.revision);
+    if (files !== null) attachments.store.retireUploaded(files);
+    // A peer owns the changed durable snapshot. Retire this editor's
+    // submitted copy without writing over the peer's text or files.
+    const cleared = mentionDraft("");
+    valueRef.current = cleared;
+    updateDraft(cleared);
+    input.current?.reset(cleared);
+  }
+  const retireMountedFromRecovery = useEffectEvent(retireMountedSchedule);
   useLayoutEffect(() => {
-    const unregister = registerDraftSave(recoveryKey, flushDraft);
+    const unregister = registerDraftSave(
+      recoveryKey,
+      flushDraft,
+      retireMountedFromRecovery,
+    );
     const hide = () => {
       if (document.visibilityState === "hidden") flushDraft();
     };
@@ -1339,6 +1365,8 @@ function Composer({
     source: "action" | "editor" | "prefill" = "action",
   ) => {
     const { chatCards, forward, gifs } = valueRef.current;
+    if (valueRef.current.scheduledTransfer)
+      next = { ...next, scheduledTransfer: valueRef.current.scheduledTransfer };
     if (chatCards || forward !== undefined || gifs)
       next = restoreChatLinks({
         ...next,
@@ -1358,6 +1386,7 @@ function Composer({
     updateDraft(next);
     if (source === "prefill" || editing.target) return;
 
+    if (submission?.scheduledEdit) return;
     if (submission) {
       // Submission recovery checks the durable prompt before restoring a
       // rejected send. It must see newer edits made in another window.
@@ -1762,6 +1791,15 @@ function Composer({
       );
   }, []);
   const notify = useToastNotification();
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduledQueueOpen, setScheduledQueueOpen] = useState(false);
+  function openScheduledMessages() {
+    const link =
+      "buzz://plugin?id=buzz.drafts-and-sent&page=drafts-sent&route.tab=scheduled";
+    if (canOpenLink?.(link) && onOpenLink?.(link)) return;
+    setScheduledQueueOpen(true);
+  }
+  const [scheduledNotice, setScheduledNotice] = useState<number>();
   const handOffFocus = useEffectEvent(() => {
     if (!form.current?.contains(document.activeElement)) return;
     const text = input.current?.value ?? "";
@@ -1986,6 +2024,33 @@ function Composer({
         return;
       }
       diagnose("reconcile", revision.current, current);
+      if (
+        !dirty.current &&
+        !sendAttempt.current &&
+        current !== revision.current &&
+        current &&
+        revision.current &&
+        valueRef.current.scheduledTransfer
+      ) {
+        try {
+          const before = JSON.parse(revision.current) as MentionDraft;
+          const after = JSON.parse(current) as MentionDraft;
+          const transfer = before.scheduledTransfer;
+          if (
+            transfer &&
+            transfer.id === after.scheduledTransfer?.id &&
+            JSON.stringify({
+              ...before,
+              scheduledTransfer: after.scheduledTransfer,
+            }) === current
+          ) {
+            loadSaved(current);
+            return;
+          }
+        } catch {
+          /* Malformed draft changes still use regular reconciliation. */
+        }
+      }
       const recovering = !!restored && current === JSON.stringify(restored);
       if (current === revision.current) {
         // The storage listener usually loads the recovered revision before
@@ -3141,7 +3206,22 @@ function Composer({
     }
     return { recipients, references };
   }
-  async function send(human = false) {
+  async function send(human = false, scheduledAt?: number) {
+    if (
+      scheduledAt !== undefined &&
+      (editing.target || submission || valueRef.current.forward)
+    ) {
+      setError("Finish the current action before scheduling a message.");
+      return false;
+    }
+    if (
+      scheduledAt !== undefined &&
+      (!session.scheduledMessages ||
+        !Number.isFinite(scheduledAt) ||
+        scheduledAt <= Date.now())
+    )
+      return false;
+
     if (!permitted.current || voice.isCapturing() || forwarded.blocked) return;
     if (editing.target) {
       if (editDisabled || editing.locked) return;
@@ -3272,6 +3352,7 @@ function Composer({
       !draft.trim() &&
       !value.forward &&
       !chatCards?.length &&
+      !submission?.scheduledEdit?.attachments.length &&
       ((!!submission && !submission.allowAttachmentOnly) ||
         (!attachments.items.length && !gifs?.length))
     )
@@ -3325,6 +3406,26 @@ function Composer({
       return;
     }
     const savedRevision = revision.current;
+    const scheduledDraft = () => {
+      const files = session.scheduledMessages?.withImmediateDraft
+        ? attachments.store.knownFileRevision()
+        : viewRevision(scope, `${draftKey}:files`);
+      if (files === undefined || savedRevision === undefined) return undefined;
+      return { key: draftKey, revision: savedRevision, files };
+    };
+    let submittedSchedule: ReturnType<typeof scheduledDraft>;
+    const schedulableDraft = scheduledDraft();
+    if (
+      !submission &&
+      scheduledAt === undefined &&
+      schedulableDraft &&
+      session.scheduledMessages?.hasPendingDraft?.(schedulableDraft)
+    ) {
+      setError(
+        "Check or retry this message in Scheduled before sending the same draft.",
+      );
+      return;
+    }
     const retirementCursor = draftRetirementCursor(scope, draftKey);
     let retiredByOwner = false;
     const attempt = new AbortController();
@@ -3371,6 +3472,16 @@ function Composer({
     try {
       const tokens = draftTokens(captured);
       messageTokenTags(tokens);
+      if (scheduledAt !== undefined && fromPill)
+        throw new Error("Add each recipient to the message before scheduling.");
+      if (scheduledAt !== undefined && tokens.length)
+        throw new Error(
+          "Messages with chips cannot be scheduled yet. Send now or remove the chips.",
+        );
+      if (scheduledAt !== undefined && command)
+        throw new Error(
+          "Commands cannot be scheduled. Write a message or send the command now.",
+        );
       if (command && onCommand) {
         const handled = onCommand(command, attempt.signal);
         if (handled !== false) {
@@ -3426,9 +3537,9 @@ function Composer({
         throw new Error(
           "Only your available agents can be mentioned in Solo chats. Remove the unavailable recipient and retry.",
         );
-      if (submission) {
+      if (submission && !submission.scheduledEdit) {
         // SoloDraft filters the captured choices against its final recipient set.
-        submission.submit(
+        submission.submit?.(
           captured,
           attachments.store,
           routing ? capturedRecipients : undefined,
@@ -3439,8 +3550,36 @@ function Composer({
         );
         return;
       }
+      const previousReferences =
+        submission?.scheduledEdit?.references ??
+        captured.scheduledTransfer?.references ??
+        [];
+      const restoredReferences = previousReferences.filter(
+        (id) =>
+          !capturedRecipients.some(
+            (person) => person.pubkey === id && person.explicit,
+          ) &&
+          (capturedRecipients.some((person) => person.pubkey === id) ||
+            submission?.scheduledEdit?.recipients.includes(id)),
+      );
       let references: readonly string[] = [];
-      let recipients = capturedRecipients.map((item) => item.pubkey);
+      const scheduledEdit = submission?.scheduledEdit;
+      const boundParent =
+        replyParentId ??
+        (captured.scheduledTransfer
+          ? replyTarget(session, scope, draftKey)
+          : undefined);
+      let recipients = capturedRecipients
+        .map((item) => item.pubkey)
+        .filter((id) => !restoredReferences.includes(id));
+      if (captured.scheduledTransfer?.dmAgent)
+        recipients = [
+          ...new Set([...recipients, captured.scheduledTransfer.dmAgent]),
+        ];
+      if (scheduledEdit?.recipients.length)
+        recipients = [
+          ...new Set([...recipients, ...scheduledEdit.recipients]),
+        ].filter((id) => !restoredReferences.includes(id));
       let declinedImports: readonly string[] = [];
       if (soloConversation || ownSoloConversation) {
         admission.current = true;
@@ -3488,7 +3627,9 @@ function Composer({
           );
           const bring = captured.recipients.flatMap((person) => {
             const agent = elsewhere.get(person.pubkey);
-            return agent && !channel.members?.includes(person.pubkey)
+            return agent &&
+              !restoredReferences.includes(person.pubkey) &&
+              !channel.members?.includes(person.pubkey)
               ? [agent]
               : [];
           });
@@ -3505,6 +3646,7 @@ function Composer({
           }
           const missing = captured.recipients.filter(
             (person) =>
+              !restoredReferences.includes(person.pubkey) &&
               !channel.members?.includes(person.pubkey) &&
               !added.includes(person.pubkey),
           );
@@ -3527,6 +3669,8 @@ function Composer({
           }
         }
       }
+      if (restoredReferences.length)
+        references = [...new Set([...references, ...restoredReferences])];
       attempt.signal.throwIfAborted();
       if (attachments.store.snapshot().some((item) => item.status === "error"))
         return;
@@ -3548,6 +3692,13 @@ function Composer({
         threadRootId && mediaTimeSeconds !== undefined
           ? mediaTimeReply(mediaTimeSeconds, composerMarkdown(captured))
           : composerMarkdown(captured);
+      if (scheduledEdit) {
+        if (tokens.length || captured.forward)
+          throw new Error("Remove chips or forwarded messages before saving.");
+        setSending(true);
+        await scheduledEdit.save({ content, mentions: recipients, references });
+        return;
+      }
       const explicitRecipientIds = explicit?.filter((id) =>
         recipients.includes(id),
       );
@@ -3563,6 +3714,10 @@ function Composer({
         ),
       );
       const tuned = Object.keys(sentPicks).length > 0;
+      if (scheduledAt !== undefined && (tuned || mediaTargetUrl))
+        throw new Error(
+          "Remove the model, effort or media reply settings before scheduling.",
+        );
       const linkedChats = chatLinkIds(content, channels());
       if (linkedChats.length) {
         setSending(true);
@@ -3669,7 +3824,7 @@ function Composer({
             undefined,
             {
               ...(threadRootId ? { rootId: sourceRootId ?? threadRootId } : {}),
-              ...(replyParentId ? { parentId: replyParentId } : {}),
+              ...(boundParent ? { parentId: boundParent } : {}),
               ...(mediaTargetUrl ? { mediaTargetUrl } : {}),
               mentions: recipients,
               references,
@@ -3685,8 +3840,8 @@ function Composer({
               content,
               recipients,
               uploaded,
-              ...(replyParentId || references.length || tuned || mediaTargetUrl
-                ? [replyParentId]
+              ...(boundParent || references.length || tuned || mediaTargetUrl
+                ? [boundParent]
                 : []),
               ...(references.length || tuned || mediaTargetUrl
                 ? [references]
@@ -3710,6 +3865,44 @@ function Composer({
         uploaded: readonly UploadedAttachment[],
         validated = false,
       ) => {
+        if (scheduledAt !== undefined) {
+          if (!session.scheduledMessages)
+            throw new Error("Scheduled delivery is unavailable");
+          const scheduler = session.scheduledMessages;
+          submittedSchedule = scheduledDraft();
+          if (!submittedSchedule)
+            throw new Error("Could not save this draft for scheduling.");
+          return scheduler
+            .create(
+              {
+                destination: {
+                  channelId,
+                  name: channelName,
+                  ...(threadRootId
+                    ? { threadRootId: sourceRootId ?? threadRootId }
+                    : {}),
+                },
+                content,
+                sendAt: scheduledAt,
+                mentions: recipients,
+                attachments: uploaded,
+                ...(boundParent ? { parentId: boundParent } : {}),
+                references,
+                picks: sentPicks,
+                ...(mediaTargetUrl ? { mediaTargetUrl } : {}),
+                draft: submittedSchedule,
+              },
+              () =>
+                !attempt.signal.aborted &&
+                valueRef.current === captured &&
+                sameAttachmentSelection(
+                  attachments.store.snapshot(),
+                  capturedAttachments,
+                ),
+            )
+            .then(() => "");
+        }
+
         if (compactingNow(recipients))
           throw new Error("Wait for compaction to finish, or interrupt it.");
         // A send is an agent follow-up unless it addresses a confirmed person
@@ -3797,202 +3990,327 @@ function Composer({
           validated,
         );
       };
-      let id: string | undefined;
-      if (capturedAttachments.length && !fullSession(session)) {
-        setSending(true);
-        const uploaded = await attachments.store.prepareForSend(attempt.signal);
-        attempt.signal.throwIfAborted();
-        // The detached owner receives the revision captured for this send.
-        const current = viewRevision(scope, draftKey);
-        if (current !== savedRevision) {
-          diagnose("send-publish-conflict", savedRevision, current);
-          reportConflict();
-          return;
-        }
-        id = await publish(uploaded);
-      } else if (capturedAttachments.length) {
-        // The revision acceptance saves; remembered agents are not a draft.
-        const followup = JSON.stringify(mentionDraft(""));
-        // Name it as the sidebar does; a thread link opens the thread.
-        const listed = channels().find((channel) => channel.id === channelId);
-        const name = channelText({ ...listed, name: channelName });
-        sendInBackground(
-          session,
-          recoveryKey,
-          channelId,
-          {
-            name: threadRootId ? `thread in ${name}` : name,
-            // A huddle opens from its entry point, never by its room's link.
-            ...(listed?.huddle
-              ? {}
-              : { link: conversationLink(channelId, threadRootId) }),
-          },
-          capturedAttachments,
-          async (uploaded) => {
-            // Report a synchronous publication before the new row can render.
-            const result = publish(uploaded);
-            const sent = typeof result === "string" ? result : await result;
-            if (sent) answered();
-            if (sent && live.current) onSend?.(sent);
-          },
-          (files, preparationError) => {
-            // Only the original saved draft or the untouched follow-up can be
-            // restored. A later edit belongs to its author, not this job.
-            if (!flushPendingDraft(scope, draftKey)) return "conflict";
-            const current = viewRevision(scope, draftKey);
-            const capturedRevision = JSON.stringify(captured);
-            const cleared = (raw: string | null | undefined) => {
-              if (!raw) return false;
-              try {
-                const draft = mentionDraft(JSON.parse(raw));
-                return (
-                  !draft.text.trim() &&
-                  !draft.recipients.length &&
-                  !draft.forward &&
-                  !composerMarkdown(draft).trim()
-                );
-              } catch {
-                return false;
-              }
-            };
-            if (
-              live.current &&
-              !cleared(JSON.stringify(valueRef.current)) &&
-              (valueRef.current.text !== next.text ||
-                JSON.stringify(valueRef.current.recipients) !==
-                  JSON.stringify(next.recipients) ||
-                JSON.stringify(valueRef.current.chatCards ?? []) !==
-                  JSON.stringify(next.chatCards ?? []) ||
-                JSON.stringify(valueRef.current.forward) !==
-                  JSON.stringify(next.forward) ||
-                JSON.stringify(valueRef.current.gifs ?? []) !==
-                  JSON.stringify(next.gifs ?? [])) &&
-              JSON.stringify(valueRef.current) !== capturedRevision
-            )
-              return "conflict";
-            if (
-              current !== savedRevision &&
-              current !== followup &&
-              current !== capturedRevision &&
-              !(
-                cleared(current) &&
-                (!live.current || cleared(JSON.stringify(valueRef.current)))
-              ) &&
-              !(
-                live.current &&
-                current === JSON.stringify(valueRef.current) &&
-                valueRef.current.text === next.text &&
-                JSON.stringify(valueRef.current.recipients) ===
-                  JSON.stringify(next.recipients) &&
-                JSON.stringify(valueRef.current.chatCards ?? []) ===
-                  JSON.stringify(next.chatCards ?? []) &&
-                JSON.stringify(valueRef.current.forward) ===
-                  JSON.stringify(next.forward) &&
-                JSON.stringify(valueRef.current.gifs ?? []) ===
-                  JSON.stringify(next.gifs ?? [])
-              )
-            )
-              return "conflict";
-            const target = attachmentDraft(
-              session,
-              recoveryKey,
-              channelId,
-              false,
-              host ? [scope, `${draftKey}:files`] : undefined,
+      function deliver() {
+        if (
+          capturedAttachments.length &&
+          (scheduledAt !== undefined || !fullSession(session))
+        ) {
+          setSending(true);
+          return (async () => {
+            const uploaded = await attachments.store.prepareForSend(
+              attempt.signal,
             );
-            if (target.snapshot().length) return "conflict";
+            attempt.signal.throwIfAborted();
+            // The detached owner receives the revision captured for this send.
+            const current = viewRevision(scope, draftKey);
+            if (current !== savedRevision) {
+              diagnose("send-publish-conflict", savedRevision, current);
+              reportConflict();
+              return;
+            }
             if (
-              current !== capturedRevision &&
-              replaceView(scope, draftKey, current, captured) !== "saved"
+              scheduledAt !== undefined &&
+              (valueRef.current !== captured ||
+                viewRevision(scope, draftKey) !== savedRevision ||
+                !sameAttachmentSelection(
+                  attachments.store.snapshot(),
+                  capturedAttachments,
+                ))
             )
               return false;
-            if (!target.adopt(files)) return false;
-            recoveryFor(session).delete(recoveryKey);
-            // The whole captured pick set returns with the whole draft; the
-            // recipient filter above applies again on the next send.
-            notifyRecovered(session, recoveryKey, {
-              draft: captured,
-              picks: capturedPicks,
-              preparationError,
-            });
-            return true;
-          },
-          attachments.store,
-        );
-      } else {
+            return complete(await publish(uploaded));
+          })();
+        } else if (capturedAttachments.length) {
+          // The revision acceptance saves; remembered agents are not a draft.
+          const followup = JSON.stringify(mentionDraft(""));
+          // Name it as the sidebar does; a thread link opens the thread.
+          const listed = channels().find((channel) => channel.id === channelId);
+          const name = channelText({ ...listed, name: channelName });
+          sendInBackground(
+            session,
+            recoveryKey,
+            channelId,
+            {
+              name: threadRootId ? `thread in ${name}` : name,
+              // A huddle opens from its entry point, never by its room's link.
+              ...(listed?.huddle
+                ? {}
+                : { link: conversationLink(channelId, threadRootId) }),
+            },
+            capturedAttachments,
+            async (uploaded) => {
+              // Report a synchronous publication before the new row can render.
+              const result = publish(uploaded);
+              const sent = typeof result === "string" ? result : await result;
+              if (sent) answered();
+              if (sent && live.current) onSend?.(sent);
+            },
+            (files, preparationError) => {
+              // Only the original saved draft or the untouched follow-up can be
+              // restored. A later edit belongs to its author, not this job.
+              if (!flushPendingDraft(scope, draftKey)) return "conflict";
+              const current = viewRevision(scope, draftKey);
+              const capturedRevision = JSON.stringify(captured);
+              const cleared = (raw: string | null | undefined) => {
+                if (!raw) return false;
+                try {
+                  const draft = mentionDraft(JSON.parse(raw));
+                  return (
+                    !draft.text.trim() &&
+                    !draft.recipients.length &&
+                    !draft.forward &&
+                    !composerMarkdown(draft).trim()
+                  );
+                } catch {
+                  return false;
+                }
+              };
+              if (
+                live.current &&
+                !cleared(JSON.stringify(valueRef.current)) &&
+                (valueRef.current.text !== next.text ||
+                  JSON.stringify(valueRef.current.recipients) !==
+                    JSON.stringify(next.recipients) ||
+                  JSON.stringify(valueRef.current.chatCards ?? []) !==
+                    JSON.stringify(next.chatCards ?? []) ||
+                  JSON.stringify(valueRef.current.forward) !==
+                    JSON.stringify(next.forward) ||
+                  JSON.stringify(valueRef.current.gifs ?? []) !==
+                    JSON.stringify(next.gifs ?? [])) &&
+                JSON.stringify(valueRef.current) !== capturedRevision
+              )
+                return "conflict";
+              if (
+                current !== savedRevision &&
+                current !== followup &&
+                current !== capturedRevision &&
+                !(
+                  cleared(current) &&
+                  (!live.current || cleared(JSON.stringify(valueRef.current)))
+                ) &&
+                !(
+                  live.current &&
+                  current === JSON.stringify(valueRef.current) &&
+                  valueRef.current.text === next.text &&
+                  JSON.stringify(valueRef.current.recipients) ===
+                    JSON.stringify(next.recipients) &&
+                  JSON.stringify(valueRef.current.chatCards ?? []) ===
+                    JSON.stringify(next.chatCards ?? []) &&
+                  JSON.stringify(valueRef.current.forward) ===
+                    JSON.stringify(next.forward) &&
+                  JSON.stringify(valueRef.current.gifs ?? []) ===
+                    JSON.stringify(next.gifs ?? [])
+                )
+              )
+                return "conflict";
+              const target = attachmentDraft(
+                session,
+                recoveryKey,
+                channelId,
+                false,
+                host ? [scope, `${draftKey}:files`] : undefined,
+              );
+              if (target.snapshot().length) return "conflict";
+              if (
+                current !== capturedRevision &&
+                replaceView(scope, draftKey, current, captured) !== "saved"
+              )
+                return false;
+              if (!target.adopt(files)) return false;
+              recoveryFor(session).delete(recoveryKey);
+              // The whole captured pick set returns with the whole draft; the
+              // recipient filter above applies again on the next send.
+              notifyRecovered(session, recoveryKey, {
+                draft: captured,
+                picks: capturedPicks,
+                preparationError,
+              });
+              return true;
+            },
+            attachments.store,
+          );
+          return complete(undefined);
+        }
         // prepareRecipients just refreshed membership; nothing awaited since.
         const result = publish([], true);
-        if (typeof result !== "string") setSending(true);
-        id = typeof result === "string" ? result : await result;
+        if (typeof result === "string") return complete(result);
+        setSending(true);
+        return Promise.resolve(result).then(complete);
       }
-      // Nothing is saved for the remembered agents: this composer shows them
-      // in memory, and any composer here, on any device, seeds them from the
-      // sent message once it lands (see seedMentions).
-      const followUp = next;
-      const pending = {
-        next: mentionDraft(""),
-        revision: savedRevision,
-        retirementCursor,
-        retiredByOwner,
-      };
-      recoveryFor(session).set(recoveryKey, pending);
-      setAccepted(pending);
-      // A send answers the details read over this composer, as ✕ closes them.
-      // It names the details it was sent under: by now the reader may have
-      // opened another layer, which stays.
-      const details = layerAddress?.open;
+      function complete(id: string | undefined) {
+        if (scheduledAt !== undefined && live.current)
+          setScheduledNotice(scheduledAt);
+        const sourceChanged =
+          submittedSchedule &&
+          (viewRevision(scope, draftKey) !== savedRevision ||
+            viewRevision(scope, `${draftKey}:files`) !==
+              submittedSchedule.files);
+        if (
+          scheduledAt !== undefined &&
+          (sourceChanged ||
+            valueRef.current !== captured ||
+            !sameAttachmentSelection(
+              attachmentDraft(session, recoveryKey, channelId).snapshot(),
+              capturedAttachments,
+            ))
+        ) {
+          if (submittedSchedule && sourceChanged) {
+            retireMountedSchedule(submittedSchedule);
+            session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
+          }
+          if (live.current)
+            notify("Message scheduled. Your newer draft was kept.", "success");
+          return true;
+        }
+        if (submittedSchedule) {
+          const files = scheduledAttachmentRevision(
+            submittedSchedule.files,
+            submittedSchedule.revision,
+          );
+          const result = retireAttachmentView(
+            scope,
+            `${draftKey}:files`,
+            submittedSchedule.files,
+            files,
+            scheduledAttachmentTransfer(submittedSchedule.revision)?.id,
+          );
+          if (result === "failed")
+            throw new Error(
+              "Your message was scheduled. Retry clearing its saved draft in Scheduled.",
+            );
+          if (result === "changed") {
+            retireMountedSchedule(submittedSchedule);
+            session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
+            if (live.current)
+              notify(
+                "Message scheduled. Your newer draft was kept.",
+                "success",
+              );
+            return true;
+          }
+          const caption = retireScheduledCaption(
+            scope,
+            draftKey,
+            submittedSchedule.revision,
+            JSON.stringify(mentionDraft("")),
+          );
+          if (caption === "failed")
+            throw new Error(
+              "Your message was scheduled. Retry clearing its saved draft in Scheduled.",
+            );
+          if (caption === "changed") {
+            retireMountedSchedule(submittedSchedule);
+            session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
+            if (live.current)
+              notify(
+                "Message scheduled. Your newer draft was kept.",
+                "success",
+              );
+            return true;
+          }
+          retiredByOwner = true;
+          if (files !== null) attachments.store.retireUploaded(files);
+        }
+        // Nothing is saved for the remembered agents: this composer shows them
+        // in memory, and any composer here, on any device, seeds them from the
+        // sent message once it lands (see seedMentions).
+        const followUp = next;
+        const pending = {
+          next: mentionDraft(""),
+          revision: savedRevision,
+          retirementCursor,
+          retiredByOwner,
+        };
+        recoveryFor(session).set(recoveryKey, pending);
+        setAccepted(pending);
+        // A send answers the details read over this composer, as ✕ closes them.
+        // It names the details it was sent under: by now the reader may have
+        // opened another layer, which stays.
+        const details = layerAddress?.open;
+        if (
+          composerView &&
+          details?.messageId &&
+          layerInView(details, channelId, composerView)
+        )
+          layerAddress?.dismiss(details);
+        if (!submittedSchedule) attachments.store.clear();
+        completion.invalidate();
+        clearMediaTime?.();
+        const changed =
+          JSON.stringify(followUp) !== JSON.stringify(valueRef.current);
+        valueRef.current = followUp;
+        updateDraft(followUp);
+        // The toolbar keeps whoever heard this message for the follow-up; a
+        // reference named only this message.
+        if (routing) {
+          setRouted(
+            capturedRecipients.filter((person) =>
+              recipients.includes(person.pubkey),
+            ),
+          );
+          setReplacedKey(undefined);
+          keepPick(null);
+        }
+        if (!stickyPicks) setPicks({});
+        // An unchanged prefill may not render. Do not leave a caret command for
+        // the next keystroke to consume after inserting its first character.
+        caret.current = changed ? followUp.text.length : undefined;
+        input.current?.reset(followUp);
+        input.current?.focus();
+        if (!changed)
+          input.current?.setSelectionRange(
+            followUp.text.length,
+            followUp.text.length,
+          );
+        setError(undefined);
+        autoTagged.current = draftKey;
+        automaticTag.current = followUp.recipients.length
+          ? JSON.stringify(followUp)
+          : undefined;
+        // The typed draft that closed seeding is gone: the follow-up is this
+        // composer's own, settled for the message on screen like an edit, so a
+        // newer message of the viewer's seeds over it once it lands. The typed
+        // draft was not seeking, so the window is read here, not from render.
+        seedClosed.current = false;
+        const latest =
+          threadSeed ?? (seedsFromWindow ? windowSeed() : undefined);
+        if (latest) seedApplied.current = seedKey(latest);
+        if (id) onSend?.(id);
+        finishDraft(pending);
+        if (
+          submittedSchedule &&
+          viewRevision(scope, draftKey) !== savedRevision
+        )
+          session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
+        if (scheduledAt !== undefined) notify("Message scheduled", "success");
+        return true;
+      }
       if (
-        composerView &&
-        details?.messageId &&
-        layerInView(details, channelId, composerView)
-      )
-        layerAddress?.dismiss(details);
-      attachments.store.clear();
-      completion.invalidate();
-      clearMediaTime?.();
-      const changed =
-        JSON.stringify(followUp) !== JSON.stringify(valueRef.current);
-      valueRef.current = followUp;
-      updateDraft(followUp);
-      // The toolbar keeps whoever heard this message for the follow-up; a
-      // reference named only this message.
-      if (routing) {
-        setRouted(
-          capturedRecipients.filter((person) =>
-            recipients.includes(person.pubkey),
-          ),
+        scheduledAt === undefined &&
+        !submission &&
+        session.scheduledMessages?.withImmediateDraft
+      ) {
+        const draft = scheduledDraft();
+        if (!draft)
+          throw new Error("Could not verify this draft before sending.");
+        return await session.scheduledMessages.withImmediateDraft(
+          draft,
+          () =>
+            !attempt.signal.aborted &&
+            valueRef.current === captured &&
+            sameAttachmentSelection(
+              attachments.store.snapshot(),
+              capturedAttachments,
+            ),
+          deliver,
         );
-        setReplacedKey(undefined);
-        keepPick(null);
       }
-      if (!stickyPicks) setPicks({});
-      // An unchanged prefill may not render. Do not leave a caret command for
-      // the next keystroke to consume after inserting its first character.
-      caret.current = changed ? followUp.text.length : undefined;
-      input.current?.reset(followUp);
-      input.current?.focus();
-      if (!changed)
-        input.current?.setSelectionRange(
-          followUp.text.length,
-          followUp.text.length,
-        );
-      setError(undefined);
-      autoTagged.current = draftKey;
-      automaticTag.current = followUp.recipients.length
-        ? JSON.stringify(followUp)
-        : undefined;
-      // The typed draft that closed seeding is gone: the follow-up is this
-      // composer's own, settled for the message on screen like an edit, so a
-      // newer message of the viewer's seeds over it once it lands. The typed
-      // draft was not seeking, so the window is read here, not from render.
-      seedClosed.current = false;
-      const latest = threadSeed ?? (seedsFromWindow ? windowSeed() : undefined);
-      if (latest) seedApplied.current = seedKey(latest);
-      if (id) onSend?.(id);
-      finishDraft(pending);
+      const result = deliver();
+      return result instanceof Promise ? await result : result;
     } catch (reason) {
       if (live.current && !attempt.signal.aborted)
         setError(reason instanceof Error ? reason.message : String(reason));
+      return false;
     } finally {
       admission.current = false;
       if (sendAttempt.current === attempt) {
@@ -4020,6 +4338,70 @@ function Composer({
     !valueRef.current.forward &&
     !valueRef.current.gifs?.length &&
     !attachments.items.length;
+  const sendDisabled =
+    disabled ||
+    (!editing.target && stickyPicks && (pickReadPending || pickReadFailed)) ||
+    untagged ||
+    (!editing.target && compacting) ||
+    (!editing.target && (!!accepted || conflict || sendPending)) ||
+    (!!editing.target && (editing.locked || editDisabled)) ||
+    admitting ||
+    sending ||
+    submission?.disabled ||
+    (!editing.target && forwarded.blocked) ||
+    (!editing.target && attachments.blocked) ||
+    (!draft.trim() &&
+      !value.forward &&
+      !chatCards?.length &&
+      !submission?.scheduledEdit?.attachments.length &&
+      ((!!submission && !submission.allowAttachmentOnly) ||
+        (!attachments.items.length && !gifs?.length)) &&
+      !(editing.target && requestDeletion && session.outbox?.supports(5)));
+  const sendButton = submission?.scheduledEdit ? (
+    <Button type="submit" variant="prominent" size="sm" disabled={sendDisabled}>
+      Save changes
+    </Button>
+  ) : (
+    <IconButton
+      variant={
+        draft.trim() ||
+        value.forward ||
+        chatCards?.length ||
+        gifs?.length ||
+        attachments.items.length
+          ? "primary"
+          : "ghost"
+      }
+      size="toolbar"
+      type="submit"
+      onClick={(event) => {
+        if (!event.nativeEvent.isTrusted) return;
+        event.preventDefault();
+        void send(true);
+      }}
+      style={editing.target ? undefined : accentButtonStyle}
+      aria-label={editing.target ? "Save changes" : "Send message"}
+      aria-describedby={
+        !editing.target && forwarded.disclosure
+          ? forwardDisclosureId
+          : undefined
+      }
+      title={
+        editing.target
+          ? "Save changes"
+          : compacting
+            ? "Wait for compaction to finish, or interrupt it."
+            : untagged
+              ? recipientHint
+              : "Send message"
+      }
+      focusableWhenDisabled={
+        untagged || (!editing.target && compacting) || undefined
+      }
+      disabled={sendDisabled}
+      icon={<ArrowUpIcon size={16} />}
+    />
+  );
   // The attachments section animates out over 150 ms; the form's gap and
   // padding (data-attachments) collapse when it has, not when the list empties.
   // An edit unmounts the section at once, so no exit completes during one.
@@ -4169,6 +4551,41 @@ function Composer({
   return (
     <SelectedMentionContext.Provider value={selectedRecipients}>
       {context}
+      {scheduledNotice !== undefined && (
+        <div className={scheduledStyles.confirmation} role="status">
+          <ClockIcon size={16} aria-hidden="true" />
+          <span>
+            Your message will be sent {scheduledLabel(scheduledNotice)}.
+          </span>
+          <button
+            type="button"
+            className={scheduledStyles.link}
+            onClick={openScheduledMessages}
+          >
+            View scheduled messages
+          </button>
+        </div>
+      )}
+      {scheduledQueueOpen && host?.scheduledMessages && (
+        <Dialog
+          open
+          size="wide"
+          title="Scheduled messages"
+          onOpenChange={setScheduledQueueOpen}
+        >
+          <ScheduledMessagesPanel
+            session={host}
+            extensions={extensions}
+            onOpenLink={(link) => {
+              if (onOpenLink?.(link)) {
+                setScheduledQueueOpen(false);
+                return true;
+              }
+              return false;
+            }}
+          />
+        </Dialog>
+      )}
       {active && bringing.dialog}
       {active && nonmembers.dialog}
       {active && oldAgents.dialog}
@@ -4703,70 +5120,43 @@ function Composer({
                     place={sessionPlace}
                   />
                 )}
-              <IconButton
-                variant={
-                  draft.trim() ||
-                  value.forward ||
-                  chatCards?.length ||
-                  gifs?.length ||
-                  attachments.items.length
-                    ? "primary"
-                    : "ghost"
-                }
-                size="toolbar"
-                type="submit"
-                onClick={(event) => {
-                  if (!event.nativeEvent.isTrusted) return;
-                  event.preventDefault();
-                  void send(true);
-                }}
-                style={editing.target ? undefined : accentButtonStyle}
-                aria-label={editing.target ? "Save changes" : "Send message"}
-                aria-describedby={
-                  !editing.target && forwarded.disclosure
-                    ? forwardDisclosureId
-                    : undefined
-                }
-                title={
-                  editing.target
-                    ? "Save changes"
-                    : compacting
-                      ? "Wait for compaction to finish, or interrupt it."
-                      : untagged
-                        ? recipientHint
-                        : "Send message"
-                }
-                focusableWhenDisabled={
-                  untagged || (!editing.target && compacting) || undefined
-                }
-                disabled={
-                  disabled ||
-                  (!editing.target &&
-                    stickyPicks &&
-                    (pickReadPending || pickReadFailed)) ||
-                  untagged ||
-                  (!editing.target && compacting) ||
-                  (!editing.target &&
-                    (!!accepted || conflict || sendPending)) ||
-                  (!!editing.target && (editing.locked || editDisabled)) ||
-                  admitting ||
-                  sending ||
-                  submission?.disabled ||
-                  (!editing.target && forwarded.blocked) ||
-                  (!editing.target && attachments.blocked) ||
-                  (!draft.trim() &&
-                    !value.forward &&
-                    !chatCards?.length &&
-                    ((!!submission && !submission.allowAttachmentOnly) ||
-                      (!attachments.items.length && !gifs?.length)) &&
-                    !(
-                      editing.target &&
-                      requestDeletion &&
-                      session.outbox?.supports(5)
-                    ))
-                }
-                icon={<ArrowUpIcon size={16} />}
-              />
+              {session.scheduledMessages &&
+              !editing.target &&
+              !submission &&
+              !value.forward ? (
+                <ScheduleMessageMenu
+                  disabled={
+                    disabled ||
+                    sending ||
+                    admitting ||
+                    sendPending ||
+                    !!accepted ||
+                    conflict ||
+                    attachments.blocked ||
+                    untagged ||
+                    compacting ||
+                    (stickyPicks && (pickReadPending || pickReadFailed)) ||
+                    (!draft.trim() &&
+                      !attachments.items.length &&
+                      !gifs?.length &&
+                      !chatCards?.length)
+                  }
+                  custom={() => setScheduleOpen(true)}
+                  viewScheduled={openScheduledMessages}
+                  schedule={(time) => send(true, time)}
+                >
+                  {sendButton}
+                </ScheduleMessageMenu>
+              ) : (
+                sendButton
+              )}
+              {scheduleOpen && (
+                <ScheduleMessageDialog
+                  close={() => setScheduleOpen(false)}
+                  schedule={(time) => send(true, time)}
+                  error={error}
+                />
+              )}
             </div>
           </div>
           {!editing.target && compacting && (

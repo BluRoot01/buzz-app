@@ -189,6 +189,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
         extensions={extensions}
         relay={relay}
         panels={panels}
+        pages={ctx.pages}
         archive={archive}
         read={read}
         companion={companion}

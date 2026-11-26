@@ -1,3 +1,7 @@
+import {
+  isUploadedAttachment,
+  type UploadedAttachment,
+} from "../relay/attachments";
 import { forwardReference, type ForwardReference } from "./forward-clipboard";
 import { canonicalChatCard } from "./chat-cards";
 import {
@@ -58,6 +62,14 @@ export type MentionDraft = {
   /** Projection of the live document only; `mentionDraft()` never restores one. */
   pending?: readonly PendingMention[];
   document?: ComposerSnapshot;
+  /** A cancelled schedule’s recovered files and exact thread reply target. */
+  scheduledTransfer?: Readonly<{
+    id: string;
+    files: readonly UploadedAttachment[];
+    parent?: string;
+    references?: readonly string[];
+    dmAgent?: string;
+  }>;
 };
 // A name ends at the next character that is not a letter, mark, digit or
 // underscore. The timeline also ends a signed name at punctuation, quotes and
@@ -114,8 +126,24 @@ export function mentionDraft(value: unknown): MentionDraft {
   const cards = Array.isArray(record.chatCards)
     ? record.chatCards
     : record.sessionCards;
+  const transfer =
+    record.scheduledTransfer as MentionDraft["scheduledTransfer"];
   return {
     text,
+    ...(transfer &&
+    typeof transfer.id === "string" &&
+    Array.isArray(transfer.files) &&
+    transfer.files.length <= 10 &&
+    transfer.files.every(isUploadedAttachment) &&
+    (transfer.dmAgent === undefined ||
+      /^[a-f0-9]{64}$/.test(transfer.dmAgent)) &&
+    (transfer.parent === undefined || /^[a-f0-9]{64}$/.test(transfer.parent)) &&
+    (transfer.references === undefined ||
+      (Array.isArray(transfer.references) &&
+        transfer.references.length <= 32 &&
+        transfer.references.every((key) => /^[a-f0-9]{64}$/.test(key))))
+      ? { scheduledTransfer: transfer }
+      : {}),
     ...("forward" in record
       ? { forward: forwardReference(record.forward) ?? null }
       : {}),
@@ -154,6 +182,7 @@ export function hasDraftContent(value: MentionDraft, files = 0): boolean {
   return (
     !!value.forward ||
     files > 0 ||
+    (!!value.scheduledTransfer && !!value.text.trim()) ||
     !!value.chatCards?.length ||
     !!value.gifs?.length ||
     (!!value.text.trim() && !legacyFollowupDraft(value))
@@ -163,7 +192,7 @@ export function hasDraftContent(value: MentionDraft, files = 0): boolean {
  * as the draft: selected recipients and nothing else, without the editor
  * snapshot every typed draft carries. Relay history seeds it now. */
 export function legacyFollowupDraft(value: MentionDraft): boolean {
-  return !value.document && addressingOnly(value);
+  return !value.document && !value.scheduledTransfer && addressingOnly(value);
 }
 /** Selected recipients and nothing else: no prose outside their spans and no
  * attached chat or GIF. */

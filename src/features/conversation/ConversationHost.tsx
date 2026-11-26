@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
-import { buzzLinkTarget } from "../navigation/buzz-links";
+import { buzzLinkTarget, parseBuzzLink } from "../navigation/buzz-links";
 import { PanelView } from "../panels/PanelView";
 import { panelOpening, type PanelOpening } from "../panels/service";
 import type { ThreadPanelProps } from "../messages/ThreadPanel";
@@ -19,7 +19,8 @@ import type { MediaReview } from "./Conversation";
 export type ConversationHostServices = Pick<
   Context,
   "panels" | "relay" | "navigation"
->;
+> &
+  Partial<Pick<Context, "pages">>;
 export type ConversationInteractions = Required<
   Pick<ThreadPanelProps, "onOpenLink" | "canOpenLink" | "onOpenMediaReview">
 >;
@@ -104,7 +105,20 @@ export function ConversationHost({
           ? document.activeElement
           : null;
   };
-  const canOpen = (target: string) => !!host.panels.resolve(target);
+  const canOpen = (target: string) => {
+    const link = parseBuzzLink(target);
+    if (link?.format === "plugin")
+      return (
+        host.pages
+          ?.snapshot()
+          .some(
+            (page) =>
+              page.pluginId === link.pluginId &&
+              (!link.pageId || page.id === link.pageId),
+          ) ?? false
+      );
+    return !!host.panels.resolve(target);
+  };
   /** Replacements stay in the opening message's thread, like Channels. */
   const open = (url: string, rootId?: string) => {
     if (!active()) return false;

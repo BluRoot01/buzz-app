@@ -1,5 +1,5 @@
 import { validateRecording, type VoiceRecording } from "../relay/voice-media";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ComposerSession } from "./composer-session";
 import {
   UPLOAD_MAX_BYTES,
@@ -9,11 +9,22 @@ import {
   type UploadProgress,
 } from "../relay/attachments";
 import { prepareAttachment } from "./prepare-attachment";
-import { clearView, readView, writeView } from "../../shared/view-state";
+import {
+  clearView,
+  readView,
+  writeView,
+  materializeScheduledCaption,
+  subscribeView,
+  viewRevision,
+} from "../../shared/view-state";
+
+import { mentionDraft } from "./mention-draft";
 
 export type DraftAttachment = Readonly<{
   id: string;
   file: File;
+  /** Caption this selection belongs to, as seen when choosing the file. */
+  captionRevision?: string | null | undefined;
   voice?: UploadedAttachment["voice"];
   status: "queued" | "preparing" | "uploading" | "ready" | "error";
   uploaded?: UploadedAttachment;
@@ -35,6 +46,13 @@ export type AttachmentDraft = {
     folders?: ReadonlySet<File>,
   ): readonly string[];
   addUploaded(attachment: UploadedAttachment): void;
+  restoreTransferred(): void;
+  retireUploaded(
+    revision: string,
+    expectedFiles?: string | null,
+    transferId?: string,
+  ): void;
+  knownFileRevision(): string | null | undefined;
   adopt(files: readonly DraftAttachment[]): boolean;
   prepareForSend(signal: AbortSignal): Promise<readonly UploadedAttachment[]>;
   remove(id: string): void;
@@ -128,12 +146,18 @@ const uploadedItem = (attachment: UploadedAttachment): DraftAttachment => ({
   ...(attachment.voice ? { voice: attachment.voice } : {}),
 });
 
+export function uploadedDraftFiles(scope: string, key: string) {
+  const stored = readView<unknown>(scope, `${key}:files`, null);
+  if (Array.isArray(stored))
+    return stored.filter(isUploadedAttachment).slice(0, MAX_ATTACHMENT_FILES);
+  return (
+    mentionDraft(readView(scope, key, null)).scheduledTransfer?.files ?? []
+  );
+}
 function restoreFiles([scope, key]: SavedFiles) {
-  const saved: unknown = readView(scope, key, []);
-  return (Array.isArray(saved) ? saved : [])
-    .filter(isUploadedAttachment)
-    .slice(0, MAX_ATTACHMENT_FILES)
-    .map(uploadedItem);
+  return uploadedDraftFiles(scope, key.slice(0, -":files".length)).map(
+    uploadedItem,
+  );
 }
 
 /** Tab-local files survive navigation. With `saved`, uploaded files also
@@ -163,15 +187,52 @@ export function attachmentDraft(
     items.flatMap((item) => (item.uploaded ? [item.uploaded] : []));
   // Save only this store's changes, so a stale window cannot rewrite a clear.
   let savedFiles = JSON.stringify(uploadedFiles());
+  const captionKey = saved?.[1].slice(0, -":files".length);
+  const captionRevision = () =>
+    saved && captionKey ? viewRevision(saved[0], captionKey) : undefined;
+  let knownRevision = saved ? viewRevision(...saved) : undefined;
+  let knownTransfer = saved
+    ? scheduledAttachmentTransfer(
+        viewRevision(saved[0], saved[1].slice(0, -":files".length)) ?? null,
+      )?.id
+    : undefined;
   const save = () => {
     if (!saved) return;
     const files = uploadedFiles();
     const revision = JSON.stringify(files);
     if (revision === savedFiles) return;
-    savedFiles = revision;
+    if (captionKey) {
+      for (const item of items) {
+        if (
+          item.uploaded &&
+          item.captionRevision !== undefined &&
+          !materializeScheduledCaption(
+            saved[0],
+            captionKey,
+            item.captionRevision,
+          )
+        ) {
+          // Keep the uploaded file in this editor. Sending must not use a peer's
+          // newer durable snapshot as proof of ownership for this local file.
+          knownRevision = undefined;
+          return;
+        }
+      }
+    }
     try {
-      if (files.length) writeView(...saved, files);
-      else clearView(...saved);
+      if (
+        files.length ||
+        mentionDraft(
+          readView(saved[0], saved[1].slice(0, -":files".length), null),
+        ).scheduledTransfer
+      ) {
+        if (!writeView(...saved, files)) return;
+        knownRevision = revision;
+      } else {
+        clearView(...saved);
+        knownRevision = null;
+      }
+      savedFiles = revision;
     } catch {
       /* Storage unavailable; the files remain in this tab. */
     }
@@ -341,6 +402,7 @@ export function attachmentDraft(
   }
   const store = {
     snapshot: () => items,
+    knownFileRevision: () => knownRevision,
     subscribe(listener: () => void) {
       owners.set(key, store);
       listeners.add(listener);
@@ -412,6 +474,7 @@ export function attachmentDraft(
           (file): DraftAttachment => ({
             id: crypto.randomUUID(),
             file,
+            captionRevision: captionRevision(),
             status: "queued",
             ...(recording
               ? {
@@ -440,8 +503,60 @@ export function attachmentDraft(
           `Attach at most ${MAX_ATTACHMENT_FILES} files per message.`,
         );
       // No local bytes are retained. Send reuses the already uploaded descriptor.
-      items = [...items, uploadedItem(attachment)];
+      items = [
+        ...items,
+        { ...uploadedItem(attachment), captionRevision: captionRevision() },
+      ];
       owners.set(key, store);
+      emit();
+    },
+    restoreTransferred() {
+      if (!saved || items.length) return;
+      const draft = mentionDraft(
+        readView(saved[0], saved[1].slice(0, -":files".length), null),
+      );
+      if (!draft.scheduledTransfer) return;
+      const recovered = restoreFiles(saved);
+      if (!recovered.length) return;
+      items = recovered;
+      knownRevision = viewRevision(...saved);
+      knownTransfer = draft.scheduledTransfer.id;
+      savedFiles = JSON.stringify(uploadedFiles());
+      owners.set(key, store);
+      emit();
+    },
+    retireUploaded(
+      revision: string,
+      expectedFiles?: string | null,
+      transferId?: string,
+    ) {
+      if (
+        expectedFiles !== undefined &&
+        (knownRevision !== expectedFiles ||
+          (expectedFiles === null && knownTransfer !== transferId))
+      )
+        return;
+      let value: unknown;
+      try {
+        value = JSON.parse(revision);
+      } catch {
+        return;
+      }
+      const files = Array.isArray(value)
+        ? value
+        : (mentionDraft(value).scheduledTransfer?.files ?? []);
+      const retired = new Set(
+        files.filter(isUploadedAttachment).map((file) => JSON.stringify(file)),
+      );
+      items = items.filter((item) => {
+        if (!item.uploaded || !retired.has(JSON.stringify(item.uploaded)))
+          return true;
+        session.attachments?.release?.(item.uploaded);
+        return false;
+      });
+      // Reading a retirement never writes an older selection back to the shared slot.
+      savedFiles = JSON.stringify(uploadedFiles());
+      if (knownRevision === revision) knownRevision = null;
       emit();
     },
     /** Moves already admitted files, with their results and errors, into an empty draft. */
@@ -543,6 +658,34 @@ export function clearAttachmentDraft(session: ComposerSession, key: string) {
   if (owners?.get(key) === store) owners.delete(key);
 }
 
+/** Older or moved drafts can encode their uploaded files in the caption revision. */
+export function scheduledAttachmentTransfer(draft: string | null) {
+  if (draft === null) return undefined;
+  try {
+    return mentionDraft(JSON.parse(draft)).scheduledTransfer;
+  } catch {
+    return undefined;
+  }
+}
+export function scheduledAttachmentRevision(
+  files: string | null,
+  draft: string | null,
+) {
+  const transferred = scheduledAttachmentTransfer(draft)?.files;
+  return files ?? (transferred?.length ? JSON.stringify(transferred) : null);
+}
+
+export function retireScheduledAttachmentDraft(
+  session: ComposerSession,
+  key: string,
+  revision: string | null,
+  expectedFiles: string | null,
+) {
+  const store = drafts.get(session)?.get(key);
+  if (revision !== null && store?.knownFileRevision() === expectedFiles)
+    store.retireUploaded(revision);
+}
+
 export function useAttachmentDraft(
   session: ComposerSession,
   key: string,
@@ -554,6 +697,29 @@ export function useAttachmentDraft(
   const [store] = useState(() =>
     attachmentDraft(session, key, channelId, newChat, saved),
   );
+  const savedScope = saved?.[0];
+  const savedKey = saved?.[1];
+  useEffect(() => {
+    if (!savedScope || !savedKey) return;
+    const draft = savedKey.slice(0, -":files".length);
+    return subscribeView(
+      savedScope,
+      (_key, removed) => {
+        if (removed?.length) {
+          for (const item of removed)
+            if (item.key === savedKey)
+              store.retireUploaded(
+                item.revision,
+                item.expectedFiles === undefined
+                  ? item.revision
+                  : item.expectedFiles,
+                item.transferId,
+              );
+        } else store.restoreTransferred();
+      },
+      [draft, savedKey],
+    );
+  }, [store, savedScope, savedKey]);
   const items = useSyncExternalStore(
     store.subscribe,
     store.snapshot,
