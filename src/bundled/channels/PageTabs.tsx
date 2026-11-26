@@ -114,6 +114,7 @@ export function PageTabs({
     relay: host.relay,
     session,
     panels: host.panels,
+    pages: host.pages,
     current: undefined,
     scope,
     channels,
@@ -587,9 +588,7 @@ export function PageTabs({
                               origin,
                             )
                           }
-                          canOpenLink={(target) =>
-                            !!host.panels.resolve(target)
-                          }
+                          canOpenLink={secondary.canOpenConversationLink}
                           openThread={(messageId, rootId, intent) =>
                             secondary.openConversationThread(
                               primaryChannel.id,

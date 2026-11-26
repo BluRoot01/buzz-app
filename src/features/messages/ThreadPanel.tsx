@@ -1358,15 +1358,20 @@ function ThreadMessages({
   const [sent, setSent] = useState<string>();
   const [replyFocus, setReplyFocus] = useState(0);
   const notify = useToastNotification();
+  // Rows keep stable reply callbacks while the notification host follows the view.
+  const replyNotification = useRef(notify);
+  useLayoutEffect(() => {
+    replyNotification.current = notify;
+  }, [notify]);
   const changeReplyTarget = useCallback(
     (target: string | undefined) => {
       if (targetKey && !setReplyTarget(session, scope, targetKey, target))
-        notify(
+        replyNotification.current(
           "The reply target could not be saved. Review the draft and try again.",
           "error",
         );
     },
-    [session, scope, targetKey, notify],
+    [session, scope, targetKey],
   );
   useEffect(() => {
     if (!joining || (channelAccess !== "member" && channelAccess !== "guest"))

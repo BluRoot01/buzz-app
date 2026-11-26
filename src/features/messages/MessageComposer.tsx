@@ -12,6 +12,7 @@ import { ComposerForward, useComposerForward } from "./ComposerForward";
 import { draftEditorId, traceDraft } from "../../shared/draft-diagnostics";
 import { ScheduleMessageDialog } from "./ScheduleMessageDialog";
 import { ScheduleMessageMenu } from "./ScheduleMessageMenu";
+import { scheduledMessagesLink } from "../drafts-sent/route";
 import { scheduledLabel } from "./schedule-time";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
 import { ScheduledMessagesPanel } from "./ScheduledMessagesList";
@@ -1794,9 +1795,11 @@ function Composer({
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduledQueueOpen, setScheduledQueueOpen] = useState(false);
   function openScheduledMessages() {
-    const link =
-      "buzz://plugin?id=buzz.drafts-and-sent&page=drafts-sent&route.tab=scheduled";
-    if (canOpenLink?.(link) && onOpenLink?.(link)) return;
+    if (
+      canOpenLink?.(scheduledMessagesLink) &&
+      onOpenLink?.(scheduledMessagesLink)
+    )
+      return;
     setScheduledQueueOpen(true);
   }
   const [scheduledNotice, setScheduledNotice] = useState<number>();
