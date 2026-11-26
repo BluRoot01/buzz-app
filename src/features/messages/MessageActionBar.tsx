@@ -74,13 +74,7 @@ const keepsNativeMenu = (target: EventTarget, selected?: boolean) =>
 
 /** The message menu's groups, in display order, after any text-selection
  * items. A divider separates the groups that have items. */
-export type MessageMenuGroup =
-  | "respond"
-  | "copy"
-  | "track"
-  | "more"
-  | "edit"
-  | "report";
+export type MessageMenuGroup = "share" | "track" | "more" | "edit" | "report";
 
 type Props = {
   /** A coordination row is the context-menu target instead of a toolbar. */
@@ -99,8 +93,11 @@ type Props = {
   copyText(): string;
   quickControls?: ReactNode;
   toolbarItems?: ReactNode;
-  /** Menu items by group, after the group's built-in actions. */
-  menuItems?: Partial<Record<MessageMenuGroup, ReactNode>> | undefined;
+  /** Menu items by group. `share` sits between the group's built-in reply
+   * and forward items and its copy items, and `shareEnd` follows them. */
+  menuItems?:
+    | Partial<Record<MessageMenuGroup | "shareEnd", ReactNode>>
+    | undefined;
 };
 
 // A Base UI context menu on every message row made list renders and scrolling
@@ -459,9 +456,7 @@ function MessageActionBarControls({
               Send to channel
             </MenuItem>
           )}
-          {menuItems?.respond}
-        </MenuSection>
-        <MenuSection>
+          {menuItems?.share}
           <MenuItem
             disabled={copying}
             onClick={() => void copy(copyText, "Message")}
@@ -482,7 +477,7 @@ function MessageActionBarControls({
             </MenuIcon>
             {contextLink ? "Copy message link" : "Copy link"}
           </MenuItem>
-          {menuItems?.copy}
+          {menuItems?.shareEnd}
         </MenuSection>
         <MenuSection>{menuItems?.track}</MenuSection>
         <MenuSection>{menuItems?.more}</MenuSection>

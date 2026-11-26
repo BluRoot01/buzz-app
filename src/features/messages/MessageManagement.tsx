@@ -523,21 +523,21 @@ export function MessageReadStateItem({
   );
 }
 
-/** A message's management items for one group of its menu: follow in `track`,
- * pin in `more`, edit and delete in `edit`. */
+/** A message's management items for one group of its menu: pin in `share`,
+ * follow in `track`, edit and delete in `edit`. */
 export function MessageManagementItems({
   group,
   ...props
 }: {
   row: ChannelMessage;
   session: RelaySession;
-  group: "track" | "more" | "edit";
+  group: "share" | "track" | "edit";
 }) {
   if (unsent(props.row))
     return group === "edit" ? <UnsentMessageItems {...props} /> : null;
   return group === "track" ? (
     <FollowThreadItem {...props} />
-  ) : group === "more" ? (
+  ) : group === "share" ? (
     <PinMessageItem {...props} />
   ) : (
     <EditMessageItems {...props} />

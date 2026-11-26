@@ -1880,7 +1880,7 @@ const menuGroups = async () =>
     );
 
 it.each(["peer", "own"] as const)(
-  "lists the managed %s message's actions, Mark unread above Copy message",
+  "groups the menu of a managed %s message",
   async (author) => {
     const snapshot = { channels: [{ id: row.channelId }], status: "ready" };
     const operations: never[] = [];
@@ -1935,17 +1935,19 @@ it.each(["peer", "own"] as const)(
       expect(await menuGroups()).toEqual(
         author === "own"
           ? [
-              ["Send to channel"],
-              ["Copy message", "Copy link"],
+              [
+                "Send to channel",
+                "Copy message",
+                "Copy link",
+                "Pin to channel",
+              ],
               ["Follow thread"],
-              ["Pin to channel"],
               ["Delete message"],
               ["Report"],
             ]
           : [
-              ["Copy message", "Copy link"],
+              ["Copy message", "Copy link", "Pin to channel"],
               ["Mark as unread", "Follow thread"],
-              ["Pin to channel"],
               ["Report"],
             ],
       );
@@ -3482,7 +3484,7 @@ it("contains a throwing plugin action icon and opened component", async () => {
 it("places plugin actions by group, then order, then key", async () => {
   const entry = (
     key: string,
-    options?: { group?: "respond" | "track"; order?: number },
+    options?: { group?: "share" | "track"; order?: number },
   ) => ({
     id: key,
     title: key,
@@ -3500,7 +3502,7 @@ it("places plugin actions by group, then order, then key", async () => {
     // A group from a newer host joins the default group.
     { ...entry("b/future"), group: "future" as "track" },
     entry("e/early", { order: -1 }),
-    entry("a/respond", { group: "respond" }),
+    entry("a/share", { group: "share" }),
   ];
   const none: never[] = [];
   const empty = { snapshot: () => none, subscribe: () => () => {} };
@@ -3537,8 +3539,7 @@ it("places plugin actions by group, then order, then key", async () => {
       screen.getByRole("button", { name: "More message actions" }),
     );
     expect(await menuGroups()).toEqual([
-      ["a/respond"],
-      ["Copy message", "Copy link"],
+      ["a/share", "Copy message", "Copy link"],
       ["d/track"],
       ["e/early", "b/future", "c/plain"],
     ]);
