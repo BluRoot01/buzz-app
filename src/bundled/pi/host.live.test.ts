@@ -627,6 +627,13 @@ await new Promise((resolve) => setTimeout(resolve, 100));
 await writeFile(data + "/auth.json", JSON.stringify({ p: signIn }));
 await writing();
 out.whileWritten = await reading;
+// A sign-in cancelled while \`pi\` holds the lock keeps the old sign-in.
+const holding = await lockfile.lock(data + "/auth.json", { realpath: false });
+const cancelling = new AbortController();
+const replacing = auth.modify("p", async () => ({ ...signIn, access: "new" }), { signal: cancelling.signal }).catch((error) => error.name);
+cancelling.abort();
+await holding();
+out.cancelled = { result: await replacing, stored: await auth.read("p") };
 // A failure after native acceptance precedes the history-watermark commit.
 pi = start();
 await pi.rpc("open", { agent, tools });
@@ -1110,6 +1117,7 @@ describe.skipIf(!DEPS)("the Pi host on Pi durable", () => {
     });
     const signIn = { type: "oauth", access: "a", refresh: "r", expires: 1 };
     expect(out.auth).toEqual({ result: signIn, stored: signIn });
+    expect(out.cancelled).toEqual({ result: "AbortError", stored: signIn });
     expect(out.command).toMatch(
       /^Buzz doesn't use `!command` or `\$NAME` keys/,
     );

@@ -175,6 +175,10 @@ if that desktop app is up and running.
   optionally instructions. A remote harness such as Builderlab needs no setup
   on this computer. Local harnesses need their sign-in or API key in
   **Settings → Agent setup → Harness defaults**.
+- **A Pi agent's provider** is set in **Provider and model**. A provider that
+  signs in, such as GitHub Copilot or Databricks, has a **Sign in** button
+  there: Buzz asks its questions and opens your browser. Keys and sign-ins are
+  saved in Pi's own settings, shared with the `pi` command.
 - **An agent's page** has its identity and instructions, settings, **Memory**,
   **Activity** (its past sessions) and plugin tabs such as **Attention**.
   Local Claude and Codex transcripts can open on recent activity. Choose

@@ -96,8 +96,8 @@ function fakePi(
     },
   );
   type Host = ConstructorParameters<typeof PiSetup>[0];
-  /** Copilot's sign-in, as Pi's asks it: a question, then the browser,
-   * until `finish`. */
+  /** Copilot's sign-in, as Pi's asks it: a question, the browser, then a
+   * secret, until `finish`. */
   const finish = deferred();
   const answers: string[] = [];
   const signIn: Host["signIn"] = async (provider, interaction) => {
@@ -112,6 +112,17 @@ function fakePi(
       ),
     );
     interaction.notify({ type: "auth_url", url: "https://example.com/login" });
+    answers.push(
+      await interaction.prompt(
+        { type: "secret", message: "Token" },
+        interaction.signal,
+      ),
+    );
+    interaction.notify({
+      type: "info",
+      message: "Signed in.",
+      links: [{ url: "https://example.com/help", label: "Help" }],
+    });
     await new Promise((resolve, reject) => {
       void finish.promise.then(resolve);
       interaction.signal.addEventListener("abort", () =>
@@ -344,7 +355,12 @@ it("signs in to a provider in Pi's own sign-in, answering its questions here", a
   expect(
     await within(dialog).findByRole("link", { name: "Open the sign-in page" }),
   ).toHaveAttribute("href", "https://example.com/login");
-  expect(pi.answers).toEqual(["ghe.example.com"]);
+  await user.type(within(dialog).getByLabelText("Token"), " s3cret {Enter}");
+  expect(
+    await within(dialog).findByRole("link", { name: "Help" }),
+  ).toHaveAttribute("href", "https://example.com/help");
+  // A secret is sent as typed; other answers are trimmed.
+  expect(pi.answers).toEqual(["ghe.example.com", " s3cret "]);
   pi.finish.resolve();
   expect(
     await within(dialog).findByText("GitHub Copilot is set up in Pi."),

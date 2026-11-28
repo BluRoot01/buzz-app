@@ -684,9 +684,11 @@ export class AuthFile {
     }));
   }
   /** As pi-ai's stores do: a change that returns nothing, such as a refresh
-   * another process already made, leaves the entry. */
-  modify(id, change) {
+   * another process already made, leaves the entry. A sign-in cancelled while
+   * it waited for the lock changes nothing. */
+  modify(id, change, options) {
     return this.locked(async (all) => {
+      options?.signal?.throwIfAborted();
       const next = await change(all[id]);
       if (next !== undefined) all[id] = next;
       return all[id];
@@ -971,7 +973,7 @@ export function databricksProvider() {
         refresh: (old, signal) =>
           databricksToken(
             old.host,
-            old.client,
+            old.client ?? DATABRICKS_CLI,
             { grant_type: "refresh_token", refresh_token: old.refresh },
             signal,
             old.refresh,

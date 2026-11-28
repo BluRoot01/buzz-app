@@ -488,6 +488,8 @@ export function createTabs({
       </Button>
     );
     const prompt = asking?.prompt;
+    // A secret, such as a key, is sent as typed.
+    const given = () => (prompt?.type === "secret" ? answer : answer.trim());
     return (
       <>
         {prompt &&
@@ -523,7 +525,7 @@ export function createTabs({
                     return;
                   // The sign-in's answer, not the settings form's.
                   event.preventDefault();
-                  asking.answer(answer.trim());
+                  asking.answer(given());
                 }}
               />
             </Field>
@@ -541,16 +543,19 @@ export function createTabs({
                 {link(step.verificationUri)}
               </>
             ) : (
-              step.message
+              <>
+                {step.message}
+                {step.type === "info" &&
+                  step.links?.map((each) => (
+                    <span key={each.url}> {link(each.url, each.label)}</span>
+                  ))}
+              </>
             )}
           </p>
         )}
         <div className="flex flex-wrap items-center gap-3">
           {asking && (
-            <Button
-              variant="prominent"
-              onClick={() => asking.answer(answer.trim())}
-            >
+            <Button variant="prominent" onClick={() => asking.answer(given())}>
               Continue
             </Button>
           )}
