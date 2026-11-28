@@ -5,9 +5,10 @@
 // in the app, which holds the agent's key: a call to one here is a request
 // back to the plugin. `pi.sh` runs this with Node in the folder its packages
 // are installed in.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { homedir } from "node:os";
 import { realpathSync } from "node:fs";
@@ -29,7 +30,10 @@ import {
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { lazyStream } from "@earendil-works/pi-ai/api/lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
-import { builtinModels } from "@earendil-works/pi-ai/providers/all";
+import {
+  builtinModels,
+  getBuiltinModels,
+} from "@earendil-works/pi-ai/providers/all";
 import {
   AssistantEntry,
   createRegistry,
@@ -609,6 +613,8 @@ const THINKING = "medium";
 /** A lock left by a host that was killed is taken over after this long. */
 const STALE_MS = 30_000;
 const TEST_TIMEOUT_MS = 30_000;
+/** How long a sign-in has, for one that waits on a browser or a code. */
+const SIGN_IN_MS = 10 * 60_000;
 /** How long a turn waits by default for a run in the other mode to show
  * progress before it fails. */
 const PARK_MS = 15 * 60_000;
@@ -724,6 +730,300 @@ export class AuthFile {
     } finally {
       await release();
     }
+  }
+}
+
+/** Pi's models whose Databricks endpoint, `databricks-<id>` with `.` as `-`,
+ * a tested workspace serves. Another may serve fewer, and bill other than
+ * Pi's list. */
+const DATABRICKS_MODELS = new Set([
+  "claude-fable-5",
+  "claude-fable-5-1",
+  "claude-haiku-4-5",
+  "claude-haiku-5-5",
+  "claude-opus-4-5",
+  "claude-opus-4-6",
+  "claude-opus-4-7",
+  "claude-opus-4-8",
+  "claude-opus-5",
+  "claude-opus-5-5",
+  "claude-sonnet-4-5",
+  "claude-sonnet-4-6",
+  "claude-sonnet-5",
+  "claude-sonnet-5-5",
+  "gpt-5",
+  "gpt-5-mini",
+  "gpt-5-nano",
+  "gpt-5.1",
+  "gpt-5.2",
+  "gpt-5.3-codex",
+  "gpt-5.4",
+  "gpt-5.4-mini",
+  "gpt-5.4-nano",
+  "gpt-5.5",
+  "gpt-5.5-pro",
+  "gpt-5.6-luna",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-6-astra",
+  "gpt-6-luna",
+  "gpt-6-sol",
+  "gpt-6.1-sol",
+  "gpt-6.1-terra",
+]);
+/** The Databricks CLI's OAuth app, which returns to any loopback port. */
+const DATABRICKS_CLI = "databricks-cli";
+/** How long a Databricks sign-in waits for the browser. */
+const BROWSER_MS = 5 * 60_000;
+
+/** A sign-in from a Databricks workspace's token endpoint. It keeps the
+ * OAuth app's client ID, which a refresh must send again. */
+async function databricksToken(host, client, body, signal, refresh) {
+  const response = await fetch(`${host}/oidc/v1/token`, {
+    method: "POST",
+    body: new URLSearchParams({ client_id: client, ...body }),
+    redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(TEST_TIMEOUT_MS)]),
+  });
+  if (!response.ok)
+    throw new Error(
+      `Databricks sign-in failed (HTTP ${response.status}). Sign in to Databricks again.`,
+    );
+  const token = await response.json().catch(() => undefined);
+  const access = token?.access_token,
+    kept = token?.refresh_token ?? refresh,
+    life = token?.expires_in;
+  if (
+    typeof access !== "string" ||
+    !access ||
+    typeof kept !== "string" ||
+    !kept ||
+    !(Number.isFinite(life) && life > 0)
+  )
+    throw new Error(
+      "Databricks sent an unusable sign-in. Sign in to Databricks again.",
+    );
+  return {
+    type: "oauth",
+    host,
+    client,
+    access,
+    refresh: kept,
+    expires: Date.now() + life * 1000,
+  };
+}
+
+/** Signs in in the browser, with PKCE, as the Databricks CLI does: with its
+ * app, or with one the account registered and the redirect URL it gave. */
+async function databricksLogin({ prompt, notify, signal }) {
+  const workspace = new URL(
+    await prompt({
+      type: "text",
+      message: "Databricks workspace URL",
+      placeholder: "https://example.cloud.databricks.com",
+    }),
+  );
+  if (workspace.protocol !== "https:")
+    throw new Error("A Databricks workspace URL starts with https://");
+  const host = workspace.origin;
+  const client =
+    (
+      await prompt({
+        type: "text",
+        message:
+          "Client ID of your account's OAuth app for Pi. Leave it blank to use the Databricks CLI's.",
+        placeholder: DATABRICKS_CLI,
+      })
+    ).trim() || DATABRICKS_CLI;
+  // A registered app returns only to the redirect URL it lists, exactly.
+  const given =
+    client === DATABRICKS_CLI
+      ? undefined
+      : (
+          await prompt({
+            type: "text",
+            message: "That app's redirect URL",
+            placeholder: "http://localhost:8020",
+          })
+        ).trim();
+  const port = given && URL.parse(given);
+  if (
+    port !== undefined &&
+    (port?.protocol !== "http:" ||
+      !["localhost", "127.0.0.1"].includes(port.hostname) ||
+      !port.port)
+  )
+    throw new Error(
+      "The redirect URL must be http://localhost with a port, as the app lists it",
+    );
+  const verifier = randomBytes(32).toString("base64url");
+  const state = randomBytes(16).toString("base64url");
+  const waiting = AbortSignal.any([signal, AbortSignal.timeout(BROWSER_MS)]);
+  const server = createServer();
+  let redirect;
+  let code;
+  try {
+    code = await new Promise((resolve, reject) => {
+      if (waiting.aborted) return reject(waiting.reason);
+      waiting.addEventListener("abort", () => reject(waiting.reason), {
+        once: true,
+      });
+      server.once("error", reject);
+      server.on("request", (request, response) => {
+        const query = URL.parse(
+          request.url ?? "",
+          "http://localhost",
+        )?.searchParams;
+        if (query?.get("state") !== state)
+          return void response.writeHead(404).end();
+        const code = query.get("code");
+        response.end(
+          code
+            ? "Databricks sent a sign-in code. Go back to Buzz to finish."
+            : "Databricks sign-in failed.",
+        );
+        if (code) resolve(code);
+        else
+          reject(
+            new Error(
+              `Databricks sign-in failed: ${query.get("error_description") ?? query.get("error")}`,
+            ),
+          );
+      });
+      server.listen(Number(port?.port ?? 0), "127.0.0.1", () => {
+        redirect = given ?? `http://localhost:${server.address().port}`;
+        const query = new URLSearchParams({
+          response_type: "code",
+          client_id: client,
+          redirect_uri: redirect,
+          scope: "all-apis offline_access",
+          state,
+          code_challenge: createHash("sha256")
+            .update(verifier)
+            .digest("base64url"),
+          code_challenge_method: "S256",
+        });
+        notify({ type: "auth_url", url: `${host}/oidc/v1/authorize?${query}` });
+      });
+    });
+  } finally {
+    server.close();
+  }
+  return databricksToken(
+    host,
+    client,
+    {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirect,
+      code_verifier: verifier,
+    },
+    signal,
+  );
+}
+
+/** `api` under `path` of the workspace, with `options` as it sends them. */
+const under = (api, path, options = (given) => given) => ({
+  stream: (model, context, given) =>
+    api.stream(
+      { ...model, baseUrl: model.baseUrl + path },
+      context,
+      options(given),
+    ),
+  streamSimple: (model, context, given) =>
+    api.streamSimple(
+      { ...model, baseUrl: model.baseUrl + path },
+      context,
+      options(given),
+    ),
+});
+/** Databricks refuses the `store` that Pi's Responses requests send. */
+const withoutStore = (options) => ({
+  ...options,
+  onPayload: async (payload, model) => {
+    const next = (await options?.onPayload?.(payload, model)) ?? payload;
+    delete next.store;
+    return next;
+  },
+});
+
+/** Pi's Claude and GPT models through a Databricks workspace's AI Gateway,
+ * signed in with the browser. */
+export function databricksProvider() {
+  const models = (provider, compat) =>
+    getBuiltinModels(provider)
+      .filter((model) => DATABRICKS_MODELS.has(model.id))
+      .map((model) => ({
+        ...model,
+        id: `databricks-${model.id.replaceAll(".", "-")}`,
+        provider: "databricks",
+        baseUrl: "",
+        ...(compat && { compat: { ...model.compat, ...compat } }),
+      }));
+  return createProvider({
+    id: "databricks",
+    name: "Databricks",
+    baseUrl: "",
+    auth: {
+      oauth: {
+        name: "Databricks",
+        login: databricksLogin,
+        refresh: (old, signal) =>
+          databricksToken(
+            old.host,
+            old.client,
+            { grant_type: "refresh_token", refresh_token: old.refresh },
+            signal,
+            old.refresh,
+          ),
+        toAuth: async ({ host, access }) => ({
+          baseUrl: host,
+          headers: { Authorization: `Bearer ${access}` },
+        }),
+      },
+    },
+    models: [
+      // Its gateway takes no eager tool input streaming.
+      ...models("anthropic", { supportsEagerToolInputStreaming: false }),
+      ...models("openai"),
+    ],
+    api: {
+      "anthropic-messages": under(
+        anthropicMessagesApi(),
+        "/ai-gateway/anthropic",
+      ),
+      "openai-responses": under(
+        openAIResponsesApi(),
+        "/ai-gateway/codex/v1",
+        withoutStore,
+      ),
+    },
+  });
+}
+
+/** This computer's ID for a sign-in that needs one, such as ChatGPT's: the
+ * one Pi's settings keep for the `pi` command, made on first use as it does,
+ * under the same lock. */
+function deviceId(dir) {
+  const path = join(dir, "settings.json");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    writeFileSync(path, "{}", { flag: "wx" });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+  const release = lockfile.lockSync(path, { realpath: false });
+  try {
+    const settings = JSON.parse(
+      readFileSync(path, "utf8").replace(/^\uFEFF/, "") || "{}",
+    );
+    if (typeof settings.deviceId !== "string" || !settings.deviceId) {
+      settings.deviceId = randomUUID();
+      writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+    }
+    return settings.deviceId;
+  } finally {
+    release();
   }
 }
 
@@ -1022,6 +1322,8 @@ export function serve({
   }
   const calls = new Map();
   const reviews = new Map();
+  /** Sign-ins in progress, by the plugin's ID for each. */
+  const signIns = new Map();
   let called = 0;
   const write = (message) => output.write(`${JSON.stringify(message)}\n`);
   const notify = (method, params) => write({ method, params });
@@ -2226,6 +2528,45 @@ export function serve({
         },
       });
     },
+    /** Signs in to a provider with Pi's own sign-in for it, asking the
+     * plugin each of its questions and telling it each step, such as the
+     * page to open. */
+    async "sign-in"({ provider, id }) {
+      const controller = new AbortController();
+      signIns.set(id, controller);
+      const signal = AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(SIGN_IN_MS),
+      ]);
+      try {
+        await models.login(
+          provider,
+          "oauth",
+          {
+            signal,
+            async prompt({ signal: asked, ...prompt }) {
+              const answer = await call(
+                "sign-in",
+                { id, prompt },
+                asked ? AbortSignal.any([signal, asked]) : signal,
+              );
+              if (typeof answer !== "string")
+                throw new Error("The sign-in was cancelled");
+              return answer;
+            },
+            notify(event) {
+              call("sign-in", { id, event }, signal).catch(() => undefined);
+            },
+          },
+          { getDeviceId: () => deviceId(dir) },
+        );
+      } finally {
+        signIns.delete(id);
+      }
+    },
+    "cancel-sign-in"({ id }) {
+      signIns.get(id)?.abort();
+    },
     /** Asks the model for one short reply. */
     async test(turn) {
       if (protectedAgent)
@@ -2835,6 +3176,7 @@ export function serve({
   let stopping;
   const stop = () => {
     for (const review of reviews.values()) review.abort();
+    for (const signIn of signIns.values()) signIn.abort();
     stopping ??= Promise.allSettled(
       [...agents.values()].map((opening) =>
         opening.then(shut, () => undefined),
@@ -2870,6 +3212,7 @@ if (process.env.BUZZ_PI_HOST === "1") {
   const models = builtinModels({
     credentials: new AuthFile(join(dir, "auth.json")),
   });
+  models.setProvider(databricksProvider());
   const packages = await loadPackages(dir);
   for (const provider of packages.providers) models.setProvider(provider);
   for (const { source, error } of packages.errors)

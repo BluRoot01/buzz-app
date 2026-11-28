@@ -1,8 +1,9 @@
 // Pi's providers, as Pi itself has them: the ones it offers, their models,
-// saving a provider's key, and testing that a model answers. Keys go to Pi's
-// own `~/.pi/agent/auth.json`, shared with the `pi` command, never into Buzz.
+// saving a provider's key or signing in, and testing that a model answers.
+// Keys and sign-ins go to Pi's own `~/.pi/agent/auth.json`, shared with the
+// `pi` command, never into Buzz.
 import type { ModelChoice } from "../../features/agents/ModelPicker";
-import type { Pi } from "./pi";
+import type { Pi, SignIn } from "./pi";
 import type { ReviewPrompt } from "../../features/agent-protection/models";
 
 export type Provider = Readonly<{
@@ -10,7 +11,7 @@ export type Provider = Readonly<{
   name: string;
   /** Takes an API key, saved here. */
   key: boolean;
-  /** Signs in through the `pi` command rather than with a key. */
+  /** Signs in with Pi's own sign-in, such as in the browser. */
   signsIn: boolean;
   /** Where Pi finds its credentials, when it has them. */
   configured?: string;
@@ -49,7 +50,7 @@ export function runsAt(levels: readonly string[], level: string) {
 export class PiSetup {
   private readonly listed = new Map<string, Promise<readonly PiModel[]>>();
 
-  constructor(private readonly pi: Pick<Pi, "request">) {}
+  constructor(private readonly pi: Pick<Pi, "request" | "signIn">) {}
 
   /** Pi's providers and settings as they are now, which the `pi` command
    * changes. */
@@ -87,6 +88,12 @@ export class PiSetup {
   /** Saves a provider's API key with Pi's own login. */
   async login(id: string, key: string) {
     await this.pi.request("login", { provider: id, key });
+  }
+
+  /** Signs in to a provider with Pi's own sign-in, which `signIn` answers.
+   * The sign-in is saved in Pi, as the `pi` command's /login saves it. */
+  signIn(id: string, signIn: SignIn) {
+    return this.pi.signIn(id, signIn);
   }
 
   /** Asks the model for one short reply, without tools. */
