@@ -305,13 +305,13 @@ it("refuses a table larger than the relay accepts before anything is published",
   expect(fake.published).toEqual([]);
 });
 
-async function tablesChannelOf(key: Key) {
+const tablesChannelOf = (key: Key) =>
+  digestOf(`buzz.tables:channel:${key.pubkey}`);
+
+async function digestOf(seed: string) {
   const hex = bytesToHex(
     new Uint8Array(
-      await crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(`buzz.tables:channel:${key.pubkey}`),
-      ),
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(seed)),
     ),
   );
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${((Number.parseInt(hex[16] ?? "0", 16) & 3) | 8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -434,4 +434,41 @@ it("lists every table across pages", async () => {
       ) as unknown as BuzzEvent,
     );
   expect(await listed(a)).toHaveLength(151);
+});
+
+it("a creation whose earlier key grant will not open still leaves a readable table", async () => {
+  // An interrupted creation left a grant this session cannot open.
+  await create(a, "goals", "CREATE TABLE goals(title TEXT)");
+  const grant = fake.published.find(
+    (event) => event.kind === 45010 && tag(event, "type") !== TABLE_FILE,
+  ) as BuzzEvent;
+  const d = await digestOf(`buzz.table:file:${a.pubkey}:retry`);
+  fake.put(
+    finalizeEvent(
+      {
+        kind: 45010,
+        created_at: 1,
+        content: "not a sealed key",
+        tags: grant.tags.map((t) =>
+          t[0] === "table"
+            ? ["table", d]
+            : t[0] === "d"
+              ? ["d", "broken"]
+              : [...t],
+        ),
+      },
+      a.secret,
+    ) as unknown as BuzzEvent,
+  );
+  await create(
+    a,
+    "retry",
+    "CREATE TABLE notes(v TEXT); INSERT INTO notes VALUES ('kept')",
+  );
+  expect(await create(a, "retry", "CREATE TABLE notes(v TEXT)")).toMatch(
+    /^already created/,
+  );
+  expect((await query(a, d, "SELECT v FROM notes")).rows).toEqual([
+    { v: "kept" },
+  ]);
 });

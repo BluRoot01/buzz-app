@@ -91,9 +91,11 @@ export const TABLE_HANDLERS: Readonly<
     const [head] = await client.query([{ artifact: "head", "#d": [d] }]);
     if (head) return alreadyCreated(client, head, h, me);
 
-    const mine = await grantsFor(client, h, d, me);
-    const key = (await recoverKey(keys, mine)) ?? newTableKey();
-    const grant = mine.length ? undefined : await keyGrant(keys, h, d, me, key);
+    // A fresh key gets its own grant, even beside grants that would not
+    // open, so the file is never published with a key no grant holds.
+    const recovered = await recoverKey(keys, await grantsFor(client, h, d, me));
+    const key = recovered ?? newTableKey();
+    const grant = recovered ? undefined : await keyGrant(keys, h, d, me, key);
     const file = artifact(
       [
         ["d", d],
