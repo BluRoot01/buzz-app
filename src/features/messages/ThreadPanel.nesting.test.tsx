@@ -145,6 +145,7 @@ function setup(messageId = "root") {
     dispose: () => {},
   };
   const session = {
+    viewer: "e".repeat(64),
     thread: () => view,
     profiles: {
       ensure: async () => {},
@@ -508,6 +509,42 @@ it("answers a nested reply in its branch, never deeper", () => {
   expect(
     screen.queryByRole("button", { name: /^View \d+ repl/ }),
   ).not.toBeInTheDocument();
+});
+it("follows the latest answer to the viewer until they clear it or choose", () => {
+  const me = "e".repeat(64);
+  const mine = (id: string, parent: string) => ({
+    ...row(id, parent),
+    authorId: me,
+  });
+  const h = setup();
+  const composer = () => screen.getByLabelText("Composer");
+  // An answer to the viewer in a subthread aims the reply box there.
+  h.update([
+    row("parent", "root"),
+    mine("ask", "parent"),
+    row("answer", "ask"),
+  ]);
+  expect(composer()).toHaveAttribute("data-parent", "parent");
+  // Clearing it sends to the main thread until a newer answer.
+  fireEvent.click(
+    within(composer()).getByRole("button", { name: "Cancel reply target" }),
+  );
+  expect(composer()).not.toHaveAttribute("data-parent");
+  h.update([
+    row("parent", "root"),
+    mine("ask", "parent"),
+    row("answer", "ask"),
+    row("again", "ask"),
+  ]);
+  expect(composer()).toHaveAttribute("data-parent", "parent");
+  // An answer in the main thread moves the default back there.
+  h.update([
+    row("parent", "root"),
+    mine("ask", "parent"),
+    row("again", "ask"),
+    { ...row("mention", "root"), mentions: [me] },
+  ]);
+  expect(composer()).not.toHaveAttribute("data-parent");
 });
 it("keeps a reply target chosen while a background send is still publishing", () => {
   setup().update([row("parent", "root"), row("other", "root")]);

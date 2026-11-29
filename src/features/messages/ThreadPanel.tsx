@@ -1,6 +1,7 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: The thread region supports keyboard scrolling and Escape.
 import { DialogBarMaterial } from "../../shared/design-system/ui/DialogBarMaterial";
-import { hostComposerProvenance } from "./mention-draft";
+import { readView } from "../../shared/view-state";
+import { hostComposerProvenance, mentionDraft } from "./mention-draft";
 import { useComposerScope } from "./composer-overlay";
 import { useSheetReady, useSheetReveal } from "./sheet-reveal";
 import { AgentConnectionSetup } from "../agents/AgentConnectionSetup";
@@ -814,6 +815,32 @@ function ThreadMessages({
         : undefined,
     [snapshot.status, rows, session.viewer],
   );
+  // The latest reply that answered the viewer: one to their message, or one
+  // that mentions them. The reply box follows it (see the smart default below).
+  const latestAnswer = useMemo(() => {
+    const viewer = session.viewer;
+    if (!viewer || subthreadId || snapshot.status !== "ready") return undefined;
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    for (let index = snapshot.replies.length - 1; index >= 0; index--) {
+      const row = snapshot.replies[index];
+      if (
+        row &&
+        row.authorId !== viewer &&
+        row.audience !== "agents" &&
+        (row.mentions.includes(viewer) ||
+          byId.get(row.replyParentId ?? "")?.authorId === viewer)
+      )
+        return row;
+    }
+    return undefined;
+  }, [subthreadId, snapshot.status, snapshot.replies, rows, session.viewer]);
+  // The answer the viewer cleared the default for: they stay in the main
+  // thread until a newer one arrives.
+  const dismissedAnswer = useRef<string | undefined>(undefined);
+  const latestAnswerId = useRef<string | undefined>(undefined);
+  // The target the default chose last, which a newer answer may move.
+  const defaultTarget = useRef<string | undefined>(undefined);
+  latestAnswerId.current = latestAnswer?.id;
   const authors = [...new Set(rows.flatMap(rowProfileIds))].sort().join(":");
   const profileGeneration = useProfileGeneration(session.profiles);
   useEffect(() => {
@@ -1367,6 +1394,7 @@ function ThreadMessages({
     }
   }, [joining, channelAccess, active]);
   const focusReply = useCallback(() => {
+    dismissedAnswer.current = latestAnswerId.current;
     if (targetKey) setReplyTarget(session, scope, targetKey, undefined);
     setReplyFocus((value) => value + 1);
   }, [session, scope, targetKey]);
@@ -1375,13 +1403,10 @@ function ThreadMessages({
       // Subthreads are one level deep: answering a message inside one aims at
       // the reply it hangs under, and a subthread's own view answers its root.
       const branch = subthreadId ? undefined : (tree.parents.get(id) ?? id);
+      const toggled = replyTarget(session, scope, targetKey ?? "") === branch;
+      if (toggled) dismissedAnswer.current = latestAnswerId.current;
       if (targetKey)
-        setReplyTarget(
-          session,
-          scope,
-          targetKey,
-          replyTarget(session, scope, targetKey) === id ? undefined : branch,
-        );
+        setReplyTarget(session, scope, targetKey, toggled ? undefined : branch);
       setReplyFocus((value) => value + 1);
     },
     [session, scope, targetKey, subthreadId, tree],
@@ -1396,8 +1421,25 @@ function ThreadMessages({
     if (!replyRequest || !targetKey || untargeted.current === replyRequest)
       return;
     untargeted.current = replyRequest;
+    dismissedAnswer.current = latestAnswerId.current;
     setReplyTarget(session, scope, targetKey, undefined);
   }, [replyRequest, session, scope, targetKey]);
+  // Smart default: with nothing chosen and nothing typed, the reply box aims
+  // where the viewer was last answered, its subthread or the main thread. A
+  // choice or a draft in progress is never moved, and a cleared default stays
+  // cleared until a newer answer.
+  useEffect(() => {
+    if (!targetKey || !latestAnswer) return;
+    if (replyParent !== undefined && replyParent !== defaultTarget.current)
+      return;
+    if (dismissedAnswer.current === latestAnswer.id) return;
+    const draft = mentionDraft(readView<unknown>(scope, targetKey, ""));
+    if (draft.text.trim() || draft.forward || draft.gifs?.length) return;
+    const branch = tree.parents.get(latestAnswer.id);
+    defaultTarget.current = branch;
+    if (branch !== replyParent)
+      setReplyTarget(session, scope, targetKey, branch);
+  }, [latestAnswer, replyParent, targetKey, session, scope, tree]);
   useEffect(() => {
     if (focusRequest) setReplyFocus((value) => value + 1);
   }, [focusRequest]);
