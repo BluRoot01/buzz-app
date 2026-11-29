@@ -3797,6 +3797,69 @@ function Composer({
           validated,
         );
       };
+      // The revision acceptance saves; remembered agents are not a draft.
+      const followup = JSON.stringify(mentionDraft(""));
+      const capturedRevision = JSON.stringify(captured);
+      // Only the original saved draft or the untouched follow-up can be
+      // restored. A later edit belongs to its author, not this send. Returns
+      // the saved revision a restore replaces.
+      const restorable = () => {
+        if (!flushPendingDraft(scope, draftKey)) return undefined;
+        const current = viewRevision(scope, draftKey);
+        const cleared = (raw: string | null | undefined) => {
+          if (!raw) return false;
+          try {
+            const draft = mentionDraft(JSON.parse(raw));
+            return (
+              !draft.text.trim() &&
+              !draft.recipients.length &&
+              !draft.forward &&
+              !composerMarkdown(draft).trim()
+            );
+          } catch {
+            return false;
+          }
+        };
+        if (
+          live.current &&
+          !cleared(JSON.stringify(valueRef.current)) &&
+          (valueRef.current.text !== next.text ||
+            JSON.stringify(valueRef.current.recipients) !==
+              JSON.stringify(next.recipients) ||
+            JSON.stringify(valueRef.current.chatCards ?? []) !==
+              JSON.stringify(next.chatCards ?? []) ||
+            JSON.stringify(valueRef.current.forward) !==
+              JSON.stringify(next.forward) ||
+            JSON.stringify(valueRef.current.gifs ?? []) !==
+              JSON.stringify(next.gifs ?? [])) &&
+          JSON.stringify(valueRef.current) !== capturedRevision
+        )
+          return undefined;
+        if (
+          current !== savedRevision &&
+          current !== followup &&
+          current !== capturedRevision &&
+          !(
+            cleared(current) &&
+            (!live.current || cleared(JSON.stringify(valueRef.current)))
+          ) &&
+          !(
+            live.current &&
+            current === JSON.stringify(valueRef.current) &&
+            valueRef.current.text === next.text &&
+            JSON.stringify(valueRef.current.recipients) ===
+              JSON.stringify(next.recipients) &&
+            JSON.stringify(valueRef.current.chatCards ?? []) ===
+              JSON.stringify(next.chatCards ?? []) &&
+            JSON.stringify(valueRef.current.forward) ===
+              JSON.stringify(next.forward) &&
+            JSON.stringify(valueRef.current.gifs ?? []) ===
+              JSON.stringify(next.gifs ?? [])
+          )
+        )
+          return undefined;
+        return { current };
+      };
       let id: string | undefined;
       if (capturedAttachments.length && !fullSession(session)) {
         setSending(true);
@@ -3811,8 +3874,6 @@ function Composer({
         }
         id = await publish(uploaded);
       } else if (capturedAttachments.length) {
-        // The revision acceptance saves; remembered agents are not a draft.
-        const followup = JSON.stringify(mentionDraft(""));
         // Name it as the sidebar does; a thread link opens the thread.
         const listed = channels().find((channel) => channel.id === channelId);
         const name = channelText({ ...listed, name: channelName });
@@ -3838,63 +3899,9 @@ function Composer({
             if (sent) answered();
           },
           (files, preparationError) => {
-            // Only the original saved draft or the untouched follow-up can be
-            // restored. A later edit belongs to its author, not this job.
-            if (!flushPendingDraft(scope, draftKey)) return "conflict";
-            const current = viewRevision(scope, draftKey);
-            const capturedRevision = JSON.stringify(captured);
-            const cleared = (raw: string | null | undefined) => {
-              if (!raw) return false;
-              try {
-                const draft = mentionDraft(JSON.parse(raw));
-                return (
-                  !draft.text.trim() &&
-                  !draft.recipients.length &&
-                  !draft.forward &&
-                  !composerMarkdown(draft).trim()
-                );
-              } catch {
-                return false;
-              }
-            };
-            if (
-              live.current &&
-              !cleared(JSON.stringify(valueRef.current)) &&
-              (valueRef.current.text !== next.text ||
-                JSON.stringify(valueRef.current.recipients) !==
-                  JSON.stringify(next.recipients) ||
-                JSON.stringify(valueRef.current.chatCards ?? []) !==
-                  JSON.stringify(next.chatCards ?? []) ||
-                JSON.stringify(valueRef.current.forward) !==
-                  JSON.stringify(next.forward) ||
-                JSON.stringify(valueRef.current.gifs ?? []) !==
-                  JSON.stringify(next.gifs ?? [])) &&
-              JSON.stringify(valueRef.current) !== capturedRevision
-            )
-              return "conflict";
-            if (
-              current !== savedRevision &&
-              current !== followup &&
-              current !== capturedRevision &&
-              !(
-                cleared(current) &&
-                (!live.current || cleared(JSON.stringify(valueRef.current)))
-              ) &&
-              !(
-                live.current &&
-                current === JSON.stringify(valueRef.current) &&
-                valueRef.current.text === next.text &&
-                JSON.stringify(valueRef.current.recipients) ===
-                  JSON.stringify(next.recipients) &&
-                JSON.stringify(valueRef.current.chatCards ?? []) ===
-                  JSON.stringify(next.chatCards ?? []) &&
-                JSON.stringify(valueRef.current.forward) ===
-                  JSON.stringify(next.forward) &&
-                JSON.stringify(valueRef.current.gifs ?? []) ===
-                  JSON.stringify(next.gifs ?? [])
-              )
-            )
-              return "conflict";
+            const restoring = restorable();
+            if (!restoring) return "conflict";
+            const { current } = restoring;
             const target = attachmentDraft(
               session,
               recoveryKey,
@@ -3926,13 +3933,25 @@ function Composer({
         const result = publish([], true);
         if (typeof result !== "string") setSending(true);
         id = typeof result === "string" ? result : await result;
-        // A refused save leaves nothing to reload, so the draft stays until
-        // the send is saved.
-        const saving = id ? session.outbox?.saved?.(id) : undefined;
-        if (saving) {
-          setSending(true);
-          await saving;
-        }
+        // The composer clears without waiting for the outbox. A send it
+        // refuses to save returns its draft, as a refused background send does.
+        if (id)
+          void session.outbox?.saved?.(id).catch((reason: unknown) => {
+            const restoring = restorable();
+            if (!restoring) return;
+            const { current } = restoring;
+            if (
+              current !== capturedRevision &&
+              replaceView(scope, draftKey, current, captured) !== "saved"
+            )
+              return;
+            recoveryFor(session).delete(recoveryKey);
+            notifyRecovered(session, recoveryKey, {
+              draft: captured,
+              picks: capturedPicks,
+              preparationError: reason,
+            });
+          });
       }
       // Nothing is saved for the remembered agents: this composer shows them
       // in memory, and any composer here, on any device, seeds them from the

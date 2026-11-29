@@ -7441,6 +7441,37 @@ it("sends channel messages and thread replies through real form and keyboard eve
   expect(h.input()).toHaveValue("");
 });
 
+it("clears a send at once and returns its draft when the outbox refuses to save it", async () => {
+  const h = mount();
+  const full = "Too many outstanding operations; resolve a pending operation";
+  const save = deferred<void>();
+  const outbox = h.session.outbox as NonNullable<RelaySession["outbox"]>;
+  outbox.saved = vi.fn(() => save.promise);
+  await h.user.type(h.input(), "refused draft");
+  await h.user.keyboard("{Enter}");
+  // The composer does not wait for the outbox to save the send.
+  expect(h.input()).toHaveValue("");
+  expect(outbox.saved).toHaveBeenCalledExactlyOnceWith("channel-id");
+  await act(async () => save.reject(new Error(full)));
+  await waitFor(() => expect(h.input()).toHaveValue("refused draft"));
+  expect(readView("scope", "draft:channel", null)).toMatchObject({
+    text: "refused draft",
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent(full);
+});
+
+it("keeps a draft typed before a refused send returns", async () => {
+  const h = mount();
+  const save = deferred<void>();
+  const outbox = h.session.outbox as NonNullable<RelaySession["outbox"]>;
+  outbox.saved = vi.fn(() => save.promise);
+  await h.user.type(h.input(), "refused draft");
+  await h.user.keyboard("{Enter}");
+  await h.user.type(h.input(), "next draft");
+  await act(async () => save.reject(new Error("Outbox storage is full")));
+  expect(h.input()).toHaveValue("next draft");
+});
+
 it("sends with Ctrl+Enter and adds lines with Enter once that is chosen", async () => {
   const h = mount();
   try {
