@@ -32,6 +32,7 @@ import {
 } from "./InboxRow";
 import { useOwnActivity, withOwnActivity } from "./own-activity";
 import { withMentionedIds } from "../../features/messages/PreviewText";
+import { senderKind } from "./sender-kind";
 import { activityConversation, useActivityMutes } from "./useActivityMutes";
 import {
   useChannelList,
@@ -612,27 +613,12 @@ function InboxList({
       .join(":"),
   );
   const agentIds = new Set(choices.identities.map((agent) => agent.pubkey));
-  const senderKind = (authorId: string) => {
-    if (agentIds.has(authorId) || cachedProfiles.get(authorId)?.isAgent)
-      return "agent";
-    // foldProfiles supplies a fallback for malformed kind 0; require a valid
-    // signed, parsed object before treating absent agent hints as human display evidence.
-    const event = session.profiles.event?.(authorId);
-    if (event) {
-      try {
-        const body: unknown = JSON.parse(event.content);
-        if (body !== null && typeof body === "object" && !Array.isArray(body))
-          return "human";
-      } catch {
-        /* Missing or malformed profile is unknown. */
-      }
-    }
-    return "unknown";
-  };
+  const kindOf = (authorId: string) =>
+    senderKind(session, agentIds, cachedProfiles, authorId);
   const visible = activityItems.filter(
     (item) =>
       (senderFilter === "everyone" ||
-        senderKind(item.authorId) ===
+        kindOf(item.authorId) ===
           (senderFilter === "agents" ? "agent" : "human")) &&
       (!unreadOnly ||
         hasUnread(item) ||
@@ -645,7 +631,7 @@ function InboxList({
           activityReactions,
           (authorId) =>
             senderFilter === "everyone" ||
-            senderKind(authorId) ===
+            kindOf(authorId) ===
               (senderFilter === "agents" ? "agent" : "human"),
         )
       : [];

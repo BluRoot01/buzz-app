@@ -172,3 +172,8 @@
   font-weight: var(--type-weight-normal);
   color: var(--text-metadata);
 }
+
+/* The card's sender filter, above its rows, as Team's view strip sits. */
+.senders {
+  padding-block-end: var(--space-1);
+}

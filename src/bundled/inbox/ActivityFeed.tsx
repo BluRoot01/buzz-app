@@ -41,6 +41,7 @@ import { withMentionedIds } from "../../features/messages/PreviewText";
 import { activityConversation, useActivityMutes } from "./useActivityMutes";
 import type { InboxItem } from "../../features/relay/inbox";
 import { useOwnActivity, withOwnActivity } from "./own-activity";
+import { senderKind } from "./sender-kind";
 import {
   ConversationMenu,
   type ConversationMenuMessage,
@@ -56,6 +57,10 @@ const maxRows = 50;
 
 /** What a compact feed lists: everything, mentions of you, or your threads. */
 export type FeedView = "all" | "mentions" | "threads";
+
+/** Whose conversations a feed lists: everyone's, people's, agents', or the
+ * ones you wrote in, by your newest message. */
+export type FeedSender = "all" | "humans" | "agents" | "you";
 
 /** The row's explicit read, as Activity's Mark as read saves it. */
 async function readRow(session: RelaySession, item: InboxItem) {
@@ -84,6 +89,7 @@ export function ActivityFeed({
   scope,
   navigator,
   view = "all",
+  sender = "all",
   unreadOnly = false,
   onUnreadOnlyChange,
   focusFallback,
@@ -99,6 +105,7 @@ export function ActivityFeed({
   scope: NavigationScope;
   navigator: Navigation;
   view?: FeedView;
+  sender?: FeedSender;
   unreadOnly?: boolean;
   onUnreadOnlyChange?: (value: boolean) => void;
   /** Where focus goes when Mark as read leaves an empty list. */
@@ -163,21 +170,56 @@ export function ActivityFeed({
   }, [session, list.status, list.asOf, refreshAfterRoster]);
   const channelOf = (channelId: string) =>
     list.channels.find((channel) => channel.id === channelId);
+  const bySender = sender === "humans" || sender === "agents";
+  const choices = useSyncExternalStore(
+    session.agentChoices.subscribe,
+    session.agentChoices.snapshot,
+    session.agentChoices.snapshot,
+  );
+  const known = useSyncExternalStore(
+    session.profiles.subscribe,
+    session.profiles.snapshot,
+    session.profiles.snapshot,
+  );
+  // Sorting by sender needs every author's profile, not only the shown rows'.
+  const authorKey = bySender
+    ? [...new Set(inbox.items.map((item) => item.authorId))].sort().join(":")
+    : "";
+  useEffect(() => {
+    if (!authorKey || list.status !== "ready") return;
+    session.agentChoices.ensure();
+    void session.profiles
+      .ensure(authorKey.split(":"), "background")
+      .catch(() => {});
+  }, [session, authorKey, list.status]);
+  const agentIds = new Set(choices.identities.map((agent) => agent.pubkey));
+  const fromSender = (authorId: string) =>
+    !bySender ||
+    senderKind(session, agentIds, known, authorId) ===
+      (sender === "agents" ? "agent" : "human");
   const conversations = inbox.items
     .map((item) =>
       view === "mentions" ? item.mention : activityConversation(item, muted),
     )
     .filter(
       (item): item is InboxItem =>
-        item !== undefined && (view !== "threads" || item.thread),
+        item !== undefined &&
+        (view !== "threads" || item.thread) &&
+        (sender === "you" ? own.has(item.id) : fromSender(item.authorId)),
     );
   // Mentions are about what others said; elsewhere your own messages count.
   const conversationRows = withOwnActivity(
     unreadOnly ? conversations.filter(hasUnread) : conversations,
     inbox.items,
     view === "mentions" ? new Map() : own,
-    (mine) => !unreadOnly && (view === "all" || !!mine.rootId),
-  );
+    (mine) => !unreadOnly && !bySender && (view === "all" || !!mine.rootId),
+  ).map((row) => {
+    // You lists each conversation by your own newest message in it.
+    const mine = row.kind === "conversation" && own.get(row.item.id);
+    return sender === "you" && mine
+      ? { ...row, own: mine, createdAt: mine.createdAt }
+      : row;
+  });
   // Only someone else's message makes a row unread; yours and reactions never do.
   // A row opened while unread is read, and keeps its place while it stays
   // open; once you move on, it settles among the rest by when it was last
@@ -190,12 +232,13 @@ export function ActivityFeed({
   );
   const activity = [
     ...conversationRows,
-    ...(view === "all" && !unreadOnly
+    ...(view === "all" && !unreadOnly && sender !== "you"
       ? reactionRows(
           reactions.items.filter(
             (item) =>
-              !muted.has(item.channelId) ||
-              channelOf(item.channelId)?.channelType === "dm",
+              (!muted.has(item.channelId) ||
+                channelOf(item.channelId)?.channelType === "dm") &&
+              item.events.some((event) => fromSender(event.pubkey)),
           ),
         )
       : []
@@ -436,17 +479,34 @@ export function ActivityFeed({
             title: "No threads",
             description: "Threads you've written in appear here.",
           }
-        : unreadOnly
+        : sender !== "all"
           ? {
-              title: "You're all caught up",
-              description:
-                "No unread mentions, direct messages, or thread replies.",
-            }
-          : {
-              title: "No recent activity",
-              description:
-                "Mentions, direct messages, thread replies, reactions to your messages, and your own recent messages appear here.",
-            };
+              humans: {
+                title: "No conversations with people",
+                description:
+                  "Conversations where people wrote to you appear here.",
+              },
+              agents: {
+                title: "No conversations with agents",
+                description:
+                  "Conversations where agents wrote to you appear here.",
+              },
+              you: {
+                title: "Nothing sent lately",
+                description: "Conversations you've written in appear here.",
+              },
+            }[sender]
+          : unreadOnly
+            ? {
+                title: "You're all caught up",
+                description:
+                  "No unread mentions, direct messages, or thread replies.",
+              }
+            : {
+                title: "No recent activity",
+                description:
+                  "Mentions, direct messages, thread replies, reactions to your messages, and your own recent messages appear here.",
+              };
   return (
     <>
       {failure && (

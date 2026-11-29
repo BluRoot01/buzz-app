@@ -1,12 +1,38 @@
+import type { ReactElement } from "react";
 import type { SidebarSectionBodyProps } from "../../features/channel-navigation/sidebar-sections-service";
 import type { Navigation } from "../../features/navigation/controller";
 import { useRelayConnection } from "../../features/relay/react";
 import type { RelayData } from "../../features/relay/service";
-import { ActivityFeed, type FeedDestination } from "./ActivityFeed";
+import {
+  ChatsCircleIcon,
+  RobotIcon,
+  SendIcon,
+  UsersIcon,
+} from "../../shared/design-system/icons";
+import { Tabs } from "../../shared/design-system/ui/Tabs";
+import {
+  ActivityFeed,
+  type FeedDestination,
+  type FeedSender,
+} from "./ActivityFeed";
 import { useActivityLayout } from "./activity-layout";
+import { selectActivitySender, useActivitySender } from "./activity-sender";
+import styles from "./InboxPreview.module.css";
 import { inboxRouteTarget } from "./route";
 
-/** Activity in a sidebar card: one list, unread first, then newest first. */
+const senders: readonly {
+  value: FeedSender;
+  label: string;
+  icon: ReactElement;
+}[] = [
+  { value: "all", label: "All", icon: <ChatsCircleIcon size={16} /> },
+  { value: "humans", label: "People", icon: <UsersIcon size={16} /> },
+  { value: "agents", label: "Agents", icon: <RobotIcon size={16} /> },
+  { value: "you", label: "Sent by you", icon: <SendIcon size={16} /> },
+];
+
+/** Activity in a sidebar card: one list, unread first, then newest first,
+ * of everyone's conversations, people's, agents' or the ones you wrote in. */
 export function ActivityCard({
   relay,
   navigator,
@@ -14,6 +40,7 @@ export function ActivityCard({
 }: SidebarSectionBodyProps & { relay: RelayData; navigator: Navigation }) {
   const connection = useRelayConnection(relay);
   const layout = useActivityLayout();
+  const sender = useActivitySender();
   const { viewer, scope } = connection;
   if (
     connection.status !== "ready" ||
@@ -28,19 +55,35 @@ export function ActivityCard({
     target.channelId === destination.channelId &&
     (target.threadRootId ?? target.inline) === destination.rootId;
   return (
-    <ActivityFeed
-      key={`${scope}:${connection.generation}`}
-      session={connection.session}
-      scope={{ viewer, communityOrigin: scope.slice(0, -(viewer.length + 1)) }}
-      navigator={navigator}
-      isOpen={isOpen}
-      unreadFirst
-      compact={layout !== "default"}
-      previews={layout === "default2"}
-      showTime={false}
-      // Past the card's 50 rows, the rest are on the Activity page, which
-      // stays open to links even when its sidebar entry is hidden.
-      onSeeAll={() => void navigator.open(inboxRouteTarget({}))}
-    />
+    <>
+      <div className={styles.senders}>
+        <Tabs
+          variant="segmented-icons"
+          size="sm"
+          label="Whose activity"
+          value={sender}
+          onValueChange={selectActivitySender}
+          items={senders}
+        />
+      </div>
+      <ActivityFeed
+        key={`${scope}:${connection.generation}`}
+        session={connection.session}
+        scope={{
+          viewer,
+          communityOrigin: scope.slice(0, -(viewer.length + 1)),
+        }}
+        navigator={navigator}
+        isOpen={isOpen}
+        sender={sender}
+        unreadFirst
+        compact={layout !== "default"}
+        previews={layout === "default2"}
+        showTime={false}
+        // Past the card's 50 rows, the rest are on the Activity page, which
+        // stays open to links even when its sidebar entry is hidden.
+        onSeeAll={() => void navigator.open(inboxRouteTarget({}))}
+      />
+    </>
   );
 }
