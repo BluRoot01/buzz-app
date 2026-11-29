@@ -138,7 +138,8 @@ it("names the one chat once, not on each line inside", () => {
   ).toBeVisible();
   expect(view.container).toHaveTextContent(/^ZFrom#rebase/);
   expect(view.container).not.toHaveTextContent("Zerk");
-  expect(view.container).not.toHaveTextContent("+1");
+  // The count badge, not its text: a timestamp can read "GMT+10".
+  expect(view.container.querySelector(".buzz-badge")).toBeNull();
   view.rerender(
     <RelayedRunPreview
       run={{
