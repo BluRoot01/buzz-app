@@ -245,6 +245,17 @@
 .cards .sidebar .sidebarFilter {
   padding-block-start: 0;
 }
+/* Inside a sheet, the sheet pulls the cards up into its top gap and sets
+   `--sidebar-scroll-overhang` to that gap, so a scrolled list fades out at
+   the sheet's own edge. The first card keeps its place at rest. An empty
+   header still lays out when a floating action makes it flex, so only a
+   header with something in it takes the overhang. */
+.cards .sidebar .sidebarFilter:not(:empty) {
+  padding-block-start: var(--sidebar-scroll-overhang);
+}
+.cards .sidebar .sidebarFilter:not(:empty) + .sidebarBody {
+  --sidebar-scroll-overhang: 0px;
+}
 /* The list owns the space between cards, so a card spaces correctly however
    it is wrapped. Slots are display: contents; a box that groups several cards
    marks itself data-sidebar-card-group and passes the same gap on. */
@@ -266,12 +277,10 @@
   --channel-row-fill-start: 0px;
   --channel-row-fill-end: 0px;
 }
-/* Cards scroll without a visible scrollbar, and cut off cleanly at the edge:
-   a card's own rounded edge already marks where the list ends, and a fade
-   would wash a card out into the lighter sheet behind it. */
+/* Cards scroll without a visible scrollbar. Once scrolled, the list's shared
+   scroll fade lets cards fade out into the panel's top edge. */
 .cards .sidebar .channelList {
-  mask-image: none;
-  padding-block-start: 0;
+  padding-block-start: var(--sidebar-scroll-overhang);
   scrollbar-gutter: auto;
   scrollbar-width: none;
 }

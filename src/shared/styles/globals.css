@@ -343,6 +343,11 @@
   .shell-background:has(> .shell-backdrop) .shell-workspace {
     @apply glass-primary;
   }
+  /* Sidebar cards scroll up through the sheet's top gap to its real edge. */
+  .shell-workspace [data-sidebar-cards] {
+    --sidebar-scroll-overhang: var(--space-panel-gap);
+    margin-block-start: calc(-1 * var(--space-panel-gap));
+  }
   /* Sidebar cards on the sheet repaint `--surface-panel`, so their own fills,
      title actions and nested controls take the card's fill too. */
   .shell-workspace :where([data-sidebar-cards] [data-sidebar-card]) {
