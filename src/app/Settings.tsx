@@ -69,6 +69,7 @@ import type { Communities, Membership } from "../features/communities/service";
 import { PluginImport } from "./PluginImport";
 import { PluginUpdateFailure } from "./PluginUpdates";
 import { AgentPluginRequests } from "./AgentPluginRequests";
+import { PluginDevOverrides } from "./PluginDevOverrides";
 import {
   ManagedPluginUpdate,
   ManagedPlugins,
@@ -1725,6 +1726,13 @@ export function Settings({
                 authorizeGit={authorizePluginGit}
                 holdReview={installRequests?.holdReview}
                 fallbackFocus={() => pluginSection.current}
+              />
+            )}
+            {catalog && (
+              <PluginDevOverrides
+                plugins={plugins}
+                catalog={catalog}
+                busy={busy}
               />
             )}
             {catalog && (

@@ -607,6 +607,7 @@ async fn plugin_import_install(
     imports: tauri::State<'_, Imports>,
     token: String,
     path: String,
+    dev_override: Option<bool>,
 ) -> Result<InstallationResult, String> {
     let imports = imports.inner().clone();
     with_manager(manager, move |m| {
@@ -614,11 +615,15 @@ async fn plugin_import_install(
             .0
             .try_lock()
             .map_err(|_| "Another import is in progress")?;
-        pending
+        let pending = pending
             .as_ref()
-            .ok_or("This import preview expired. Choose the source again.")?
-            .install(&m, &token, &path)
-            .map(|catalog| ready(&m, catalog))
+            .ok_or("This import preview expired. Choose the source again.")?;
+        let catalog = if dev_override == Some(true) {
+            pending.install_dev(&m, &token, &path)?
+        } else {
+            pending.install(&m, &token, &path)?
+        };
+        Ok(ready(&m, catalog))
     })
     .await
 }

@@ -34,6 +34,17 @@ export type BundledPlugin = {
   enabledByDefault?: boolean;
 };
 
+export type DevOverrideNotice = Readonly<{
+  key: string;
+  id: string;
+  name: string;
+  kind: "restored" | "disabled";
+  reason: "idle" | "limit";
+  error?: string;
+}>;
+
+const DEV_OVERRIDE_MAX_SECS = 24 * 60 * 60;
+
 // One configuration observer drives activation, whether or not Settings is mounted.
 export function createPluginManager(
   ctx: Context,
@@ -51,11 +62,14 @@ export function createPluginManager(
         error: null,
       })),
     ),
+    now = () => Math.floor(Date.now() / 1000),
   }: {
     bundled: readonly BundledPlugin[];
     /** Host-owned contributions, independent of optional-plugin storage. */
     builtIn?: readonly BundledPlugin[];
     storage?: PluginStorage | undefined;
+    /** Unix seconds clock, overridable in tests. */
+    now?: (() => number) | undefined;
   },
 ) {
   ctx.provide("react", React);
@@ -98,6 +112,9 @@ export function createPluginManager(
   let closed = false;
   let changes = 0;
   let timer: ReturnType<typeof setTimeout>;
+  let devNotices: readonly DevOverrideNotice[] = [];
+  let expiringDev = false;
+  const failedDevExpiry = new Map<string, number>();
   const listeners = new Set<() => void>();
   const read = () => ({
     configuration,
@@ -121,8 +138,82 @@ export function createPluginManager(
       return;
     configuration = next;
     refreshError = null;
+    if (next.status === "ready") {
+      for (const [id, startedAt] of failedDevExpiry) {
+        const plugin = next.catalog.plugins.find(
+          (item) => item.manifest.id === id,
+        );
+        if (plugin?.devOverride?.startedAt !== startedAt)
+          failedDevExpiry.delete(id);
+      }
+    }
     runtime.reconcile(desiredPlugins());
     publish();
+    void checkExpiredDevOverrides();
+  }
+  async function checkExpiredDevOverrides() {
+    if (closed || busy || expiringDev || configuration.status !== "ready")
+      return;
+    const currentNow = now();
+    const expired = configuration.catalog.plugins.find(
+      (plugin) =>
+        plugin.devOverride &&
+        currentNow >= plugin.devOverride.expiresAt &&
+        failedDevExpiry.get(plugin.manifest.id) !==
+          plugin.devOverride.startedAt,
+    );
+    if (!expired?.devOverride) return;
+    expiringDev = true;
+    const id = expired.manifest.id;
+    const name = expired.manifest.name;
+    const { startedAt } = expired.devOverride;
+    const reason: DevOverrideNotice["reason"] =
+      currentNow >= startedAt + DEV_OVERRIDE_MAX_SECS ? "limit" : "idle";
+    try {
+      const restored = await change("restore-dev", id);
+      if (closed) return;
+      if (restored) {
+        const notice: DevOverrideNotice = {
+          key: `${id}:${startedAt}:restored`,
+          id,
+          name,
+          kind: "restored",
+          reason,
+        };
+        if (!devNotices.some((item) => item.key === notice.key)) {
+          devNotices = [...devNotices, notice];
+          publish();
+        }
+        return;
+      }
+      const failure = error ?? "Could not restore the saved release";
+      failedDevExpiry.set(id, startedAt);
+      const latest =
+        configuration.status === "ready"
+          ? configuration.catalog.plugins.find(
+              (item) => item.manifest.id === id,
+            )
+          : undefined;
+      if (latest?.enabled && latest.devOverride?.startedAt === startedAt) {
+        await change("disable", id);
+      }
+      if (closed) return;
+      const notice: DevOverrideNotice = {
+        key: `${id}:${startedAt}:disabled`,
+        id,
+        name,
+        kind: "disabled",
+        reason,
+        error: failure,
+      };
+      if (!devNotices.some((item) => item.key === notice.key)) {
+        devNotices = [...devNotices, notice];
+        publish();
+      }
+    } finally {
+      expiringDev = false;
+      if (!closed) void checkExpiredDevOverrides();
+    }
   }
   function desiredPlugins() {
     const current = configuration;
@@ -156,7 +247,10 @@ export function createPluginManager(
         getCatalog(),
         "Plugin storage did not respond within 10 seconds",
       );
-      if (!closed && before === changes) accept(next);
+      if (!closed && before === changes) {
+        accept(next);
+        void checkExpiredDevOverrides();
+      }
     } catch (reason) {
       if (!closed && before === changes) {
         if (configuration.status === "ready") {
@@ -254,12 +348,18 @@ export function createPluginManager(
       };
     },
     imports: storage.imports,
-    installImport: (token: string, path: string) =>
+    installImport: (
+      token: string,
+      path: string,
+      options?: { devOverride?: boolean },
+    ) =>
       update(
         () => {
           if (!storage.imports)
             throw new Error("Plugin imports require the desktop app");
-          return storage.imports.install(token, path);
+          return options
+            ? storage.imports.install(token, path, options)
+            : storage.imports.install(token, path);
         },
         10_000,
         true,
@@ -267,6 +367,12 @@ export function createPluginManager(
     change,
     requests,
     reload: (id: string) => update(() => storage.reloadPlugin(id), 120_000),
+    devNotices: () => devNotices,
+    dismissDevNotice: (key: string) => {
+      if (!devNotices.some((item) => item.key === key)) return;
+      devNotices = devNotices.filter((item) => item.key !== key);
+      publish();
+    },
     retryPlugin: (id: string) => {
       if (closed || busy) return false;
       const desired = desiredPlugins();

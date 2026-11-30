@@ -21,6 +21,7 @@ export const REQUEST_VERB: Record<PluginRequest["action"], string> = {
   update: "Update",
   enable: "Enable",
   remove: "Delete",
+  dev: "Run dev build of",
 };
 
 /** Plugin changes agents asked for. Each applies only through the same
@@ -152,6 +153,7 @@ export function RequestReview({
   returnFocus: () => HTMLElement | null;
   onClose: () => void;
 }) {
+  const devOverride = request.action === "dev";
   return !request.source ? (
     <ChangeReview
       plugins={plugins}
@@ -167,6 +169,7 @@ export function RequestReview({
       catalog={catalog}
       busy={busy}
       source={request.requester.name}
+      devOverride={devOverride}
       entry={{
         id: request.pluginId,
         ...request.source,
@@ -178,7 +181,11 @@ export function RequestReview({
         name: request.requester.name,
         reason: request.reason,
       }}
-      recheck={() => plugins.requests.conflict(request.pluginId)}
+      recheck={
+        devOverride
+          ? undefined
+          : () => plugins.requests.conflict(request.pluginId)
+      }
       returnFocus={returnFocus}
       onInstalled={() => plugins.requests.settle(request.id, "approved")}
       onClose={onClose}

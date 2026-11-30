@@ -481,3 +481,59 @@ it.each([
     );
   },
 );
+
+it("reviews a dev override over a managed plugin, shows access diff, and installs with devOverride", async () => {
+  const existing = installed({
+    enabled: true,
+    manifest: { id: "example.tasks", name: "Tasks", apiVersion: 1 },
+    updateSource: {
+      url: "https://plugins.example/tasks.json",
+      sha256: "a".repeat(64),
+    },
+  });
+  const { agent, manager, imports, policy } = await harness([existing]);
+  policy.current = {
+    status: "ready",
+    path: "/managed-plugins.json",
+    source: "Example Org",
+    plugins: [
+      {
+        id: "example.tasks",
+        url: "https://plugins.example/tasks.json",
+        sha256: "a".repeat(64),
+        state: "current",
+      },
+    ],
+    problems: [],
+  };
+  const { requestId } = await agent.request({
+    action: "dev",
+    id: "example.tasks",
+    repository: "/src/plugins",
+    path: "tasks",
+    reason: "Fix Tasks settings",
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Review Tasks" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Run Tasks in dev mode",
+  });
+  expect(
+    within(dialog).getByRole("button", {
+      name: /Connect to https:\/\/tasks\.example\.com/,
+    }),
+  ).toBeInTheDocument();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Start dev mode" }),
+  );
+  await waitFor(() =>
+    expect(manager.installImport).toHaveBeenCalledWith("preview", "tasks", {
+      devOverride: true,
+    }),
+  );
+  expect(imports.folder).toHaveBeenCalledWith("/src/plugins");
+  expect(agent.status(requestId)).toEqual({
+    state: "approved",
+    action: "dev",
+    pluginId: "example.tasks",
+  });
+});

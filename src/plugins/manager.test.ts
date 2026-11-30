@@ -626,3 +626,131 @@ it("offers agents the plugins it reads, through the context", async () => {
     plugins: [{ id: "example", enabled: true, bundled: true }],
   });
 });
+
+it("auto-restores an expired dev override and emits a dismissible notice", async () => {
+  let clock = 10_000;
+  const restored = ready(true, false);
+  const devCatalog: StorageResult = {
+    status: "ready",
+    externalPluginsPaused: false,
+    catalog: {
+      profile: "test",
+      location: "test",
+      plugins: [
+        {
+          manifest: { id: "example.dev", name: "Example Dev", apiVersion: 1 },
+          source: "external",
+          enabled: true,
+          revision: "dev1",
+          previous: "rel1",
+          reloadable: true,
+          updateSource: { root: "/src/dev", path: "." },
+          error: null,
+          devOverride: {
+            releaseRevision: "rel1",
+            releaseSource: {
+              url: "https://plugins.example/dev.json",
+              sha256: "a".repeat(64),
+            },
+            startedAt: 1000,
+            lastActivity: 1000,
+            expiresAt: 8200,
+          },
+        },
+      ],
+    },
+  };
+  const changePlugin = vi.fn(async () => restored);
+  const root = new Context();
+  roots.push(root);
+  const plugins = createPluginManager(root, {
+    bundled: [],
+    now: () => clock,
+    storage: {
+      getCatalog: vi.fn(async () => devCatalog),
+      changePlugin,
+      recoverSettings: vi.fn(async () => restored),
+      readModule: vi.fn(async () => ""),
+      reloadPlugin: vi.fn(async () => restored),
+    },
+  });
+  managers.push(plugins);
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.waitFor(() =>
+    expect(changePlugin).toHaveBeenCalledWith("restore-dev", "example.dev"),
+  );
+  const notices = plugins.devNotices();
+  expect(notices).toEqual([
+    {
+      key: "example.dev:1000:restored",
+      id: "example.dev",
+      name: "Example Dev",
+      kind: "restored",
+      reason: "idle",
+    },
+  ]);
+  plugins.dismissDevNotice("example.dev:1000:restored");
+  expect(plugins.devNotices()).toEqual([]);
+  clock += 1;
+});
+
+it("disables an expired dev override when restore-dev fails", async () => {
+  const devCatalog: StorageResult = {
+    status: "ready",
+    externalPluginsPaused: false,
+    catalog: {
+      profile: "test",
+      location: "test",
+      plugins: [
+        {
+          manifest: { id: "example.dev", name: "Example Dev", apiVersion: 1 },
+          source: "external",
+          enabled: true,
+          revision: "dev1",
+          previous: "rel1",
+          reloadable: true,
+          updateSource: { root: "/src/dev", path: "." },
+          error: null,
+          devOverride: {
+            releaseRevision: "rel1",
+            startedAt: 1000,
+            lastActivity: 1000,
+            expiresAt: 8200,
+          },
+        },
+      ],
+    },
+  };
+  const disabledCatalog = structuredClone(devCatalog);
+  if (disabledCatalog.status === "ready" && disabledCatalog.catalog.plugins[0])
+    disabledCatalog.catalog.plugins[0].enabled = false;
+  const changePlugin = vi.fn(async (action: string) => {
+    if (action === "restore-dev") throw new Error("Release artifact missing");
+    return disabledCatalog;
+  });
+  const root = new Context();
+  roots.push(root);
+  const plugins = createPluginManager(root, {
+    bundled: [],
+    now: () => 100_000,
+    storage: {
+      getCatalog: vi.fn(async () => devCatalog),
+      changePlugin,
+      recoverSettings: vi.fn(async () => disabledCatalog),
+      readModule: vi.fn(async () => ""),
+      reloadPlugin: vi.fn(async () => disabledCatalog),
+    },
+  });
+  managers.push(plugins);
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.waitFor(() =>
+    expect(changePlugin).toHaveBeenCalledWith("disable", "example.dev"),
+  );
+  expect(plugins.devNotices()).toEqual([
+    expect.objectContaining({
+      id: "example.dev",
+      kind: "disabled",
+      reason: "limit",
+    }),
+  ]);
+});

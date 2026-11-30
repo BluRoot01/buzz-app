@@ -34,6 +34,8 @@ const LOAD_FROM_FOLDER =
   "Ask your owner to open Settings → Plugins → Manage plugins, choose Add, then Browse under Add from folder (not drag and drop, which keeps no folder to reload), pick the folder with manifest.json and plugin.js, review it and choose Install plugin. Then call plugin_reload after each change.";
 const REVIEW_ACCESS =
   "The build's manifest.host differs from what your owner approved. Ask them to open Settings → Plugins, open this plugin and choose Update to review the new host access, or put manifest.host back.";
+const REVIEW_DEV_ACCESS =
+  'The build\'s manifest.host differs from what your owner approved. Call plugin_request with action "dev" so your owner can review the new host access, or put manifest.host back.';
 
 const idArg = (args: Record<string, unknown>) => {
   if (typeof args.id !== "string" || !args.id)
@@ -185,6 +187,7 @@ export function registerPluginDevelopmentTools(host: PluginDevelopmentHost) {
         error: state?.error ?? plugin.error,
         reloadable: plugin.reloadable,
         folder: folder(plugin),
+        devOverride: plugin.devOverride ?? null,
         host: plugin.manifest.host ?? null,
         registered,
       });
@@ -249,7 +252,9 @@ export function registerPluginDevelopmentTools(host: PluginDevelopmentHost) {
     if (refused) {
       const again = await restore();
       const nextStep = /host access changed/i.test(refused)
-        ? REVIEW_ACCESS
+        ? plugin.devOverride
+          ? REVIEW_DEV_ACCESS
+          : REVIEW_ACCESS
         : "Fix the build in the plugin's folder (it needs manifest.json and plugin.js with the same manifest id), then call plugin_reload again.";
       return failed("reload", alsoFailed(refused, again), nextStep);
     }

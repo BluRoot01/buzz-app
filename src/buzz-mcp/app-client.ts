@@ -364,6 +364,10 @@ export function appClient(
           check();
           return plugins.disable(id);
         },
+        stopDev: (id) => {
+          check();
+          return plugins.stopDev(id);
+        },
         request: (input) => {
           check();
           return plugins.request(input);

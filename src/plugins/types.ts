@@ -1,5 +1,17 @@
 import type { PluginManifest } from "./api";
 
+export type DevOverrideInfo = {
+  releaseRevision: string;
+  releaseSource?:
+    | { root: string; path: string }
+    | { repository: string; reference: string; path: string; commit?: string }
+    | { url: string; sha256: string }
+    | null;
+  startedAt: number;
+  lastActivity: number;
+  expiresAt: number;
+};
+
 export type PluginInfo = {
   manifest: PluginManifest;
   source: "bundled" | "external";
@@ -20,6 +32,7 @@ export type PluginInfo = {
   readmeRevision?: string | null;
   iconPngRevision?: string | null;
   iconJpgRevision?: string | null;
+  devOverride?: DevOverrideInfo | null;
 };
 export type PluginRelease = Pick<PluginInfo, "revision" | "publisher">;
 
@@ -33,6 +46,8 @@ export type ManagementAction =
   | "disable"
   | "remove"
   | "rollback"
+  | "restore-dev"
+  | "extend-dev"
   | "enable-update-checks"
   | "disable-update-checks";
 
@@ -146,6 +161,10 @@ export type PluginImports = {
     authorization?: string,
     scope?: GitScope,
   ): Promise<ImportPreview | null>;
-  install(token: string, path: string): Promise<StorageResult>;
+  install(
+    token: string,
+    path: string,
+    options?: { devOverride?: boolean },
+  ): Promise<StorageResult>;
   discard(token: string): Promise<void>;
 };

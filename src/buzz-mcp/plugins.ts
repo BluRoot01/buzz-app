@@ -37,12 +37,13 @@ const ACTIONS: readonly PluginRequestAction[] = [
   "update",
   "enable",
   "remove",
+  "dev",
 ];
 
 export const PLUGIN_TOOLS: readonly Tool[] = [
   tool(
     "plugin_list",
-    "List this device's plugins: enabled, bundled, revision and source.",
+    "List this device's plugins: enabled, bundled, revision, source and any active dev mode override.",
     {},
   ),
   tool(
@@ -58,17 +59,24 @@ export const PLUGIN_TOOLS: readonly Tool[] = [
     ["id"],
   ),
   tool(
+    "plugin_dev_stop",
+    "Restore an installed plugin running in dev mode back to its saved release now. Nothing asks your owner.",
+    { id: str },
+    ["id"],
+  ),
+  tool(
     "plugin_request",
-    "Ask your owner to install, update, enable or remove a plugin. This posts a card with Review and Decline in this conversation, and nothing changes until they confirm it there (or in Settings → Manage plugins). install takes repository, and path when plugin_discover finds several; the others take id. update reads the plugin's recorded repository at reference, or its folder again.",
+    "Ask your owner to install, update, enable, remove, or run a dev build of a plugin. This posts a card with Review and Decline in this conversation, and nothing changes until they confirm it there (or in Settings → Manage plugins). install takes repository, and path when plugin_discover finds several; dev takes id and an absolute local folder path in repository (plus optional path) to run a local build over an already-installed external plugin for up to 2h idle / 24h max while keeping the release saved; the others take id. update reads the plugin's recorded repository at reference, or its folder again.",
     {
       action: { type: "string", enum: ACTIONS },
       id: {
         ...str,
-        description: "Plugin id; checked against what install finds.",
+        description:
+          "Plugin id; required for dev/update/enable/remove and checked against what install finds.",
       },
       repository: {
         ...repository,
-        description: `${repository.description} Or an absolute local folder path, which installs linked to the folder as Settings' Browse does.`,
+        description: `${repository.description} Or an absolute local folder path, used by install (linked to the folder) and dev (temporary override over an installed plugin).`,
       },
       reference,
       path: str,
@@ -141,6 +149,11 @@ export async function callPluginTool(
       const id = text(args.id);
       if (!id) throw new Error("id is required");
       return JSON.stringify(await plugins.disable(id));
+    }
+    case "plugin_dev_stop": {
+      const id = text(args.id);
+      if (!id) throw new Error("id is required");
+      return JSON.stringify(await plugins.stopDev(id));
     }
     case "plugin_request": {
       const action = ACTIONS.find((item) => item === args.action);

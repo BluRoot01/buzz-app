@@ -683,6 +683,44 @@ fn is_reserved(id: &str) -> bool {
     BUILT_IN.contains(&id) || is_bundled(id)
 }
 
+pub const DEV_OVERRIDE_IDLE_SECS: u64 = 2 * 60 * 60;
+pub const DEV_OVERRIDE_MAX_SECS: u64 = 24 * 60 * 60;
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DevOverride {
+    release_revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    release_signature: Option<Event>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    release_source: Option<InstallSource>,
+    started_at: u64,
+    last_activity: u64,
+}
+impl DevOverride {
+    fn expires_at(&self) -> u64 {
+        self.last_activity
+            .saturating_add(DEV_OVERRIDE_IDLE_SECS)
+            .min(self.started_at.saturating_add(DEV_OVERRIDE_MAX_SECS))
+    }
+    fn info(&self) -> DevOverrideInfo {
+        DevOverrideInfo {
+            release_revision: self.release_revision.clone(),
+            release_source: self.release_source.clone(),
+            started_at: self.started_at,
+            last_activity: self.last_activity,
+            expires_at: self.expires_at(),
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Installed {
@@ -706,6 +744,8 @@ struct Installed {
     icon_png_revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     icon_jpg_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dev_override: Option<DevOverride>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -993,6 +1033,17 @@ fn saved_human_secret(bytes: &[u8]) -> Result<&str> {
     }
     Ok(text)
 }
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DevOverrideInfo {
+    pub release_revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_source: Option<InstallSource>,
+    pub started_at: u64,
+    pub last_activity: u64,
+    pub expires_at: u64,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginInfo {
@@ -1011,6 +1062,8 @@ pub struct PluginInfo {
     pub readme_revision: Option<String>,
     pub icon_png_revision: Option<String>,
     pub icon_jpg_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dev_override: Option<DevOverrideInfo>,
 }
 
 #[derive(Default, Serialize)]
@@ -1328,6 +1381,7 @@ impl Manager {
                     readme_revision: None,
                     icon_png_revision: None,
                     icon_jpg_revision: None,
+                    dev_override: None,
                 }
             })
             .collect();
@@ -1374,6 +1428,7 @@ impl Manager {
                 readme_revision: p.readme_revision,
                 icon_png_revision: p.icon_png_revision,
                 icon_jpg_revision: p.icon_jpg_revision,
+                dev_override: p.dev_override.as_ref().map(DevOverride::info),
             });
         }
         Ok(Catalog {
@@ -1463,11 +1518,103 @@ impl Manager {
                 readme_revision,
                 icon_png_revision,
                 icon_jpg_revision,
+                dev_override: None,
             },
         );
         self.save(&registry)?;
         committed()?;
         Ok(true)
+    }
+    /// Temporarily run a local folder build in place of an already-installed external plugin,
+    /// keeping the original release pinned in `dev_override` across subsequent reloads until
+    /// restored or expired.
+    pub(crate) fn install_dev_override(
+        &self,
+        release: &Release,
+        source: InstallSource,
+    ) -> Result<Catalog> {
+        self.install_dev_override_at(release, source, now_secs())
+    }
+    fn install_dev_override_at(
+        &self,
+        release: &Release,
+        source: InstallSource,
+        now: u64,
+    ) -> Result<Catalog> {
+        if !matches!(source, InstallSource::Folder(_)) {
+            return Err("Dev mode requires a local plugin folder".into());
+        }
+        let bytes = &release.bytes;
+        let artifact = release.artifact()?;
+        self.trust()
+            .check(release.publisher().as_deref(), trust::own_publisher)?;
+        let manifest = artifact.manifest.clone();
+        let readme_revision = artifact.readme_revision();
+        let icon_png_revision = icon_revision(artifact.icon_png.as_deref());
+        let icon_jpg_revision = icon_revision(artifact.icon_jpg.as_deref());
+        let revision = hash(bytes);
+        {
+            let _lock = self.lock()?;
+            let mut registry = self.read()?;
+            let old = registry
+                .installed
+                .get(&manifest.id)
+                .ok_or("Plugin is not installed")?;
+            let dev_override = match &old.dev_override {
+                Some(existing) => DevOverride {
+                    last_activity: now,
+                    ..existing.clone()
+                },
+                None => {
+                    if matches!(old.current_source, Some(InstallSource::Folder(_))) {
+                        return Err("Plugin is already installed from a folder; edit it there and use plugin_reload".into());
+                    }
+                    DevOverride {
+                        release_revision: old.current.clone(),
+                        release_signature: old.current_signature.clone(),
+                        release_source: old.current_source.clone(),
+                        started_at: now,
+                        last_activity: now,
+                    }
+                }
+            };
+            let (previous, previous_signature, previous_source) = if old.current == revision {
+                (
+                    old.previous.clone(),
+                    old.previous_signature.clone(),
+                    old.previous_source.clone(),
+                )
+            } else {
+                (
+                    Some(old.current.clone()),
+                    old.current_signature.clone(),
+                    old.current_source.clone(),
+                )
+            };
+            let enabled = old.enabled;
+            let update_checks = old.update_checks;
+            atomic_write(&self.artifact_path(&manifest.id, &revision), bytes)?;
+            registry.installed.insert(
+                manifest.id.clone(),
+                Installed {
+                    manifest,
+                    current: revision,
+                    current_signature: release.signature.clone(),
+                    current_source: Some(source),
+                    previous,
+                    previous_signature,
+                    previous_source,
+                    enabled,
+                    update_checks,
+                    readme_revision,
+                    icon_png_revision,
+                    icon_jpg_revision,
+                    dev_override: Some(dev_override),
+                },
+            );
+            self.save(&registry)?;
+        }
+        self.catalog()
     }
     pub fn change(&self, action: &str, id: &str) -> Result<Catalog> {
         valid_id(id)?;
@@ -1522,6 +1669,12 @@ impl Manager {
                             return Err(SIGNED_ROLLBACK_ERROR.into());
                         }
                         let a = self.artifact(id, &previous, p.previous_signature.as_ref())?;
+                        if p.dev_override
+                            .as_ref()
+                            .is_some_and(|dev| dev.release_revision == previous)
+                        {
+                            p.dev_override = None;
+                        }
                         p.current = previous;
                         p.current_signature = p.previous_signature.take();
                         p.current_source = p.previous_source.take();
@@ -1530,6 +1683,29 @@ impl Manager {
                         p.icon_png_revision = icon_revision(a.icon_png.as_deref());
                         p.icon_jpg_revision = icon_revision(a.icon_jpg.as_deref());
                         p.manifest = a.manifest;
+                    }
+                    "restore-dev" => {
+                        let dev = p.dev_override.clone().ok_or("Plugin is not in dev mode")?;
+                        let a = self.artifact(
+                            id,
+                            &dev.release_revision,
+                            dev.release_signature.as_ref(),
+                        )?;
+                        p.current = dev.release_revision;
+                        p.current_signature = dev.release_signature;
+                        p.current_source = dev.release_source;
+                        p.previous = None;
+                        p.previous_signature = None;
+                        p.previous_source = None;
+                        p.dev_override = None;
+                        p.readme_revision = a.readme_revision();
+                        p.icon_png_revision = icon_revision(a.icon_png.as_deref());
+                        p.icon_jpg_revision = icon_revision(a.icon_jpg.as_deref());
+                        p.manifest = a.manifest;
+                    }
+                    "extend-dev" => {
+                        let dev = p.dev_override.as_mut().ok_or("Plugin is not in dev mode")?;
+                        dev.last_activity = now_secs();
                     }
                     _ => return Err("Unknown management action".into()),
                 }
@@ -1652,6 +1828,9 @@ impl Manager {
             plugin.readme_revision = readme_revision;
             plugin.icon_png_revision = icon_png_revision;
             plugin.icon_jpg_revision = icon_jpg_revision;
+            if let Some(dev) = &mut plugin.dev_override {
+                dev.last_activity = now_secs();
+            }
             self.save(&registry)?;
         }
         self.catalog()
@@ -3553,5 +3732,240 @@ mod tests {
                 assert_eq!(manifest.validate().is_ok(), valid);
             }
         }
+    }
+
+    #[test]
+    fn dev_override_pins_release_across_reloads_and_restores_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager =
+            super::Manager::open(Some(dir.path().to_path_buf()), "default", false).unwrap();
+        let release_dir = dir.path().join("release");
+        fs::create_dir_all(&release_dir).unwrap();
+        fs::write(
+            release_dir.join("manifest.json"),
+            r#"{"id":"example.dev","name":"Example","apiVersion":1}"#,
+        )
+        .unwrap();
+        fs::write(release_dir.join("plugin.js"), "export const v = 'release';").unwrap();
+        let release_source = super::InstallSource::Url(super::UrlSource {
+            url: "https://plugins.example/example.json".into(),
+            sha256: "a".repeat(64),
+        });
+        let release = super::prepare_artifact(&release_dir).unwrap();
+        let catalog = manager
+            .install_artifact(&release, Some(release_source.clone()))
+            .unwrap();
+        let release_rev = catalog
+            .plugins
+            .iter()
+            .find(|p| p.manifest.id == "example.dev")
+            .unwrap()
+            .revision
+            .clone();
+        manager.change("enable", "example.dev").unwrap();
+
+        let dev_dir = dir.path().join("dev");
+        fs::create_dir_all(&dev_dir).unwrap();
+        fs::write(
+            dev_dir.join("manifest.json"),
+            r#"{"id":"example.dev","name":"Example","apiVersion":1}"#,
+        )
+        .unwrap();
+        fs::write(dev_dir.join("plugin.js"), "export const v = 'dev-1';").unwrap();
+        let dev_source = super::InstallSource::Folder(
+            super::ReloadSource::folder(dev_dir.canonicalize().unwrap(), ".".into()).unwrap(),
+        );
+        let started_at = 1_700_000_000;
+        let catalog = manager
+            .install_dev_override_at(
+                &super::prepare_artifact(&dev_dir).unwrap(),
+                dev_source.clone(),
+                started_at,
+            )
+            .unwrap();
+        let plugin = catalog
+            .plugins
+            .iter()
+            .find(|p| p.manifest.id == "example.dev")
+            .unwrap();
+        assert!(plugin.enabled);
+        assert!(plugin.reloadable);
+        assert_eq!(plugin.update_source.as_ref(), Some(&dev_source));
+        let dev = plugin.dev_override.as_ref().unwrap();
+        assert_eq!(dev.release_revision, release_rev);
+        assert_eq!(dev.release_source.as_ref(), Some(&release_source));
+        assert_eq!(dev.started_at, started_at);
+        assert_eq!(dev.expires_at, started_at + super::DEV_OVERRIDE_IDLE_SECS);
+
+        // Reload twice so `previous` no longer points at `release_rev`.
+        for version in ["dev-2", "dev-3"] {
+            fs::write(
+                dev_dir.join("plugin.js"),
+                format!("export const v = '{version}';"),
+            )
+            .unwrap();
+            manager.change("disable", "example.dev").unwrap();
+            manager.reload("example.dev").unwrap();
+            manager.change("enable", "example.dev").unwrap();
+        }
+        let after_reloads = manager.catalog().unwrap();
+        let plugin = after_reloads
+            .plugins
+            .iter()
+            .find(|p| p.manifest.id == "example.dev")
+            .unwrap();
+        assert_ne!(plugin.previous.as_deref(), Some(release_rev.as_str()));
+        let dev = plugin.dev_override.as_ref().unwrap();
+        assert_eq!(dev.release_revision, release_rev);
+        assert!(dev.last_activity >= started_at);
+        assert!(dev.expires_at <= started_at + super::DEV_OVERRIDE_MAX_SECS);
+
+        // extend-dev refreshes last_activity while staying capped at 24h.
+        let extended = manager.change("extend-dev", "example.dev").unwrap();
+        let extended_dev = extended
+            .plugins
+            .iter()
+            .find(|p| p.manifest.id == "example.dev")
+            .unwrap()
+            .dev_override
+            .as_ref()
+            .unwrap();
+        assert!(extended_dev.last_activity >= dev.last_activity);
+        assert!(extended_dev.expires_at <= started_at + super::DEV_OVERRIDE_MAX_SECS);
+
+        // Re-applying dev override (e.g. after manifest.host changes) keeps original release & started_at.
+        fs::write(
+            dev_dir.join("manifest.json"),
+            r#"{"id":"example.dev","name":"Example","apiVersion":1,"host":{"files":true}}"#,
+        )
+        .unwrap();
+        let updated = manager
+            .install_dev_override_at(
+                &super::prepare_artifact(&dev_dir).unwrap(),
+                dev_source,
+                started_at + super::DEV_OVERRIDE_MAX_SECS + 3600,
+            )
+            .unwrap();
+        let plugin = updated
+            .plugins
+            .iter()
+            .find(|p| p.manifest.id == "example.dev")
+            .unwrap();
+        assert_eq!(
+            plugin.dev_override.as_ref().unwrap().release_revision,
+            release_rev
+        );
+        assert_eq!(plugin.dev_override.as_ref().unwrap().started_at, started_at);
+        // Expiry stays capped at started_at + 24h even if last_activity passes it.
+        assert_eq!(
+            plugin.dev_override.as_ref().unwrap().expires_at,
+            started_at + super::DEV_OVERRIDE_MAX_SECS
+        );
+
+        // Restore brings back the exact original release, source and manifest offline.
+        let restored = manager.change("restore-dev", "example.dev").unwrap();
+        let plugin = restored
+            .plugins
+            .iter()
+            .find(|p| p.manifest.id == "example.dev")
+            .unwrap();
+        assert_eq!(plugin.revision, release_rev);
+        assert_eq!(plugin.update_source.as_ref(), Some(&release_source));
+        assert!(plugin.dev_override.is_none());
+        assert!(plugin.previous.is_none());
+        assert!(plugin.manifest.host.is_none());
+        assert!(plugin.enabled);
+        assert_eq!(
+            manager.module("example.dev", &release_rev).unwrap(),
+            "export const v = 'release';"
+        );
+    }
+
+    #[test]
+    fn dev_override_rejects_folder_plugin_and_preserves_signed_release_on_restore() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager =
+            super::Manager::open(Some(dir.path().to_path_buf()), "default", false).unwrap();
+
+        // A plain folder install refuses dev override.
+        let folder = dir.path().join("folder-plugin");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("manifest.json"),
+            r#"{"id":"example.folder","name":"Folder","apiVersion":1}"#,
+        )
+        .unwrap();
+        fs::write(folder.join("plugin.js"), "export const v = 1;").unwrap();
+        manager.install(&folder).unwrap();
+        let folder_source = super::InstallSource::Folder(
+            super::ReloadSource::folder(folder.canonicalize().unwrap(), ".".into()).unwrap(),
+        );
+        let err = match manager
+            .install_dev_override(&super::prepare_artifact(&folder).unwrap(), folder_source)
+        {
+            Ok(_) => panic!("folder install should refuse dev override"),
+            Err(error) => error,
+        };
+        assert!(err.contains("already installed from a folder"));
+
+        // A signed release can be overridden locally and restores with its signature intact.
+        let signed_dir = dir.path().join("signed-release");
+        fs::create_dir_all(&signed_dir).unwrap();
+        fs::write(
+            signed_dir.join("manifest.json"),
+            r#"{"id":"example.signed","name":"Signed","apiVersion":1}"#,
+        )
+        .unwrap();
+        fs::write(signed_dir.join("plugin.js"), "export const v = 'signed';").unwrap();
+        sign_source(&signed_dir);
+        let signed_release = super::prepare_artifact(&signed_dir).unwrap();
+        let release_pub = signed_release.publisher().unwrap();
+        let release_source = super::InstallSource::Url(super::UrlSource {
+            url: "https://plugins.example/signed.json".into(),
+            sha256: "b".repeat(64),
+        });
+        let catalog = manager
+            .install_artifact(&signed_release, Some(release_source))
+            .unwrap();
+        let release_rev = catalog
+            .plugins
+            .iter()
+            .find(|p| p.manifest.id == "example.signed")
+            .unwrap()
+            .revision
+            .clone();
+
+        let dev_dir = dir.path().join("signed-dev");
+        fs::create_dir_all(&dev_dir).unwrap();
+        fs::write(
+            dev_dir.join("manifest.json"),
+            r#"{"id":"example.signed","name":"Signed","apiVersion":1}"#,
+        )
+        .unwrap();
+        fs::write(dev_dir.join("plugin.js"), "export const v = 'local';").unwrap();
+        let dev_source = super::InstallSource::Folder(
+            super::ReloadSource::folder(dev_dir.canonicalize().unwrap(), ".".into()).unwrap(),
+        );
+        let catalog = manager
+            .install_dev_override(&super::prepare_artifact(&dev_dir).unwrap(), dev_source)
+            .unwrap();
+        let overridden = catalog
+            .plugins
+            .iter()
+            .find(|p| p.manifest.id == "example.signed")
+            .unwrap();
+        assert!(overridden.dev_override.is_some());
+        assert!(!overridden.has_signature);
+
+        let restored = manager.change("restore-dev", "example.signed").unwrap();
+        let plugin = restored
+            .plugins
+            .iter()
+            .find(|p| p.manifest.id == "example.signed")
+            .unwrap();
+        assert_eq!(plugin.revision, release_rev);
+        assert!(plugin.has_signature);
+        assert_eq!(plugin.publisher.as_deref(), Some(release_pub.as_str()));
+        assert!(plugin.dev_override.is_none());
     }
 }

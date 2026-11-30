@@ -649,4 +649,135 @@ describe("owner-held boundaries", () => {
       "buzz.moderation needs admin access; enable it in Settings",
     );
   });
+
+  it("queues a local folder dev override over an installed managed plugin", async () => {
+    const { agent, requests, checkPath } = harness(
+      catalog(
+        plugin("example.notes", {
+          updateSource: {
+            url: "https://plugins.example/notes.json",
+            sha256: "a".repeat(64),
+          },
+        }),
+      ),
+      undefined,
+      policy("example.notes"),
+    );
+    checkPath.mockResolvedValueOnce({
+      token: "",
+      source: "/real/notes",
+      commit: null,
+      warnings: [],
+      candidates: [
+        {
+          path: ".",
+          revision: "dev1",
+          manifest: { id: "example.notes", name: "Notes", apiVersion: 1 },
+        },
+      ],
+    });
+    const queued = await agent.request({
+      action: "dev",
+      id: "example.notes",
+      repository: "/src/notes",
+      reason,
+    });
+    expect(queued).toMatchObject({
+      action: "dev",
+      applied: false,
+      pluginName: "EXAMPLE.NOTES",
+    });
+    expect(requests.pending()[0]).toMatchObject({
+      action: "dev",
+      pluginId: "example.notes",
+      source: { folder: "/real/notes", path: "." },
+    });
+  });
+
+  it("refuses dev mode for bundled or plain folder plugins, and allows re-request while already in dev mode", async () => {
+    const { agent, checkPath } = harness(
+      catalog(
+        plugin("buzz.channels", { source: "bundled" }),
+        plugin("example.local", {
+          reloadable: true,
+          updateSource: { root: "/src/local", path: "." },
+        }),
+        plugin("example.notes", {
+          reloadable: true,
+          updateSource: { root: "/src/notes", path: "." },
+          devOverride: {
+            releaseRevision: "rel",
+            releaseSource: {
+              url: "https://plugins.example/notes.json",
+              sha256: "a".repeat(64),
+            },
+            startedAt: 1000,
+            lastActivity: 1000,
+            expiresAt: 8200,
+          },
+        }),
+      ),
+    );
+    await expect(
+      agent.request({
+        action: "dev",
+        id: "buzz.channels",
+        repository: "/src/ch",
+        reason,
+      }),
+    ).rejects.toThrow("Bundled plugins cannot run in dev mode");
+    await expect(
+      agent.request({
+        action: "dev",
+        id: "example.local",
+        repository: "/src/local",
+        reason,
+      }),
+    ).rejects.toThrow("already installed from a folder");
+    checkPath.mockResolvedValueOnce({
+      token: "",
+      source: "/src/notes",
+      commit: null,
+      warnings: [],
+      candidates: [
+        {
+          path: ".",
+          revision: "dev2",
+          manifest: { id: "example.notes", name: "Notes", apiVersion: 1 },
+        },
+      ],
+    });
+    await expect(
+      agent.request({
+        action: "dev",
+        id: "example.notes",
+        repository: "/src/notes",
+        reason,
+      }),
+    ).resolves.toMatchObject({ action: "dev", applied: false });
+  });
+
+  it("stopDev restores a plugin in dev mode and refuses one that is not", async () => {
+    const { agent, change } = harness(
+      catalog(
+        plugin("example.notes", {
+          devOverride: {
+            releaseRevision: "rel",
+            startedAt: 1000,
+            lastActivity: 1000,
+            expiresAt: 8200,
+          },
+        }),
+        plugin("example.local"),
+      ),
+    );
+    await expect(agent.stopDev("example.local")).rejects.toThrow(
+      "is not running in dev mode",
+    );
+    expect(await agent.stopDev("example.notes")).toEqual({
+      id: "example.notes",
+      restored: true,
+    });
+    expect(change).toHaveBeenCalledWith("restore-dev", "example.notes");
+  });
 });

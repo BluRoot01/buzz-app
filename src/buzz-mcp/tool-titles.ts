@@ -72,6 +72,7 @@ export const TOOL_TITLES = {
   plugin_list: "List plugins",
   plugin_discover: "Discover plugins",
   plugin_disable: "Disable plugin",
+  plugin_dev_stop: "Stop plugin dev mode",
   plugin_request: "Request plugin change",
   plugin_request_status: "Check plugin request",
   settings_list: "List settings",

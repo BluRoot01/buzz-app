@@ -291,6 +291,7 @@ export function ManagedPluginReview({
   busy: managing,
   source,
   entry,
+  devOverride = false,
   authorizeGit,
   holdReview,
   requestedBy,
@@ -308,6 +309,8 @@ export function ManagedPluginReview({
   source: string;
   /** The live recommendation; undefined once the policy no longer lists it. */
   entry: ReviewEntry | undefined;
+  /** Run a local folder build temporarily over an already-installed plugin. */
+  devOverride?: boolean | undefined;
   authorizeGit?: Authorize | undefined;
   holdReview?: (() => () => void) | undefined;
   /** An agent's request, reviewed in place of a recommendation. */
@@ -387,7 +390,7 @@ export function ManagedPluginReview({
               signed?.token,
               ...gitScope(wanted.commit, wanted.path),
             )
-          : wanted.state === "missing"
+          : wanted.state === "missing" || devOverride
             ? await imports.folder(wanted.folder)
             : await imports.previewFolder(wanted.id);
         if (!preview) throw new Error("No plugin source found.");
@@ -464,7 +467,7 @@ export function ManagedPluginReview({
   const updating = !!existing;
   const sameRevision = !!candidate && candidate.revision === existing?.revision;
   const rollbackWarning =
-    existing?.source === "external"
+    !devOverride && existing?.source === "external"
       ? importRollbackWarning(candidate, existing)
       : null;
 
@@ -496,7 +499,11 @@ export function ManagedPluginReview({
     const value = review.preview.token;
     const unconfirm = confirm?.();
     try {
-      const success = await plugins.installImport(value, candidate.path);
+      const success = devOverride
+        ? await plugins.installImport(value, candidate.path, {
+            devOverride: true,
+          })
+        : await plugins.installImport(value, candidate.path);
       if (!success) {
         setFrozen(undefined);
         setReview({
@@ -567,7 +574,9 @@ export function ManagedPluginReview({
       initialFocus={cancel}
       title={
         ready ? (
-          updating ? (
+          devOverride ? (
+            `Run ${name} in dev mode`
+          ) : updating ? (
             `Update ${name}`
           ) : (
             <>
@@ -579,11 +588,13 @@ export function ManagedPluginReview({
         )
       }
       description={
-        ready && !updating
-          ? `${requestedBy ? `Requested by ${requestedBy.name}` : `Recommended by ${source}`}. Only install code you trust.`
-          : undefined
+        ready && devOverride
+          ? `${requestedBy ? `Requested by ${requestedBy.name}. ` : ""}Runs this local build in place of the installed release and reverts after 2 hours idle (24 hours max). Only run code you trust.`
+          : ready && !updating
+            ? `${requestedBy ? `Requested by ${requestedBy.name}` : `Recommended by ${source}`}. Only install code you trust.`
+            : undefined
       }
-      size={ready && updating ? "compact" : "wide"}
+      size={ready && updating && !devOverride ? "compact" : "wide"}
       preventClose={installing}
       dismissOnOutsideClick
       finalFocus={returnFocus}
@@ -618,7 +629,11 @@ export function ManagedPluginReview({
               loading={installing}
               onClick={() => void install()}
             >
-              {updating ? "Update" : "Install plugin"}
+              {devOverride
+                ? "Start dev mode"
+                : updating
+                  ? "Update"
+                  : "Install plugin"}
             </Button>
           )}
         </>
@@ -668,7 +683,9 @@ export function ManagedPluginReview({
             {"url" in entry
               ? `SHA-256: ${entry.sha256}`
               : "folder" in entry
-                ? "Edits to the plugin in this folder update live."
+                ? devOverride
+                  ? "Edits in this folder reload with plugin_reload. Your installed release stays saved for restore."
+                  : "Edits to the plugin in this folder update live."
                 : `Commit: ${review.preview.commit}`}
           </p>
           {existing?.source === "bundled" ? (
@@ -678,7 +695,7 @@ export function ManagedPluginReview({
             </p>
           ) : (
             <>
-              {sameRevision && (
+              {sameRevision && !devOverride && (
                 <p className="mb-4 mt-0">
                   This plugin’s code already matches this revision. Updating
                   records {source}’s recommended source and keeps the plugin as

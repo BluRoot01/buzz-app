@@ -154,6 +154,20 @@ impl PreparedImport {
             .ok_or("Choose a listed plugin folder")?;
         manager.install_artifact(release, self.source(path)?)
     }
+    pub fn install_dev(&self, manager: &Manager, token: &str, path: &str) -> Result<Catalog> {
+        if token != self.preview.token {
+            return Err("This import preview expired. Choose the source again.".into());
+        }
+        let Some(root) = self.folder_root.clone() else {
+            return Err("Dev mode requires a local plugin folder".into());
+        };
+        let release = self
+            .artifacts
+            .get(path)
+            .ok_or("Choose a listed plugin folder")?;
+        let source = InstallSource::Folder(ReloadSource::folder(root, path.to_owned())?);
+        manager.install_dev_override(release, source)
+    }
     /// Installs the plugin at `path` only if `check` allows it under the registry
     /// lock; see `Manager::install_artifact_if`.
     pub(crate) fn install_if(

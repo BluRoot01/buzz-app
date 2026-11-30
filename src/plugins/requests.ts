@@ -26,7 +26,12 @@ declare module "@deepseek-ai/cordis" {
 }
 export type PluginRequests = ReturnType<typeof createPluginRequests>;
 
-export type PluginRequestAction = "install" | "update" | "enable" | "remove";
+export type PluginRequestAction =
+  | "install"
+  | "update"
+  | "enable"
+  | "remove"
+  | "dev";
 /** A change an agent asked for, waiting for the person using Buzz. */
 export type PluginRequest = Readonly<{
   id: string;
@@ -238,8 +243,53 @@ export function createPluginRequests({
         : { repository, reference, path: candidate.path, commit },
     };
   }
+  async function devOverride(input: PluginRequestInput) {
+    if (!input.id) throw new Error("id is required to dev");
+    const { repository } = input;
+    if (!repository || !LOCAL_FOLDER.test(repository))
+      throw new Error(
+        "repository must be an absolute local folder path for dev mode",
+      );
+    if (input.reference || input.commit)
+      throw new Error("reference and commit apply only to Git repositories");
+    const plugin = installed(input.id);
+    const { id, name } = plugin.manifest;
+    if (plugin.source === "bundled")
+      throw new Error("Bundled plugins cannot run in dev mode");
+    if (
+      plugin.updateSource &&
+      "root" in plugin.updateSource &&
+      !plugin.devOverride
+    )
+      throw new Error(
+        `${id} is already installed from a folder; edit it there and call plugin_reload`,
+      );
+    const preview = await folder(repository);
+    const paths = preview.candidates.map((item) => item.path).join(", ");
+    const candidate = input.path
+      ? preview.candidates.find((item) => item.path === input.path)
+      : preview.candidates.length === 1
+        ? preview.candidates[0]
+        : undefined;
+    if (!candidate)
+      throw new Error(
+        input.path
+          ? `No built plugin at ${input.path}. Found: ${paths}`
+          : `Choose a path: ${paths}`,
+      );
+    if (candidate.manifest.id !== id)
+      throw new Error(
+        `The plugin at ${candidate.path} is ${candidate.manifest.id}, not ${id}`,
+      );
+    return {
+      pluginId: id,
+      pluginName: name,
+      source: { folder: preview.source, path: candidate.path },
+    };
+  }
   async function target(input: PluginRequestInput) {
     if (input.action === "install") return install(input);
+    if (input.action === "dev") return devOverride(input);
     if (!input.id) throw new Error(`id is required to ${input.action}`);
     const plugin = installed(input.id);
     const { id, name } = plugin.manifest;
@@ -327,6 +377,9 @@ export function createPluginRequests({
               ...(waiting && {
                 pendingRequest: { id: waiting.id, action: waiting.action },
               }),
+              ...(plugin.devOverride && {
+                devOverride: plugin.devOverride,
+              }),
             };
           }),
         };
@@ -343,6 +396,19 @@ export function createPluginRequests({
           requester: requester.pubkey,
         });
         return { id, enabled: false as const };
+      },
+      // Ending dev mode puts the previously reviewed release back, so it needs
+      // no review.
+      async stopDev(id: string) {
+        const plugin = installed(id);
+        if (!plugin.devOverride)
+          throw new Error(`${id} is not running in dev mode`);
+        await apply("restore-dev", id);
+        console.info("plugin_dev_stop", {
+          pluginId: id,
+          requester: requester.pubkey,
+        });
+        return { id, restored: true as const };
       },
       async discover(repository: string, reference = "") {
         const preview = await check(repository, reference);

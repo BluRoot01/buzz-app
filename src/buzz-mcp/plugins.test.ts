@@ -22,6 +22,7 @@ describe("plugin tools", () => {
       ["plugin_list", "search"],
       ["plugin_discover", "search"],
       ["plugin_disable", "search"],
+      ["plugin_dev_stop", "search"],
       ["plugin_request", "search"],
       ["plugin_request_status", "search"],
     ]);
@@ -33,6 +34,7 @@ describe("plugin tools", () => {
       "plugin_list",
       "plugin_discover",
       "plugin_disable",
+      "plugin_dev_stop",
       "plugin_request",
       "plugin_request_status",
     ])
@@ -71,6 +73,19 @@ describe("plugin tools", () => {
       ),
     ).toEqual({ id: "example", enabled: false });
     await expect(call(client, "plugin_disable")).rejects.toThrow(
+      "id is required",
+    );
+  });
+
+  it("stops dev mode for a plugin by id", async () => {
+    const stopDev = vi.fn(async (id: string) => ({ id, restored: true }));
+    const client = fake({ stopDev: stopDev as never });
+    expect(
+      JSON.parse(
+        (await call(client, "plugin_dev_stop", { id: "example" })) as string,
+      ),
+    ).toEqual({ id: "example", restored: true });
+    await expect(call(client, "plugin_dev_stop")).rejects.toThrow(
       "id is required",
     );
   });

@@ -456,6 +456,36 @@ export function PluginUpdates({
       }}
     >
       {children}
+      {(plugins.devNotices?.() ?? []).map((notice) => (
+        <ToastNotice
+          key={notice.key}
+          title={
+            notice.kind === "restored"
+              ? `${notice.name} reverted to its release`
+              : `${notice.name} dev build was turned off`
+          }
+          description={
+            notice.kind === "restored"
+              ? notice.reason === "limit"
+                ? "Dev mode ends after 24 hours."
+                : "No reload for 2 hours."
+              : `${notice.error ?? "Could not restore the saved release."} The dev build was turned off.`
+          }
+          tone={notice.kind === "restored" ? "info" : "error"}
+          timeout={8000}
+          onDismiss={() => plugins.dismissDevNotice?.(notice.key)}
+          closeLabel={`Dismiss ${notice.name} dev mode notice`}
+          navigation={{
+            label: "Manage plugins",
+            open: () =>
+              void navigation.open({
+                version: 1,
+                kind: "settings",
+                section: "plugins",
+              }),
+          }}
+        />
+      ))}
       {managed?.status === "ready" && automatic.length > 0 && (
         <ToastNotice
           key={automatic.map(automaticKey).join(" ")}

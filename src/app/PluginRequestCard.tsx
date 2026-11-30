@@ -14,6 +14,7 @@ const DONE: Record<PluginRequest["action"], string> = {
   update: "Updated",
   enable: "Enabled",
   remove: "Deleted",
+  dev: "In dev mode",
 };
 
 /** An agent's plugin request, in the conversation it asked from. The owner
