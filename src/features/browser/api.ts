@@ -52,6 +52,8 @@ export interface Browser {
         available(): Promise<boolean>;
         eligible(recipient: BrowserRecipient): boolean;
         forRecipient: BrowserAccess["forRecipient"];
+        /** Resolves a Snapshot. Rejects with an `Error` whose message starts
+         * with one of the codes in `control.rs` `Code`, such as `not_visible:`. */
         execute(
           agent: string,
           context: ToolContext,
