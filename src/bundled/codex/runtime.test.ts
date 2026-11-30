@@ -21,7 +21,10 @@ import {
 import { pubkeyOf } from "../../features/agents/membership";
 import { createSessionAdmissions } from "../../features/agents/session-admission";
 import { memoryStorage } from "../../features/agents/test-fakes";
-import { stepText } from "../../features/agents/local-activity";
+import {
+  createLocalAgentActivity,
+  stepText,
+} from "../../features/agents/local-activity";
 import { ownerReads, readyOwnerReads } from "../../features/agents/reads";
 import { ReadError } from "../../features/relay/errors";
 import {
@@ -378,6 +381,10 @@ function fixture(
   });
   const emit = (value: Wire) =>
     options?.onStdout?.(`${JSON.stringify(value)}\n`);
+  const emitBatch = (values: Wire[]) =>
+    options?.onStdout?.(
+      values.map((value) => `${JSON.stringify(value)}\n`).join(""),
+    );
   const publish = vi.fn(async (event: unknown) => ({
     ...(event as object),
     id: "d".repeat(64),
@@ -764,6 +771,7 @@ function fixture(
     delayedInterruptCompletions,
     held,
     emit,
+    emitBatch,
     publish,
     read,
     storage,
@@ -2536,6 +2544,134 @@ it.each([
     }
   },
 );
+
+/** The provider's refusal of every request on a thread holding a voice clip. */
+const AUDIO_REFUSED = `{
+  "error": {
+    "message": "Audio input is not available.",
+    "type": "invalid_request_error",
+    "param": "input",
+    "code": null
+  }
+}`;
+const FRESH_SESSION = "Your next mention starts a fresh Codex session.";
+
+/** Ends the latest turn as failed, with Codex's error class. */
+const failTurn = (
+  f: ReturnType<typeof fixture>,
+  message: string,
+  codexErrorInfo: unknown,
+) => {
+  const index = f.starts().length - 1;
+  const params = f.starts()[index]?.params as { threadId: string };
+  f.emit({
+    method: "turn/completed",
+    params: {
+      threadId: params.threadId,
+      turn: {
+        id: `turn-${index + 1}`,
+        status: "failed",
+        error: { message, codexErrorInfo, additionalDetails: null },
+      },
+    },
+  });
+};
+
+it.each([
+  ["a bad request", "Unsupported operation", "badRequest"],
+  ["the provider's invalid request", AUDIO_REFUSED, "other"],
+])(
+  "starts a fresh Codex thread on the next mention after %s",
+  async (_, error, codexErrorInfo) => {
+    const f = fixture();
+    await f.runtime.run(f.delivery("first"));
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+    failTurn(f, error, codexErrorInfo);
+    await vi.waitFor(() => expect(f.publish).toHaveBeenCalledOnce());
+    expect(f.publish.mock.calls[0]?.[0]).toMatchObject({
+      content: `Codex could not finish: ${error}. ${FRESH_SESSION}`,
+    });
+    expect(
+      JSON.parse(
+        [...f.storage].find(([key]) =>
+          key.startsWith("buzz.codex.sessions."),
+        )?.[1] ?? "{}",
+      ),
+    ).toEqual({});
+    await f.runtime.run(f.delivery("follow-up"));
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
+    expect(
+      f.sent.filter((wire) => wire.method === "thread/resume"),
+    ).toHaveLength(0);
+    expect(
+      f.sent.filter((wire) => wire.method === "thread/start"),
+    ).toHaveLength(2);
+  },
+);
+
+it.each([
+  ["another failure", "model busy", "other"],
+  ["a usage limit", "You've hit your usage limit.", "usageLimitExceeded"],
+  ["a rate limit", "Rate limit reached", "rateLimitExceeded"],
+])("keeps the Codex thread after %s", async (_, error, codexErrorInfo) => {
+  const f = fixture();
+  await f.runtime.run(f.delivery("first"));
+  await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+  failTurn(f, error, codexErrorInfo);
+  await vi.waitFor(() => expect(f.publish).toHaveBeenCalledOnce());
+  expect(f.publish.mock.calls[0]?.[0]).toMatchObject({
+    content: `Codex could not finish: ${error}.`,
+  });
+  await f.runtime.run(f.delivery("follow-up"));
+  await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
+  expect(
+    f.sent.filter((wire) => wire.method === "thread/resume")[0]?.params,
+  ).toMatchObject({ threadId: "thread-1" });
+  expect(f.sent.filter((wire) => wire.method === "thread/start")).toHaveLength(
+    1,
+  );
+});
+
+it("starts a remote Codex thread fresh after the provider's invalid request, without asking for a new session", async () => {
+  const lifetime = new AbortController();
+  let f!: ReturnType<typeof fixture>;
+  const target: AgentExecution = {
+    workspace: "/guest/project",
+    signal: lifetime.signal,
+    spawn: vi.fn(async (_program, options) => {
+      options?.onStdout?.(
+        `${JSON.stringify({ buzzCodexHook: "ready", url: "http://127.0.0.1:1234" })}\n`,
+      );
+      return f.spawn("app-server", options);
+    }),
+    resolveDirectory: vi.fn(async (path) => path),
+    readFile: vi.fn(async () => new Uint8Array()),
+    dispose: vi.fn(async () => lifetime.abort(new Error("unloaded"))),
+  };
+  f = fixture(
+    [],
+    undefined,
+    false,
+    {},
+    undefined,
+    undefined,
+    async () => target,
+  );
+  try {
+    await f.runtime.run(f.delivery("first"));
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+    failTurn(f, AUDIO_REFUSED, "other");
+    await vi.waitFor(() => expect(f.publish).toHaveBeenCalledOnce());
+    await f.runtime.run(f.delivery("follow-up"));
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
+    expect(
+      f.sent.filter((wire) => wire.method === "thread/resume"),
+    ).toHaveLength(0);
+    expect(f.publish).toHaveBeenCalledOnce();
+  } finally {
+    await target.dispose();
+  }
+});
 
 it.each(["thread/start", "turn/start"])(
   "links Codex's Settings and quotes Codex when Codex refuses %s for its sign-in, keeping Codex's words for the Activity tab",
@@ -7837,9 +7973,19 @@ describe("voice seats", () => {
   async function seated(
     overrides: Partial<AgentVoiceSeat> = {},
     configure: (f: ReturnType<typeof fixture>) => void = () => {},
+    persisted?: AgentStore,
   ) {
     vi.stubGlobal("RTCPeerConnection", class {});
-    const f = fixture();
+    const f = fixture(
+      [],
+      undefined,
+      false,
+      {},
+      undefined,
+      undefined,
+      undefined,
+      persisted,
+    );
     configure(f);
     f.huddleChannels.add("channel");
     const delivery = f.delivery("hello");
@@ -8186,6 +8332,158 @@ describe("voice seats", () => {
     await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
     f.complete(0, "DONE");
     await vi.waitFor(() => expect(f.publish).toHaveBeenCalled());
+  });
+  it("ends the seat on a thread the provider refused, so the next mention starts fresh", async () => {
+    const f = await seated();
+    await f.runtime.run(f.delivery("typed work"));
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+    expect(f.starts()[0]?.params).toMatchObject({ threadId: "thread-1" });
+    failTurn(f, AUDIO_REFUSED, "other");
+    await vi.waitFor(() => expect(f.publish).toHaveBeenCalledOnce());
+    expect(f.publish.mock.calls[0]?.[0]).toMatchObject({
+      content: `Codex could not finish: ${AUDIO_REFUSED}. ${FRESH_SESSION}`,
+    });
+    await vi.waitFor(() => expect(f.ended).toHaveBeenCalledOnce());
+    await f.runtime.run(f.delivery("follow-up"));
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
+    expect(f.starts()[1]?.params).not.toMatchObject({ threadId: "thread-1" });
+    expect(
+      f.sent.filter((wire) => wire.method === "thread/start"),
+    ).toHaveLength(2);
+  });
+  it("starts a mention queued behind the refused turn fresh, not on the ending seat", async () => {
+    // Hold the refused turn while it forgets its thread, so the mention
+    // queues behind it before the seat ends.
+    const saved = new Map<string, string>();
+    const base = localStore({
+      getItem: (key: string) => saved.get(key) ?? null,
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    } as unknown as Storage);
+    let forgetting: Promise<void> | undefined;
+    const held = vi.fn();
+    const store: AgentStore = {
+      ...base,
+      async set(key, value) {
+        if (forgetting) {
+          held();
+          await forgetting;
+        }
+        return base.set(key, value);
+      },
+    };
+    const f = await seated({}, () => {}, store);
+    await f.runtime.run(f.delivery("typed work"));
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+    const gate = deferred<void>();
+    forgetting = gate.promise;
+    failTurn(f, AUDIO_REFUSED, "other");
+    await vi.waitFor(() => expect(held).toHaveBeenCalled());
+    forgetting = undefined;
+    await f.runtime.run(f.delivery("queued follow-up"));
+    expect(f.starts()).toHaveLength(1);
+    gate.resolve();
+    await vi.waitFor(() => expect(f.ended).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
+    expect(f.starts()[1]?.params).not.toMatchObject({ threadId: "thread-1" });
+    expect(
+      f.sent.filter((wire) => wire.method === "thread/start"),
+    ).toHaveLength(2);
+    const [, bindings = "{}"] =
+      [...saved].find(([key]) => key.startsWith("buzz.codex.sessions.")) ?? [];
+    expect(
+      Object.values(JSON.parse(bindings)).map(
+        (binding) => (binding as { threadId: string }).threadId,
+      ),
+    ).toEqual(["thread-2"]);
+  });
+  /** A seat ending on refused thread-1, with a queued mention running on
+   * thread-2 before the seat's close can finish. */
+  async function queuedBehindRefusal() {
+    const base = localStore({
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    } as unknown as Storage);
+    let forgetting: Promise<void> | undefined;
+    const held = vi.fn();
+    const store: AgentStore = {
+      ...base,
+      async set(key, value) {
+        if (forgetting) {
+          held();
+          await forgetting;
+        }
+        return base.set(key, value);
+      },
+    };
+    const f = await seated({}, () => {}, store);
+    await f.runtime.run(f.delivery("typed work"));
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+    const gate = deferred<void>();
+    forgetting = gate.promise;
+    failTurn(f, AUDIO_REFUSED, "other");
+    await vi.waitFor(() => expect(held).toHaveBeenCalled());
+    forgetting = undefined;
+    await f.runtime.run(f.delivery("queued follow-up"));
+    gate.resolve();
+    await vi.waitFor(() => expect(f.ended).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
+    expect(f.starts()[1]?.params).toMatchObject({ threadId: "thread-2" });
+    return f;
+  }
+  it("lets a rejoin wait for the ending seat to close instead of refusing it", async () => {
+    const f = await queuedBehindRefusal();
+    let settled = false;
+    const rejoining = f.runtime
+      .voice(
+        { ...f.seat, signal: new AbortController().signal, ended: vi.fn() },
+        f.initial.agent,
+      )
+      .finally(() => {
+        settled = true;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    f.complete(1, "DONE");
+    const connection = await rejoining;
+    await connection.close();
+  });
+  it("runs the seat guard, not the close error, when an ending seat fails to close", async () => {
+    vi.mocked(openVoice).mockResolvedValueOnce({
+      input() {},
+      close: async () => {
+        throw new Error("media stuck");
+      },
+    });
+    const f = await queuedBehindRefusal();
+    const rejoining = f.runtime.voice(
+      { ...f.seat, signal: new AbortController().signal, ended: vi.fn() },
+      f.initial.agent,
+    );
+    f.complete(1, "DONE");
+    await expect(rejoining).rejects.toThrow(
+      "This conversation already has a voice seat",
+    );
+  });
+  it("ends a seat once when a queued turn on another thread is refused too", async () => {
+    const f = await queuedBehindRefusal();
+    failTurn(f, AUDIO_REFUSED, "other");
+    await vi.waitFor(() => expect(f.publish).toHaveBeenCalledTimes(2));
+    expect(f.ended).toHaveBeenCalledOnce();
+  });
+  it("leaves a seat on another Codex thread when the provider refuses a thread", async () => {
+    const f = await seated({ conversation: { channelId: "other" } }, (f) =>
+      f.huddleChannels.add("other"),
+    );
+    await f.runtime.run(f.delivery("typed work"));
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+    expect(f.starts()[0]?.params).toMatchObject({ threadId: "thread-2" });
+    failTurn(f, AUDIO_REFUSED, "other");
+    await vi.waitFor(() => expect(f.publish).toHaveBeenCalledOnce());
+    expect(f.ended).not.toHaveBeenCalled();
+    expect(f.abort.signal.aborted).toBe(false);
+    await f.connection.close();
   });
   it("keeps a running typed turn alive when its seat aborts", async () => {
     vi.mocked(openVoice).mockImplementationOnce(async (rpc, threadId) => ({
@@ -14205,4 +14503,139 @@ describe("gateway turns", () => {
     ).toBe(previous);
     await f.complete(2);
   });
+});
+
+it("reports identified items from the exact native turn without replay freshness", async () => {
+  const f = fixture();
+  const local = createLocalAgentActivity();
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+  const send = async (id: string) => {
+    const work = local.begin({
+      scope: "s",
+      agent: pubkey,
+      channelId: "channel",
+      messageId: id,
+      threadRootId: id,
+    });
+    await f.runtime.run({
+      ...f.delivery(id),
+      step: work.step,
+      action: work.action,
+      acknowledged: work.started,
+      superseded: work.supersede,
+    });
+    return work;
+  };
+  const row = (id: string) =>
+    local.reader.work().find((work) => work.messageId === id);
+  try {
+    await send("first");
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+    const started = f.starts()[0];
+    if (!started) throw new Error("Expected started turn");
+    const threadId = (started.params as { threadId: string }).threadId;
+    const item = (id: string, turnId = "turn-1", type = "commandExecution") =>
+      f.emit({
+        method: "item/started",
+        params: { threadId, turnId, item: { id, type, command: "echo hello" } },
+      });
+    item("one");
+    expect(row("first")?.lastAction?.sequence).toBe(1);
+    now.mockReturnValue(1_001_000);
+    item("two");
+    const action = row("first")?.lastAction;
+    expect(action).toEqual({
+      turnId: expect.any(String),
+      sequence: 2,
+      occurredAt: 1_001_000,
+    });
+    now.mockReturnValue(4_661_000);
+    item("two");
+    item("foreign", "turn-other");
+    item("human", "turn-1", "userMessage");
+    f.emit({
+      method: "item/started",
+      params: { threadId, item: { id: "unbound", type: "reasoning" } },
+    });
+    expect(row("first")?.lastAction).toBe(action);
+    await send("second");
+    await vi.waitFor(() => expect(row("second")?.state).toBe("working"));
+    item("two");
+    expect(row("second")?.lastAction).toBeUndefined();
+    item("three");
+    expect(row("second")?.lastAction).toBeUndefined();
+    expect(row("first")?.lastAction).toBe(action);
+    await f.complete(0, "");
+    await send("third");
+    await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
+    item("next-turn", "turn-2");
+    expect(row("third")?.lastAction).toMatchObject({
+      sequence: 1,
+      occurredAt: 4_661_000,
+    });
+    await f.complete(1, "");
+  } finally {
+    now.mockRestore();
+    await f.runtime.dispose();
+  }
+});
+
+it("keeps the first observation of an item batched with the native start reply", async () => {
+  const f = fixture();
+  const local = createLocalAgentActivity();
+  const work = local.begin({
+    scope: "s",
+    agent: pubkey,
+    channelId: "channel",
+    messageId: "first",
+    threadRootId: "first",
+  });
+  const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+  const write = f.process.write;
+  f.process.write = async (data) => {
+    const wire: Wire = JSON.parse(data);
+    if (wire.method !== "turn/start" || wire.id === undefined)
+      return write(data);
+    f.sent.push(wire);
+    // Real stdout reads dispatch every JSONL frame before promise continuations.
+    const { threadId } = wire.params as { threadId: string };
+    const item = (turnId: string): Wire => ({
+      method: "item/started",
+      params: {
+        threadId,
+        turnId,
+        item: {
+          id: "first-item",
+          type: "commandExecution",
+          command: "sleep 60",
+        },
+      },
+    });
+    f.emitBatch([
+      { id: wire.id, result: { turn: { id: "turn-1" } } },
+      item("foreign-turn"),
+      item("turn-1"),
+      item("turn-1"),
+    ]);
+    now.mockReturnValue(1_001_000);
+  };
+  try {
+    await f.runtime.run({
+      ...f.delivery("first"),
+      step: work.step,
+      action: work.action,
+      acknowledged: work.started,
+    });
+    await vi.waitFor(() =>
+      expect(local.reader.work()[0]?.lastAction).toEqual({
+        turnId: expect.any(String),
+        sequence: 1,
+        occurredAt: 1_000_000,
+      }),
+    );
+    await f.complete(0, "");
+  } finally {
+    now.mockRestore();
+    await f.runtime.dispose();
+  }
 });

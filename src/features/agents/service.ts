@@ -85,6 +85,9 @@ import type { TeamResult, TeamSent } from "./team-ops";
 import type { Expected, SnapshotRead } from "./agent-config-artifacts";
 import type { revertTemplate, SettingsCheck } from "./agent-config-history";
 import type { RevertOutcome } from "./AgentConfigHistory";
+import { PanelSubview } from "../panels/PanelSubview";
+import { AgentSaveButton } from "./AgentSaveButton";
+import { useOpenTranscript } from "./OpenedConversation";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { isBundledOwner } from "../../plugins/provenance";
 import {
@@ -1032,6 +1035,10 @@ export type Delivery<Config = unknown> = Readonly<{
   /** Optional presentation evidence supplied by the harness, not inferred by the UI. */
   /** `origin` is "buzz" only for a call the harness knows is a Buzz tool. */
   step?(tool: string, target?: string, origin?: StepOrigin): void;
+  /** An identified real harness action on this request, not a replay or heartbeat.
+   * Keep the same opaque ID on replay; do not include arguments or results.
+   * A buffered action may retain its host-observed time, never a provider time. */
+  action?(eventId: string, observedAt?: number): void;
   /** The plugin declined this request; no work or successful outcome is implied.
    * A `refusal` shows its owner, on this device, why the agent didn't act. */
   ignored?(refusal?: MentionRefusal): void;
@@ -1192,6 +1199,9 @@ export type AgentType<Config = unknown> = {
   /** Huddles supplies a running agent owned by the current viewer.
    * Full-duplex voice on the existing room conversation; abort closes the pipe. */
   voice?(seat: AgentVoiceSeat<Config>): Promise<AgentVoiceConnection>;
+  /** Whether `voice` can start on this device now; without it, always. A
+   * Huddle invites only an agent whose voice is ready. */
+  voiceReady?(): boolean;
   /** Whether saved local conversations may restart when base instructions are customized. */
   mayRestartForBaseInstructions?(
     agent: Pick<Agent, "key" | "owner" | "relay">,
@@ -1973,6 +1983,18 @@ export type Agents = {
      * updates while working, View-activity focus, Markdown, file diffs and
      * prompt sections. Feature-detect on older hosts. */
     Transcript: typeof TranscriptPanel;
+    /** Renders the settings Save button in the agent panel's sticky footer
+     * and participates in its unsaved-changes guard. Feature-detect on older
+     * hosts. */
+    SaveButton?: typeof AgentSaveButton;
+    /** Opens a detail view in a local tab when hosted in a tabbed panel
+     * workspace, or an inline subview with back navigation otherwise.
+     * Feature-detect on older hosts. */
+    Subview?: typeof PanelSubview;
+    /** Coordinates opening and closing a conversation transcript inside
+     * `Subview`, including tabbed-host activation and `initialTranscript`
+     * close semantics. Feature-detect on older hosts. */
+    useOpenTranscript?: typeof useOpenTranscript;
   }>;
   /** Wakes an agent this copy of the app runs in one of its conversations,
    * as a mention there would, but with no message: the agent is told `text`
@@ -5071,6 +5093,9 @@ export class AgentsService extends Service implements Agents {
   });
   readonly ui: NonNullable<Agents["ui"]> = Object.freeze({
     Transcript: TranscriptPanel,
+    SaveButton: AgentSaveButton,
+    Subview: PanelSubview,
+    useOpenTranscript,
   });
   readonly supportsGuardedWake = true as const;
   async deliverMention(

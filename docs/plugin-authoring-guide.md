@@ -55,6 +55,22 @@ export function apply(ctx) {
 - **State:** React state resets on reload. The module is evaluated once per revision per app session. Use the `seen` service to remember a one-time experience.
 - **Errors:** an invalid `register` call fails activation, and the error shows in Settings and `plugin_status`. Pages and panels render in error boundaries, but loops and global side effects aren't contained.
 
+## Local agent action evidence
+
+`session.agentActivity.snapshot(channelId).local` may include
+`lastAction: { turnId: string, sequence: number, occurredAt: number }` on a work
+row. `occurredAt` is the host's first observation time in Unix milliseconds;
+`turnId` identifies that local attempt and `sequence` increases for distinct
+identified harness actions. Match the row's agent, channel, thread and request,
+not just its agent. The field is optional and is retained after completion.
+
+This is local evidence, not a heartbeat or a promise of ongoing progress. Replays,
+typing, human input and snapshot reads do not refresh it. Unidentified stream
+chunks and activity ambiguous between several thread scopes have no action time.
+After uncorrelated steering, action evidence is omitted until the next native turn;
+acknowledging queued input does not establish which request produced an action.
+Use the work row's separate state for queued, running and terminal outcomes.
+
 ## Services
 
 Each line is the main call. Read the types for every field.
@@ -62,6 +78,7 @@ Each line is the main call. Read the types for every field.
 | Inject | For | Main call |
 | --- | --- | --- |
 | `pages` | A page, optionally in navigation | `ctx.pages.register({ id, title, component, primary? })` |
+| `pages` | A quick view: a body in the host's search-style palette | `ctx.pages.registerQuickView({ id, title, component })`, then `ctx.pages.openQuickView(id)`, for example from a shortcut. The component gets `close()`; call it after opening something. Check that `registerQuickView` exists first; older hosts lack it. |
 | `panels` | A side panel for a link or target | `ctx.panels.register({ id, title, matches(target), component })` |
 | `settingsCards` | A Settings destination | `ctx.settingsCards.register({ id, title, component })`. The host supplies navigation and the column, not a heading. |
 | `accountActions` | An account menu entry | `ctx.accountActions.register({ id, title, component })` |
@@ -150,6 +167,25 @@ if (result?.status === "available") {
 `available` includes a 64-character lowercase hexadecimal SHA-256 in `sha256`. `absent` means a ready catalog has no matching ID. `unavailable` means the catalog is not ready, the ID is ambiguous, or Buzz cannot confirm a supported stored artifact digest (for example, an errored entry, a bundled plugin, or invalid digest metadata). A disabled external plugin can still have an available digest. Subscribe with `subscribeInstallationStatus(id, listener)` before reading; its callback is an invalidation signal, so re-read the hash when it fires.
 
 Equal recorded digests mean the catalogued revisions have the same package digest. They do not verify current file bytes or prove a common source, publisher, trust level, or version order.
+
+### Route a message link to your page
+
+A versioned page route can define `route.resolveMessageLink(link, signal)`.
+Buzz offers an activated message link after it confirms live channel access and
+verifies the message and its thread root. `link` contains `scope`, `channelId`,
+`messageId`, and `threadRootId`. Both message IDs match for a top-level message.
+
+Return JSON params for your own page, or `undefined` to decline. Buzz keeps the
+link's scope and checks the params with `route.validate`. Active pages get offers
+in contribution-key order, with a shared budget of up to one second. Honor the
+`AbortSignal` when the visit, reader, session, or page registration changes, or
+when the budget ends. Your page still checks access to its own data.
+
+If no resolver supplies a valid route in time, Channels opens the message. The
+original link address and history visit stay the same. Back and Forward recheck
+access and resolve the link again. Settings resumes an ordinary Channels visit.
+If Settings covered a contributed page, Buzz rechecks the link and preserves the
+page's local state when the same page and route return.
 
 ## Speech providers
 
