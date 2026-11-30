@@ -13,7 +13,7 @@ import {
   InfoIcon,
   MagnifyingGlassIcon,
 } from "../../shared/design-system/icons/index";
-import { welcomeTour } from "./welcome-tour/welcome-tour";
+import { tourFits, welcomeTour } from "./welcome-tour/welcome-tour";
 import { Dialog } from "../../shared/design-system/ui/Dialog";
 import { activeModal } from "../../shared/design-system/overlayLayer";
 import { Button } from "../../shared/design-system/ui/Button";
@@ -295,8 +295,9 @@ export function PageSearch({
         ...shellPresentation.settings,
         open: () => onSelect("settings"),
       },
-      // Typed-for only, so the tour never crowds the everyday list.
-      ...(needle
+      // Typed-for only, so the tour never crowds the everyday list. A narrow
+      // window hides the sidebar the tour points at, so it isn't offered.
+      ...(needle && tourFits()
         ? [
             {
               key: "welcome-tour",
