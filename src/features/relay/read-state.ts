@@ -58,6 +58,7 @@ import {
   type Priority,
   type RelayReader,
 } from "./reader";
+import { ApiPaused } from "./http-admission";
 import { PublishNotSent } from "./outbox";
 import { RECOVERY_DELAYS_MS } from "./recovery";
 
@@ -1790,13 +1791,19 @@ export function createReadState({
       } catch (error) {
         if (!closed) {
           health({ status: "error", error: errorText(error) });
-          // Proven non-delivery, such as while the relay reconnects, is safe
-          // to send again, so it retries on its own with backoff.
-          if (error instanceof PublishNotSent && !observationOwed)
-            resend =
+          // Proven non-delivery, such as while the relay reconnects or its
+          // quota pauses requests, is safe to send again, so it retries on
+          // its own with backoff, never before the pause ends.
+          if (
+            (error instanceof PublishNotSent || error instanceof ApiPaused) &&
+            !observationOwed
+          )
+            resend = Math.max(
               RECOVERY_DELAYS_MS[
                 Math.min(notSent++, RECOVERY_DELAYS_MS.length - 1)
-              ];
+              ] ?? 0,
+              error instanceof ApiPaused ? (error.retryAfterMs ?? 0) : 0,
+            );
           failedRevision =
             journal &&
             (journal.pending || journal.revision > journal.acceptedRevision)

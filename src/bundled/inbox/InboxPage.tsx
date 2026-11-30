@@ -990,9 +990,11 @@ function InboxList({
   useLayoutEffect(() => {
     if (!retryFocus.current) return;
     retryFocus.current = false;
-    if (failure || pending || document.activeElement !== document.body) return;
+    // Refresh leaves while its read runs: move focus in the commit that
+    // removes it, before the page falls back to its tab.
+    if (failure || document.activeElement !== document.body) return;
     focusToolbar();
-  }, [failure, pending, focusToolbar]);
+  });
   const stale = inbox.freshness === "stale";
   const filtered =
     activity !== "all" || senderFilter !== "everyone" || unreadOnly;
@@ -1020,8 +1022,17 @@ function InboxList({
         status={
           <div className={styles.refreshSlot}>
             {failure ? (
-              <span className={styles.refreshIndicator} role="alert">
-                <span className="sr-only">{failure}</span>
+              <span
+                key="failure"
+                className={styles.refreshIndicator}
+                role="alert"
+              >
+                {/* Without hover there is no tooltip: the reason shows. */}
+                <span
+                  className={`sr-only ${styles.failureText} text-caption text-subtle`}
+                >
+                  {failure}
+                </span>
                 <IconButton
                   ref={retryButton}
                   size="xs"
@@ -1042,8 +1053,19 @@ function InboxList({
               </span>
             ) : (
               (stale || inbox.status === "idle" || feed.status === "idle") && (
-                <span className={styles.refreshIndicator}>
+                <span
+                  key="refresh"
+                  className={styles.refreshIndicator}
+                  {...(stale && { role: "status" })}
+                >
+                  {stale && (
+                    <span className="sr-only">
+                      Reconnecting. Activity refreshes when the connection is
+                      back.
+                    </span>
+                  )}
                   <IconButton
+                    ref={retryButton}
                     size="xs"
                     aria-label="Refresh"
                     title={

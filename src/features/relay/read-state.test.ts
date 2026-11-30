@@ -32,6 +32,7 @@ import {
 } from "./read-state-host";
 import { acceptReadStatePublish } from "./transport";
 import { PublishNotSent } from "./outbox";
+import { ApiPaused } from "./http-admission";
 import vectors from "../../../tests/fixtures/read-state-vectors.json";
 
 const owners: ReturnType<typeof createReadState>[] = [];
@@ -304,6 +305,7 @@ describe("durable read-state owner", () => {
     const refused = () => new PublishNotSent("Relay request failed (503)");
     f.host.publish
       .mockRejectedValueOnce(refused())
+      .mockRejectedValueOnce(new ApiPaused(5000))
       .mockRejectedValueOnce(refused())
       .mockRejectedValueOnce(refused());
     await owner.flush();
@@ -318,18 +320,23 @@ describe("durable read-state owner", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(f.host.publish).toHaveBeenCalledTimes(2);
     expect(statuses).not.toContain("pending");
+    // A paused request lane is waited out, past the 2 s backoff step.
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(f.host.publish).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.host.publish).toHaveBeenCalledTimes(3);
     // A stream drop cancels the armed resend.
     owner.stale();
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(f.host.publish).toHaveBeenCalledTimes(2);
+    expect(f.host.publish).toHaveBeenCalledTimes(3);
     // Not sent while unobserved: no resend is armed until the stream is back.
     await owner.flush();
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(f.host.publish).toHaveBeenCalledTimes(3);
+    expect(f.host.publish).toHaveBeenCalledTimes(4);
     await owner.flush();
     await vi.waitFor(() => expect(owner.snapshot().status).toBe("reconciled"));
-    expect(f.host.publish).toHaveBeenCalledTimes(4);
-    expect(f.host.publish.mock.calls[3]?.[0].id).toBe(pending);
+    expect(f.host.publish).toHaveBeenCalledTimes(5);
+    expect(f.host.publish.mock.calls[4]?.[0].id).toBe(pending);
   });
   it("does not sign/publish after a durability failure", async () => {
     const f = fixture();

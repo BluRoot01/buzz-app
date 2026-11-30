@@ -278,6 +278,9 @@ it("reads reactions again after a stream drop cancels their read", async () => {
   h.live().state({ status: "retrying", routes: [] });
   await loading;
   expect(h.feed.snapshot()).toMatchObject({ status: "idle", error: undefined });
+  // Activity asks for it while the stream is down: it waits for reconnect.
+  await h.feed.ensure();
+  expect(h.feed.snapshot().status).toBe("idle");
   release();
   h.live().state({ status: "connected", routes: [] });
   h.live().established();
