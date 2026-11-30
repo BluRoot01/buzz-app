@@ -88,6 +88,8 @@ export interface BrowserPlatform {
   ): Promise<void>;
   action(sessionId: string, action: BrowserAction): Promise<void>;
   status(sessionId: string): Promise<BrowserStatus>;
+  /** A base64 PNG of what the page shows now. */
+  capture(sessionId: string): Promise<string>;
   detach(sessionId: string): Promise<void>;
   /** Opens `url` in the system browser, outside Buzz. */
   openExternal(url: string): Promise<void>;
@@ -189,6 +191,7 @@ export function createBrowserPlatform(): BrowserPlatform {
       invoke("browser_action", { sessionId, action }),
     status: (sessionId) =>
       invoke<BrowserStatus>("browser_status", { sessionId }),
+    capture: (sessionId) => invoke<string>("browser_capture", { sessionId }),
     detach: (sessionId) => invoke("browser_detach", { sessionId }),
     openExternal: async (url) =>
       invoke("plugin:opener|open_url", { url: normalizedUrl(url) }),

@@ -773,6 +773,81 @@ pub async fn browser_status(app: AppHandle, session_id: String) -> Result<Browse
     .await
 }
 
+/// The longest side of a captured page, in pixels. A Retina panel is far
+/// larger than a reader of the picture needs.
+const CAPTURE_SIDE: u32 = 1568;
+
+fn fit_capture(png: &[u8]) -> Result<Vec<u8>, String> {
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    if image.width().max(image.height()) <= CAPTURE_SIDE {
+        return Ok(png.to_vec());
+    }
+    let mut fitted = std::io::Cursor::new(Vec::new());
+    image
+        .resize(
+            CAPTURE_SIDE,
+            CAPTURE_SIDE,
+            image::imageops::FilterType::Triangle,
+        )
+        .write_to(&mut fitted, image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(fitted.into_inner())
+}
+
+/// A base64 PNG of what the page shows now. The main webview decides who may
+/// ask; the guest itself is never told.
+#[tauri::command]
+pub async fn browser_capture(app: AppHandle, session_id: String) -> Result<String, String> {
+    use base64::Engine;
+
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    app.run_on_main_thread(move || {
+        let refused = sender.clone();
+        let asked = with_browser(&session_id, |browser| {
+            if platform::fullscreen(&browser.guest) {
+                return Err("The page is fullscreen".into());
+            }
+            platform::capture(&browser.guest, move |png| {
+                let _ = sender.try_send(png);
+            });
+            Ok(())
+        });
+        if let Err(error) = asked {
+            let _ = refused.try_send(Err(error));
+        }
+    })
+    .map_err(|error| error.to_string())?;
+    let png = receiver
+        .recv()
+        .await
+        .ok_or_else(|| "The page closed before its picture was taken".to_string())??;
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(base64::engine::general_purpose::STANDARD.encode(fit_capture(&png)?))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::{fit_capture, CAPTURE_SIDE};
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(width, height)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn a_large_page_is_scaled_down_in_proportion() {
+        let fitted = image::load_from_memory(&fit_capture(&png(3136, 1000)).unwrap()).unwrap();
+        assert_eq!((fitted.width(), fitted.height()), (CAPTURE_SIDE, 500));
+    }
+}
+
 #[cfg(test)]
 mod storage_tests {
     use super::storage_identifier;

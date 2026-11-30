@@ -17,6 +17,7 @@ function platform(): BrowserPlatform {
     attach: vi.fn(),
     setBounds: vi.fn(),
     setMediaSuspended: vi.fn(async () => {}),
+    capture: vi.fn(async () => ""),
     navigate: vi.fn(),
     action: vi.fn(),
     status: vi.fn(),

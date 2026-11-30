@@ -6,6 +6,7 @@ import type { RelaySession } from "../../features/relay/session";
 import { useIdentityNames } from "../../features/identity-names/react";
 import { formatPublicKey } from "../../shared/identity/public-key";
 import { CanvasPanel } from "./CanvasPanel";
+import { createCanvasLooks } from "./looks";
 import { createCanvasChannel } from "./store";
 import { canvasTools } from "./tools";
 import { createCanvasViews, type CanvasViews } from "./view";
@@ -27,6 +28,7 @@ export const CANVAS_TARGET = "buzz-canvas:";
 export const inject = ["panels", "relay", "agents", "browser"];
 export const apply: PluginModule["apply"] = (ctx) => {
   const views = createCanvasViews();
+  const looks = createCanvasLooks();
   ctx.provide("canvasViews", views);
   views.register(browserView(ctx.browser));
   views.register(webView);
@@ -74,11 +76,13 @@ export const apply: PluginModule["apply"] = (ctx) => {
     );
     useEffect(() => () => channel.dispose(), [channel]);
     const resolve = useIdentityNames(session.names);
+    const channelLooks = useMemo(() => looks.in(channelId), [channelId]);
     return (
       <CanvasPanel
         channel={channel}
         views={views}
         viewer={viewer}
+        looks={channelLooks}
         name={(pubkey) => resolve(pubkey, formatPublicKey(pubkey) ?? "Someone")}
       />
     );
@@ -126,16 +130,19 @@ export const apply: PluginModule["apply"] = (ctx) => {
     component: Panel,
   });
 
-  for (const tool of canvasTools(views, (channelId, rootId) =>
-    ctx.panels.requestOpen({
-      target: CANVAS_TARGET,
-      channelId,
-      ...(rootId ? { rootId } : {}),
-    }),
+  for (const tool of canvasTools(
+    views,
+    (channelId, rootId) =>
+      ctx.panels.requestOpen({
+        target: CANVAS_TARGET,
+        channelId,
+        ...(rootId ? { rootId } : {}),
+      }),
+    looks,
   ))
     ctx.agents.addTool(tool);
   ctx.agents.addInstructions({
     id: "canvas",
-    text: "To show people a web page, map or video beside the conversation, open it on the canvas with canvas_open; call canvas_read first for the view types and their state.",
+    text: "To show people a web page, map or video beside the conversation, open it on the canvas with canvas_open; call canvas_read first for the view types and their state. canvas_look shows you a view as a picture: use it only when someone here asks what a view shows.",
   });
 };

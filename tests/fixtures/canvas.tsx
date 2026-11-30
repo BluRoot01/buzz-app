@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { BuzzClient } from "../../src/buzz-mcp/client";
 import { CanvasPanel } from "../../src/bundled/canvas/CanvasPanel";
+import { createCanvasLooks } from "../../src/bundled/canvas/looks";
 import { createCanvasChannel } from "../../src/bundled/canvas/store";
 import { memoryCanvasRelay } from "../../src/bundled/canvas/testing";
 import { canvasTools } from "../../src/bundled/canvas/tools";
@@ -29,7 +30,7 @@ views.register(mapView());
 views.register(videoView);
 const relay = memoryCanvasRelay();
 
-const tools = canvasTools(views, () => true);
+const tools = canvasTools(views, () => true, createCanvasLooks());
 const client = {
   pubkey: agent,
   query: relay.read,

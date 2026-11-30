@@ -1,6 +1,7 @@
 import {
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -103,6 +104,7 @@ export function BrowserHostView({
   canResumeUrl,
   label,
   openSignIn,
+  ref,
   platform,
   sessions,
   pollInterval = 300,
@@ -425,6 +427,22 @@ export function BrowserHostView({
       if (session.current === sessionId) setLocalError(message(error));
     }
   }
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      capture: async () => {
+        const sessionId = session.current;
+        if (!sessionId || !sessions.shows(sessionId))
+          throw new Error("This page is not showing now.");
+        return {
+          data: await platform.capture(sessionId),
+          type: "image/png",
+        };
+      },
+    }),
+    [platform, sessions],
+  );
 
   function navigate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

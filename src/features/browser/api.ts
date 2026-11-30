@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import type { ComponentType, Ref } from "react";
 
 /** One signed-in Builderlab lifetime; never passed to website JavaScript.
  * `federated` is the public NIP-FI session revision; native holds its token. */
@@ -8,6 +8,17 @@ export type BuilderlabViewerSession = Readonly<
     signal: AbortSignal;
   }
 >;
+
+/** A picture of a page: base64 `data` of media type `type`. */
+export type BrowserCapture = Readonly<{ data: string; type: string }>;
+
+/** What whoever shows a browser view can ask of it, through `ref`. */
+export type BrowserViewHandle = Readonly<{
+  /** A picture of the page as the viewer sees it now, sign-ins included, so
+   * tell the viewer when it is taken. Refused while the view isn't showing
+   * the page. */
+  capture(): Promise<BrowserCapture>;
+}>;
 
 export type BrowserViewProps = Readonly<{
   url: string;
@@ -25,6 +36,7 @@ export type BrowserViewProps = Readonly<{
   /** Opens where `builderlab`'s sign-in is renewed, for an app that refused
    * it. Without it, that page offers only Try again. */
   openSignIn?: (() => void) | undefined;
+  ref?: Ref<BrowserViewHandle> | undefined;
 }>;
 
 export interface Browser {

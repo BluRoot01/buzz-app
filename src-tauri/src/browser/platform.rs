@@ -3,18 +3,22 @@ use wry::{WebView, WebViewBuilder};
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::{cell::RefCell, ffi::c_void};
+    use std::{
+        cell::{Cell, RefCell},
+        ffi::c_void,
+    };
 
-    use block2::Block;
+    use block2::{Block, RcBlock};
     use objc2::{
         define_class, msg_send,
         rc::Retained,
         runtime::{AnyObject, ProtocolObject, Sel},
         sel, DefinedClass, MainThreadOnly,
     };
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
     use objc2_foundation::{
-        MainThreadMarker, NSError, NSObject, NSObjectProtocol, NSString, NSURLErrorCancelled,
-        NSURLErrorDomain, NSURLRequest, NSURL,
+        MainThreadMarker, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString,
+        NSURLErrorCancelled, NSURLErrorDomain, NSURLRequest, NSURL,
     };
     use objc2_web_kit::{
         WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationDelegate, WKPermissionDecision,
@@ -507,6 +511,41 @@ mod macos {
         }
         Ok(())
     }
+
+    /// Hands `done` a PNG of what the guest shows now, later on this thread.
+    /// WebKit drops the handler uncalled when the guest closes first.
+    pub fn capture(guest: &WebView, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+        let done = Cell::new(Some(done));
+        let handler = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
+            if let Some(done) = done.take() {
+                // WebKit passes one of the two, alive for this call.
+                done(match unsafe { (image.as_ref(), error.as_ref()) } {
+                    (Some(image), _) => png(image),
+                    (None, Some(error)) => Err(error.localizedDescription().to_string()),
+                    (None, None) => Err("The page gave no picture".into()),
+                });
+            }
+        });
+        unsafe {
+            guest
+                .webview()
+                .takeSnapshotWithConfiguration_completionHandler(None, &handler);
+        }
+    }
+
+    fn png(image: &NSImage) -> Result<Vec<u8>, String> {
+        image
+            .TIFFRepresentation()
+            .and_then(|tiff| NSBitmapImageRep::imageRepWithData(&tiff))
+            .and_then(|bitmap| unsafe {
+                bitmap.representationUsingType_properties(
+                    NSBitmapImageFileType::PNG,
+                    &NSDictionary::new(),
+                )
+            })
+            .map(|data| data.to_vec())
+            .ok_or_else(|| "The page's picture could not be encoded".to_string())
+    }
     #[cfg(test)]
     mod binding_tests {
         use super::*;
@@ -658,7 +697,7 @@ pub(super) fn resize_guest(
 
 #[cfg(target_os = "macos")]
 pub(super) use macos::{
-    back, current_url, deny_permissions, focused, forward, fullscreen, in_host_window,
+    back, capture, current_url, deny_permissions, focused, forward, fullscreen, in_host_window,
     install_builderlab_cookie, leave_fullscreen, load, loading, observe_fullscreen,
     observe_navigation, set_media_suspended, Fullscreen,
 };
@@ -722,6 +761,13 @@ pub(super) fn observe_fullscreen(
 #[cfg(not(target_os = "macos"))]
 pub(super) fn in_host_window(_guest: &WebView, _host: &tauri::Webview) -> bool {
     true
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn capture(_guest: &WebView, done: impl FnOnce(Result<Vec<u8>, String>) + 'static) {
+    done(Err(
+        "Taking a picture of a page is supported only on macOS".into()
+    ));
 }
 
 #[cfg(not(target_os = "macos"))]

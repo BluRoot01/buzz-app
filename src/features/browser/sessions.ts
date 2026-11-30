@@ -140,6 +140,11 @@ export class BrowserSessions {
     return this.live.includes(sessionId);
   }
 
+  /** Whether a view is showing this session's guest now. */
+  shows(sessionId: string): boolean {
+    return this.owns(sessionId) && this.shown.has(sessionId);
+  }
+
   /** A view reports whether it is showing its guest. */
   present(sessionId: string, shown: boolean): void {
     if (!this.owns(sessionId)) return;

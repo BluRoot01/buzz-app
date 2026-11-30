@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "../../shared/design-system/ui/Button";
 import { EmptyState } from "../../shared/design-system/ui/EmptyState";
 import {
@@ -18,11 +18,15 @@ import {
   type CanvasItem,
   type CanvasScene,
 } from "./scene";
+import type { ChannelLooks } from "./looks";
 import type { CanvasChannel } from "./store";
 import type { CanvasViews } from "./view";
 import styles from "./CanvasPanel.module.css";
 
 type Edit = (scene: CanvasScene) => CanvasScene;
+
+/** How long the canvas says an agent looked at it. */
+const LOOKED = 8000;
 
 /** Applies each edit that still makes sense: a view it changed may be gone. */
 const replay = (scene: CanvasScene, edits: readonly Edit[]) =>
@@ -42,17 +46,34 @@ export function CanvasPanel({
   views,
   viewer,
   name,
+  looks,
 }: {
   channel: CanvasChannel;
   views: CanvasViews;
   viewer: string;
   name(pubkey: string): string;
+  /** Lets agents asked to look see this viewer's views, and says so here. */
+  looks?: ChannelLooks | undefined;
 }) {
   const shared = useSyncExternalStore(channel.subscribe, channel.snapshot);
   const types = useSyncExternalStore(views.subscribe, views.list);
   // Set while this viewer looks around alone instead of following the driver:
   // the scene they left, and what they have done to it since.
   const [own, setOwn] = useState<{ base: CanvasScene; edits: Edit[] }>();
+  // Who just looked at a view here, shown for a while.
+  const [looked, setLooked] = useState<string>();
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = looks?.watch((_item, by) => {
+      setLooked(by);
+      clearTimeout(timer);
+      timer = setTimeout(() => setLooked(undefined), LOOKED);
+    });
+    return () => {
+      stop?.();
+      clearTimeout(timer);
+    };
+  }, [looks]);
   const driver = shared.scene.driver;
   const driving = driver === viewer;
   const led = !!driver && !driving;
@@ -92,13 +113,15 @@ export function CanvasPanel({
       .catch(() => {});
   };
   const driverName = driver ? name(driver) : "";
-  const status = driving
-    ? "You are driving. Followers see what you see."
-    : following
-      ? `Following ${driverName}.`
-      : roaming
-        ? `Looking around on your own. ${driverName} is driving.`
-        : "Nobody is driving. Changes are shared with everyone.";
+  const status = looked
+    ? `${name(looked)} looked at this view.`
+    : driving
+      ? "You are driving. Followers see what you see."
+      : following
+        ? `Following ${driverName}.`
+        : roaming
+          ? `Looking around on your own. ${driverName} is driving.`
+          : "Nobody is driving. Changes are shared with everyone.";
   const addable = types.filter((view) => view.initial !== undefined);
   const shown = scene.items.find((item) => item.id === scene.active);
   const view = (item: CanvasItem) => {
@@ -123,6 +146,7 @@ export function CanvasPanel({
           update={(next) =>
             change((current) => updateItem(current, views, item.id, next))
           }
+          offerPicture={looks && ((take) => looks.offer(item.id, take))}
         />
       </div>
     );
