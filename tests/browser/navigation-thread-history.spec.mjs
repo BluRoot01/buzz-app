@@ -1108,7 +1108,7 @@ for (const hinted of [false, true])
 
 // A link to a channel message reveals it once. The dock returns to that
 // visit at the reader's place in the channel, and focus stays on the dock.
-for (const later of [10, 30])
+for (const later of [10, 300])
   test(`the dock returns to a channel message link ${later} messages back, keeping the reading place and focus on the dock`, async ({
     page,
     app,
@@ -1159,9 +1159,9 @@ for (const later of [10, 30])
     const threadMessage = page
       .getByRole("complementary", { name: "Thread", exact: true })
       .getByText("Linked message", { exact: true });
-    // A message past the loaded timeline opens in the Thread panel; one in it
-    // is revealed in place.
-    if (later === 30) await expect(threadMessage).toBeVisible();
+    // A message past the loaded timeline and its read-ahead opens in the
+    // Thread panel; one in it is revealed in place.
+    if (later === 300) await expect(threadMessage).toBeVisible();
     else await expect(threadMessage).toHaveCount(0);
     if (later === 10) await expect(linkedRow).toBeInViewport();
     // Read on, to the end of the channel.
@@ -1184,7 +1184,7 @@ for (const later of [10, 30])
       channelId: "alpha",
       messageId: linked.id,
     });
-    if (later === 30) await expect(threadMessage).toBeVisible();
+    if (later === 300) await expect(threadMessage).toBeVisible();
     else await expect(threadMessage).toHaveCount(0);
   });
 
