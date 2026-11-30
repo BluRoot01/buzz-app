@@ -12,4 +12,4 @@ Turn Bitties off in **Settings** → **Plugins** to remove the tab.
 
 ---
 
-Bitties are an original grammar of front-facing, mirror-symmetric pixel busts on a 12 × 12 grid; no catalog art. This plugin is the first consumer of `ctx.agents.registerAvatarSource`. See [the plugin architecture](../../../docs/plugin-architecture.md).
+Bitties are an original grammar of front-facing, mirror-symmetric pixel busts on a 12 × 12 grid; no catalog art. This plugin is the first consumer of `ctx.agents.registerAvatarSource`. See `AgentAvatarSource` in `@buzz/author` for its contract.

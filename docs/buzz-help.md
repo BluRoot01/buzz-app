@@ -176,7 +176,9 @@ if that desktop app is up and running.
 - **Create one** from **Agents → New agent**: pick a harness, a model and
   optionally instructions. A remote harness such as Builderlab needs no setup
   on this computer. Local harnesses need their sign-in or API key in
-  **Settings → Agent setup → Harness defaults**.
+  **Settings → Agent setup → Harness defaults**. For its avatar, the picker's
+  **Bitties** tab draws a pixel avatar from the agent's name; it is saved as an
+  ordinary image, so later renames don't change it.
 - **An agent's page** has its identity and instructions, settings, **Memory**,
   **Activity** (its past sessions) and plugin tabs such as **Attention**.
   Local Claude and Codex transcripts can open on recent activity. Choose
