@@ -1,4 +1,4 @@
-import type { HeadPersistence } from "./persistence";
+import type { HeadPersistence, SavedStartup } from "./persistence";
 import { isTransientFailure } from "./errors";
 import { projectSidebarPreferences } from "./sidebar-preferences";
 import type {
@@ -70,6 +70,7 @@ export function createSidebarPreferencesStore({
   writeMute,
   writeSort,
   persistence,
+  startupRow,
   removeSection,
   renameSection,
   writeOrder,
@@ -88,6 +89,7 @@ export function createSidebarPreferencesStore({
   writeMute?: SidebarMuteMutator | undefined;
   writeSort?: SidebarSortMutator | undefined;
   persistence?: HeadPersistence | undefined;
+  startupRow?: Promise<SavedStartup | undefined> | undefined;
   removeSection?: SidebarSectionRemovalMutator | undefined;
   renameSection?: SidebarSectionRenameMutator | undefined;
   writeOrder?: SidebarSectionOrderMutator | undefined;
@@ -653,9 +655,8 @@ export function createSidebarPreferencesStore({
     return run;
   }
   const restoreGeneration = generation;
-  const ready = persistence
-    ?.readStartup?.()
-    .then((saved) => {
+  const ready = (startupRow ?? persistence?.readStartup?.())
+    ?.then((saved) => {
       if (
         closed ||
         generation !== restoreGeneration ||

@@ -1211,6 +1211,11 @@ export function createRelaySession(
   );
   /** When the last full channel-list read completed, whatever started it. */
   let rosterReadAt = 0;
+  // Reload only needs the roster's version. Reuse the sidebar's startup read.
+  const startupRow =
+    transport && options.prepared && options.revalidate
+      ? options.persistence?.readStartup?.({ observeDiscovery: true })
+      : undefined;
   const channels = createChannelStore(
     transport
       ? {
@@ -1257,6 +1262,7 @@ export function createRelaySession(
       notifyListener: notify,
       ...(localViews ? { local: localViews } : {}),
     },
+    startupRow,
   );
   canAccess = channels.canAccess;
   retainedChannelEvent = channels.retainedEvent;
@@ -2377,6 +2383,7 @@ export function createRelaySession(
         : undefined;
     })(),
     persistence: options.persistence,
+    startupRow,
     removeSection: removeWorkspace
       ? async (id, signal) => {
           const result = await removeWorkspace(id, signal);

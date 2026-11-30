@@ -2403,6 +2403,7 @@ it("a revalidating session keeps saving profiles", async () => {
   });
   try {
     await owner.restore();
+    expect(readStartup).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1000);
     writeProfiles.mockClear();
     const ensuring = owner.session.profiles.ensure(

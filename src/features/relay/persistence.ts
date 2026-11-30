@@ -144,6 +144,7 @@ function pruneRevokedRosters(
   removalFor: (
     channel: string,
   ) => (RosterVersion & { omitted?: boolean }) | undefined,
+  preserveReconfirmed = true,
 ) {
   const peerVersions = new Map<string, Pick<EventData, "id" | "created_at">>();
   for (const value of discovery.events) {
@@ -169,7 +170,8 @@ function pruneRevokedRosters(
   for (const [channel, peer] of peerVersions) {
     const removal = removalFor(channel);
     // A complete read can omit a roster that the peer later confirms.
-    if (removal?.omitted && removal.id === peer.id) continue;
+    if (preserveReconfirmed && removal?.omitted && removal.id === peer.id)
+      continue;
     if (removal && newer(removal, peer) === removal) removed.add(channel);
   }
   if (!removed.size) return;
@@ -483,6 +485,7 @@ export function createHeadPersistence(
             let withRemovals: SavedStartup | undefined;
             let mergedUpdates = false;
             let superseded = false;
+            let peerChanged = false;
             let prunedPeer: ReturnType<typeof pruneRevokedRosters>;
             // A filtered grant can have a newer replacement in the peer row.
             const preservePeer = sameRelay && !!filteredEvents;
@@ -491,6 +494,7 @@ export function createHeadPersistence(
               (ifUnchanged || preservePeer || observedDiscovery === undefined)
             ) {
               const current = discoveryVersion(stored?.discovery);
+              peerChanged = current !== observedDiscovery || observedPeer;
               // Compare inside the write transaction. Settings-only changes
               // preserve the signed snapshot, but a peer can replace or clear it.
               // Observing a conflict does not load the peer's channels into
@@ -503,7 +507,8 @@ export function createHeadPersistence(
                 if (!peer || !sameRelay || !Array.isArray(peer.events))
                   return done(undefined);
                 prunedPeer =
-                  removalFor && pruneRevokedRosters(peer, removalFor);
+                  removalFor &&
+                  pruneRevokedRosters(peer, removalFor, peerChanged);
                 const peerEvents = prunedPeer?.events ?? peer.events;
                 const peerChannels = new Set<string>();
                 // The rejected channel is already absent from local.events.
@@ -585,7 +590,10 @@ export function createHeadPersistence(
               if (kept && oversized) return done("oversized-with-clean-roster");
               done(superseded ? undefined : kept);
             };
-            if (!mergedUpdates && !(sameRelay && removals?.changed)) {
+            if (
+              !mergedUpdates &&
+              !(sameRelay && (removalFor || removals?.changed))
+            ) {
               if (put()) readStartupBudget(store, then, prune, meta);
               return;
             }
@@ -606,22 +614,42 @@ export function createHeadPersistence(
                 }
                 if (
                   meta.bytes > room &&
-                  removals?.changed &&
-                  peer &&
+                  sameRelay &&
+                  (removalFor || removals?.changed) &&
                   data.discovery
                 ) {
                   prunedPeer ??=
-                    removalFor && pruneRevokedRosters(peer, removalFor);
+                    removalFor &&
+                    pruneRevokedRosters(peer, removalFor, peerChanged);
                   if (prunedPeer) {
+                    const retained = {
+                      ...data,
+                      discovery: {
+                        ...peer,
+                        events: prunedPeer.events,
+                        ...(local?.removals && { removals: local.removals }),
+                      },
+                    };
+                    let bytes = byteSize(retained);
                     const removed = prunedPeer.removed;
-                    const required = signedRemovalVersions(
-                      peer.removals,
-                      [...removals.versions.values()].filter((removal) =>
-                        removed.has(removal.channel),
-                      ),
-                    );
-                    data.discovery.removals = [...required.versions.values()];
-                  } else {
+                    if (bytes > room && removals?.changed) {
+                      const required = signedRemovalVersions(
+                        peer.removals,
+                        [...removals.versions.values()].filter((removal) =>
+                          removed.has(removal.channel),
+                        ),
+                      );
+                      retained.discovery.removals = [
+                        ...required.versions.values(),
+                      ];
+                      bytes = byteSize(retained);
+                    }
+                    data = retained;
+                    meta.bytes = bytes;
+                    meta.savedAt = row.savedAt;
+                    if (put()) prune(rows, !superseded);
+                    return;
+                  } else if (removals?.changed) {
                     if (!superseded) {
                       // The saved roster already excludes these memberships.
                       // Keep their versions even when the local update cannot fit.

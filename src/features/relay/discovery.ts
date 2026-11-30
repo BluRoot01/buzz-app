@@ -428,7 +428,10 @@ export class DiscoveryState {
       // A lagging read replica can omit a roster; a later complete read that
       // lists the same version again restores what omission alone revoked.
       if (ids.has(id)) {
-        if (this.absent.delete(id)) this.regrant(id);
+        if (this.absent.delete(id)) {
+          this.regrant(id);
+          this.pendingGrants.set(id, roster);
+        }
       } else if (!this.denied.has(id)) {
         this.denied.add(id);
         this.absent.add(id);

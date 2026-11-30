@@ -311,14 +311,13 @@ test("startup storage batches roster updates and prunes without transferring the
       await page.evaluate(() => window.rosterReplay.settle());
     }
     const replay = await page.evaluate(() => window.rosterReplay.measure());
-    await page.clock.runFor(30_000);
-    await page.evaluate(() => window.rosterReplay.repeat());
-    await page.clock.runFor(500);
+    await page.clock.runFor(20_500);
+    await page.evaluate(() => window.rosterReplay.settle());
     result = {
       ...replay,
       ...(await page.evaluate(() => window.rosterReplay.finish())),
     };
-    await page.clock.runFor(30_500);
+    await page.clock.fastForward(30_500);
     await page.evaluate(() => window.rosterReplay.unrelated());
     await page.clock.runFor(500);
     await page.evaluate(() => window.rosterReplay.repeat(true));
@@ -609,6 +608,35 @@ test("startup retries honor the roster read before an abort and preserve peer wr
         ]);
         return this.removeFromFullRoster();
       },
+      async reduceOversizedRoster(omission) {
+        await this.seedRemovalOrder(true);
+        channels.acceptDiscovery([
+          metadata(relay, "active", "p".repeat(MAX_BYTES / 2), 1_700_000_001),
+        ]);
+        if (omission) this.omitRetried();
+        else this.acceptRemoval("retried", 1_700_000_001);
+        return {
+          expected: [active.id, activeMetadata.id],
+          saved: await cachedIds(),
+        };
+      },
+      async reconfirmWhileRemoving() {
+        channels.dispose();
+        await peer.clear();
+        const events = [active, retried, pendingOmission];
+        await peer.writeStartup(startup(events));
+        channels = openChannels(createHeadPersistence(viewer, origin));
+        await channels.restore();
+        channels.acceptDiscovery(events);
+        channels.acceptDiscovery([], new Set(["active", "pending-omission"]));
+        await cachedIds();
+        await peer.writeStartup(startup([active, replacement]));
+        channels.acceptDiscovery([], new Set(["active", "retried"]));
+        return {
+          expected: [active.id, replacement.id, retried.id],
+          saved: await cachedIds(),
+        };
+      },
       async saveEarlierMembership() {
         await peer.writeStartup(startup([active, retried])).catch(() => {});
         return cachedIds();
@@ -818,7 +846,7 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     await page.evaluate(() => window.startupRetry.acceptUpdate("updated"));
     await page.clock.runFor(500);
     duringCooldown = await page.evaluate(() => window.startupRetry.cachedIds());
-    await page.clock.runFor(30_000);
+    await page.clock.fastForward(30_000);
     await page.evaluate(() => window.startupRetry.acceptUpdate("updated"));
     await page.clock.runFor(500);
     afterCooldown = await page.evaluate(() => window.startupRetry.cachedIds());
@@ -830,7 +858,7 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     const readsBeforePending = await page.evaluate(() =>
       window.startupRetry.writeReads(),
     );
-    await page.clock.runFor(30_000);
+    await page.clock.fastForward(30_000);
     await page.evaluate(() => window.startupRetry.acceptUpdate("scheduled"));
     await page.clock.runFor(500);
     await expect
@@ -841,7 +869,7 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     expect(await page.evaluate(() => window.startupRetry.cachedIds())).toEqual([
       firstRetry.replacementId,
     ]);
-    await page.clock.runFor(30_000);
+    await page.clock.fastForward(30_000);
     await page.evaluate(() => window.startupRetry.acceptUpdate("whilePending"));
     await page.clock.runFor(500);
     afterPendingUpdate = await page.evaluate(() =>
@@ -857,7 +885,7 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     ]);
     await page.evaluate(() => window.startupRetry.acceptUpdate("beforeClear"));
     await page.evaluate(() => window.startupRetry.clear());
-    await page.clock.runFor(30_000);
+    await page.clock.fastForward(30_000);
     await page.evaluate(() => window.startupRetry.acceptUpdate("beforeClear"));
     await page.clock.runFor(500);
     afterClear = await page.evaluate(() => window.startupRetry.cachedIds());
@@ -890,7 +918,7 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     afterReloadAbort = await page.evaluate(() =>
       window.startupRetry.cachedIds(),
     );
-    await page.clock.runFor(30_000);
+    await page.clock.fastForward(30_000);
     await page.evaluate(() => window.startupRetry.repeat());
     await page.clock.runFor(500);
     afterReloadRetry = await page.evaluate(() =>
@@ -902,7 +930,7 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     afterEmptyReloadAbort = await page.evaluate(() =>
       window.startupRetry.cachedIds(),
     );
-    await page.clock.runFor(30_000);
+    await page.clock.fastForward(30_000);
     await page.evaluate(() => window.startupRetry.acceptEmpty());
     await page.clock.runFor(500);
     afterEmptyReloadRetry = await page.evaluate(() =>
@@ -986,7 +1014,7 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     afterStaleGrantAfterPeerRegrant = await page.evaluate(() =>
       window.startupRetry.cachedIds(),
     );
-    await page.clock.runFor(30_000);
+    await page.clock.fastForward(30_000);
     await page.evaluate(() => window.startupRetry.renameActive());
     await page.clock.runFor(500);
     afterRenameWithStaleGrant = await page.evaluate(() =>
@@ -1021,7 +1049,7 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     );
     await page.evaluate(() => window.startupRetry.repeat());
     await page.clock.runFor(500);
-    await page.clock.runFor(30_000);
+    await page.clock.fastForward(30_000);
     await page.evaluate(() => window.startupRetry.repeat());
     await page.clock.runFor(500);
     oversizedRetryReads =
@@ -1036,6 +1064,17 @@ test("startup retries honor the roster read before an abort and preserve peer wr
       const removal = await startup.removeFromOversizedRoster();
       return { ...removal, peer: await startup.saveEarlierMembership() };
     });
+    for (const omission of [false, true]) {
+      const { saved, expected } = await page.evaluate(
+        (omitted) => window.startupRetry.reduceOversizedRoster(omitted),
+        omission,
+      );
+      expect.soft(saved).toEqual(expected);
+    }
+    const reconfirmed = await page.evaluate(() =>
+      window.startupRetry.reconfirmWhileRemoving(),
+    );
+    expect.soft(reconfirmed.saved).toEqual(reconfirmed.expected);
   } finally {
     aborts = await page.evaluate(() => window.startupRetry.cleanup());
   }

@@ -57,6 +57,7 @@ import { ByteLru, byteSize, listByteSize, PROFILE_CACHE_BASE } from "./budget";
 import {
   type HeadPersistence,
   type SavedHead,
+  type SavedStartup,
   StartupCacheOverBudget,
   StartupRosterSuperseded,
 } from "./persistence";
@@ -360,6 +361,7 @@ export function createChannelStore(
     | null,
   directory: ProfileDirectory,
   options: ChannelStoreOptions = {},
+  startupRow?: Promise<SavedStartup | undefined>,
 ) {
   // A fold reads the profile directory only through attested agent owners.
   // Keep the answers each fold received: a profile change that leaves them
@@ -497,7 +499,7 @@ export function createChannelStore(
   let discoveryObserved = false;
   // Coalesce discovery batches before writing the whole startup record.
   let discoverySave:
-    | { timer: ReturnType<typeof setTimeout>; ifUnchanged: boolean }
+    | { timer: ReturnType<typeof setTimeout>; at: number; ifUnchanged: boolean }
     | undefined;
   let lastDiscoveryWrite: number | undefined;
   let discoveryDirty = false;
@@ -2021,6 +2023,22 @@ export function createChannelStore(
       await yieldToHost();
     }
   }
+  function scheduleDiscoverySave(ifUnchanged: boolean, delay = 500) {
+    const at = now() + delay;
+    if (discoverySave) {
+      ifUnchanged &&= discoverySave.ifUnchanged;
+      if (discoverySave.at <= at) {
+        discoverySave.ifUnchanged = ifUnchanged;
+        return;
+      }
+      clearTimeout(discoverySave.timer);
+    }
+    discoverySave = {
+      timer: setTimeout(saveDiscovery, delay),
+      at,
+      ifUnchanged,
+    };
+  }
   function saveDiscovery(revoked = false) {
     const guardedRepeat = !revoked && (discoverySave?.ifUnchanged ?? false);
     clearTimeout(discoverySave?.timer);
@@ -2203,8 +2221,10 @@ export function createChannelStore(
     // Names do not depend on the saved roster: restore them alongside it.
     const profiles = restoreProfiles();
     try {
-      const saved = (await persistence.readStartup({ observeDiscovery: true }))
-        ?.discovery;
+      const pending =
+        startupRow ?? persistence.readStartup({ observeDiscovery: true });
+      startupRow = undefined;
+      const saved = (await pending)?.discovery;
       if (
         options.revalidate ||
         !saved ||
@@ -2571,14 +2591,17 @@ export function createChannelStore(
               discoveryRevocationPending ||
               freshChange ||
               ((cacheEvidence || !!complete) && due))
-          ) {
-            if (discoverySave) discoverySave.ifUnchanged &&= ifUnchanged;
-            else
-              discoverySave = {
-                timer: setTimeout(saveDiscovery, 500),
-                ifUnchanged,
-              };
-          }
+          )
+            scheduleDiscoverySave(ifUnchanged);
+          else if (
+            cacheChanged &&
+            discoverySuperseded !== "cleared" &&
+            lastDiscoveryWrite !== undefined &&
+            age >= 0 &&
+            age < DISCOVERY_SAVE_INTERVAL_MS
+          )
+            // A quiet relay may send nothing else after the last change.
+            scheduleDiscoverySave(true, DISCOVERY_SAVE_INTERVAL_MS - age);
         }
       }
       for (const channel of confirmed) {
@@ -4079,6 +4102,7 @@ export function createChannelStore(
       revealHydration = resolve;
     });
     startup = Promise.resolve();
+    startupRow = undefined;
     discoveryObserved = true;
     discovery?.clearCached();
     warmCandidates.clear();
