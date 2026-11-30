@@ -1,0 +1,21 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { SecretSlot } from "./secrets";
+
+/** What native tells its own credential form. It never holds a saved value. */
+export type EntryContext = Readonly<{
+  token: string;
+  plugin: string;
+  slot: SecretSlot;
+  replace: boolean;
+}>;
+
+/** Only the isolated credential form bundle imports this: it is the one place
+ * a value is handed to native. */
+export const credentialEntry = {
+  context: () => invoke<EntryContext>("plugin_host_secret_entry_context"),
+  submit: (token: string, value: string) =>
+    invoke<void>("plugin_host_secret_submit", { token, value }),
+  cancel: (token: string) =>
+    invoke<void>("plugin_host_secret_cancel", { token }),
+};
+export type CredentialEntry = typeof credentialEntry;

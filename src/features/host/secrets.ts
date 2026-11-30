@@ -1,0 +1,34 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { PluginManifest } from "../../plugins/api";
+
+export type SecretSlot = NonNullable<
+  NonNullable<PluginManifest["host"]>["secrets"]
+>[number];
+/** Whether a credential is saved for a slot. A failure to find out rejects. */
+export type SecretStatus = "saved" | "missing" | "unreadable";
+
+/** The slot's authority as native compares it: label, order and header case aside. */
+export function slotPolicy(slot: SecretSlot) {
+  return {
+    origins: [...slot.origins].sort(),
+    header: slot.header.toLowerCase(),
+    scheme: slot.scheme,
+    methods: [...(slot.methods ?? [])].sort(),
+    pathPrefixes: [...(slot.pathPrefixes ?? [])].sort(),
+  };
+}
+
+type Slot = Readonly<{ id: string; revision: string; slot: string }>;
+
+/** The main window's saved-credential actions. Values never pass through
+ * here: native opens its own isolated form to take one. */
+export const savedCredentials = {
+  status: (target: Slot) =>
+    invoke<SecretStatus>("plugin_host_secret_status", target),
+  /** Opens the native credential form, or focuses the one already open. */
+  open: (target: Slot) => invoke<void>("plugin_host_secret_open_entry", target),
+  clear: (target: Slot) => invoke<void>("plugin_host_secret_clear", target),
+  /** Deletes the current identity's saved plugin credentials. */
+  reset: () => invoke<void>("plugin_host_secret_reset"),
+};
+export type SavedCredentials = typeof savedCredentials;

@@ -127,6 +127,10 @@ pub enum Error {
     Uncertain,
     /// The vault's folder can't be found or made durable here.
     Unavailable,
+    /// The saved credentials changed after the form was opened.
+    Changed,
+    /// The form closed or stopped being current before saving.
+    Closed,
     Io(String),
 }
 impl std::fmt::Display for Error {
@@ -151,6 +155,8 @@ impl std::fmt::Display for Error {
             Self::Unavailable => {
                 f.write_str("Saved plugin credentials are unavailable on this device")
             }
+            Self::Changed => f.write_str("Saved credentials changed; open the form again"),
+            Self::Closed => f.write_str("The form closed before saving; nothing changed"),
             Self::Io(error) => write!(f, "Saved plugin credentials: {error}"),
         }
     }
@@ -334,7 +340,7 @@ impl Root {
         }
         self.ensure(&self.dir)?;
         let bytes = serde_json::to_vec(intent).map_err(|e| Error::Io(e.to_string()))?;
-        publish(&self.dir, INTENT, ".", &bytes)?;
+        publish(&self.dir, INTENT, ".", &bytes, &mut |publish| publish())?;
         self.sync_ancestors(&self.dir)
     }
 
@@ -389,18 +395,30 @@ impl Root {
     }
 
     fn read_owner(&self, viewer: &str) -> Result<Option<OwnerFile>> {
+        self.read_owner_seen(viewer)?.1
+    }
+    /// What the owner's vault file is, and its contents. The fingerprint is
+    /// set even when the contents are unreadable, so a change is still seen.
+    fn read_owner_seen(&self, viewer: &str) -> Result<(Fingerprint, Result<Option<OwnerFile>>)> {
         let file = match open_nofollow(&self.owner_file(viewer), false) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok((Fingerprint::Absent, Ok(None)))
+            }
             other => other.map_err(io)?,
         };
-        let bytes = read_bounded(file, MAX_FILE).map_err(|_| Error::Invalid("vault size"))?;
-        let owner: OwnerFile =
-            serde_json::from_slice(&bytes).map_err(|_| Error::Invalid("vault format"))?;
-        owner.check(self.build, viewer)?;
-        Ok(Some(owner))
+        let Ok(bytes) = read_bounded(file, MAX_FILE) else {
+            return Ok((Fingerprint::Unknown, Err(Error::Invalid("vault size"))));
+        };
+        let owner = serde_json::from_slice::<OwnerFile>(&bytes)
+            .map_err(|_| Error::Invalid("vault format"))
+            .and_then(|owner| owner.check(self.build, viewer).map(|()| Some(owner)));
+        Ok((Fingerprint::Bytes(digest(&[&bytes])), owner))
     }
 
     fn write_owner(&self, viewer: &str, owner: &OwnerFile) -> Result<()> {
+        self.write_owner_gated(viewer, owner, &mut |publish| publish())
+    }
+    fn write_owner_gated(&self, viewer: &str, owner: &OwnerFile, gate: Gate<'_>) -> Result<()> {
         let bytes = serde_json::to_vec(owner).map_err(|e| Error::Io(e.to_string()))?;
         if bytes.len() as u64 > MAX_FILE {
             return Err(Error::Full);
@@ -410,6 +428,7 @@ impl Root {
             &format!("{viewer}.vault"),
             &format!("{viewer}.vault."),
             &bytes,
+            gate,
         )
     }
 
@@ -739,6 +758,39 @@ pub fn policies(slots: &[SecretSlot]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// An owner's vault file as one look at it found it. Any change to the file,
+/// its appearing or its going changes it; an unknown one never matches.
+#[derive(Clone, Copy, Debug)]
+pub enum Fingerprint {
+    Absent,
+    Bytes([u8; 32]),
+    Unknown,
+}
+impl Fingerprint {
+    fn matches(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Absent, Self::Absent) => true,
+            (Self::Bytes(a), Self::Bytes(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// What a slot holds, for display; never the credential.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SlotState {
+    Saved,
+    Missing,
+    Unreadable,
+}
+
+/// The last step of a write: given the rename that publishes it, decides
+/// whether it happens and runs it, returning its result. Whatever it holds
+/// while running the rename orders the write against everything else that
+/// takes it. Refusing leaves the old file in place.
+pub type Gate<'a> = &'a mut dyn FnMut(&mut dyn FnMut() -> Result<()>) -> Result<()>;
+
 /// One process's credential custody: its key store and the sign-out count
 /// it admitted custody at.
 pub struct Vault {
@@ -816,6 +868,47 @@ impl Vault {
         kek.open(&owner.entry_aad(entry), &entry.nonce, &entry.ciphertext)
     }
 
+    /// What `slot` holds under its current policy, and the owner's vault file
+    /// as it was. A saved row is authenticated with its key, which is then
+    /// dropped; nothing is created. Busy, signing out and the like are errors,
+    /// never missing.
+    pub fn status(
+        &self,
+        viewer: &str,
+        namespace: &str,
+        plugin: &str,
+        slot: &SecretSlot,
+    ) -> Result<(SlotState, Fingerprint)> {
+        let _admitted = self.admit()?;
+        let Some(_owner) = self.owner(viewer, false, false)? else {
+            return Ok((SlotState::Missing, Fingerprint::Absent));
+        };
+        let (seen, owner) = self.root.read_owner_seen(viewer)?;
+        let owner = match owner {
+            Ok(Some(owner)) => owner,
+            Ok(None) => return Ok((SlotState::Missing, seen)),
+            Err(Error::Invalid(_)) => return Ok((SlotState::Unreadable, seen)),
+            Err(error) => return Err(error),
+        };
+        let Some(entry) = owner.entries.iter().find(|e| {
+            e.namespace == namespace
+                && e.plugin == plugin
+                && e.slot == slot.id
+                && e.policy_hash == slot.policy_hash()
+        }) else {
+            return Ok((SlotState::Missing, seen));
+        };
+        let readable = self.read_key(viewer).and_then(|kek| {
+            owner.verify(&kek)?;
+            kek.open(&owner.entry_aad(entry), &entry.nonce, &entry.ciphertext)
+        });
+        match readable {
+            Ok(_) => Ok((SlotState::Saved, seen)),
+            Err(Error::Unreadable) => Ok((SlotState::Unreadable, seen)),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Save `value` for `slot`, replacing any saved one. Only a first save with
     /// no vault or temporaries creates a key, after registering the owner.
     pub fn save(
@@ -826,6 +919,31 @@ impl Vault {
         slot: &SecretSlot,
         value: &[u8],
     ) -> Result<()> {
+        self.save_checked(
+            viewer,
+            namespace,
+            plugin,
+            slot,
+            value,
+            None,
+            &mut |publish| publish(),
+        )
+    }
+
+    /// [`Self::save`], refusing with Changed unless the owner's vault file is
+    /// still `expected`, and publishing only through `gate`, after every key
+    /// and file step but the rename.
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_checked(
+        &self,
+        viewer: &str,
+        namespace: &str,
+        plugin: &str,
+        slot: &SecretSlot,
+        value: &[u8],
+        expected: Option<&Fingerprint>,
+        gate: Gate<'_>,
+    ) -> Result<()> {
         if value.is_empty() || value.len() > MAX_VALUE || !value.iter().all(u8::is_ascii_graphic) {
             return Err(Error::Value);
         }
@@ -835,7 +953,11 @@ impl Vault {
         }
         let _admitted = self.admit()?;
         let (_owner, lock) = self.owner(viewer, true, true)?.expect("created");
-        let (mut owner, kek) = match self.root.read_owner(viewer)? {
+        let (seen, owner) = self.root.read_owner_seen(viewer)?;
+        if expected.is_some_and(|expected| !expected.matches(&seen)) {
+            return Err(Error::Changed);
+        }
+        let (mut owner, kek) = match owner? {
             Some(owner) => {
                 let kek = self.read_key(viewer)?;
                 owner.verify(&kek)?;
@@ -863,7 +985,7 @@ impl Vault {
         let sealed = kek.seal(&owner.entry_aad(&entry), value)?;
         (entry.nonce, entry.ciphertext) = (sealed.nonce, sealed.ciphertext);
         owner.entries.push(entry);
-        self.root.write_owner(viewer, &owner)
+        self.root.write_owner_gated(viewer, &owner, gate)
     }
 
     /// The key for a vault that doesn't exist yet: the saved one when a first
@@ -891,6 +1013,17 @@ impl Vault {
 
     /// Remove one slot's credential; never reads a key.
     pub fn clear(&self, viewer: &str, namespace: &str, plugin: &str, slot: &str) -> Result<()> {
+        self.clear_checked(viewer, namespace, plugin, slot, &mut |publish| publish())
+    }
+    /// [`Self::clear`], publishing only through `gate`.
+    pub fn clear_checked(
+        &self,
+        viewer: &str,
+        namespace: &str,
+        plugin: &str,
+        slot: &str,
+        gate: Gate<'_>,
+    ) -> Result<()> {
         let _admitted = self.admit()?;
         let Some(_owner) = self.owner(viewer, true, false)? else {
             return Ok(());
@@ -905,7 +1038,7 @@ impl Vault {
         if owner.entries.len() == before {
             return Ok(());
         }
-        self.root.write_owner(viewer, &owner)
+        self.root.write_owner_gated(viewer, &owner, gate)
     }
 
     /// Delete `viewer`'s key, then every credential it saved in this build,
@@ -1149,7 +1282,7 @@ fn read_bounded(file: File, limit: u64) -> std::io::Result<Vec<u8>> {
 /// Replace `dir/name` with `bytes` through a private temporary named with
 /// `prefix`. A failure before the rename keeps the old file; after it, the
 /// outcome is uncertain.
-fn publish(dir: &Path, name: &str, prefix: &str, bytes: &[u8]) -> Result<()> {
+fn publish(dir: &Path, name: &str, prefix: &str, bytes: &[u8], gate: Gate<'_>) -> Result<()> {
     let mut temp = tempfile::Builder::new()
         .prefix(prefix)
         .suffix(".tmp")
@@ -1160,7 +1293,17 @@ fn publish(dir: &Path, name: &str, prefix: &str, bytes: &[u8]) -> Result<()> {
         .map_err(io)?;
     #[cfg(test)]
     tests::fault(tests::Point::BeforeRename)?;
-    temp.persist(dir.join(name)).map_err(|e| io(e.error))?;
+    let mut temp = Some(temp);
+    gate(&mut || {
+        let temp = temp.take().ok_or(Error::Closed)?;
+        temp.persist(dir.join(name))
+            .map(drop)
+            .map_err(|e| io(e.error))
+    })?;
+    if temp.is_some() {
+        // The gate allowed the write without running it.
+        return Err(Error::Closed);
+    }
     #[cfg(test)]
     tests::fault(tests::Point::AfterRename).map_err(|_| Error::Uncertain)?;
     sync_dir(dir).map_err(|_| Error::Uncertain)

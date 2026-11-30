@@ -16,6 +16,8 @@ use std::{
 
 pub mod access;
 pub mod automatic;
+mod credential_target;
+pub use credential_target::{CredentialTarget, Retire};
 pub mod gateway;
 pub mod imports;
 pub mod managed;
@@ -1091,6 +1093,8 @@ pub struct Manager {
     /// Unfound is never empty: credentials may have been saved there, so
     /// nothing that must purge them first can go ahead.
     vault: secret_vault::Result<secret_vault::Root>,
+    /// Told before management may take a plugin's authority; see [`Manager::on_retire`].
+    retire: Option<credential_target::Retirement>,
 }
 /// Exclusive credential management for one action in one profile.
 struct Credentials<'a> {
@@ -1197,6 +1201,7 @@ impl Manager {
             policy_signer: (!managed::PACKAGED_SIGNER.is_empty())
                 .then(|| managed::PACKAGED_SIGNER.to_owned()),
             vault,
+            retire: None,
             home,
         })
     }
@@ -1393,6 +1398,16 @@ impl Manager {
             .join(format!("{revision}.json"))
     }
     fn artifact(&self, id: &str, revision: &str, signature: Option<&Event>) -> Result<Artifact> {
+        self.artifact_trusting(id, revision, signature, trust::own_publisher)
+    }
+    /// [`Self::artifact`], with `own_publisher` naming the self-developed publisher.
+    fn artifact_trusting(
+        &self,
+        id: &str,
+        revision: &str,
+        signature: Option<&Event>,
+        own_publisher: impl FnOnce() -> Result<String>,
+    ) -> Result<Artifact> {
         valid_id(id)?;
         valid_hash(revision)?;
         let text = read_limited(&self.artifact_path(id, revision))?;
@@ -1402,8 +1417,7 @@ impl Manager {
             );
         }
         let publisher = verified_publisher(revision, signature)?;
-        self.trust()
-            .check(publisher.as_deref(), trust::own_publisher)?;
+        self.trust().check(publisher.as_deref(), own_publisher)?;
         let a: Artifact = serde_json::from_str(&text).map_err(err)?;
         a.manifest.validate()?;
         if a.manifest.id != id {
@@ -1531,6 +1545,7 @@ impl Manager {
         let icon_png_revision = icon_revision(artifact.icon_png.as_deref());
         let icon_jpg_revision = icon_revision(artifact.icon_jpg.as_deref());
         let revision = hash(bytes);
+        self.retire(Retire::Plugin(&manifest.id));
         let credentials = self.credentials()?;
         let was_enabled = |registry: &Registry| {
             registry
@@ -1602,6 +1617,9 @@ impl Manager {
         valid_id(id)?;
         if BUILT_IN.contains(&id) {
             return Err("Built-in conversation features cannot be managed as plugins".into());
+        }
+        if matches!(action, "enable" | "disable" | "remove" | "rollback") {
+            self.retire(Retire::Plugin(id));
         }
         let credentials = match action {
             // Where saved credentials can't be found, disabling and removing
@@ -1778,6 +1796,7 @@ impl Manager {
         if is_reserved(id) {
             return Err("Bundled plugins cannot be reloaded from disk".into());
         }
+        self.retire(Retire::Plugin(id));
         let snapshot = {
             let _lock = self.lock()?;
             let registry = self.read()?;
@@ -1924,6 +1943,7 @@ impl Manager {
         self.artifact(id, revision, p.current_signature.as_ref())
     }
     pub fn recover(&self) -> Result<Catalog> {
+        self.retire(Retire::All);
         {
             // Recovered plugins start over without any saved credential; none
             // can be saved again until the defaults are committed.
@@ -3370,6 +3390,80 @@ mod tests {
             .into_iter()
             .find(|p| p.manifest.id == "example.page");
         assert!(!plugin.unwrap().enabled);
+    }
+    #[test]
+    fn credential_forms_lose_their_target_whenever_management_may_take_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let retired = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut manager = Manager::open(Some(temp.path().into()), "test", false).unwrap();
+        let seen = retired.clone();
+        manager.on_retire(move |what| {
+            seen.lock().unwrap().push(match what {
+                super::Retire::Plugin(id) => id.to_owned(),
+                super::Retire::All => "*".into(),
+            })
+        });
+        // Clones carry it, as the app's background work uses clones.
+        let manager = manager.clone();
+        let source = temp.path().join("build");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("plugin.js"), "export function apply() {}").unwrap();
+        let manifest = serde_json::json!({
+            "id": "example.page", "name": "Example", "apiVersion": 1,
+            "host": {"commands": [], "networkOrigins": ["https://one.example"], "secrets": [{
+                "id": "api", "label": "API key", "origins": ["https://one.example"],
+                "header": "authorization", "scheme": "Bearer"}]}
+        });
+        fs::write(source.join("manifest.json"), manifest.to_string()).unwrap();
+        sign_source(&source);
+        manager.install(&source).unwrap();
+        manager.change("enable", "example.page").unwrap();
+        let revision = manager
+            .catalog()
+            .unwrap()
+            .plugins
+            .into_iter()
+            .find(|p| p.manifest.id == "example.page")
+            .unwrap()
+            .revision;
+        let viewer = "a".repeat(64);
+        let target = |manager: &Manager| {
+            manager.credential_target("example.page", &revision, "api", &viewer)
+        };
+        let form = target(&manager).unwrap();
+        assert_eq!(
+            (form.name.as_str(), form.slot.id.as_str()),
+            ("Example", "api")
+        );
+        manager.credential_current(&form, &viewer).unwrap();
+        assert!(manager
+            .credential_target("example.page", &revision, "other", &viewer)
+            .is_err());
+        // Another process turns it off and on again, back to the same bytes,
+        // with no credential saved anywhere: the open form is still stale.
+        let other = Manager::open(Some(temp.path().into()), "test", false).unwrap();
+        let before = fs::read(temp.path().join("profiles/test/registry.json")).unwrap();
+        other.change("disable", "example.page").unwrap();
+        assert!(target(&manager).is_err());
+        other.change("enable", "example.page").unwrap();
+        assert_eq!(
+            fs::read(temp.path().join("profiles/test/registry.json")).unwrap(),
+            before
+        );
+        assert!(manager.credential_current(&form, &viewer).is_err());
+        let form = target(&manager).unwrap();
+        manager.credential_current(&form, &viewer).unwrap();
+        // Every route that changes plugins tells the form first.
+        retired.lock().unwrap().clear();
+        manager.change("disable", "example.page").unwrap();
+        manager.reload_live("example.page").unwrap();
+        manager.install(&source).unwrap();
+        manager.recover().unwrap();
+        assert_eq!(
+            *retired.lock().unwrap(),
+            ["example.page", "example.page", "example.page", "*"]
+        );
+        assert!(manager.credential_current(&form, &viewer).is_err());
     }
     fn root_owner_file(home: &Path, owner: &str) -> PathBuf {
         home.join("test-os-home/.buzz-foundation/plugin-vaults/debug/owners")

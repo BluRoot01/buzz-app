@@ -229,6 +229,13 @@ Declare in `manifest.json` the commands, processes, network origins and files yo
 - `ctx.host.spawn?.(id, { args?, onStdout? })` starts a declared process (desktop only).
 - `files: true` enables `ctx.host.readFile` and `ctx.host.resolveDirectory`.
 
+`host.secrets` declares credential slots, each with an `id`, a `label` and the request policy it's for. Users save values in your plugin's details in Settings; your plugin never receives or sets one, and Buzz doesn't add them to requests yet. On desktop, `ctx.host.secrets` offers:
+
+- `await ctx.host.secrets.status(slot)` returns `"saved"`, `"missing"` or `"unreadable"` for one of your declared slots. `"saved"` means stored, not that it works. A failure rejects; it never reports `"missing"`.
+- `await ctx.host.secrets.openSettings(slot)` opens your plugin's details at that slot. The user chooses whether to set it.
+
+Both refuse an undeclared slot and work only while your plugin is running. Other plugins run in the same window, so this keeps honest plugins apart; it doesn't hide which slots exist.
+
 Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`, `agentPromptSections`) are in the types. A host that doesn't know a `host` field refuses the whole manifest.
 
 ## UI

@@ -1602,9 +1602,25 @@ function pluginSectionsFixture(
   cards: SettingsCards,
   decisions?: DecisionsService,
   manager?: object,
+  credentials?: Parameters<typeof Settings>[0]["credentials"],
 ) {
+  // Two plugins declare the same slot id.
+  const secrets = (label: string) => [
+    {
+      id: "api",
+      label,
+      origins: ["https://api.example.test"],
+      header: "authorization",
+      scheme: "Bearer",
+    },
+  ];
   const plugin = (id: string, name: string) => ({
-    manifest: { id, name, apiVersion: 1 as const },
+    manifest: {
+      id,
+      name,
+      apiVersion: 1 as const,
+      host: { secrets: secrets(`${name} API key`) },
+    },
     source: "bundled" as const,
     enabled: true,
     revision: "bundled",
@@ -1679,6 +1695,7 @@ function pluginSectionsFixture(
         onSection={onSection}
         onPluginDetailsClosed={onPluginDetailsClosed}
         onPluginImportClosed={onPluginImportClosed}
+        credentials={credentials}
         navigationPane
       />
     </div>
@@ -1714,6 +1731,7 @@ type Visit = {
   entryId?: string;
   traversal?: true;
   pluginId?: string;
+  secretSlot?: string;
   pluginImport?:
     | { repository: string; reference: string }
     | { id: string; url: string; sha256: string };
@@ -4680,4 +4698,42 @@ it("reviews a requested plugin artifact in place of the add dialog and cancels i
   expect(git).not.toHaveBeenCalled();
   view.unmount();
   await expect(outcome).resolves.toBe("cancelled");
+});
+
+it("shows the credential a link names in that plugin's details once, not on Back or Forward", async () => {
+  const status = vi.fn(async () => "missing" as const);
+  const credentials = {
+    status,
+    open: vi.fn(async () => {}),
+    clear: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+  };
+  const fixture = pluginSectionsFixture(
+    registry([]).cards,
+    undefined,
+    undefined,
+    credentials,
+  );
+  const { rerender } = render(
+    fixture.view("plugins", undefined, { entryId: "p1" }),
+  );
+  const linked = { entryId: "p2", pluginId: "buzz.codex", secretSlot: "api" };
+  rerender(fixture.view("plugins", undefined, linked));
+  const set = await screen.findByRole("button", { name: "Set Codex API key" });
+  await waitFor(() => expect(set).toHaveFocus());
+  expect(status).toHaveBeenCalledExactlyOnceWith({
+    id: "buzz.codex",
+    revision: "bundled",
+    slot: "api",
+  });
+  expect(credentials.open).not.toHaveBeenCalled();
+
+  rerender(
+    fixture.view("plugins", undefined, { entryId: "p1", traversal: true }),
+  );
+  rerender(fixture.view("plugins", undefined, { ...linked, traversal: true }));
+  expect(
+    await screen.findByRole("button", { name: "Set Codex API key" }),
+  ).not.toHaveFocus();
+  expect(credentials.open).not.toHaveBeenCalled();
 });

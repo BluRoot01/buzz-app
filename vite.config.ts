@@ -269,6 +269,9 @@ export default defineConfig(async ({ command, mode }) => {
           compute: fileURLToPath(
             new URL("compute-widget.html", import.meta.url),
           ),
+          secretEntry: fileURLToPath(
+            new URL("secret-entry.html", import.meta.url),
+          ),
         },
       },
     },

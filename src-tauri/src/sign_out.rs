@@ -1199,6 +1199,12 @@ pub(crate) async fn sign_out<R: tauri::Runtime>(
     };
     // Captured natively before signing closes, never from the caller.
     let owner = || identity.current_viewer();
+    // Credential forms and new credential work stop before sign-out takes the
+    // fence; work already running keeps its share, so the fence refuses.
+    let _paused = match app.try_state::<crate::host_secrets::HostSecrets>() {
+        Some(secrets) => Some(secrets.pause().await),
+        None => None,
+    };
     attempt(
         &instance,
         &paths,

@@ -15,7 +15,9 @@ export type {
   HostByteResponse,
   HostSavedBytes,
   HostMcpServer,
+  HostSecrets,
   McpHandler,
+  SecretStatus,
 } from "../features/host/service";
 export type {
   IdentityNames,

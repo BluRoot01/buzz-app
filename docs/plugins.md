@@ -73,8 +73,26 @@ publishers. Manage the file with `buzzodz plugin trust`.
 
 ### Saved credentials
 
-A plugin can declare credential slots in `host.secrets`; entering a value isn't
-available yet. Saved values live
+A plugin can declare credential slots in `host.secrets`. Each enabled plugin's
+details in Settings list them with **Set**, **Replace** and **Clear**. Buzz stores
+the values but doesn't add them to requests yet, so "Saved" means stored under the
+slot's current policy, not that the credential works.
+
+The value is typed into a separate private window that Buzz opens itself. It
+loads only its own built page, with no plugins, app code or network access, and
+only that window can save. The main window never sees the value. Cancel, closing
+the window, or a plugin change before the save finishes leaves the old value as
+it was. If Buzz can't confirm a save finished, it says so; check the status
+rather than saving again.
+
+- The window opens only in a packaged build, debug or release, never from the
+  development server, and not while automation is attached. On Windows it
+  opens only where WebView2 confirms an InPrivate profile.
+- An unreadable credential can't be replaced. **Reset saved credentials**
+  deletes the signed-in identity's saved plugin credentials across its profiles
+  in this build. Other identities keep theirs.
+
+Saved values live
 outside every app data folder and profile, under the OS account's home in
 `.buzz-foundation/plugin-vaults/<build>/`, one vault per signed-in identity.
 Each value is encrypted with that identity's own key from the OS credential
