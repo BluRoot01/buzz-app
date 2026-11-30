@@ -1547,13 +1547,15 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
       current?.createdAt ?? tombstone?.createdAt ?? 0,
     );
     // The relay keeps the newest write without checking the version, so only
-    // a read shows whether another session's write replaced this one. A read
-    // that fails, or still shows the entry this one replaced, cannot tell.
+    // a read shows whether another session's write replaced this one. The
+    // read is from the writer, so any head other than this text, even one
+    // that restores the text this write replaced, is newer. A read that fails
+    // cannot tell.
     const readBack = await tools.client
       .memories(key, true)
       .catch(() => undefined);
-    const now = readBack?.entries.find((entry) => entry.slug === key)?.body;
-    if (now !== undefined && now !== body && now !== current?.body)
+    const now = readBack?.entries.find((entry) => entry.slug === key);
+    if (now && now.body !== body)
       throw new Error(
         `conflict: ${key} was saved, but another session's write replaced it. Read it again with mem_get, merge your change into it, and pass the new version as expected.`,
       );

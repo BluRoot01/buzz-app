@@ -1703,6 +1703,13 @@ it("replaces memory only at the version it was shown, newer than the entry it re
     "Leave out the version line from mem_get; pass the version as expected.",
   );
   expect(client.remember).not.toHaveBeenCalled();
+  const wrote = (body: string, createdAt: number) => async () => {
+    vi.mocked(client.memories).mockResolvedValueOnce({
+      entries: [{ slug: "mem/notes", body, createdAt }],
+      partial: false,
+    });
+  };
+  vi.mocked(client.remember).mockImplementationOnce(wrote("new", 51));
   await expect(
     callTool(client, {}, "mem_set", {
       slug: "notes",
@@ -1735,6 +1742,21 @@ it("replaces memory only at the version it was shown, newer than the entry it re
     }),
   ).rejects.toThrow(
     "conflict: mem/notes was saved, but another session's write replaced it. Read it again with mem_get, merge your change into it, and pass the new version as expected.",
+  );
+  // Or one that restored the text this write replaced.
+  vi.mocked(client.memories).mockResolvedValue({
+    entries: [{ slug: "mem/notes", body: "old", createdAt: 50 }],
+    partial: false,
+  });
+  vi.mocked(client.remember).mockImplementationOnce(wrote("old", 52));
+  await expect(
+    callTool(client, {}, "mem_set", {
+      slug: "notes",
+      text: "new",
+      expected: version,
+    }),
+  ).rejects.toThrow(
+    "conflict: mem/notes was saved, but another session's write replaced it.",
   );
   // Or another session's delete of the same version did.
   vi.mocked(client.memories).mockResolvedValue({
@@ -1819,6 +1841,9 @@ it("refuses to overwrite core that another session changed since this one read i
     partial: false,
   }));
   const first = await memoryVersion(core);
+  vi.mocked(client.remember).mockImplementation(async (_, body) => {
+    core = body as string;
+  });
   // Another session of the agent adds a line after this one read `core`.
   core = "I am Gander.\nShip on Fridays.";
   await expect(
