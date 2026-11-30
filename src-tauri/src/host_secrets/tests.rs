@@ -306,7 +306,10 @@ async fn only_the_current_forms_own_document_can_save_and_only_once() {
             Zeroizing::new("first".into()),
         );
         assert!(submit.await.is_err());
-        assert!(f.secrets.cancel(label, document, &token).is_err());
+        assert!(f
+            .secrets
+            .cancel(&f.identity, label, document, &token)
+            .is_err());
     }
     assert!(f
         .submit(&session, "0".repeat(64).as_str(), "first")
@@ -322,7 +325,10 @@ async fn only_the_current_forms_own_document_can_save_and_only_once() {
     assert_eq!(f.saved().as_deref(), Some(&b"first"[..]));
     assert_eq!(f.status().await, Ok(SlotState::Saved));
     assert!(f.submit(&session, &token, "again").await.is_err());
-    assert!(f.secrets.cancel(session.label(), true, &token).is_err());
+    assert!(f
+        .secrets
+        .cancel(&f.identity, session.label(), true, &token)
+        .is_err());
 
     // Replace, then Cancel: the saved value stays.
     let (next, context) = f.form().await;
@@ -330,7 +336,7 @@ async fn only_the_current_forms_own_document_can_save_and_only_once() {
     assert_ne!(next.label(), session.label());
     assert_ne!(context.token, token);
     f.secrets
-        .cancel(next.label(), true, &context.token)
+        .cancel(&f.identity, next.label(), true, &context.token)
         .unwrap();
     assert!(f.submit(&next, &context.token, "second").await.is_err());
     assert_eq!(f.saved().as_deref(), Some(&b"first"[..]));
@@ -426,7 +432,7 @@ async fn management_documents_identity_and_quitting_each_retire_the_form() {
     f.secrets.entry_load(session.label());
     retired(session, context.token).await;
     let (session, context) = f.form().await;
-    f.secrets.entry_closed(session.label());
+    f.secrets.entry_closed(&f.identity, session.label());
     retired(session, context.token).await;
     // A sign-out attempt holds new work off only while it runs.
     let (session, context) = f.form().await;
@@ -486,7 +492,7 @@ async fn stuck_workers_are_bounded_and_every_one_is_reclaimed() {
         let (session, context) = f.form().await;
         if round % 2 == 0 {
             f.secrets
-                .cancel(session.label(), true, &context.token)
+                .cancel(&f.identity, session.label(), true, &context.token)
                 .unwrap();
         } else {
             f.submit(&session, &context.token, &format!("value-{round}"))
@@ -787,12 +793,12 @@ async fn a_plugins_form_answers_saved_or_cancelled_once() {
     let (session, context, answer) = f.request().await;
     assert!(context.replace);
     f.secrets
-        .cancel(session.label(), true, &context.token)
+        .cancel(&f.identity, session.label(), true, &context.token)
         .unwrap();
     assert_eq!(answer.await.unwrap(), Ok(EntryOutcome::Cancelled));
     let (session, _, answer) = f.request().await;
-    f.secrets.entry_closed(session.label());
-    f.secrets.entry_closed(session.label());
+    f.secrets.entry_closed(&f.identity, session.label());
+    f.secrets.entry_closed(&f.identity, session.label());
     assert_eq!(answer.await.unwrap(), Ok(EntryOutcome::Cancelled));
     assert_eq!(f.saved().as_deref(), Some(&b"first"[..]));
 
@@ -823,6 +829,21 @@ async fn a_plugins_form_answers_saved_or_cancelled_once() {
     };
     assert!(f.secrets.ready(&session, false).is_err());
     assert!(answer.await.unwrap().is_err());
+
+    // A Cancel that captured its form after management or a failure took it,
+    // but before that refused it, leaves the refusal as the answer.
+    let (session, _, mut answer) = f.request().await;
+    f.secrets.forget(&session);
+    f.secrets.close_by_user(&session, &f.identity);
+    assert!(answer.try_recv().is_err());
+    session.retire(CHANGED);
+    assert_eq!(answer.await.unwrap(), Err(CHANGED.into()));
+    // Quitting that hasn't taken the form yet refuses a Cancel, too.
+    let (session, _, answer) = f.request().await;
+    f.secrets.0.state().stopped = true;
+    f.secrets.close_by_user(&session, &f.identity);
+    assert_eq!(answer.await.unwrap(), Err(CHANGED.into()));
+    assert!(f.secrets.0.state().current.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -835,9 +856,9 @@ async fn closing_a_committed_form_waits_for_its_save_and_management_can_still_re
         gate.reached().await;
         // The rename won: closing the view can't cancel it, and nothing
         // else opens while it finishes.
-        f.secrets.entry_closed(session.label());
+        f.secrets.entry_closed(&f.identity, session.label());
         f.secrets
-            .cancel(session.label(), true, &context.token)
+            .cancel(&f.identity, session.label(), true, &context.token)
             .unwrap();
         assert!(answer.try_recv().is_err());
         assert!(f.secrets.0.state().current.is_some());
@@ -873,7 +894,7 @@ async fn a_cancel_before_the_rename_wins_and_a_late_save_is_unknown_not_cancelle
     let saving = f.submit_task(&session, &context.token, "new");
     f.key_waits(1).await;
     f.secrets
-        .cancel(session.label(), true, &context.token)
+        .cancel(&f.identity, session.label(), true, &context.token)
         .unwrap();
     assert_eq!(answer.await.unwrap(), Ok(EntryOutcome::Cancelled));
     f.keys.hold(false);
@@ -896,9 +917,47 @@ async fn a_cancel_before_the_rename_wins_and_a_late_save_is_unknown_not_cancelle
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dropping_the_wait_retires_only_its_own_form() {
     let f = fixture();
+    // Dropped while its webview is still being checked, as on Windows: that
+    // form is retired and its hidden view closed, so another can open.
+    let (done, answer) = tokio::sync::oneshot::channel();
+    let Ok(Opened::New(session)) = f
+        .secrets
+        .open(
+            f.manager.clone(),
+            &f.identity,
+            PLUGIN.into(),
+            f.revision.clone(),
+            "api".into(),
+            Some(done),
+        )
+        .await
+    else {
+        panic!("no new form");
+    };
+    let closed = Arc::new(AtomicBool::new(false));
+    let (reached, checking) = tokio::sync::oneshot::channel();
+    let (_check, checked) = tokio::sync::oneshot::channel::<bool>();
+    let (secrets, showing, view) = (f.secrets.clone(), session.clone(), closed.clone());
+    let request = tokio::spawn(async move {
+        let shown = async {
+            secrets.on_close(&showing, move || view.store(true, Ordering::SeqCst));
+            let _ = reached.send(());
+            let private = checked.await.unwrap_or(false);
+            secrets.ready(&showing, private)
+        };
+        secrets.answer(&showing, shown, answer).await
+    });
+    checking.await.unwrap();
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+    assert_eq!(session.phase().phase, Phase::Retired);
+    assert!(closed.load(Ordering::SeqCst));
+    assert!(f.secrets.0.state().current.is_none());
+
+    // Dropped while waiting for its answer, likewise.
     let (session, _, answer) = f.request().await;
     {
-        let waiting = f.secrets.answer(&session, answer);
+        let waiting = f.secrets.answer(&session, async { Ok(()) }, answer);
         tokio::pin!(waiting);
         let polled = tokio::time::timeout(Duration::from_millis(20), &mut waiting).await;
         assert!(polled.is_err());
@@ -913,7 +972,10 @@ async fn dropping_the_wait_retires_only_its_own_form() {
     // A lost sender is an error, never a cancellation.
     let (done, answer) = tokio::sync::oneshot::channel();
     drop(done);
-    assert_eq!(f.secrets.answer(&next, answer).await, Err(FAILED.into()));
+    assert_eq!(
+        f.secrets.answer(&next, async { Ok(()) }, answer).await,
+        Err(FAILED.into())
+    );
 }
 
 #[test]

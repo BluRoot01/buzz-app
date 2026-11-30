@@ -14,6 +14,7 @@
 //! retired it. Retirement after the handoff discards the answer; it can't
 //! recall the request.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -149,6 +150,22 @@ fn answer(done: Option<Completion>, result: Result<EntryOutcome, String>) {
         let _ = done.send(result);
     }
 }
+/// The native call that admitted a form owns it until the call settles;
+/// dropped before then, it retires that form and no other.
+struct Abandon<'a>(&'a HostSecrets, Option<&'a Arc<Session>>);
+impl Abandon<'_> {
+    fn settle(mut self) {
+        self.1 = None;
+    }
+}
+impl Drop for Abandon<'_> {
+    fn drop(&mut self) {
+        if let Some(session) = self.1 {
+            self.0.fail(session, GONE);
+        }
+    }
+}
+
 impl Session {
     pub(crate) fn label(&self) -> &str {
         &self.label
@@ -539,24 +556,38 @@ impl HostSecrets {
         }
     }
     /// The user closed the form. Before its save is committed that cancels
-    /// it; after, only its view goes, and it stays current until the save
-    /// really ends, so management can still refuse it.
-    fn close_by_user(&self, session: &Arc<Session>) {
-        let done = {
+    /// it, if it is still the current form; after, only its view goes, and it
+    /// stays current until the save really ends, so management can still
+    /// refuse it.
+    fn close_by_user(&self, session: &Arc<Session>, identity: &IdentityHost) {
+        let settled = {
             let mut gate = session.phase();
-            if gate.phase == Phase::Committed {
+            let mut state = self.0.state();
+            let current = state
+                .current
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(c, session));
+            // Retirement or failure that already took it owes its own answer.
+            if gate.phase == Phase::Committed || !current {
                 None
             } else {
+                let cancelled = !state.stopped
+                    && state.paused == 0
+                    && state.page == session.page
+                    && self.owns(session, identity).is_ok();
+                state.current = None;
                 gate.phase = Phase::Retired;
-                Some(gate.done.take())
+                let result = if cancelled {
+                    Ok(EntryOutcome::Cancelled)
+                } else {
+                    Err(CHANGED.into())
+                };
+                Some((gate.done.take(), result))
             }
         };
-        if let Some(done) = done {
-            self.forget(session);
-            session.close_view();
-            answer(done, Ok(EntryOutcome::Cancelled));
-        } else {
-            session.close_view();
+        session.close_view();
+        if let Some((done, result)) = settled {
+            answer(done, result);
         }
     }
 
@@ -569,30 +600,39 @@ impl HostSecrets {
         }
     }
     /// The entry webview is closing or gone.
-    pub(crate) fn entry_closed(&self, label: &str) {
+    pub(crate) fn entry_closed(&self, identity: &IdentityHost, label: &str) {
         if let Some(session) = self.by_label(label) {
-            self.close_by_user(&session);
+            self.close_by_user(&session, identity);
         }
     }
 
-    /// Wait for the answer `session` owes a plugin's request. If this
-    /// future is dropped first, only that form is retired.
+    /// Show a new form for Settings. If this future is dropped before it
+    /// shows, only that form is retired.
+    pub(crate) async fn present(
+        &self,
+        session: &Arc<Session>,
+        shown: impl Future<Output = Result<(), String>>,
+    ) -> Result<(), String> {
+        let abandon = Abandon(self, Some(session));
+        let result = shown.await;
+        abandon.settle();
+        result
+    }
+    /// Show a new form for a plugin's request, then wait for the answer it
+    /// owes. If this future is dropped first, even while the form is still
+    /// being shown, only that form is retired.
     pub(crate) async fn answer(
         &self,
         session: &Arc<Session>,
+        shown: impl Future<Output = Result<(), String>>,
         done: tokio::sync::oneshot::Receiver<Result<EntryOutcome, String>>,
     ) -> Result<EntryOutcome, String> {
-        struct Abandon<'a>(&'a HostSecrets, Option<&'a Arc<Session>>);
-        impl Drop for Abandon<'_> {
-            fn drop(&mut self) {
-                if let Some(session) = self.1 {
-                    self.0.fail(session, GONE);
-                }
-            }
-        }
-        let mut abandon = Abandon(self, Some(session));
-        let result = done.await.unwrap_or_else(|_| Err(FAILED.into()));
-        abandon.1 = None;
+        let abandon = Abandon(self, Some(session));
+        let result = match shown.await {
+            Ok(()) => done.await.unwrap_or_else(|_| Err(FAILED.into())),
+            Err(error) => Err(error),
+        };
+        abandon.settle();
         result
     }
 
@@ -770,12 +810,18 @@ impl HostSecrets {
     }
 
     /// Close the form without saving; a save already renamed stays saved.
-    pub(crate) fn cancel(&self, label: &str, document: bool, token: &str) -> Result<(), String> {
+    pub(crate) fn cancel(
+        &self,
+        identity: &IdentityHost,
+        label: &str,
+        document: bool,
+        token: &str,
+    ) -> Result<(), String> {
         let session = self.caller(label, document)?;
         if session.token != token {
             return Err(GONE.into());
         }
-        self.close_by_user(&session);
+        self.close_by_user(&session, identity);
         Ok(())
     }
 
@@ -1225,12 +1271,18 @@ pub(crate) async fn plugin_host_secret_open_entry<R: Runtime>(
 ) -> Result<(), String> {
     require_main(&webview)?;
     let manager = manager.0.clone()?;
-    let opened = secrets
+    let app = webview.app_handle();
+    match secrets
         .open(manager, &identity, id, revision, slot, None)
-        .await?;
-    present(webview.app_handle(), &secrets, opened)
-        .await
-        .map(drop)
+        .await?
+    {
+        Opened::Existing(label) => focus(app, &label),
+        Opened::New(session) => {
+            secrets
+                .present(&session, show(app, &secrets, &session))
+                .await
+        }
+    }
 }
 
 /// Shows the form for a plugin, then answers once it is saved or cancelled.
@@ -1246,54 +1298,60 @@ pub(crate) async fn plugin_host_secret_request_entry<R: Runtime>(
 ) -> Result<EntryOutcome, String> {
     require_main(&webview)?;
     let manager = manager.0.clone()?;
+    let app = webview.app_handle();
     let (done, answer) = tokio::sync::oneshot::channel();
-    let opened = secrets
+    match secrets
         .open(manager, &identity, id, revision, slot, Some(done))
-        .await?;
-    // A form already open for it answers whoever opened it, not this caller.
-    let Some(session) = present(webview.app_handle(), &secrets, opened).await? else {
-        return Err(FORM_OPEN.into());
-    };
-    secrets.answer(&session, answer).await
+        .await?
+    {
+        // A form already open for it answers whoever opened it, not this caller.
+        Opened::Existing(label) => {
+            let _ = focus(app, &label);
+            Err(FORM_OPEN.into())
+        }
+        Opened::New(session) => {
+            secrets
+                .answer(&session, show(app, &secrets, &session), answer)
+                .await
+        }
+    }
 }
 
-/// Focuses the form already open, or builds, verifies and shows a new one.
-/// A new form that can't be shown is retired, which refuses its answer.
-async fn present<R: Runtime>(
+fn focus<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) -> Result<(), String> {
+    let window = app.get_webview_window(label).ok_or(FORM_OPEN)?;
+    let _ = window.set_focus();
+    Ok(())
+}
+
+/// Builds, verifies and shows a new form. One that can't be shown is
+/// retired, which refuses its answer.
+async fn show<R: Runtime>(
     app: &tauri::AppHandle<R>,
     secrets: &HostSecrets,
-    opened: Opened,
-) -> Result<Option<Arc<Session>>, String> {
-    let session = match opened {
-        Opened::Existing(label) => {
-            let window = app.get_webview_window(&label).ok_or(FORM_OPEN)?;
-            let _ = window.set_focus();
-            return Ok(None);
-        }
-        Opened::New(session) => session,
-    };
-    let window = match build_window(app, &session) {
+    session: &Arc<Session>,
+) -> Result<(), String> {
+    let window = match build_window(app, session) {
         Ok(window) => window,
         Err(error) => {
-            secrets.fail(&session, &error);
+            secrets.fail(session, &error);
             return Err(error);
         }
     };
     let closing = window.clone();
     let main = app.get_webview_window("main");
-    secrets.on_close(&session, move || {
+    secrets.on_close(session, move || {
         let _ = closing.destroy();
         if let Some(main) = main.filter(|main| main.is_visible().unwrap_or(false)) {
             let _ = main.set_focus();
         }
     });
-    secrets.ready(&session, private(&window).await)?;
+    secrets.ready(session, private(&window).await)?;
     if window.show().is_err() {
-        secrets.fail(&session, GONE);
+        secrets.fail(session, GONE);
         return Err(GONE.into());
     }
     let _ = window.set_focus();
-    Ok(Some(session))
+    Ok(())
 }
 
 fn build_window<R: Runtime>(
@@ -1440,7 +1498,8 @@ pub(crate) async fn plugin_host_secret_submit<R: Runtime>(
 pub(crate) fn plugin_host_secret_cancel<R: Runtime>(
     webview: Webview<R>,
     secrets: tauri::State<'_, HostSecrets>,
+    identity: tauri::State<'_, IdentityHost>,
     token: String,
 ) -> Result<(), String> {
-    secrets.cancel(webview.label(), document(&webview), &token)
+    secrets.cancel(&identity, webview.label(), document(&webview), &token)
 }
