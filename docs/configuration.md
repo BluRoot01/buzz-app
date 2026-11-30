@@ -82,7 +82,10 @@ descriptor is public routing data, version 2:
   incoming header matching these names or `reserved_prefixes` (up to 4) before
   adding its own.
 - `upstreams`: a base path per harness (`claude-code`, `goose`, `codex`, `pi`).
-  A harness without one keeps the user's own setup.
+  A harness without one keeps the user's own setup. `pi-databricks` is a
+  pass-through for Pi's Databricks provider: Pi sends that provider's own
+  requests, paths and model IDs under it. Without it, a Pi gateway turn on a
+  Databricks model fails.
 
 The shared validation cases are in
 `src/features/agents/gateway/descriptor-vectors.json`, and the request
@@ -158,6 +161,26 @@ Unset, the create form has no Automatic option.
 A bundled plugin can replace the setup per launch with
 `ctx.agents.recommend(source)`, for example per team. Buzz waits up to five
 seconds for it, then falls back to `BUZZ_RECOMMENDED_AGENT`, so set both.
+
+A bundled plugin can also add **model routes**, such as "Auto Balanced", to the
+Claude Code, Codex and Goose Model menus with `ctx.agents.registerModelRouter(router)`.
+An agent on a route runs with `route:<id>` as its model, but no copy of its
+settings stores that. Its synced settings revision keeps the route beside
+`settings`, as `"modelRoute": "<id>"`, with an empty `model`, and its saved
+record keeps it beside `config` the same way. A catalog share keeps it as
+`model_route` and an exported snapshot as `modelRoute`, with no `model`. Older
+versions run the harness's default. A model saved by an older version takes
+the agent off the route. Before each turn it starts
+while idle in a conversation, Buzz asks `router.select` for one of the
+harness's models and a thinking level. A turn that steers a running one keeps
+its pick, and a failure or no answer within 30 seconds uses the route's
+fallback. The router can ask for the conversation's earlier messages
+(`request.history()`) and for what Buzz already holds about the turn
+(`request.context()`): what started it, the agent's instructions, skills and
+workspace, attached files, and the conversation's last routed pick with when
+that turn ended. Buzz runs no git or GitHub calls for either. The router can
+also choose the route new agents and Automatic agents use. See
+`src/features/agents/model-routes.ts`.
 
 ## Federated identity build input
 
