@@ -59,6 +59,12 @@
   scrollbar-gutter: stable;
   scrollbar-width: thin;
 }
+/* The details sheet adds room after the last row without resizing history. */
+.feed::after {
+  content: "";
+  display: block;
+  height: var(--details-sheet-overlap, 0px);
+}
 /* A docked workspace aside sits over the history's end edge, left of its
    scrollbar; WorkspaceRow marks the reader and sets --timeline-aside-width to
    its width. The rows keep to the space beside it. A docked reader is wider

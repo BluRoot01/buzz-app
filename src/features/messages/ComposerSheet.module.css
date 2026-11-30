@@ -13,6 +13,10 @@
   opacity: 0.15;
   transition: opacity var(--duration-settle) var(--easing-enter);
 }
+/* A short details sheet leaves the exposed history available to scroll. */
+.scrim[data-scroll-behind] {
+  pointer-events: none;
+}
 /* Inside another sheet, whose material places it, the scrim dims all of
    that sheet, header included. */
 .sheet .scrim {
