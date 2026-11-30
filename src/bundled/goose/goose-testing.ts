@@ -1,6 +1,7 @@
 // A stand-in for `goose-acp`'s ACP over stdio, for tests.
 import {
   answerMcp,
+  type HostMcpOptions,
   type HostMcpServer,
   type HostProcess,
   type HostProcessOptions,
@@ -103,6 +104,7 @@ export type FakeMcpServer = {
   url: string;
   token: string;
   handler: McpHandler;
+  sharedSession: boolean;
   closed: boolean;
   /** Stops it from the host's side, as when a second client initializes. */
   stop(): void;
@@ -162,7 +164,10 @@ export function fakeSpawn(
     providerModels.set(defaults.providerId, defaults.modelId);
   const processes: FakeGoose[] = [];
   const servers: FakeMcpServer[] = [];
-  const serve = async (handler: McpHandler): Promise<HostMcpServer> => {
+  const serve = async (
+    handler: McpHandler,
+    options?: HostMcpOptions,
+  ): Promise<HostMcpServer> => {
     const index = servers.length + 1;
     let stopped!: () => void;
     const closed = new Promise<void>((resolve) => {
@@ -172,6 +177,7 @@ export function fakeSpawn(
       url: `http://127.0.0.1:${40_000 + index}/mcp`,
       token: `token-${index}`,
       handler,
+      sharedSession: options?.sharedSession === true,
       closed: false,
       stop: () => {
         server.closed = true;

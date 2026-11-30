@@ -1614,7 +1614,9 @@ export class GooseRuntime {
             cwd: await workspace(),
             env,
             // Its Buzz tools' server counts in the pool sessions share.
-            serve: entry.sessions.pooled((handler) => this.serve(handler)),
+            serve: entry.sessions.pooled((handler, options) =>
+              this.serve(handler, options),
+            ),
             onProcess,
             // Acts as the agent, with its variables, as its ordinary goose
             // does.
@@ -1950,7 +1952,7 @@ export class GooseRuntime {
           spawn: (id, options) => this.desktop.spawn(id, options),
           resolveDirectory: (path) => this.desktop.resolveDirectory(path),
         },
-        (handler) => this.serve(handler),
+        (handler, options) => this.serve(handler, options),
         undefined,
         () => entry.handle,
         () => compactAt(entry.config.compactAt),

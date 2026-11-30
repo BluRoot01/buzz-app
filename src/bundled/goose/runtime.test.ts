@@ -461,6 +461,7 @@ it("leaves a protected Buzz tool call to Goose's own tool review", async () => {
       "tool-result",
     ]);
     expect(f.published.at(-1)?.content).toBe("Howzit!");
+    expect(f.fake.servers.every((server) => !server.sharedSession)).toBe(true);
   } finally {
     f.runtime.dispose();
   }
@@ -954,10 +955,11 @@ it.each(["retire", "dispose"] as const)(
 
 describe("GooseRuntime", () => {
   it("reads a file a tool names from the agent's workspace through the host", async () => {
-    const { deliver, goose, published, readFile } = setup({ hold: true });
+    const { deliver, fake, goose, published, readFile } = setup({ hold: true });
     readFile.mockResolvedValueOnce(new TextEncoder().encode("From a file"));
     await deliver(message("1", "@Gander post my notes"));
     await flush(100);
+    expect(fake.servers[0]?.sharedSession).toBe(true);
     const process = goose();
     const reply = await process?.mcp(
       process.turns[0]?.sessionId ?? "",
@@ -6437,6 +6439,7 @@ describe("goose turns through the agent gateway", () => {
     const turn = standalone(f);
     await vi.waitFor(() => expect(f.fake.geese[0]?.turns).toHaveLength(1));
     expect(SHARED_POOL.size).toBe(before + 1);
+    expect(f.fake.servers[0]?.sharedSession).toBe(true);
     f.fake.geese[0]?.turns[0]?.finish();
     await turn;
     await vi.waitFor(() => expect(SHARED_POOL.size).toBe(before));

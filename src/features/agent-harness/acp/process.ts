@@ -331,7 +331,11 @@ export class AcpProcess {
     if (tools) {
       if (!this.serve)
         throw new Error(`This ${hooks.label} serves no Buzz tools`);
-      server = await this.serve((message) => this.mcp(tools, session, message));
+      server = hooks.sharedMcpSession?.(launch.platform)
+        ? await this.serve((message) => this.mcp(tools, session, message), {
+            sharedSession: true,
+          })
+        : await this.serve((message) => this.mcp(tools, session, message));
     }
     const buzz: McpServer | undefined = server && {
       type: "http",

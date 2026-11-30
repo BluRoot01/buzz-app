@@ -400,7 +400,9 @@ fn join(shared: &Shared, named: bool, body: &str) -> Result<Join, StatusCode> {
             shared.stop.cancel();
             Err(StatusCode::NOT_FOUND)
         }
-        Some("server/discover" | "ping") if state != CLAIMED => Ok(Join::Outside),
+        Some("server/discover" | "ping") if shared.shared_session || state != CLAIMED => {
+            Ok(Join::Outside)
+        }
         _ => Err(StatusCode::NOT_FOUND),
     }
 }

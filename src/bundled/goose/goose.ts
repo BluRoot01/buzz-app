@@ -51,6 +51,17 @@ export type PlatformExtension = Readonly<{
 }>;
 
 const DEVELOPER: PlatformExtension = { type: "platform", name: "developer" };
+const SUMMON: PlatformExtension = { type: "platform", name: "summon" };
+const DEFAULT_PLATFORM: readonly PlatformExtension[] = [DEVELOPER, SUMMON];
+const PROTECTED_PLATFORM: readonly PlatformExtension[] = [DEVELOPER];
+const hasSummon = (platform: readonly unknown[]) =>
+  platform.some(
+    (entry) =>
+      typeof entry === "object" &&
+      entry !== null &&
+      (entry as { type?: unknown }).type === "platform" &&
+      (entry as { name?: unknown }).name === "summon",
+  );
 /** goose's provider id for the provider and model its config picks. */
 const CONFIGURED = "goose";
 
@@ -82,7 +93,10 @@ const databricks = (): Record<string, string> => {
   return host ? { DATABRICKS_HOST: host } : {};
 };
 
-export const GOOSE: AcpHooks = {
+const gooseHooks = (
+  defaultPlatform: readonly PlatformExtension[],
+  protectedProcess: boolean,
+): AcpHooks => ({
   label: "goose",
   program: "goose",
   missing: "goose-acp is missing from this Buzz build.",
@@ -118,15 +132,16 @@ export const GOOSE: AcpHooks = {
         () => true,
       ),
   newSessionMeta: (buzz, { title, provider, platform, tags }) => ({
-    // The session's whole tool set: goose's developer tools and the Buzz
-    // tools, so extensions in the owner's goose config and plugins never load
-    // into a Buzz agent. The pinned Goose persists this list, including the
-    // Buzz MCP token; aaif-goose/goose#12908 is not in v1.60.2. Keep the entry
-    // until upstream supports client MCP servers alongside this allowlist.
-    // The non-persistence acceptance test remains a known failure.
-    // Mesh sessions pass a narrower `platform` set (see mesh-compute).
+    // The session's whole tool set: goose's developer and summon tools (only
+    // developer for protected Goose) and the Buzz tools, so extensions in the
+    // owner's goose config and plugins never load into a Buzz agent. The pinned
+    // Goose persists this list, including the Buzz MCP token;
+    // aaif-goose/goose#12908 is not in v1.60.2. Keep the entry until upstream
+    // supports client MCP servers alongside this allowlist. The non-persistence
+    // acceptance test remains a known failure. Mesh sessions pass a narrower
+    // `platform` set (see mesh-compute).
     enabledExtensions: buzz
-      ? [...(platform ?? [DEVELOPER]), { type: "mcp", server: buzz }]
+      ? [...(platform ?? defaultPlatform), { type: "mcp", server: buzz }]
       : [],
     ...(title ? { sessionTitle: title } : {}),
     // On the provider's default model, whatever goose's config holds.
@@ -134,6 +149,11 @@ export const GOOSE: AcpHooks = {
     // Indexed by goose, so `session/list` finds the session by them.
     ...(tags ? { tags } : {}),
   }),
+  // Delegated subagents spawned by `summon` inherit the session's Buzz MCP
+  // server and send their own `initialize`, which needs a shared MCP session.
+  // Protected Goose keeps `summon` off and single-claim on.
+  sharedMcpSession: (platform) =>
+    !protectedProcess && hasSummon(platform ?? defaultPlatform),
   // Appended under goose's own prompt, which carries each extension's
   // instructions. `set` replaces that prompt and renders the text as a
   // template, so ours goes in raw.
@@ -216,7 +236,10 @@ export const GOOSE: AcpHooks = {
       session.chosen = { ...session.chosen, effort: want.effort };
     }
   },
-};
+});
+
+export const GOOSE: AcpHooks = gooseHooks(DEFAULT_PLATFORM, false);
+const PROTECTED_GOOSE: AcpHooks = gooseHooks(PROTECTED_PLATFORM, true);
 
 /** Starts `goose-acp` and checks it can reach the Buzz tools. */
 export const GooseProcess = {
@@ -237,18 +260,22 @@ export const GooseProcess = {
       secrets?: HostProcessOptions["secrets"];
     }>,
   ) => {
-    const goose = await AcpProcess.start(spawn, GOOSE, {
-      ...launch,
-      env: {
-        ...databricks(),
-        ...launch.env,
-        ...(launch.protected && { GOOSE_DISABLE_SESSION_NAMING: "true" }),
-        // goose compacts at the lower of this and its share of the window.
-        ...(launch.compactAt && {
-          GOOSE_AUTO_COMPACT_TOKEN_LIMIT: String(launch.compactAt),
-        }),
+    const goose = await AcpProcess.start(
+      spawn,
+      launch.protected ? PROTECTED_GOOSE : GOOSE,
+      {
+        ...launch,
+        env: {
+          ...databricks(),
+          ...launch.env,
+          ...(launch.protected && { GOOSE_DISABLE_SESSION_NAMING: "true" }),
+          // goose compacts at the lower of this and its share of the window.
+          ...(launch.compactAt && {
+            GOOSE_AUTO_COMPACT_TOKEN_LIMIT: String(launch.compactAt),
+          }),
+        },
       },
-    });
+    );
     const cancel = () => void goose.kill();
     launch.signal?.addEventListener("abort", cancel, { once: true });
     try {

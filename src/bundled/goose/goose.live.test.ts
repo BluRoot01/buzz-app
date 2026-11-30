@@ -86,9 +86,12 @@ const method = (body: string): unknown => {
 /** What the app's native listener does: a token per server, 404 for a wrong
  * one, 405 for `GET`, and a JSON reply or 202 for each `POST /mcp`. An
  * `initialize` that succeeds claims the server's one session, and later
- * requests must name it; before it, only discovery and `ping` are answered. A
- * second `initialize` stops the server. */
-const serve: ServeMcp = async (handler) => {
+ * requests must name it; before it, only discovery and `ping` are answered.
+ * Without `sharedSession`, a second `initialize` stops the server; with
+ * `sharedSession`, additional clients holding the token can initialize and
+ * join the same session. */
+const serve: ServeMcp = async (handler, options) => {
+  const shared = options?.sharedSession === true;
   const token = randomBytes(32).toString("base64url");
   const session = randomBytes(32).toString("base64url");
   let claim: "unclaimed" | "claiming" | "claimed" = "unclaimed";
@@ -119,15 +122,15 @@ const serve: ServeMcp = async (handler) => {
       const kind = method(body);
       const claiming = named === undefined && kind === "initialize";
       if (claiming) {
-        if (claim !== "unclaimed") {
+        if (!shared && claim !== "unclaimed") {
           server.close();
           return end(404);
         }
-        claim = "claiming";
+        if (claim === "unclaimed") claim = "claiming";
       } else if (named === undefined) {
         // goose first asks `server/discover`.
         if (
-          claim === "claimed" ||
+          (!shared && claim === "claimed") ||
           (kind !== "server/discover" && kind !== "ping")
         )
           return end(404);
@@ -136,7 +139,8 @@ const serve: ServeMcp = async (handler) => {
       if (claiming) {
         joined =
           (reply as { result?: unknown } | undefined)?.result !== undefined;
-        claim = joined ? "claimed" : "unclaimed";
+        if (joined) claim = "claimed";
+        else if (!shared) claim = "unclaimed";
       }
       end(reply === undefined ? 202 : 200, JSON.stringify(reply));
     });
@@ -885,6 +889,7 @@ describe.skipIf(!BIN)("goose-acp", () => {
         auth: string | undefined;
         session?: string;
       }[] = [];
+      const childTools: string[] = [];
       type Message = { role: string; content?: unknown };
       const text = (message: Message) => JSON.stringify(message);
       const provider = createServer(async (request, response) => {
@@ -908,10 +913,20 @@ describe.skipIf(!BIN)("goose-acp", () => {
           );
           return;
         }
-        const messages =
-          (JSON.parse(body) as { messages?: Message[] }).messages ?? [];
+        const payload = JSON.parse(body) as {
+          messages?: Message[];
+          tools?: { function?: { name?: string } }[];
+        };
+        const messages = payload.messages ?? [];
         const all = messages.map(text).join("\n");
         const child = all.includes("Subagent ID:");
+        if (child) {
+          childTools.push(
+            ...(payload.tools ?? [])
+              .map((tool) => tool.function?.name)
+              .filter((name): name is string => typeof name === "string"),
+          );
+        }
         const call = (name: string, args: object) => ({
           role: "assistant",
           tool_calls: [
@@ -931,11 +946,10 @@ describe.skipIf(!BIN)("goose-acp", () => {
             ? { role: "assistant", content: "done" }
             : all.includes("Delegated to subagent")
               ? { role: "assistant", content: "Waiting for the subagent." }
-              : // Off the Buzz tools: a delegate's own connection to them
-                // would be a second claim on their one session.
+              : // Default `extensions` inherits the parent's extensions, including
+                // the Buzz MCP server over the shared session.
                 call("delegate", {
                   instructions: "Write one line.",
-                  extensions: ["developer"],
                 });
         response.writeHead(200, { "Content-Type": "text/event-stream" });
         for (const choice of [
@@ -967,7 +981,7 @@ describe.skipIf(!BIN)("goose-acp", () => {
       );
       vi.stubEnv("DATABRICKS_TOKEN", "inherited-app-token");
       const choice = () => ({ provider: providerId, model: "fake-model" });
-      const { goose, cwd, tools } = await live({
+      const { goose, cwd, tools, calls } = await live({
         ...forwardedEnv(
           {
             url: `http://127.0.0.1:${address.port}/generation-handle`,
@@ -979,21 +993,22 @@ describe.skipIf(!BIN)("goose-acp", () => {
         GOOSE_DISABLE_KEYRING: "1",
       });
       try {
-        // Buzz's sessions don't enable goose's `summon`; this one does, to
-        // have a delegate.
+        // Default Buzz sessions enable goose's `summon`, so no `platform`
+        // override is needed to delegate.
         const session = await goose.open({
           cwd,
           tools,
           choice,
           systemPrompt: "You are a Buzz agent.",
-          platform: [
-            { type: "platform", name: "developer" },
-            { type: "platform", name: "summon" },
-          ],
         });
         expect(await session.send("Delegate one task.")).toMatchObject({
           ok: true,
         });
+        expect(childTools).toContain("buzz__send");
+        expect(
+          calls.filter((call) => call.method === "initialize").length,
+        ).toBeGreaterThanOrEqual(2);
+        expect(hits.filter((hit) => hit.status === 404)).toEqual([]);
         const path =
           providerId === "databricks_v2"
             ? "/ai-gateway/mlflow/v1/chat/completions"

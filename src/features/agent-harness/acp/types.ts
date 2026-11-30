@@ -1,5 +1,6 @@
 // What the shared ACP client exchanges with the harness plugins built on it.
 import type {
+  HostMcpOptions,
   HostMcpServer,
   HostProcess,
   HostProcessOptions,
@@ -12,7 +13,10 @@ export type Spawn = (
   id: string,
   options?: HostProcessOptions,
 ) => Promise<HostProcess>;
-export type ServeMcp = (handler: McpHandler) => Promise<HostMcpServer>;
+export type ServeMcp = (
+  handler: McpHandler,
+  options?: HostMcpOptions,
+) => Promise<HostMcpServer>;
 /** The host's absolute path for a directory, resolving `~/…`. */
 export type ResolveDirectory = (path: string) => Promise<string>;
 
@@ -116,6 +120,9 @@ export type AcpHooks = Readonly<{
       tags?: Readonly<Record<string, string>>;
     }>,
   ): Record<string, unknown>;
+  /** Whether a session's Buzz MCP server admits additional `initialize` calls
+   * with its token, e.g. for delegated subagents. */
+  sharedMcpSession?(platform?: PlatformTools): boolean;
   /** Appends `text` to a new session's system prompt; a throw closes it.
    * Without it, ACP's `systemPrompt` carries it when advertised, else it
    * leads the session's first prompt. */

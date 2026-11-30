@@ -581,6 +581,7 @@ describe("GooseProcess", () => {
       headers: [{ name: "Authorization", value: "Bearer token-1" }],
     };
     expect(fake.servers).toHaveLength(1);
+    expect(fake.servers[0]?.sharedSession).toBe(true);
     expect(process.opened).toEqual([
       {
         cwd: "/work",
@@ -588,12 +589,53 @@ describe("GooseProcess", () => {
         _meta: {
           enabledExtensions: [
             { type: "platform", name: "developer" },
+            { type: "platform", name: "summon" },
             { type: "mcp", server: buzz },
           ],
         },
       },
     ]);
     expect(process.prompts.get(session.id)).toBe("Be Buzz");
+  });
+
+  it("keeps summon off and MCP single-claim for protected Goose and narrower platform sets", async () => {
+    const fake = fakeSpawn();
+    const protectedGoose = await GooseProcess.start(fake.spawn, {
+      cwd: "/work",
+      serve: fake.serve,
+      protected: true,
+    });
+    await protectedGoose.open({ cwd: "/work", systemPrompt: "", tools: ok });
+    const [protectedProcess] = fake.geese;
+    expect(fake.servers[0]?.sharedSession).toBe(false);
+    expect(protectedProcess?.opened[0]?._meta).toEqual({
+      enabledExtensions: [
+        { type: "platform", name: "developer" },
+        {
+          type: "mcp",
+          server: {
+            type: "http",
+            name: "buzz",
+            url: "http://127.0.0.1:40001/mcp",
+            headers: [{ name: "Authorization", value: "Bearer token-1" }],
+          },
+        },
+      ],
+    });
+
+    const plainGoose = await GooseProcess.start(fake.spawn, {
+      cwd: "/work",
+      serve: fake.serve,
+    });
+    await plainGoose.open({
+      cwd: "/work",
+      systemPrompt: "",
+      tools: ok,
+      platform: [
+        { type: "platform", name: "developer", available_tools: ["shell"] },
+      ],
+    });
+    expect(fake.servers[1]?.sharedSession).toBe(false);
   });
 
   it("replaces goose's base prompt with ours, raw, when asked", async () => {
