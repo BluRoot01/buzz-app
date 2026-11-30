@@ -276,6 +276,22 @@ test("the pane's close button closes its tabs and keeps the chat", async ({
     page.getByRole("button", { name: "Toggle tab pane" }),
   ).toHaveCount(0);
   await expect(composer).toHaveText("Main draft");
+  // A half-typed reply outlives its closed tab and returns with the thread.
+  await page
+    .getByRole("button", { name: "View thread: 1 reply" })
+    .first()
+    .click();
+  const reply = page.getByRole("textbox", { name: "Reply to thread" });
+  await reply.fill("Unsent reply");
+  await page.getByRole("button", { name: "Close tab pane" }).click();
+  await expect(reply).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "View thread: 1 reply" })
+    .first()
+    .click();
+  await expect(
+    page.getByRole("textbox", { name: "Reply to thread" }),
+  ).toHaveText("Unsent reply");
 });
 
 test("application Close All closes Bestie tabs but leaves modal ownership intact", async ({
