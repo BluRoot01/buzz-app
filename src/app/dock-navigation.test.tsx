@@ -22,6 +22,8 @@ const claim = vi.hoisted(() => ({
   release: () => {},
   // A second app, offered a link after the first declines it.
   other: "decline" as "match" | "decline",
+  // The claimed page fails to open a link's params; its own page still opens.
+  broken: false,
 }));
 
 vi.mock("../bundled", async () => ({
@@ -57,7 +59,15 @@ vi.mock("../bundled", async () => ({
             title: "Claim",
             primary: true,
             placement: "dock",
-            component: () => <p>Claimed destination</p>,
+            component: ({
+              navigation,
+            }: {
+              navigation?: { target: { kind: string; route?: unknown } };
+            }) => {
+              if (claim.broken && navigation?.target.route)
+                throw new Error("This link no longer opens here.");
+              return <p>Claimed destination</p>;
+            },
             route: {
               version: 1,
               validate: (params: unknown) => typeof params === "string",
@@ -138,6 +148,7 @@ afterEach(async () => {
   claim.mode = "match";
   claim.seen = [];
   claim.other = "decline";
+  claim.broken = false;
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
@@ -624,6 +635,25 @@ it("forgets a declined claimed link once a departure guard lets the return start
   act(() => approve?.(true));
   unguard();
   await opened(app, claimedLink);
+  await bestie();
+  await userEvent.click(claimTab());
+  await opened(app, claimPage);
+});
+
+it("opens the app's own page when a guarded return to its link fails", async () => {
+  const app = await claimedVisit();
+  claim.broken = true;
+  let approve: ((proceed: boolean) => void) | undefined;
+  const unguard = app.navigationHost.guardDeparture((_next, decide) => {
+    approve = decide;
+    return true;
+  });
+  await userEvent.click(claimTab());
+  await waitFor(() => expect(approve).toBeDefined());
+  act(() => approve?.(true));
+  unguard();
+  // The failed link is forgotten, and the app's own page takes its visit.
+  await opened(app, claimPage);
   await bestie();
   await userEvent.click(claimTab());
   await opened(app, claimPage);
