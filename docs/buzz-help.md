@@ -155,6 +155,10 @@ if that desktop app is up and running.
   draft reply of its own, or its original thread was found deleted.
 - **Message links** open the message in Channels by default. An enabled plugin
   can open a message it recognizes in its own page after Buzz checks access.
+- **Moderation.** Community owners, admins and moderators can **Remove
+  message** or **Time out member** from a message's More menu. A timed-out
+  member can still read until the timeout ends. Moderators can't act on owners,
+  admins or other moderators, and every action is recorded with who took it.
 - **Pins.** **Pin to channel** (**Pin to DM** in a DM) in a message's More
   menu adds it to the pin list, up to 250; the pin button in the header lists
   them. Solo chats have no pins.
