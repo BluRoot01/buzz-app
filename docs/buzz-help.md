@@ -56,7 +56,10 @@ if that desktop app is up and running.
 
 - **Left nav**: the icons at the top of the far left switch between
   **Messages**, **Agents** and any pages plugins add. Your communities are at
-  the bottom, and your profile picture below them opens **Settings**.
+  the bottom, and your profile picture below them opens **Settings**. In the
+  desktop app, **⌘D** (Ctrl+D on Windows and Linux) moves focus to the dock and
+  numbers the first nine apps: **1–9** or **Return** opens one, and **Esc**
+  goes back to where you were.
 - **Threads and tabs**: threads, profiles and link panels open by default as a
   sheet over the conversation's message box; Back or **X** closes it. **Move to
   side panel** on the sheet moves that thread into a tab. To open them as tabs
