@@ -633,7 +633,7 @@ it("previews the newest unread reply of a channel unread only through threads an
   }
 });
 
-it("leads with DMs, then mentions of you, then threads, then the rest, showing a muted channel only for a mention", async () => {
+it("leads with DMs, then mentions of you, then threads, then the rest, showing a muted channel only for a mention or a marked message", async () => {
   const relay = keypair(),
     viewer = keypair(),
     larry = keypair();
@@ -688,6 +688,7 @@ it("leads with DMs, then mentions of you, then threads, then the rest, showing a
   );
   const mention = [["p", viewer.pubkey]];
   const threadRoot = message(viewer, "thread", "thread root", 10);
+  const quiet = message(larry, "quiet", "muted chatter", 15);
   const rowsOf = (group: string) =>
     within(screen.getByRole("group", { name: group })).getAllByRole("option");
   try {
@@ -715,7 +716,7 @@ it("leads with DMs, then mentions of you, then threads, then the rest, showing a
         ]),
         message(larry, "ping", "can you look at this", 13, mention),
         message(larry, "quiet-ping", "you too", 14, mention),
-        message(larry, "quiet", "muted chatter", 15),
+        quiet,
         message(larry, "solo", "hey there", 16),
       ]),
     );
@@ -739,6 +740,25 @@ it("leads with DMs, then mentions of you, then threads, then the rest, showing a
     // Muted without a mention stays quiet.
     expect(rows.some((row) => row.startsWith("quiet "))).toBe(false);
     expect(rows.filter((row) => row.startsWith("quiet"))).toHaveLength(1);
+    // A message marked unread lets a muted channel in, in the last tier.
+    await act(() => owner.session.unread.markMessageRead("quiet", quiet.id));
+    await act(() =>
+      owner.session.unread.markUnreadLocal({
+        kind: "message",
+        channelId: "quiet",
+        messageId: quiet.id,
+      }),
+    );
+    await waitFor(() => expect(rowsOf("Unread")).toHaveLength(6));
+    const marked = rowsOf("Unread").map((row) => row.textContent ?? "");
+    expect(marked.slice(0, 4)).toEqual(rows.slice(0, 4));
+    expect(marked.slice(4).sort()).toEqual([
+      expect.stringMatching(/^chatter/),
+      expect.stringMatching(/^quietConversation/),
+    ]);
+    expect(marked.find((row) => row.startsWith("quietC"))).not.toMatch(
+      /(DM|Mentioned|Thread)$/,
+    );
     // Searched for, the person's row shows the same unread message.
     mounted.rerender(
       <SearchResults

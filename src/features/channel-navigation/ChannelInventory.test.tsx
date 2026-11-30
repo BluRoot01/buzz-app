@@ -747,7 +747,14 @@ it("shows an archived DM while its conversation is unread and hides it when read
       for (const listener of listeners) listener();
     });
   // Opening the DM quiets its row; leaving before read dwell keeps it unread.
-  update({ row: { observedCount: 0, attentionCount: 0, threadCount: 0 } });
+  update({
+    row: {
+      observedCount: 0,
+      attentionCount: 0,
+      threadCount: 0,
+      markedCount: 0,
+    },
+  });
   expect(f.row("retired")).not.toBeNull();
   update({ observedCount: 0, attentionCount: 0 });
   await waitFor(() => expect(f.row("retired")).toBeNull());
