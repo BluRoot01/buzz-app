@@ -61,12 +61,18 @@ if that desktop app is up and running.
   sheet over the conversation's message box; Back or **X** closes it. **Move to
   side panel** on the sheet moves that thread into a tab. To open them as tabs
   instead, set **Settings → Appearance → Open threads in** to **Side pane** or
-  **Main pane**. Calls, canvases and apps always open as tabs on the right.
+  **Main pane**. A thread opened from the side pane, as from a link in a thread
+  or canvas there or from **Pinned messages**, opens as a tab in its channel's
+  side pane, not as a sheet, and a sheet already open stays. Calls, canvases
+  and apps always open as tabs on the right.
 - **Left Sidebar**: **Activity** and other pinned pages at the top, then workspaces
   which organize groups of channels/chats/dms. It includes "new" buttons for creating
   more of the same.
 - **Search**: the top bar (⌘K or ⌘T; Ctrl elsewhere). ⌘F searches the current
-  conversation. ⌘/ lists shortcuts.
+  conversation. ⌘/ lists shortcuts. In results, **People** lists each person
+  once: choosing them opens your DM, or a new message to them. People you
+  already message come first, showing when the last message was, or an unread
+  one.
 - **History shortcuts.** On macOS, ⌘← and ⌘→ go back and forward when the
   message composer is empty. A mention Buzz filled in for you still counts as
   empty. Once you’ve typed, they move to the start or end of the line. ⌘[ and ⌘]
@@ -80,8 +86,9 @@ if that desktop app is up and running.
   - **Community admin**: **Membership** for owners and admins.
   - **Buzz**: **Identity**, **Security** (desktop only), **Appearance**,
     **Notifications**, **Shortcuts**, **Agent setup**, **Decisions API**,
-    **External apps** and **Software updates**. In the Mac app, **Buzz →
-    Check for Updates…** opens **Software updates** and checks.
+    **Speech to text**, **External apps** and **Software updates**. In the
+    Mac app, **Buzz → Check for Updates…** opens **Software updates** and
+    checks.
   - **Plugins**: **Manage plugins**, plus each plugin's own page (Builderlab,
     Attention, Claude, GitHub, Focus and so on).
 
@@ -108,6 +115,8 @@ if that desktop app is up and running.
 - **Messages.** Hover or right-click a message to react, **Reply**, copy a link,
   forward it, or start a chat about it. On an agent's reply, **View activity**
   shows what it did.
+- **Message links** open the message in Channels by default. An enabled plugin
+  can open a message it recognizes in its own page after Buzz checks access.
 - **Pins.** **Pin to channel** (**Pin to DM** in a DM) in a message's More
   menu adds it to the pin list, up to 250; the pin button in the header lists
   them. Solo chats have no pins.
@@ -115,7 +124,10 @@ if that desktop app is up and running.
   pinned. A community that doesn't take pins refuses them, and Buzz says so.
   Agents pin with the `pin` tool.
 - **Composer.** **#** links a channel. On desktop, **!** gives your agents a
-  folder and **/** a skill. Attach files by pasting or dragging them in.
+  folder and **/** a skill. Attach files by pasting or dragging them in. Typed
+  Markdown formats as you type; **Settings → Appearance → Disable formatting
+  while typing** leaves it as plain characters until you send, and hides the
+  formatting toolbar.
 - **Drafts.** Every message box open on a conversation shares its draft. A box
   you aren't working in follows a draft edited, sent or cleared elsewhere. If
   that could lose your work, **This draft changed elsewhere** offers **Keep my
@@ -145,7 +157,12 @@ if that desktop app is up and running.
   **Mute** on a conversation silences everything but mentions.
 - **Search** supports `from:`, `in:#channel`, `in:@person`, `after:`,
   `before:`, `"exact phrase"` and `-word`; type `?` for the full list. `ask:`
-  sends the query to your default agent as a new chat.
+  sends the query to your default agent as a new chat. With **Settings →
+  Appearance → Search this device as you type** on, search also finds
+  messages this device already received from any letters you remember
+  (`dplyrlbk` finds "deploy rollback"), as you type, before the community's
+  results arrive. Sorting a conversation's results by **Most recent** shows
+  only the community's results, newest first.
 - **Finder.** With the Finder plugin on (it's off by default), ⌘P (Ctrl+P)
   finds a message in the channel you're in from any piece you remember, and
   ⌘⇧P (Ctrl+Shift+P) searches all of Buzz; a switch under the field changes
@@ -166,19 +183,29 @@ if that desktop app is up and running.
   **Activity** (its past sessions) and plugin tabs such as **Attention**.
   Local Claude and Codex transcripts can open on recent activity. Choose
   **Load earlier activity** to see more history.
-- **Settings → Agent details → Environment variables** sets variables one
-  local Claude Code, Codex, Goose or Pi agent starts with, such as API keys.
-  They're kept in the OS credential store on this computer, never synced, and
-  values aren't shown again after saving. Protected agents don't get them, and
-  a harness's own variables win, except that a saved `ANTHROPIC_API_KEY` wins
-  over the shared Claude key. Names that choose a model, provider or
-  endpoint, `PATH`, and `BUZZ_*`/`NOSTR_*` are refused. A save applies to agent
-  processes started afterward; running ones keep the old list until
-  **Restart agent**, which stops only that agent's processes in every
-  community so its next message starts them with the saved list. It asks
-  first, and it's refused while the agent is answering or in a call. A Codex or Pi agent
-  with its own list runs in its own process. Removing the agent from its last
-  community on this computer deletes its list.
+- **Settings → Agent details → Environment variables** sets variables one local
+  Claude Code, Codex, Goose or Pi agent starts with, such as API keys. They're
+  kept in the OS credential store on this computer, never synced, and values
+  aren't shown again after saving. Protected agents don't get them, and a
+  harness's own variables win, except that a saved `ANTHROPIC_API_KEY` wins over
+  the shared Claude key. Names that choose a model, provider or endpoint,
+  `PATH`, and `BUZZ_*`/`NOSTR_*` are refused. A save applies to agent processes
+  started afterward; running ones keep the old list until **Restart agent**,
+  which stops only that agent's processes in every community so its next message
+  starts them with the saved list. It asks first, and it's refused while the
+  agent is answering or in a call. A Codex or Pi agent with its own list runs in
+  its own process. Removing the agent from its last community on this computer
+  deletes its list.
+- **Settings → Agent setup → Environment variables**, below **Harness
+  defaults**, is one list every local agent on this device starts with. An
+  agent's own list wins over it for a variable with the same name. **Restart
+  agents** asks first, then reloads Buzz, which ends calls and turns in
+  progress, so every local agent's next message starts it with the saved list.
+  A device-list `ANTHROPIC_API_KEY` doesn't replace your own Claude setup.
+  On Windows, the Anthropic key is saved only as `ANTHROPIC_API_KEY`.
+- Each harness reads its own variable names: Codex uses its own sign-in, not
+  `OPENAI_API_KEY`, and a credential under a different name can still outrank
+  the one an agent's list sets.
 - **Instructions** change how an agent behaves. They don't give it new tools,
   accounts or permissions.
 - **Settings → Agent setup → Base instructions** shows the instructions Buzz
@@ -187,8 +214,19 @@ if that desktop app is up and running.
   a section, or put the default text back in the editor for you to save.
 - **Sessions.** By default an agent starts a fresh conversation for each
   thread. Its settings can make it one per channel or one per community.
+- **Auto models.** Some builds add choices such as **Auto Balanced** to the
+  Model menu of Claude Code, Codex and Goose agents. Before each new turn, the build
+  picks a model and thinking level for that message, and the turn's activity
+  says which and why. A message sent while the agent is working keeps its
+  model, and a model chosen beside Send still wins.
 - **While it works**, the agent shows typing dots, and you can stop it. If it
   can't finish, it says why and offers **Retry**.
+- **If the model provider refuses a Codex agent's request**, for example with
+  `invalid_request_error`, the next mention starts a fresh Codex session. The
+  agent still gets the Buzz conversation but loses Codex's memory of earlier
+  turns. Rate limits, network errors and interrupts keep the session.
+  A Codex agent in a Huddle voice seat on that session leaves the Huddle; add
+  it again to talk to it there.
 - **Your default agent** (your Bestie) answers new chats and `ask:` searches.
   Set it with **Make my bestie** in an agent's menu.
 - **Who agents answer.** An agent acts for its owner, the owner's other agents
@@ -198,12 +236,29 @@ if that desktop app is up and running.
 ## Huddles
 
 Huddles need the desktop app. The headphone button in a channel or DM header
-starts or joins one. Only Codex agents have voice. Your running Codex agent
-joins when it's a member of the huddle: starting a huddle in its DM adds it,
-and otherwise you add it from the huddle's members. Transcripts post in the
-huddle's room. Each agent's **Huddle voice** setting picks its voice. An agent
-hears whatever your microphone picks up, including people near you, and audio
-sent just before someone leaves can be credited to whoever takes their place.
+starts or joins one. Codex agents have voice, and Goose agents can too. Your
+running agent joins when it's a member of the huddle: starting a huddle in its
+DM adds it, and otherwise you add it from the huddle's members. Transcripts post
+in the huddle's room. Each Codex agent's **Huddle voice** setting picks its
+voice. An agent hears whatever your microphone picks up, including people near
+you, and audio sent just before someone leaves can be credited to whoever takes
+their place.
+
+Goose voice is optional and off by default on each device. In a huddle, Goose
+sends the voice provider your audio, the conversation's recent messages, and the
+agent's instructions, team and memory; this provider can differ from the one the
+agent uses for typed work. In agent settings, open **Voice settings** beside
+**Goose default model**, then expand **Voice**. Choose OpenAI or a Custom
+GPT-Live-compatible sessions URL. Custom requires its own key; changing the URL
+requires entering a key again. A plain `http` URL is allowed, with a warning
+that the key and text travel unencrypted. Provider, endpoint, model,
+voice and key are shared with the goose CLI and desktop app on this Mac; the
+huddle on/off switch belongs only to Buzz. Failed saves turn that switch off. A
+goose-acp build with live-voice support is required; the card reports
+availability. Existing calls keep their settings until rejoin. Turning voice off
+ends them. Starting a huddle in a Goose agent's DM adds it only while the switch
+is on. Typed messages in the same conversation wait until Goose leaves voice.
+Each spoken line posts to the transcript after a second of quiet.
 
 ## Workflows
 
@@ -229,6 +284,8 @@ plugins. Existing notes remain available to agents through `notes_get`,
 For a Git-installed plugin, an agent's update request or a pinned install link
 can switch the tracked branch even when the code is unchanged. Review and
 confirm the update to save the new source; no reinstall is needed.
+
+Manage plugins shows **Update** as soon as the background check finds a newer version. Buzz checks saved folders and eligible Git sources at startup and hourly while the app is visible. Saved folders are checked offline too. Opening Settings or returning to the window does not start a separate check. Automatic Git checks require update support and a network connection. To check a saved folder or Git source yourself, open the plugin’s details and choose **Check for updates**. Choosing **Update** opens a review before installing anything.
 
 A plugin runs with the same reach as Buzz itself, with no sandbox. Install
 one only if you trust its author with your account and your computer. An optional
@@ -296,6 +353,16 @@ mentions still work.
 
 ## Troubleshooting
 
+### Buzz asks for FFmpeg when I upload a file
+
+On macOS or Windows, select **Install** when a video or voice note needs FFmpeg.
+For a HEIC photo, select **Install or update** to get FFmpeg 8 or newer.
+Buzz uses Homebrew on macOS and Windows App Installer (winget) on Windows. Approve any system prompt. When installation
+finishes, Buzz retries the selected file automatically.
+
+On Linux, in a browser, or in a detached Huddle window, install or update FFmpeg on the
+computer running Buzz, then select **Retry upload**.
+
 ### An agent ignores a mention
 
 1. **Is it yours?** It won't do work for anyone but its owner.
@@ -324,10 +391,10 @@ mentions still work.
 
 - Retry a failed reaction with **Retry reaction** on its message.
 - For an expired member invitation, add the person again from **People**.
-- If a chat shows **Chat admin setup didn’t finish**, use **Retry** on its
-  opening message or **Abandon admin setup** in the notice above the composer.
-  Abandon keeps the chat and its current roles; then retry the opening message,
-  or send a new one if it expired.
+- If a new chat's opening message didn't send, use **Retry** on it. After 15
+  minutes it can't be sent, so send a new message instead. An agent that
+  can't be made Admin keeps its current role; make it Admin from **Chat
+  access**.
 
 Diagnostics and Outbox are developer tools, not available in release builds.
 
@@ -355,7 +422,8 @@ browser asks only from Settings.
 Check microphone permission (macOS: **System Settings → Privacy & Security →
 Microphone**) and the devices in the huddle's **Audio settings**. A dropped
 huddle doesn't reconnect by itself, so click the headphone button again. A
-silent agent must be your running Codex agent and a member of the huddle.
+silent agent must be your running Codex agent, or a Goose agent with voice on,
+and a member of the huddle.
 
 ### Buzz is using a lot of memory
 

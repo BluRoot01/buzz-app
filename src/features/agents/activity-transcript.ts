@@ -1,6 +1,7 @@
 /** Owner-only display projection of observer telemetry into turns and items.
  * Raw session retention is unchanged; this reads allowlisted ACP fields only. */
 import { isMessageTool } from "../../buzz-mcp/message-tools";
+import { namedToolTitle } from "../../buzz-mcp/tool-titles";
 import { readEventBody } from "../agent-harness/turn-records";
 import { terminalOutcome } from "./observer";
 import { freshTurnTriggers, turnTriggerIds } from "./turn-triggers";
@@ -21,7 +22,8 @@ type Base = { id: string; at: number };
 export type ToolDiff = { path: string; oldText?: string; newText: string };
 /** Tool names and inputs are adapter-specific, so they are shown as sent;
  * only ACP's standard `kind`, `status`, `locations` and content are read.
- * The exception is a Buzz message tool, recognized by a title of
+ * One exception is a Buzz tool, which is labeled with its title
+ * (`buzzToolTitle`). The other is a Buzz message tool, recognized by a title of
  * `buzz__<tool>` or `mcp__buzz__<tool>`: when it completes with a
  * `rawInput.text` and no `rawOutput.isError`, it is shown as the agent's
  * posted message instead of as a tool. Renaming those titles or fields in an
@@ -39,8 +41,10 @@ export type ToolItem = Base & {
   completedAt?: number;
   truncated: boolean;
   permission?: { options: string[]; outcome?: string };
-  /** Calls recorded while this script was executing, in recorded order. */
+  /** Calls recorded while this tool was executing, in recorded order. */
   children?: TranscriptItem[];
+  /** Heading above `children`; defaults to `"Calls recorded during this script"`. */
+  childrenLabel?: string;
 };
 export type TranscriptItem =
   | (Base & { type: "system"; sections: PromptSection[] })
@@ -100,6 +104,13 @@ const str = (value: unknown) => (typeof value === "string" ? value : "");
 const postsMessage = (title: string) => {
   const name = /^(?:mcp__)?buzz__(\w+)$/.exec(title.trim())?.[1];
   return !!name && isMessageTool(name);
+};
+/** The title of the Buzz tool a call's title names, for a call whose `kind`
+ * is not one of ACP's own. Only an exact Buzz tool name has one: any other
+ * tool keeps the title its adapter sent, and is never given a readable one. */
+export const buzzToolTitle = (tool: Pick<ToolItem, "title" | "kind">) => {
+  if (tool.kind && tool.kind !== "other") return undefined;
+  return namedToolTitle(tool.title);
 };
 const number = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
