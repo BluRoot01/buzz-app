@@ -8,6 +8,7 @@ import {
 } from "../../shared/design-system/icons";
 import type { LifecycleNoun } from "./ChannelLifecycleDialog";
 import { useLifecycleOffer, type LifecycleSession } from "./useLifecycleOffer";
+import styles from "./Channels.module.css";
 
 /** The archived footer uses the same live permissions as Settings. */
 export function ChannelUnarchiveButton({
@@ -49,17 +50,36 @@ export function ChannelLifecycleActions({
 }) {
   const permissions = useLifecycleOffer(session, channel);
   if (!session.channelLifecycle.available)
-    return <p>Channel actions unavailable on this connection</p>;
+    return (
+      <p className={styles.settingsUnavailable}>
+        Channel actions unavailable on this connection
+      </p>
+    );
+  const canToggleArchive = !!(
+    permissions?.canArchive || permissions?.canUnarchive
+  );
+  if (!permissions?.canLeave && !canToggleArchive && !permissions?.canDelete)
+    return null;
   return (
-    <>
-      {permissions?.canLeave && (
-        <Button onClick={(event) => choose("leave", event.currentTarget)}>
-          <SignOutIcon size={16} aria-hidden="true" />
-          Leave {noun}
-        </Button>
+    <div className={styles.settingsActions}>
+      {permissions.canLeave && (
+        <button
+          type="button"
+          data-variant="subtle"
+          className={styles.settingsActionRow}
+          onClick={(event) => choose("leave", event.currentTarget)}
+        >
+          <span className={styles.settingsActionIcon} aria-hidden="true">
+            <SignOutIcon size={16} />
+          </span>
+          <span>Leave {noun}</span>
+        </button>
       )}
-      {(permissions?.canArchive || permissions?.canUnarchive) && (
-        <Button
+      {canToggleArchive && (
+        <button
+          type="button"
+          data-variant="subtle"
+          className={styles.settingsActionRow}
           onClick={(event) =>
             choose(
               permissions.canUnarchive ? "unarchive" : "archive",
@@ -67,19 +87,27 @@ export function ChannelLifecycleActions({
             )
           }
         >
-          <ArchiveIcon size={16} aria-hidden="true" />
-          {permissions.canUnarchive ? "Unarchive" : "Archive"} {noun}
-        </Button>
+          <span className={styles.settingsActionIcon} aria-hidden="true">
+            <ArchiveIcon size={16} />
+          </span>
+          <span>
+            {permissions.canUnarchive ? "Unarchive" : "Archive"} {noun}
+          </span>
+        </button>
       )}
-      {permissions?.canDelete && (
-        <Button
-          variant="destructive"
+      {permissions.canDelete && (
+        <button
+          type="button"
+          data-variant="destructive"
+          className={`${styles.settingsActionRow} ${styles.settingsActionDanger}`}
           onClick={(event) => choose("delete", event.currentTarget)}
         >
-          <TrashIcon size={16} aria-hidden="true" />
-          Delete {noun}
-        </Button>
+          <span className={styles.settingsActionIcon} aria-hidden="true">
+            <TrashIcon size={16} />
+          </span>
+          <span>Delete {noun}</span>
+        </button>
       )}
-    </>
+    </div>
   );
 }

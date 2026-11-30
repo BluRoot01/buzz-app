@@ -130,45 +130,72 @@ test("header actions use the full-size menu and retain pane/dialog focus owners"
   await expect(
     settings.getByRole("button", { name: "Edit details", exact: true }),
   ).toHaveCount(0);
-  const checkInlineIcon = async (action, { wholeRow = false } = {}) => {
-    const row = action.locator("xpath=../..");
-    const icon = action.locator("svg");
-    const affordance = icon.locator("..");
-    await action.scrollIntoViewIfNeeded();
-    await page.mouse.move(0, 0);
-    await expect(affordance).toHaveCSS("opacity", "1");
-    await expect(affordance).toHaveAttribute("aria-hidden", "true");
-    await expect(icon).toHaveAttribute("width", "0.875rem");
-    await expect(action.getByText(/^(Edit|Copy)$/)).toHaveCount(0);
-    const geometry = await action.evaluate((node) => {
-      // Measure the flex item's box, not a text Range's engine-specific glyph bounds.
-      const label =
-        node.firstElementChild.firstElementChild.getBoundingClientRect();
-      const artwork = node.querySelector("svg").getBoundingClientRect();
-      return {
-        gap: artwork.left - label.right,
-        centerOffset:
-          artwork.y + artwork.height / 2 - (label.y + label.height / 2),
-      };
-    });
-    expect(geometry.gap).toBe(8);
-    expect(Math.abs(geometry.centerOffset)).toBeLessThan(2);
-    // Establish keyboard modality without assuming macOS WebKit's Tab policy.
-    await page.keyboard.press("Tab");
-    await action.focus();
-    await expect(action).toBeFocused();
-    // Whole-row actions ring the row; label actions ring only the label.
-    await expect(wholeRow ? row : action).toHaveCSS("outline-style", "solid");
-    await expect(wholeRow ? action : row).toHaveCSS("outline-style", "none");
-    await row.screenshot({
-      path: testInfo.outputPath("metadata-keyboard-focus.png"),
-    });
-  };
-  for (const label of ["Edit description", "View members"]) {
+  const descriptionEdit = settings.getByRole("button", {
+    name: "Edit description",
+    exact: true,
+  });
+  const descriptionRegion = descriptionEdit.locator("xpath=..");
+  await descriptionEdit.scrollIntoViewIfNeeded();
+  await page.mouse.move(0, 0);
+  const descriptionResting = await descriptionRegion.evaluate(
+    (node) => getComputedStyle(node).backgroundColor,
+  );
+  const descriptionBox = await descriptionRegion.boundingBox();
+  // Hovering or clicking description prose never triggers the editor or paints the container.
+  await page.mouse.move(
+    descriptionBox.x + 12,
+    descriptionBox.y + descriptionBox.height / 2,
+  );
+  expect(
+    await descriptionRegion.evaluate(
+      (node) => getComputedStyle(node).backgroundColor,
+    ),
+  ).toBe(descriptionResting);
+  await expect(descriptionEdit.locator("svg")).toHaveAttribute(
+    "width",
+    "0.875rem",
+  );
+  await expect(descriptionEdit.locator("svg").locator("..")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  await expect(descriptionEdit.locator("svg").locator("..")).toHaveCSS(
+    "opacity",
+    "1",
+  );
+  await page.mouse.click(
+    descriptionBox.x + 12,
+    descriptionBox.y + descriptionBox.height / 2,
+  );
+  await expect(
+    page.getByRole("dialog", { name: "Edit channel details", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await descriptionEdit.focus();
+  await expect(descriptionEdit).toBeFocused();
+  await expect(descriptionEdit).toHaveCSS("outline-style", "solid");
+  await descriptionEdit.click();
+  const descriptionDialog = page.getByRole("dialog", {
+    name: "Edit channel details",
+    exact: true,
+  });
+  await expect(descriptionDialog).toBeVisible();
+  await expect(
+    descriptionDialog.getByRole("textbox", {
+      name: "Description",
+      exact: true,
+    }),
+  ).toBeFocused();
+  await descriptionDialog
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+  await expect(descriptionDialog).toHaveCount(0);
+  await expect(descriptionEdit).toBeFocused();
+  await expect(settings).toBeVisible();
+
+  for (const label of ["View members", "Edit duration"]) {
     const action = settings.getByRole("button", { name: label, exact: true });
     const row = action.locator("xpath=../..");
-    // The description's value holds its own links, so only its label edits.
-    const wholeRow = label === "View members";
     await action.scrollIntoViewIfNeeded();
     await page.mouse.move(0, 0);
     const resting = await row.evaluate(
@@ -177,66 +204,32 @@ test("header actions use the full-size menu and retain pane/dialog focus owners"
     const box = await row.boundingBox();
     const background = () =>
       row.evaluate((node) => getComputedStyle(node).backgroundColor);
-    if (wholeRow) {
-      // Hit the value/padding below the text control, not just its label.
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height - 8);
-      await expect.poll(background).not.toBe(resting);
-    } else {
-      // Hover the value text. Only the label takes the click, so the row
-      // stays unpainted.
-      const value = row.locator("dd");
-      const valueBox = await value.boundingBox();
-      await page.mouse.move(valueBox.x + 4, valueBox.y + valueBox.height / 2);
-      await expect
-        .poll(() => value.evaluate((node) => node.matches(":hover")))
-        .toBe(true);
-      expect(await background()).toBe(resting);
-      // Hovering the label itself doesn't paint the whole row either.
-      await action.hover();
-      await expect
-        .poll(() => action.evaluate((node) => node.matches(":hover")))
-        .toBe(true);
-      expect(await background()).toBe(resting);
-    }
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(background).not.toBe(resting);
     await expect(action).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(action).toHaveCSS("padding", "0px");
-    if (label === "View members") {
-      await expect(action.getByText("Edit", { exact: true })).toHaveCount(0);
-      await expect(action.locator("svg")).toHaveAttribute(
-        "aria-hidden",
-        "true",
-      );
-      await page.keyboard.press("Tab");
-      await action.focus();
-      await expect(row).toHaveCSS("outline-style", "solid");
-      await expect(action).toHaveCSS("outline-style", "none");
-    } else {
-      await checkInlineIcon(action);
-    }
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 8);
+    await expect(action.getByText("Edit", { exact: true })).toHaveCount(0);
+    await expect(action.locator("svg")).toHaveAttribute("aria-hidden", "true");
+    await page.keyboard.press("Tab");
+    await action.focus();
+    await expect(row).toHaveCSS("outline-style", "solid");
+    await expect(action).toHaveCSS("outline-style", "none");
+    await row.screenshot({
+      path: testInfo.outputPath("metadata-keyboard-focus.png"),
+    });
+    await page.mouse.click(box.x + box.width - 16, box.y + box.height / 2);
     const dialog = page.getByRole("dialog", {
       name:
         label === "View members" ? "Manage members" : "Edit channel details",
       exact: true,
     });
-    if (!wholeRow) {
-      await expect(dialog).toHaveCount(0);
-      await action.click();
-    }
     await expect(dialog).toBeVisible();
     await expect(
       label === "View members"
         ? dialog.getByRole("searchbox")
-        : dialog.getByRole("textbox", {
-            name: label === "Edit description" ? "Description" : "Name",
-            exact: true,
-          }),
+        : dialog.getByRole("radio", { name: "Ongoing", exact: true }),
     ).toBeFocused();
-    if (label === "Edit description") {
-      await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-    } else {
-      await page.keyboard.press("Escape");
-    }
+    await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(action).toBeFocused();
     await expect(settings).toBeVisible();
@@ -259,10 +252,10 @@ test("header actions use the full-size menu and retain pane/dialog focus owners"
       const text = range.getBoundingClientRect();
       const last = lines.at(-1);
       const icon = node.querySelector("svg").getBoundingClientRect();
-      const parent = node.parentElement.parentElement.getBoundingClientRect();
+      const parent = node.parentElement.getBoundingClientRect();
       return {
-        textCenter: text.x + text.width / 2,
-        center: parent.x + parent.width / 2,
+        textLeft: text.left,
+        parentLeft: parent.left,
         textHeight: text.height,
         lineHeight: Number.parseFloat(getComputedStyle(node).lineHeight),
         iconRight: icon.right,
@@ -274,7 +267,7 @@ test("header actions use the full-size menu and retain pane/dialog focus owners"
         parentRight: parent.right,
       };
     });
-    expect(Math.abs(geometry.textCenter - geometry.center)).toBeLessThan(1);
+    expect(Math.abs(geometry.textLeft - geometry.parentLeft)).toBeLessThan(2);
     expect(geometry.iconRight).toBeLessThanOrEqual(geometry.parentRight);
     expect(geometry.iconLeft - geometry.lastRight).toBeGreaterThan(0);
     expect(geometry.iconLeft - geometry.lastRight).toBeLessThan(12);
@@ -312,14 +305,23 @@ test("header actions use the full-size menu and retain pane/dialog focus owners"
     name: "Copy channel id",
     exact: true,
   });
-  await checkInlineIcon(copy, { wholeRow: true });
+  await copy.scrollIntoViewIfNeeded();
+  await page.mouse.move(0, 0);
+  await expect(copy.locator("svg")).toHaveAttribute("width", "0.875rem");
+  await expect(copy.locator("svg").locator("..")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  await expect(copy.locator("svg").locator("..")).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Tab");
+  await copy.focus();
+  await expect(copy).toBeFocused();
+  await expect(copy).toHaveCSS("outline-style", "solid");
   await expect(page.getByRole("tooltip")).toHaveCount(0);
-  const idRow = copy.locator("xpath=../..");
-  const rowHeight = (await idRow.boundingBox()).height;
-  const idBox = await idRow.boundingBox();
-  await page.mouse.click(idBox.x + idBox.width / 2, idBox.y + idBox.height - 8);
+  const copyHeight = (await copy.boundingBox()).height;
+  await copy.click();
   await expect(page.getByRole("tooltip")).toHaveText("Channel ID copied");
-  expect((await idRow.boundingBox()).height).toBe(rowHeight);
+  expect((await copy.boundingBox()).height).toBe(copyHeight);
   await expect(settings.getByText("Channel ID copied")).toHaveCount(0);
   if (browserName === "chromium") {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
@@ -332,15 +334,6 @@ test("header actions use the full-size menu and retain pane/dialog focus owners"
   await page.mouse.move(0, 0);
   await copy.hover();
   await expect(page.getByRole("tooltip")).toHaveCount(0);
-  const descriptionAction = settings.getByRole("button", {
-    name: "Edit description",
-    exact: true,
-  });
-  await page.mouse.move(0, 0);
-  await expect(descriptionAction.locator("svg").locator("..")).toHaveCSS(
-    "opacity",
-    "1",
-  );
   await settings.screenshot({
     path: testInfo.outputPath("channel-details-actions.png"),
   });

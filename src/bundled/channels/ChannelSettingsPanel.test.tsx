@@ -289,7 +289,9 @@ it("copies the exact channel ID with keyboard access and reports success", async
   render(idPanel());
   const copy = screen.getByRole("button", { name: "Copy channel id" });
   expect(copy).toHaveAttribute("aria-haspopup", "false");
-  expect(copy).toHaveTextContent(/^Channel ID$/);
+  expect(copy).toHaveTextContent(
+    "Channel ID11111111-1111-4111-8111-111111111111",
+  );
   expect(copy.querySelector("svg")?.parentElement).toHaveAttribute(
     "aria-hidden",
     "true",
@@ -545,15 +547,15 @@ it.each<[string, ChannelSummary, Role | undefined, boolean, boolean]>([
       expect(control).not.toBeChecked();
       // The label is the row's term; the switch belongs to its definition.
       expect(control.closest("dd")?.previousElementSibling).toHaveTextContent(
-        "Starter channel for new members",
+        "Starter channel",
       );
       expectDefinitionRows(control);
-      expect(
-        screen.getByText("Description").compareDocumentPosition(control),
-      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-      expect(control.compareDocumentPosition(screen.getByText("Members"))).toBe(
+      expect(screen.getByText("Members").compareDocumentPosition(control)).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
+      expect(
+        screen.getByText("Duration").compareDocumentPosition(control),
+      ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     } else noAutoJoinSwitch();
     // The row and the channel ID detail are siblings; their keys must differ.
     expect(error).not.toHaveBeenCalledWith(
@@ -587,7 +589,7 @@ it("runs the matching command, stays pending until it settles, then follows the 
   );
   const { rerender } = render(autoJoinPanel(publicStream, "owner", capability));
   // The visible term labels the switch.
-  await user.click(screen.getByText("Starter channel for new members"));
+  await user.click(screen.getByText("Starter channel"));
   try {
     expect(capability.run).toHaveBeenCalledExactlyOnceWith(
       "auto-join-on",
@@ -706,4 +708,100 @@ it("drops an unconfirmed prompt once the signed flag shows the change landed", a
 it("disables the switch when channel actions are unavailable on this connection", () => {
   render(autoJoinPanel(publicStream, "owner", lifecycle(false)));
   expect(autoJoinSwitch()).toHaveAttribute("aria-disabled", "true");
+});
+
+it("shows duration for active group channels and omits it when archived, cached, or non-group", () => {
+  const { rerender } = render(
+    <ChannelSettingsPanel
+      scope="community:viewer"
+      channel={{
+        id: "alpha",
+        name: "Alpha",
+        channelType: "stream",
+        visibility: "public",
+        ttlSeconds: 604800,
+      }}
+      close={() => {}}
+    >
+      Diagnostics
+    </ChannelSettingsPanel>,
+  );
+  const row = screen.getByText("Duration", { exact: true }).closest("div");
+  assert(row);
+  expect(row).toHaveTextContent(/^Duration7 days$/);
+  expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+
+  rerender(
+    <ChannelSettingsPanel
+      scope="community:viewer"
+      channel={{
+        id: "alpha",
+        name: "Alpha",
+        channelType: "stream",
+        visibility: "public",
+      }}
+      close={() => {}}
+    >
+      Diagnostics
+    </ChannelSettingsPanel>,
+  );
+  expect(
+    screen.getByText("Duration", { exact: true }).closest("div"),
+  ).toHaveTextContent(/^DurationOngoing$/);
+
+  for (const hidden of [
+    { ...publicStream, archived: true as const },
+    { ...publicStream, cached: true as const },
+    { ...publicStream, metadataPending: true as const },
+    { id: "dm", name: "Someone", channelType: "dm" as const },
+    { id: "solo", name: "Solo", channelType: "solo" as const },
+  ]) {
+    rerender(
+      <ChannelSettingsPanel
+        scope="community:viewer"
+        channel={hidden}
+        close={() => {}}
+      >
+        Diagnostics
+      </ChannelSettingsPanel>,
+    );
+    expect(screen.queryByText("Duration", { exact: true })).toBeNull();
+  }
+});
+
+it("shows known access and creation date in the header subtitle without inventing missing metadata", () => {
+  const createdAt = Math.floor(Date.UTC(2025, 9, 12, 12, 0, 0) / 1000);
+  const { rerender } = render(
+    <ChannelSettingsPanel
+      scope="community:viewer"
+      channel={{
+        id: "alpha",
+        name: "Alpha",
+        channelType: "stream",
+        visibility: "public",
+        createdAt,
+      }}
+      close={() => {}}
+    >
+      Diagnostics
+    </ChannelSettingsPanel>,
+  );
+  expect(screen.getByText(/^Public · Created /)).toBeVisible();
+
+  rerender(
+    <ChannelSettingsPanel
+      scope="community:viewer"
+      channel={{
+        id: "alpha",
+        name: "Alpha",
+        channelType: "stream",
+        visibility: "private",
+        archived: true,
+      }}
+      close={() => {}}
+    >
+      Diagnostics
+    </ChannelSettingsPanel>,
+  );
+  expect(screen.getByText("Private · Archived")).toBeVisible();
 });

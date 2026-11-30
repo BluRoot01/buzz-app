@@ -647,22 +647,30 @@ details:not([open]) > summary .sectionChevron {
 }
 .settingsContent {
   overflow: auto;
-  padding: var(--space-5);
+  padding: var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: var(--space-4);
   font-size: var(--text-body-sm);
   line-height: var(--text-body-sm--line-height);
   letter-spacing: var(--text-body-sm--letter-spacing);
 }
+.settingsHeroCard {
+  border: 1px solid var(--border-standard);
+  border-radius: var(--radius-card);
+  background: var(--surface-panel);
+  overflow: hidden;
+}
 .settingsIdentity {
   display: flex;
   align-items: center;
-  flex-direction: column;
-  gap: var(--space-4);
-  padding-block: var(--space-5);
-  text-align: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
   overflow-wrap: anywhere;
+}
+.settingsHeroCopy {
+  min-width: 0;
+  flex: 1;
 }
 .settingsTitle {
   max-width: 100%;
@@ -670,13 +678,12 @@ details:not([open]) > summary .sectionChevron {
 .settingsTitleAction {
   display: inline-block;
   max-width: 100%;
-  /* Reserve both sides equally; only the trailing space contains artwork. */
-  padding: 0 calc(var(--space-4) + var(--space-2));
+  padding: 0 calc(var(--space-4) + var(--space-2)) 0 0;
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: center;
+  text-align: start;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
@@ -687,6 +694,7 @@ details:not([open]) > summary .sectionChevron {
   width: 0;
   height: 1em;
   vertical-align: middle;
+  color: var(--text-subtle);
 }
 .settingsTitlePencil > svg {
   position: absolute;
@@ -694,22 +702,68 @@ details:not([open]) > summary .sectionChevron {
   top: 50%;
   transform: translateY(-50%);
 }
+.settingsHeroMeta {
+  margin-top: var(--space-half);
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
 .settingsIcon {
   display: grid;
   place-items: center;
-  width: 4.5rem;
-  height: 4.5rem;
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
   border-radius: var(--radius-pill);
   background: var(--affordance-prominent);
   color: var(--text-on-prominent);
 }
+.settingsHeroDescription {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-block-start: 1px solid var(--border-standard);
+  background: var(--surface-inset);
+  color: var(--text-subtle);
+}
+.settingsEmptyDescription {
+  color: var(--text-metadata);
+}
+.settingsHeroDescription .settingsDescriptionEdit {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  min-width: var(--space-6);
+  min-height: var(--space-6);
+  margin: calc(-1 * var(--space-half)) calc(-1 * var(--space-1)) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-subtle);
+  cursor: pointer;
+}
+.settingsHeroDescription .settingsDescriptionEdit:hover {
+  background: var(--affordance-panel-hover);
+  color: var(--text-standard);
+}
+.settingsHeroDescription .settingsDescriptionEdit:active {
+  background: var(--affordance-subtle-pressed);
+}
 .settingsDetails {
   border: 1px solid var(--border-standard);
   border-radius: var(--radius-card);
+  background: var(--surface-panel);
+}
+.settingsDetails:empty {
+  display: none;
 }
 .settingsDetails > div {
   position: relative;
-  padding: var(--space-4);
+  padding: var(--space-3) var(--space-4);
 }
 .settingsDetails > div:first-child {
   border-start-start-radius: inherit;
@@ -719,20 +773,45 @@ details:not([open]) > summary .sectionChevron {
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
 }
-.settingsDetails
-  > div:has(.settingsDetailAction:not(.settingsLabelAction):hover) {
+.settingsDetails > div + div {
+  border-block-start: 1px solid var(--border-standard);
+}
+.settingsDetails > div:has(.settingsDetailAction:hover) {
   background: var(--affordance-panel-hover);
 }
-.settingsDetails
-  > div:has(.settingsDetailAction:not(.settingsLabelAction):active) {
+.settingsDetails > div:has(.settingsDetailAction:active) {
   background: var(--affordance-subtle-pressed);
 }
-.settingsDetailAction {
+.settingsRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  width: 100%;
+}
+.settingsRow > dt {
+  min-width: 0;
+}
+.settingsRowValue {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  color: var(--text-subtle);
+  flex-shrink: 0;
+}
+.settingsRowChevron {
+  display: inline-flex;
+  color: var(--text-subtle);
+}
+.settingsRowIcon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--icon-subtle);
+}
+.settingsDetailAction {
+  display: inline-flex;
+  align-items: center;
   padding: 0;
   border: 0;
   background: transparent;
@@ -744,67 +823,185 @@ details:not([open]) > summary .sectionChevron {
 .settingsDetailLabel {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  font-weight: var(--type-weight-medium);
+  color: var(--text-standard);
 }
 .settingsDetailIcon {
   display: inline-flex;
   color: var(--text-subtle);
 }
 html[data-keyboard-navigation] .settingsTitleAction:focus-visible,
-html[data-keyboard-navigation] .settingsLabelAction:focus-visible {
+html[data-keyboard-navigation] .settingsDescriptionEdit:focus-visible,
+html[data-keyboard-navigation] .settingsFooterAction:focus-visible {
   border-radius: var(--radius-control);
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
-.settingsDetailAction:not(.settingsLabelAction):focus-visible {
+.settingsDetailAction:focus-visible,
+.settingsActionRow:focus-visible {
   outline: none;
 }
 html[data-keyboard-navigation]
   .settingsDetails
-  > div:has(.settingsDetailAction:not(.settingsLabelAction):focus-visible) {
+  > div:has(.settingsDetailAction:focus-visible),
+html[data-keyboard-navigation] .settingsActionRow:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
 }
-.settingsDetailAction:not(.settingsLabelAction)::after {
+.settingsDetailAction::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
 }
-/* The value holds its own links, so only the label opens the editor. Its
-   24px target overhangs the label's line box without moving the row. */
-.settingsLabelAction {
-  width: fit-content;
-  min-height: var(--space-6);
-  margin-block: calc((1lh - var(--space-6)) / 2);
-}
-.settingsDetails > div + div {
-  border-top: 1px solid var(--border-standard);
-}
-.settingsDetails dd {
-  margin: var(--space-1) 0 0;
-  color: var(--text-subtle);
-}
-.settingsAccess {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-/* The switch trails its description; an error spans the row below both. */
-.settingsSwitch > dd {
+.settingsSwitch {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-1) var(--space-3);
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
 }
-.settingsSwitch > dd > [role="alert"] {
+.settingsSwitchTerm {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.settingsSwitchTerm > .settingsRowIcon {
+  margin-top: var(--space-half);
+}
+.settingsSwitchCopy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  min-width: 0;
+}
+.settingsSwitchLabel {
+  font-weight: var(--type-weight-medium);
+  color: var(--text-standard);
+  cursor: pointer;
+}
+.settingsSwitchDescription {
+  color: var(--text-subtle);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.settingsSwitchControl {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+}
+.settingsSwitchError {
+  margin: 0;
   grid-column: 1 / -1;
+  padding-inline-start: calc(var(--space-4) + var(--space-3));
 }
-.settingsSwitch[data-disabled] > dt {
+.settingsSwitch[data-disabled] .settingsSwitchLabel {
   color: var(--text-unavailable);
+  cursor: default;
 }
-.settingsId {
-  overflow-wrap: anywhere;
+.settingsActions {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-standard);
+  border-radius: var(--radius-card);
+  background: var(--surface-panel);
+  overflow: hidden;
+}
+.settingsActions .settingsActionRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-standard);
+  font: inherit;
+  font-weight: var(--type-weight-medium);
+  text-align: start;
+  cursor: pointer;
+}
+.settingsActions .settingsActionRow + .settingsActionRow {
+  border-block-start: 1px solid var(--border-standard);
+}
+.settingsActions .settingsActionRow:hover {
+  background: var(--affordance-panel-hover);
+}
+.settingsActions .settingsActionRow:active {
+  background: var(--affordance-subtle-pressed);
+}
+.settingsActionIcon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--icon-subtle);
+}
+.settingsActions .settingsActionDanger {
+  color: var(--text-danger);
+}
+.settingsActions .settingsActionDanger .settingsActionIcon {
+  color: var(--text-danger);
+}
+.settingsActions .settingsActionDanger:hover {
+  background: var(--affordance-danger);
+}
+.settingsActions .settingsActionDanger:active {
+  background: var(--affordance-danger-pressed);
+}
+.settingsUnavailable {
+  color: var(--text-subtle);
+}
+.settingsFooter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--border-standard);
+}
+.settingsFooter .settingsFooterAction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: calc(100% + 2 * var(--space-1));
+  padding: var(--space-1);
+  margin-inline: calc(-1 * var(--space-1));
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-metadata);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  text-align: start;
+  cursor: pointer;
+}
+.settingsFooter .settingsFooterAction:hover {
+  background: var(--affordance-panel-hover);
+  color: var(--text-subtle);
+}
+.settingsFooter .settingsFooterAction:active {
+  background: var(--affordance-subtle-pressed);
+}
+.settingsFooterCopy {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1;
+}
+.settingsFooterCopy > span:first-child {
+  flex-shrink: 0;
+}
+.settingsFooterValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
 }
 .settingsDiagnostics > summary {
   cursor: pointer;
