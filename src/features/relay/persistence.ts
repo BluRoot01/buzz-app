@@ -47,6 +47,7 @@ type RosterChanges = {
   signedRemovals?: (() => Iterable<SignedRemovalVersion>) | undefined;
   includesGrant?: ((channel: string) => boolean) | undefined;
   mergePeerUpdates?: boolean;
+  refreshPeer?: boolean;
 };
 
 export interface HeadPersistence {
@@ -128,6 +129,14 @@ function discoveryVersion(discovery: SavedStartup["discovery"]): string | null {
       : null,
     discovery.removals,
   ]);
+}
+
+function sameDiscoveryEvents(left: unknown[], right: unknown[]) {
+  if (!Array.isArray(left) || left.length !== right.length) return false;
+  const ids = new Set((right as Partial<EventData>[]).map((event) => event.id));
+  return (left as (Partial<EventData> | null)[]).every(
+    (event) => typeof event?.id === "string" && ids.delete(event.id),
+  );
 }
 
 function channelOf(event: Partial<EventData> | null | undefined) {
@@ -504,7 +513,18 @@ export function createHeadPersistence(
                 ifUnchanged &&
                 (current !== observedDiscovery ||
                   (observedPeer && (removalFor || changes?.mergePeerUpdates)));
-              if (preservePeer || conflict) {
+              if (
+                changes?.refreshPeer &&
+                sameRelay &&
+                current === observedDiscovery &&
+                !removalFor &&
+                !filteredEvents &&
+                sameDiscoveryEvents(peer.events, local.events)
+              ) {
+                // A complete live read confirms the saved events. Keep the
+                // peer's event order and removal versions when renewing it.
+                data.discovery = { ...peer, savedAt: local.savedAt };
+              } else if (preservePeer || conflict || changes?.refreshPeer) {
                 version = current;
                 if (!peer || !sameRelay || !Array.isArray(peer.events))
                   return done(undefined);

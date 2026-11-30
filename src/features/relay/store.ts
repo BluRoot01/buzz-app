@@ -499,7 +499,12 @@ export function createChannelStore(
   let discoveryObserved = false;
   // Coalesce discovery batches before writing the whole startup record.
   let discoverySave:
-    | { timer: ReturnType<typeof setTimeout>; at: number; ifUnchanged: boolean }
+    | {
+        timer: ReturnType<typeof setTimeout>;
+        at: number;
+        ifUnchanged: boolean;
+        refreshPeer: boolean;
+      }
     | undefined;
   let lastDiscoveryWrite: number | undefined;
   let discoveryDirty = false;
@@ -2023,12 +2028,18 @@ export function createChannelStore(
       await yieldToHost();
     }
   }
-  function scheduleDiscoverySave(ifUnchanged: boolean, delay = 500) {
+  function scheduleDiscoverySave(
+    ifUnchanged: boolean,
+    delay = 500,
+    refreshPeer = false,
+  ) {
     const at = now() + delay;
     if (discoverySave) {
       ifUnchanged &&= discoverySave.ifUnchanged;
+      refreshPeer ||= discoverySave.refreshPeer;
       if (discoverySave.at <= at) {
         discoverySave.ifUnchanged = ifUnchanged;
+        discoverySave.refreshPeer = refreshPeer;
         return;
       }
       clearTimeout(discoverySave.timer);
@@ -2037,10 +2048,12 @@ export function createChannelStore(
       timer: setTimeout(saveDiscovery, delay),
       at,
       ifUnchanged,
+      refreshPeer,
     };
   }
   function saveDiscovery(revoked = false) {
     const guardedRepeat = !revoked && (discoverySave?.ifUnchanged ?? false);
+    const refreshPeer = guardedRepeat && !!discoverySave?.refreshPeer;
     clearTimeout(discoverySave?.timer);
     discoverySave = undefined;
     if (!persistence?.writeStartup || !discovery || !transport || disposed)
@@ -2052,7 +2065,7 @@ export function createChannelStore(
     const events = discovery.savedEvents();
     const key = [transport.relayAuthor, ...events.map(({ id }) => id)].join();
     const age = now() - (savedDiscovery?.at ?? 0);
-    const mergePeerUpdates = guardedRepeat && discoveryDirty;
+    const mergePeerUpdates = (guardedRepeat || urgent) && discoveryDirty;
     discoveryDirty = false;
     // Catch-up repeats lookups that change nothing: skip rewriting the same roster.
     if (
@@ -2077,7 +2090,9 @@ export function createChannelStore(
         },
         urgent,
         guardedRepeat || !!changes?.removalFor,
-        mergePeerUpdates ? { ...changes, mergePeerUpdates } : changes,
+        mergePeerUpdates || refreshPeer
+          ? { ...changes, mergePeerUpdates, refreshPeer }
+          : changes,
       )
       .then(() => {
         changes?.settle();
@@ -2107,7 +2122,8 @@ export function createChannelStore(
         discoverySuperseded = error.observePeer ? "replaced" : "cleared";
         if (
           discoverySave?.ifUnchanged &&
-          (!error.observePeer || !discoveryDirty)
+          (!error.observePeer ||
+            (!discoveryDirty && !discoverySave.refreshPeer))
         ) {
           clearTimeout(discoverySave.timer);
           discoverySave = undefined;
@@ -2584,11 +2600,16 @@ export function createChannelStore(
             (age >= DISCOVERY_SAVE_INTERVAL_MS &&
               (discoveryDirty || age >= DISCOVERY_RESAVE_MS));
           const ifUnchanged = !first && !freshChange;
+          const refreshPeer =
+            discoverySuperseded === "replaced" &&
+            !!complete &&
+            age >= DISCOVERY_RESAVE_MS;
           // A replacement lets newer pending changes retry against that row.
           // An absent row cannot identify which peer clear a repeat observed.
           const canRetry =
             !discoverySuperseded ||
-            (discoverySuperseded === "replaced" && discoveryDirty);
+            (discoverySuperseded === "replaced" && discoveryDirty) ||
+            refreshPeer;
           if (
             (!ifUnchanged || canRetry) &&
             (first ||
@@ -2596,7 +2617,7 @@ export function createChannelStore(
               freshChange ||
               ((cacheEvidence || !!complete) && due))
           )
-            scheduleDiscoverySave(ifUnchanged);
+            scheduleDiscoverySave(ifUnchanged, 500, refreshPeer);
           else if (
             cacheChanged &&
             discoverySuperseded !== "cleared" &&

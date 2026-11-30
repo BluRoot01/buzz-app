@@ -425,6 +425,13 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     const laterFreshGrant = roster(relay, "fresh", [viewer], 1_700_000_002);
     const freshMetadata = metadata(relay, "fresh", "New channel");
     const staleMetadata = metadata(relay, "first", "Revoked channel");
+    const secondMetadata = metadata(relay, "second", "Second channel");
+    const renamedSecond = metadata(
+      relay,
+      "second",
+      "Renamed second",
+      1_700_000_001,
+    );
     const startup = (events) => ({
       discovery: { savedAt: Date.now(), relayAuthor: relay.pubkey, events },
     });
@@ -673,7 +680,8 @@ test("startup retries honor the roster read before an abort and preserve peer wr
           active,
           activeMetadata,
           second,
-          metadata(relay, "second", "Second channel"),
+          secondMetadata,
+          retried,
         ];
         await peer.writeStartup(startup(initial));
         channels = openChannels(createHeadPersistence(viewer, origin));
@@ -681,16 +689,16 @@ test("startup retries honor the roster read before an abort and preserve peer wr
         channels.acceptDiscovery(initial);
       },
       async renameSecondInPeer() {
-        const rename = metadata(
-          relay,
-          "second",
-          "Renamed second",
-          1_700_000_001,
-        );
         await peer.writeStartup(
-          startup([active, activeMetadata, second, rename]),
+          startup([active, activeMetadata, second, renamedSecond, retried]),
         );
       },
+      confirmRenames: (complete = true) =>
+        channels.acceptDiscovery(
+          [active, renamedActive, second, renamedSecond, retried],
+          complete ? new Set(["active", "second", "retried"]) : undefined,
+        ),
+      savedAt: async () => (await peer.readStartup())?.discovery?.savedAt,
       async restoreNames() {
         channels.dispose();
         channels = openChannels(createHeadPersistence(viewer, origin));
@@ -1104,11 +1112,41 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     expect.soft(reconfirmed.saved).toEqual(reconfirmed.expected);
     await page.evaluate(() => window.startupRetry.seedRenames());
     await page.clock.runFor(500);
-    await page.evaluate(() => {
-      window.startupRetry.renameActive();
-      return window.startupRetry.renameSecondInPeer();
+    await page.evaluate(async () => {
+      const startup = window.startupRetry;
+      startup.renameActive();
+      await startup.renameSecondInPeer();
+      startup.confirmRenames(false);
     });
     await page.clock.fastForward(30_000);
+    const mergedAt = await page.evaluate(() => window.startupRetry.savedAt());
+    await page.clock.fastForward(23 * 60 * 60 * 1000);
+    await page.evaluate(() => window.startupRetry.confirmRenames(false));
+    await page.clock.runFor(500);
+    expect
+      .soft(await page.evaluate(() => window.startupRetry.savedAt()))
+      .toBe(mergedAt);
+    await page.evaluate(() => window.startupRetry.confirmRenames());
+    await page.clock.runFor(500);
+    expect
+      .soft(await page.evaluate(() => window.startupRetry.savedAt()))
+      .toBeGreaterThan(mergedAt);
+    await page.clock.fastForward(2 * 60 * 60 * 1000);
+    expect
+      .soft(await page.evaluate(() => window.startupRetry.restoreNames()))
+      .toEqual(["Renamed channel", "Renamed second"]);
+
+    await page.evaluate(() => window.startupRetry.seedRenames());
+    await page.clock.runFor(500);
+    await page.evaluate(async () => {
+      const startup = window.startupRetry;
+      startup.renameActive();
+      await startup.renameSecondInPeer();
+      startup.acceptRemoval("retried", 1_700_000_001);
+    });
+    expect
+      .soft(await page.evaluate(() => window.startupRetry.cachedIds()))
+      .not.toContain(firstRetry.originalIds.at(-1));
     expect
       .soft(await page.evaluate(() => window.startupRetry.restoreNames()))
       .toEqual(["Renamed channel", "Renamed second"]);
