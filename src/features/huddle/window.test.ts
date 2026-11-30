@@ -321,6 +321,36 @@ it("sends speaking levels with the matching participant", async () => {
   }
 });
 
+it.each([
+  ["before the native open starts", [true]],
+  ["while the native open is in flight", [false, true]],
+] as const)(
+  "keeps Open Huddle's focus when it lands %s",
+  async (when, calls) => {
+    const h = harness();
+    const initial = h.call.snapshot();
+    try {
+      h.set({
+        ...initial,
+        phase: "incoming",
+        room: initial.id ?? "",
+        requester: "alex",
+        participants: ["alex"],
+      });
+      if (when === "while the native open is in flight")
+        await vi.waitFor(() => expect(h.bridge.open).toHaveBeenCalledOnce());
+      const clicked = h.companion.open();
+      h.release();
+      await clicked;
+      expect(vi.mocked(h.bridge.open).mock.calls.map((c) => c[2])).toEqual(
+        calls,
+      );
+    } finally {
+      await h.dispose();
+    }
+  },
+);
+
 it("keeps the request window through acceptance and reuses it for the connected call", async () => {
   const h = harness();
   h.release();
