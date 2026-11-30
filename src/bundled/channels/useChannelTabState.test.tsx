@@ -23,6 +23,9 @@ import {
   rootOfTab,
   useChannelTabState,
 } from "./useChannelTabState";
+import { placeThreadTab } from "./placement";
+
+const placedTab = placeThreadTab("explicit-move");
 import type { ChannelDrawerOpening } from "./useChannelPanels";
 
 import {
@@ -39,7 +42,14 @@ test("a detail visit retains the exact source thread in the main pane", () => {
   const session = {} as RelaySession;
   const h = renderHook(() => useChannelTabState(session, "alpha"));
   act(() => {
-    h.result.current.openThreadTab("alpha", "reply", "root", undefined, "side");
+    h.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      "reply",
+      "root",
+      undefined,
+      "side",
+    );
   });
   const source = h.result.current.tabs.find((tab) => tab.kind === "thread");
   if (!source) throw new Error("The source thread is missing.");
@@ -48,7 +58,13 @@ test("a detail visit retains the exact source thread in the main pane", () => {
   act(() => {
     h.result.current.enterVisit(
       "source:detail",
-      { channelId: "alpha", messageId: "reply", rootId: "root", pane: "main" },
+      {
+        channelId: "alpha",
+        messageId: "reply",
+        rootId: "root",
+        pane: "main",
+        tab: placedTab,
+      },
       true,
       { channelId: "alpha", target: "example:task" },
     );
@@ -72,6 +88,7 @@ test("a layer's visit that names another thread selects the tab the layer is rea
     channelId: "alpha",
     messageId: rootId,
     rootId,
+    tab: placedTab,
   });
   // A reload: neither tab exists. The visit names `routed`; its layer is
   // read over `host`.
@@ -283,6 +300,7 @@ test("opening a thread selects it, deduplicates its root and restores each chann
   act(() => workspace.result.current.setPaneOpen(false));
   act(() =>
     workspace.result.current.openThreadTab(
+      placedTab,
       "alpha",
       "reply-a",
       "root-a",
@@ -295,10 +313,16 @@ test("opening a thread selects it, deduplicates its root and restores each chann
     tabs: [{ id: "thread:alpha:root-a", replyRequest: 1 }],
   });
   act(() =>
-    workspace.result.current.openThreadTab("alpha", "root-b", "root-b"),
+    workspace.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      "root-b",
+      "root-b",
+    ),
   );
   act(() =>
     workspace.result.current.openThreadTab(
+      placedTab,
       "alpha",
       "reply-b",
       "root-a",
@@ -332,7 +356,12 @@ test("opening a thread selects it, deduplicates its root and restores each chann
   expect(workspace.result.current.tabs).toHaveLength(2);
   expect(workspace.result.current.selected).toBe("thread:alpha:root-a");
   act(() =>
-    workspace.result.current.openThreadTab("alpha", "reply-b", "root-a"),
+    workspace.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      "reply-b",
+      "root-a",
+    ),
   );
   expect(workspace.result.current.tabs[0]).toMatchObject({
     replyRequest: undefined,
@@ -345,13 +374,22 @@ test.each(["main", "side"] as const)(
     const session = {} as RelaySession;
     const h = renderHook(() => useChannelTabState(session, "alpha"));
     const open = () =>
-      h.result.current.openThreadTab("alpha", "root", "root", undefined, pane);
+      h.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        "root",
+        "root",
+        undefined,
+        pane,
+      );
     act(open);
     expect(h.result.current.tabs[0]).toMatchObject({ focusRequest: 1, pane });
     act(open);
     expect(h.result.current.tabs).toHaveLength(1);
     expect(h.result.current.tabs[0]).toMatchObject({ focusRequest: 2, pane });
-    act(() => h.result.current.openThreadTab("alpha", "other", "other"));
+    act(() =>
+      h.result.current.openThreadTab(placedTab, "alpha", "other", "other"),
+    );
     act(open);
     expect(h.result.current.tabs[0]).toMatchObject({ focusRequest: 3, pane });
     act(() =>
@@ -359,6 +397,7 @@ test.each(["main", "side"] as const)(
         channelId: "alpha",
         messageId: "root",
         rootId: "root",
+        tab: placedTab,
       }),
     );
     expect(h.result.current.tabs[0]).toMatchObject({ focusRequest: 3, pane });
@@ -368,10 +407,26 @@ test.each(["main", "side"] as const)(
 test("an opening at a read time asks for its line instead of an earlier reveal", () => {
   const session = {} as RelaySession;
   const h = renderHook(() => useChannelTabState(session, "alpha"));
-  act(() => h.result.current.openThreadTab("alpha", "reply", "root", "reveal"));
+  act(() =>
+    h.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      "reply",
+      "root",
+      "reveal",
+    ),
+  );
   expect(h.result.current.tabs[0]).toMatchObject({ revealRequest: 1 });
   act(() =>
-    h.result.current.openThreadTab("alpha", "root", "root", "focus", "side", 5),
+    h.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      "root",
+      "root",
+      "focus",
+      "side",
+      5,
+    ),
   );
   expect(h.result.current.tabs[0]).toMatchObject({
     revealRequest: undefined,
@@ -385,9 +440,9 @@ test("moving a thread reorders it within a pane and across panes", () => {
   const session = {} as RelaySession;
   const h = renderHook(() => useChannelTabState(session, "alpha"));
   act(() => {
-    h.result.current.openThreadTab("alpha", "a", "a");
-    h.result.current.openThreadTab("alpha", "b", "b");
-    h.result.current.openThreadTab("alpha", "c", "c");
+    h.result.current.openThreadTab(placedTab, "alpha", "a", "a");
+    h.result.current.openThreadTab(placedTab, "alpha", "b", "b");
+    h.result.current.openThreadTab(placedTab, "alpha", "c", "c");
   });
   const ids = () => h.result.current.tabs.map((tab) => tab.id);
   act(() => h.result.current.moveTab("thread:alpha:c", "side", 0));
@@ -399,7 +454,9 @@ test("moving a thread reorders it within a pane and across panes", () => {
   ).toMatchObject({ pane: "main" });
   expect(h.result.current.mainSelected).toBe("thread:alpha:a");
   // Reopening a moved thread selects it where it now lives.
-  act(() => h.result.current.openThreadTab("alpha", "a", "a", "reply"));
+  act(() =>
+    h.result.current.openThreadTab(placedTab, "alpha", "a", "a", "reply"),
+  );
   expect(
     h.result.current.tabs.find((tab) => tab.id === "thread:alpha:a"),
   ).toMatchObject({ pane: "main", replyRequest: 1 });
@@ -408,12 +465,16 @@ test("moving a thread reorders it within a pane and across panes", () => {
   expect(h.result.current.mainSelected).toBeUndefined();
   expect(h.result.current.selected).toBe("thread:alpha:a");
   // A visit's own "select" keeps a pending reply focus request.
-  act(() => h.result.current.openThreadTab("alpha", "a", "a", "select"));
+  act(() =>
+    h.result.current.openThreadTab(placedTab, "alpha", "a", "a", "select"),
+  );
   expect(
     h.result.current.tabs.find((tab) => tab.id === "thread:alpha:a"),
   ).toMatchObject({ replyRequest: 1 });
   // Focusing keeps the reply request, so the reply box keeps its target.
-  act(() => h.result.current.openThreadTab("alpha", "a", "a", "focus"));
+  act(() =>
+    h.result.current.openThreadTab(placedTab, "alpha", "a", "a", "focus"),
+  );
   expect(
     h.result.current.tabs.find((tab) => tab.id === "thread:alpha:a"),
   ).toMatchObject({ replyRequest: 1, focusRequest: 2 });
@@ -424,9 +485,11 @@ test("moving a thread reorders it within a pane and across panes", () => {
 test("a tab opened from a wrong hint merges into the verified thread's tab", () => {
   const session = {} as RelaySession;
   const h = renderHook(() => useChannelTabState(session, "alpha"));
-  act(() => h.result.current.openThreadTab("alpha", "root", "root"));
+  act(() => h.result.current.openThreadTab(placedTab, "alpha", "root", "root"));
   act(() => h.result.current.moveTab("thread:alpha:root", "main", 0));
-  act(() => h.result.current.openThreadTab("alpha", "reply", "wrong-hint"));
+  act(() =>
+    h.result.current.openThreadTab(placedTab, "alpha", "reply", "wrong-hint"),
+  );
   expect(h.result.current.tabs).toHaveLength(2);
   act(() =>
     h.result.current.resolveThreadRoot("thread:alpha:wrong-hint", "root"),
@@ -441,7 +504,7 @@ test("a tab opened from a wrong hint merges into the verified thread's tab", () 
   ]);
   expect(h.result.current.mainSelected).toBe("thread:alpha:root");
   // Later openings by either identity select the same tab.
-  act(() => h.result.current.openThreadTab("alpha", "root", "root"));
+  act(() => h.result.current.openThreadTab(placedTab, "alpha", "root", "root"));
   expect(h.result.current.tabs).toHaveLength(1);
 });
 
@@ -450,13 +513,29 @@ test.each(["side", "main"] as const)(
   (pane) => {
     const session = {} as RelaySession;
     const h = renderHook(() => useChannelTabState(session, "alpha"));
-    act(() => h.result.current.openThreadTab("alpha", "root", "root"));
+    act(() =>
+      h.result.current.openThreadTab(placedTab, "alpha", "root", "root"),
+    );
     act(() => h.result.current.resolveThreadRoot("thread:alpha:root", "root"));
     act(() =>
-      h.result.current.openThreadTab("alpha", "reply", "guess", "select", pane),
+      h.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        "reply",
+        "guess",
+        "select",
+        pane,
+      ),
     );
     act(() =>
-      h.result.current.openThreadTab("alpha", "other", "other", "select", pane),
+      h.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        "other",
+        "other",
+        "select",
+        pane,
+      ),
     );
     act(() => h.result.current.setPaneOpen(false));
     act(() => h.result.current.resolveThreadRoot("thread:alpha:guess", "root"));
@@ -476,13 +555,29 @@ test("a selected hidden provisional tab merges without switching the main pane",
   const session = {} as RelaySession;
   const h = renderHook(() => useChannelTabState(session, "alpha"));
   act(() =>
-    h.result.current.openThreadTab("alpha", "root", "root", "select", "main"),
+    h.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      "root",
+      "root",
+      "select",
+      "main",
+    ),
   );
   act(() => h.result.current.resolveThreadRoot("thread:alpha:root", "root"));
   act(() =>
-    h.result.current.openThreadTab("alpha", "other", "other", "select", "main"),
+    h.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      "other",
+      "other",
+      "select",
+      "main",
+    ),
   );
-  act(() => h.result.current.openThreadTab("alpha", "reply", "guess"));
+  act(() =>
+    h.result.current.openThreadTab(placedTab, "alpha", "reply", "guess"),
+  );
   act(() => h.result.current.setPaneOpen(false));
   act(() => h.result.current.resolveThreadRoot("thread:alpha:guess", "root"));
   expect(h.result.current.mainSelected).toBe("thread:alpha:other");
@@ -497,15 +592,36 @@ test.each(["side", "main"] as const)(
     const session = {} as RelaySession;
     const h = renderHook(() => useChannelTabState(session, "alpha"));
     act(() =>
-      h.result.current.openThreadTab("alpha", "x", "x", "select", pane),
+      h.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        "x",
+        "x",
+        "select",
+        pane,
+      ),
     );
     act(() => h.result.current.resolveThreadRoot("thread:alpha:x", "x"));
     act(() =>
-      h.result.current.openThreadTab("alpha", "y", "y", "select", otherPane),
+      h.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        "y",
+        "y",
+        "select",
+        otherPane,
+      ),
     );
     act(() => h.result.current.resolveThreadRoot("thread:alpha:y", "y"));
     act(() =>
-      h.result.current.openThreadTab("alpha", "reply-y", "x", "select", pane),
+      h.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        "reply-y",
+        "x",
+        "select",
+        pane,
+      ),
     );
     act(() => h.result.current.divertThread("thread:alpha:x", "reply-y", "x"));
     expect(
@@ -540,9 +656,9 @@ test.each(["side", "main"] as const)(
 test("verified identity takes precedence over a tab's original hint id", () => {
   const session = {} as RelaySession;
   const h = renderHook(() => useChannelTabState(session, "alpha"));
-  act(() => h.result.current.openThreadTab("alpha", "reply-y", "x"));
+  act(() => h.result.current.openThreadTab(placedTab, "alpha", "reply-y", "x"));
   act(() => h.result.current.resolveThreadRoot("thread:alpha:x", "y"));
-  act(() => h.result.current.openThreadTab("alpha", "x", "x"));
+  act(() => h.result.current.openThreadTab(placedTab, "alpha", "x", "x"));
   expect(h.result.current.tabs).toHaveLength(2);
   expect(new Set(h.result.current.tabs.map((tab) => tab.id)).size).toBe(2);
   expect(h.result.current.tabs[0]).toMatchObject({
@@ -571,7 +687,12 @@ test("Back to a visit whose only side content is a retained drawer shows that dr
 test("explicit close identifies only the thread's addressed visits, not channel visits retaining its tab", () => {
   const session = {} as RelaySession;
   const h = renderHook(() => useChannelTabState(session, "alpha"));
-  const thread = { channelId: "alpha", messageId: "reply", rootId: "root" };
+  const thread = {
+    channelId: "alpha",
+    messageId: "reply",
+    rootId: "root",
+    tab: placedTab,
+  };
   act(() => h.result.current.enterVisit("channel:channel"));
   act(() => h.result.current.enterVisit("first:thread", thread));
   act(() =>
@@ -684,6 +805,7 @@ test("dismissal follows verified roots and retains thread visits beyond the layo
       channelId: "alpha",
       messageId: "reply",
       rootId: "hint",
+      tab: placedTab,
     }),
   );
   act(() =>
@@ -759,6 +881,7 @@ test("successors retain verified roots and page/channel retirement partitions", 
       channelId: "alpha",
       messageId: "reply",
       rootId: "hint",
+      tab: placedTab,
     }),
   );
   act(() =>
@@ -771,6 +894,7 @@ test("successors retain verified roots and page/channel retirement partitions", 
       channelId: "beta",
       messageId: "root",
       rootId: "root",
+      tab: placedTab,
     }),
   );
   const successor = { scope, viewer: "viewer" } as RelaySession;
@@ -784,6 +908,7 @@ test("successors retain verified roots and page/channel retirement partitions", 
       channelId: "alpha",
       messageId: "reply",
       rootId: "hint",
+      tab: placedTab,
     }),
   );
   act(() =>
@@ -809,6 +934,7 @@ test("a rebuilt reply keeps its inherited root before the successor reader resol
       channelId: "alpha",
       messageId: "verified",
       rootId: "verified",
+      tab: placedTab,
     }),
   );
   act(() =>
@@ -816,6 +942,7 @@ test("a rebuilt reply keeps its inherited root before the successor reader resol
       channelId: "alpha",
       messageId: "reply",
       rootId: "reply",
+      tab: placedTab,
     }),
   );
   act(() =>
@@ -827,6 +954,7 @@ test("a rebuilt reply keeps its inherited root before the successor reader resol
       channelId: "alpha",
       messageId: "reply",
       rootId: "reply",
+      tab: placedTab,
     }),
   );
   const tab = h.result.current.tabs[0];
@@ -851,7 +979,12 @@ test.each(["channel", "message"])(
         initialProps: { session: { scope, viewer: "viewer" } as RelaySession },
       },
     );
-    const route = { channelId: "alpha", messageId: "reply", rootId: "hint" };
+    const route = {
+      channelId: "alpha",
+      messageId: "reply",
+      rootId: "hint",
+      tab: placedTab,
+    };
     act(() => h.result.current.enterVisit("reply:thread", route));
     act(() =>
       h.result.current.resolveThreadRoot("thread:alpha:hint", "verified"),
@@ -901,6 +1034,7 @@ test.each(["account", "community", "unknown"])(
         channelId: "alpha",
         messageId: "root",
         rootId: "root",
+        tab: placedTab,
       }),
     );
     h.rerender({
@@ -951,8 +1085,13 @@ test("revisiting a history entry restores its selection without closing threads"
   act(() => h.result.current.setPaneOpen(false));
   // Opening a thread changes selection before its visit arrives.
   act(() => h.result.current.leaveVisit());
-  act(() => h.result.current.openThreadTab("alpha", "root", "root"));
-  const routed = { channelId: "alpha", messageId: "root", rootId: "root" };
+  act(() => h.result.current.openThreadTab(placedTab, "alpha", "root", "root"));
+  const routed = {
+    channelId: "alpha",
+    messageId: "root",
+    rootId: "root",
+    tab: placedTab,
+  };
   act(() => h.result.current.enterVisit("two:thread", routed));
   expect(h.result.current.selected).toBe("thread:alpha:root");
   act(() => h.result.current.enterVisit("one:channel"));
@@ -970,7 +1109,15 @@ test("revisiting a history entry restores its selection without closing threads"
 test("a new channel visit shows the conversation unless it keeps the current selection", () => {
   const session = {} as RelaySession;
   const h = renderHook(() => useChannelTabState(session, "alpha"));
-  act(() => h.result.current.openThreadTab("alpha", "root", "root", "select"));
+  act(() =>
+    h.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      "root",
+      "root",
+      "select",
+    ),
+  );
   act(() => h.result.current.moveTab("thread:alpha:root", "main", 0));
   act(() => h.result.current.enterVisit("one:channel", undefined, true));
   expect(h.result.current.mainSelected).toBe("thread:alpha:root");
@@ -988,6 +1135,7 @@ test("Back restores an empty side pane as hidden while retaining the later threa
       channelId: "alpha",
       messageId: "root",
       rootId: "root",
+      tab: placedTab,
     }),
   );
   expect(h.result.current.paneOpen).toBe(true);
@@ -999,18 +1147,25 @@ test("Back restores an empty side pane as hidden while retaining the later threa
 test("new ordinary and routed threads follow the device choice; existing tabs and moves do not", () => {
   const session = {} as RelaySession;
   const mounted = renderHook(() => useChannelTabState(session, "alpha"));
-  act(() => mounted.result.current.openThreadTab("alpha", "one", "one"));
+  act(() =>
+    mounted.result.current.openThreadTab(placedTab, "alpha", "one", "one"),
+  );
   expect(mounted.result.current.tabs[0]).toMatchObject({ pane: "side" });
   act(() => setThreadPlacementPreference("main"));
-  act(() => mounted.result.current.openThreadTab("alpha", "two", "two"));
+  act(() =>
+    mounted.result.current.openThreadTab(placedTab, "alpha", "two", "two"),
+  );
   expect(mounted.result.current.tabs[1]).toMatchObject({ pane: "main" });
-  act(() => mounted.result.current.openThreadTab("alpha", "one", "one"));
+  act(() =>
+    mounted.result.current.openThreadTab(placedTab, "alpha", "one", "one"),
+  );
   expect(mounted.result.current.tabs[0]).toMatchObject({ pane: "side" });
   act(() =>
     mounted.result.current.enterVisit("link", {
       channelId: "alpha",
       messageId: "three",
       rootId: "three",
+      tab: placedTab,
     }),
   );
   expect(mounted.result.current.tabs[2]).toMatchObject({ pane: "main" });
@@ -1056,8 +1211,8 @@ test("agents open thread tabs in the background and never close a shown one", ()
   ]);
   // The viewer opens another thread and one from another channel; an agent's
   // later tab leaves their selection, and agents never see the other channel's.
-  act(() => page.result.current.openThreadTab("beta", "r3", "r3"));
-  act(() => page.result.current.openThreadTab("alpha", "r2", "r2"));
+  act(() => page.result.current.openThreadTab(placedTab, "beta", "r3", "r3"));
+  act(() => page.result.current.openThreadTab(placedTab, "alpha", "r2", "r2"));
   act(() => {
     tabs.open("alpha", "r4");
   });
@@ -1136,6 +1291,7 @@ test("Solo threads open beside the chat even when the device prefers main", () =
       messageId: "r2",
       rootId: "r2",
       pane: "side",
+      tab: placedTab,
     }),
   );
   expect(page.result.current.tabs).toMatchObject([
@@ -1161,9 +1317,12 @@ test.each(["channel", "page", "community", "unmount"])(
       (props) => useChannelTabState(props.session, props.channel, props.page),
       { initialProps: { session, channel: "alpha", page: "messages" } },
     );
-    act(() => page.result.current.openThreadTab("alpha", "side", "side"));
+    act(() =>
+      page.result.current.openThreadTab(placedTab, "alpha", "side", "side"),
+    );
     act(() =>
       page.result.current.openThreadTab(
+        placedTab,
         "alpha",
         "main",
         "main",
@@ -1192,7 +1351,7 @@ test("remounting a retained workspace protects its selected tabs again", () => {
   const session = tabSession();
   const tabs = channelTabs(session);
   const page = renderHook(() => useChannelTabState(session, "alpha"));
-  act(() => page.result.current.openThreadTab("alpha", "r1", "r1"));
+  act(() => page.result.current.openThreadTab(placedTab, "alpha", "r1", "r1"));
   page.unmount();
   expect(tabs.list("alpha")[0]?.shown).toBe(false);
   renderHook(() => useChannelTabState(session, "alpha"));
@@ -1229,7 +1388,7 @@ test("an agent's tab name stays with the tab until cleared", () => {
   const session = tabSession();
   const tabs = channelTabs(session);
   const page = renderHook(() => useChannelTabState(session, "alpha"));
-  act(() => page.result.current.openThreadTab("alpha", "r1", "r1"));
+  act(() => page.result.current.openThreadTab(placedTab, "alpha", "r1", "r1"));
   expect(tabs.rename("alpha", "r9", "Missing")).toBe(false);
   act(() => {
     expect(tabs.rename("alpha", "r1", "Launch plan")).toBe(true);
@@ -1238,7 +1397,15 @@ test("an agent's tab name stays with the tab until cleared", () => {
     { root: "r1", pane: "side", name: "Launch plan", shown: true },
   ]);
   // Reopening, moving and remounting keep the same tab and its name.
-  act(() => page.result.current.openThreadTab("alpha", "reply", "r1", "reply"));
+  act(() =>
+    page.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      "reply",
+      "r1",
+      "reply",
+    ),
+  );
   act(() => page.result.current.moveTab("thread:alpha:r1", "main", 0));
   page.unmount();
   const remounted = renderHook(() => useChannelTabState(session, "alpha"));
@@ -1246,7 +1413,9 @@ test("an agent's tab name stays with the tab until cleared", () => {
     { id: "thread:alpha:r1", pane: "main", name: "Launch plan" },
   ]);
   // A provisional tab that resolves to the same root merges into the named one.
-  act(() => remounted.result.current.openThreadTab("alpha", "r2", "hint"));
+  act(() =>
+    remounted.result.current.openThreadTab(placedTab, "alpha", "r2", "hint"),
+  );
   act(() =>
     remounted.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
   );
@@ -1290,7 +1459,7 @@ test.each(["agent", "page"] as const)(
     expect(second.tabs.list("alpha")).toEqual([]);
     act(() => {
       second.tabs.open("alpha", "r1");
-      second.page.result.current.openThreadTab("alpha", "r2", "r2");
+      second.page.result.current.openThreadTab(placedTab, "alpha", "r2", "r2");
     });
     expect(second.page.result.current.tabs).toMatchObject([
       { id: "thread:alpha:r1", name: "Launch plan" },
@@ -1325,7 +1494,9 @@ test.each(["agent", "page"] as const)(
 test("a provisional tab's saved name moves to its verified root", () => {
   const scope = crypto.randomUUID();
   const first = launch(scope, "page");
-  act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+  act(() =>
+    first.page.result.current.openThreadTab(placedTab, "alpha", "r2", "hint"),
+  );
   first.rename("thread:alpha:hint", "Launch plan");
   act(() =>
     first.page.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
@@ -1349,7 +1520,9 @@ test.each(["renamed", "cleared"] as const)(
     const first = launch(scope, "page");
     act(() => first.tabs.open("alpha", "r1"));
     first.rename("thread:alpha:r1", "Launch plan");
-    act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+    act(() =>
+      first.page.result.current.openThreadTab(placedTab, "alpha", "r2", "hint"),
+    );
     first.rename("thread:alpha:hint", "Draft");
     act(() =>
       first.page.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
@@ -1361,7 +1534,14 @@ test.each(["renamed", "cleared"] as const)(
     first.page.unmount();
     // The hint reopens without the merged name and resolves to the same root.
     const second = launch(scope, "page");
-    act(() => second.page.result.current.openThreadTab("alpha", "r2", "hint"));
+    act(() =>
+      second.page.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        "r2",
+        "hint",
+      ),
+    );
     expect(second.page.result.current.tabs[0]).toMatchObject({
       name: undefined,
     });
@@ -1382,7 +1562,9 @@ test.each(["named", "cleared"] as const)(
   (root) => {
     const scope = crypto.randomUUID();
     const first = launch(scope, "page");
-    act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+    act(() =>
+      first.page.result.current.openThreadTab(placedTab, "alpha", "r2", "hint"),
+    );
     first.rename("thread:alpha:hint", "Draft");
     act(() => first.tabs.open("alpha", "r1"));
     first.rename("thread:alpha:r1", "Launch plan");
@@ -1392,7 +1574,14 @@ test.each(["named", "cleared"] as const)(
     // The hint's tab was never closed, so it keeps its name; its root's own
     // name still wins.
     const second = launch(scope, "page");
-    act(() => second.page.result.current.openThreadTab("alpha", "r2", "hint"));
+    act(() =>
+      second.page.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        "r2",
+        "hint",
+      ),
+    );
     expect(second.page.result.current.tabs[0]).toMatchObject({ name: "Draft" });
     act(() =>
       second.page.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
@@ -1410,10 +1599,14 @@ test.each(["foreground", "background"] as const)(
   (branch) => {
     const scope = crypto.randomUUID();
     const first = launch(scope, "page");
-    act(() => first.page.result.current.openThreadTab("alpha", "r1", "r1"));
+    act(() =>
+      first.page.result.current.openThreadTab(placedTab, "alpha", "r1", "r1"),
+    );
     first.rename("thread:alpha:r1", "Launch plan");
     first.rename("thread:alpha:r1", "  ");
-    act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+    act(() =>
+      first.page.result.current.openThreadTab(placedTab, "alpha", "r2", "hint"),
+    );
     first.rename("thread:alpha:hint", "Draft");
     if (branch === "background")
       act(() => first.page.result.current.select("thread:alpha:r1"));
@@ -1437,7 +1630,9 @@ test.each(["foreground", "background"] as const)(
 test("a provisional tab merging into an open root keeps the root's clear across a restart", () => {
   const scope = crypto.randomUUID();
   const first = launch(scope, "page");
-  act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+  act(() =>
+    first.page.result.current.openThreadTab(placedTab, "alpha", "r2", "hint"),
+  );
   first.rename("thread:alpha:hint", "Draft");
   act(() => first.page.result.current.closeTabs(""));
   act(() => first.tabs.open("alpha", "r1"));
@@ -1446,7 +1641,9 @@ test("a provisional tab merging into an open root keeps the root's clear across 
   first.page.unmount();
   const second = launch(scope, "page");
   act(() => second.tabs.open("alpha", "r1"));
-  act(() => second.page.result.current.openThreadTab("alpha", "r2", "hint"));
+  act(() =>
+    second.page.result.current.openThreadTab(placedTab, "alpha", "r2", "hint"),
+  );
   act(() =>
     second.page.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
   );
@@ -1536,7 +1733,7 @@ test("closing one workspace's copy keeps a name another workspace shows", () => 
   const inbox = renderHook(() =>
     useChannelTabState(first.session, undefined, "page:inbox"),
   );
-  act(() => inbox.result.current.openThreadTab("alpha", "r1", "r1"));
+  act(() => inbox.result.current.openThreadTab(placedTab, "alpha", "r1", "r1"));
   expect(inbox.result.current.tabs).toMatchObject([
     { id: "thread:alpha:r1", name: "Launch plan" },
   ]);
@@ -1558,7 +1755,9 @@ test("a provisional copy's root change keeps a name another workspace shows", ()
   const inbox = renderHook(() =>
     useChannelTabState(first.session, undefined, "page:inbox"),
   );
-  act(() => inbox.result.current.openThreadTab("alpha", "reply", "hint"));
+  act(() =>
+    inbox.result.current.openThreadTab(placedTab, "alpha", "reply", "hint"),
+  );
   act(() => inbox.result.current.resolveThreadRoot("thread:alpha:hint", "r1"));
   expect(readView(scope, "tab-names", {})).toEqual({
     "alpha:hint": "Launch plan",
@@ -1571,14 +1770,20 @@ test.each(["retarget", "merge"] as const)(
   (by) => {
     const scope = crypto.randomUUID();
     const first = launch(scope, "page");
-    act(() => first.page.result.current.openThreadTab("alpha", "r2", "hint"));
+    act(() =>
+      first.page.result.current.openThreadTab(placedTab, "alpha", "r2", "hint"),
+    );
     first.rename("thread:alpha:hint", "Launch plan");
     const inbox = renderHook(() =>
       useChannelTabState(first.session, undefined, "page:inbox"),
     );
     if (by === "merge")
-      act(() => inbox.result.current.openThreadTab("alpha", "r1", "r1"));
-    act(() => inbox.result.current.openThreadTab("alpha", "r2", "hint"));
+      act(() =>
+        inbox.result.current.openThreadTab(placedTab, "alpha", "r1", "r1"),
+      );
+    act(() =>
+      inbox.result.current.openThreadTab(placedTab, "alpha", "r2", "hint"),
+    );
     first.rename("thread:alpha:hint", "  ");
     act(() =>
       inbox.result.current.resolveThreadRoot("thread:alpha:hint", "r1"),
@@ -1606,8 +1811,12 @@ test.each(["foreground", "background"])(
   (branch) => {
     const session = tabSession();
     const page = renderHook(() => useChannelTabState(session, "alpha"));
-    act(() => page.result.current.openThreadTab("alpha", "r1", "r1"));
-    act(() => page.result.current.openThreadTab("alpha", "r2", "hint"));
+    act(() =>
+      page.result.current.openThreadTab(placedTab, "alpha", "r1", "r1"),
+    );
+    act(() =>
+      page.result.current.openThreadTab(placedTab, "alpha", "r2", "hint"),
+    );
     act(() =>
       page.result.current.renameTab("thread:alpha:hint", "Launch plan"),
     );
@@ -1662,7 +1871,7 @@ test("agent Close retires inactive thread visits without moving the current sele
       act(() =>
         h.result.current.enterVisit(
           `${host.navigation.snapshot().entry.id}:thread`,
-          { channelId: "alpha", messageId: root, rootId: root },
+          { channelId: "alpha", messageId: root, rootId: root, tab: placedTab },
         ),
       );
     }

@@ -65,9 +65,10 @@ export function inlineDismissal(
   };
 }
 
-/** A link's thread hint names the inline thread until the reader verifies
- * its `root` from the linked message; the visits then name that root, so the
- * thread is the same one its row opens. */
+/** A link's thread hint (or bare message ID) names the inline thread until
+ * the reader verifies its `root` from the linked message; the visits then name
+ * that root while keeping the linked reply targeted, so the thread is the same
+ * one its row opens. */
 export function canonicalInline(
   current: OpenTarget | undefined,
   from: string,
@@ -75,7 +76,8 @@ export function canonicalInline(
 ): Dismissal | undefined {
   const target = conversation(current);
   if (from === root || target?.inline !== from) return;
-  const { layer, ...rest } = target;
+  const { layer, inlineMessage, ...rest } = target;
+  const message = inlineMessage ?? from;
   return {
     visits: (visit) =>
       sameScope(visit, target) &&
@@ -84,16 +86,19 @@ export function canonicalInline(
     fallback: {
       ...rest,
       inline: root,
+      ...(message !== root ? { inlineMessage: message } : {}),
       ...(layer && layer.rootId !== from ? { layer } : {}),
     },
   };
 }
 
-/** Move to side panel: the inline thread's visits retire and the visit of
- * its tab takes their place. */
+/** Move to side panel (or handing off to an existing tab): the inline thread's
+ * visits retire and the visit of its tab takes their place. */
 export function inlineToTab(
   current: OpenTarget | undefined,
   rootId: string,
+  tabRoot = rootId,
+  messageId = tabRoot,
 ): Dismissal | undefined {
   const dismissal = inlineDismissal(current, rootId);
   const target = conversation(current);
@@ -105,18 +110,21 @@ export function inlineToTab(
       kind: "conversation",
       scope: target.scope,
       channelId: target.channelId,
-      messageId: rootId,
-      threadRootId: rootId,
+      messageId,
+      threadRootId: tabRoot,
     },
   };
 }
 
 /** The thread with `rootId` inline over `current`'s conversation, the visit a
- * routed thread (a link, the sidebar) resolves to. A reply it named stays
- * named, so the thread opens at it as its tab would. */
+ * routed thread (a link, the sidebar) resolves to. A reply it named — or a
+ * provisional bare message whose root isn't known yet — stays named in
+ * `inlineMessage`, so the thread runs an exact read and opens at it as its tab
+ * would. */
 export function routedInline(
   current: ConversationTarget,
   rootId: string,
+  provisional = false,
 ): ConversationTarget {
   const {
     messageId,
@@ -128,7 +136,9 @@ export function routedInline(
   return {
     ...rest,
     inline: rootId,
-    ...(messageId && messageId !== rootId ? { inlineMessage: messageId } : {}),
+    ...(messageId && (provisional || messageId !== rootId)
+      ? { inlineMessage: messageId }
+      : {}),
   };
 }
 

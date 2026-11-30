@@ -31,6 +31,9 @@ import {
   useChannelTabState,
   type TabPane,
 } from "./useChannelTabState";
+import { placeThreadTab } from "./placement";
+
+const placedTab = placeThreadTab("explicit-move");
 import { historyPanel, useConversationTabs } from "./useConversationTabs";
 import {
   claimProfileTranscript,
@@ -212,7 +215,9 @@ it("closing a main thread selects the adjacent app and keeps focus in its pane",
     );
   }
   render(<Harness />);
-  act(() => state.openThreadTab("alpha", "root", "root", undefined, "main"));
+  act(() =>
+    state.openThreadTab(placedTab, "alpha", "root", "root", undefined, "main"),
+  );
   act(() =>
     workspace.open({ channelId: "alpha", panel: app, target: "app:one" }),
   );
@@ -352,7 +357,9 @@ it("retained offline tabs can close and open threads without activating connecte
     h.result.current.workspace.openConversationThread("beta", "root", "root"),
   );
   expect(h.result.current.state.tabs).toHaveLength(1);
-  act(() => h.result.current.state.openThreadTab("alpha", "reply", "hint"));
+  act(() =>
+    h.result.current.state.openThreadTab(placedTab, "alpha", "reply", "hint"),
+  );
   act(() =>
     h.result.current.state.resolveThreadRoot("thread:alpha:hint", "root"),
   );
@@ -758,8 +765,17 @@ it("a keyboard move focuses the placed tab at once and never takes focus back la
     });
     return { state, workspace };
   });
-  act(() => h.result.current.state.openThreadTab("alpha", "first", "first"));
-  act(() => h.result.current.state.openThreadTab("alpha", "second", "second"));
+  act(() =>
+    h.result.current.state.openThreadTab(placedTab, "alpha", "first", "first"),
+  );
+  act(() =>
+    h.result.current.state.openThreadTab(
+      placedTab,
+      "alpha",
+      "second",
+      "second",
+    ),
+  );
   const strip = document.createElement("div");
   for (const item of h.result.current.workspace.items) {
     const tab = document.createElement("button");
@@ -822,9 +838,13 @@ it("the current verified read-only preview owns its thread host, but unrelated p
     },
     { initialProps: { cached: false } },
   );
-  act(() => h.result.current.state.openThreadTab("preview", "root", "root"));
+  act(() =>
+    h.result.current.state.openThreadTab(placedTab, "preview", "root", "root"),
+  );
   expect(h.result.current.workspace.hosts).toHaveLength(1);
-  act(() => h.result.current.state.openThreadTab("other", "root", "root"));
+  act(() =>
+    h.result.current.state.openThreadTab(placedTab, "other", "root", "root"),
+  );
   expect(h.result.current.workspace.hosts).toHaveLength(1);
   h.rerender({ cached: true });
   expect(h.result.current.workspace.hosts).toHaveLength(0);
@@ -898,7 +918,16 @@ it.each(["member", "guest"] as const)(
       return <>{workspace.drawer.launchers}</>;
     }
     render(<Harness />);
-    act(() => state.openThreadTab("alpha", "root", "root", undefined, "side"));
+    act(() =>
+      state.openThreadTab(
+        placedTab,
+        "alpha",
+        "root",
+        "root",
+        undefined,
+        "side",
+      ),
+    );
     const launcher = screen.getByRole("button", { name: "Work" });
     expect(launcher).toHaveAttribute("aria-pressed", "false");
     await user.click(launcher);
@@ -1215,7 +1244,14 @@ it.each(["side", "main"] as const)(
           <button
             type="button"
             onClick={() =>
-              state.openThreadTab("alpha", "root", "root", "select", pane)
+              state.openThreadTab(
+                placedTab,
+                "alpha",
+                "root",
+                "root",
+                "select",
+                pane,
+              )
             }
           >
             Open thread
@@ -1227,6 +1263,7 @@ it.each(["side", "main"] as const)(
                 channelId: "alpha",
                 messageId: "root",
                 rootId: "root",
+                tab: placedTab,
               })
             }
           >
@@ -1562,11 +1599,25 @@ it.each(["main", "side"] as const)(
     }
     const view = render(<Harness />);
     act(() => {
-      state.openThreadTab("alpha", "first", "first", undefined, "main");
-      state.openThreadTab("alpha", "second", "second", undefined, "side");
+      state.openThreadTab(
+        placedTab,
+        "alpha",
+        "first",
+        "first",
+        undefined,
+        "main",
+      );
+      state.openThreadTab(
+        placedTab,
+        "alpha",
+        "second",
+        "second",
+        undefined,
+        "side",
+      );
       workspace.open({ panel, channelId: "alpha", target: "profile" }, true);
       state.setSettings({ channelId: "alpha" });
-      beta.openThreadTab("beta", "kept", "kept");
+      beta.openThreadTab(placedTab, "beta", "kept", "kept");
       if (pane !== "side") state.setPaneOpen(false);
     });
     const strip = screen.getByRole("tablist", {
@@ -1680,8 +1731,22 @@ it.each([
     });
     const entry = { panel, channelId: "alpha", target: "profile" };
     act(() => {
-      state.openThreadTab("alpha", "first", "first", undefined, "main");
-      state.openThreadTab("alpha", "second", "second", undefined, "side");
+      state.openThreadTab(
+        placedTab,
+        "alpha",
+        "first",
+        "first",
+        undefined,
+        "main",
+      );
+      state.openThreadTab(
+        placedTab,
+        "alpha",
+        "second",
+        "second",
+        undefined,
+        "side",
+      );
       h.result.current.open(entry, true);
     });
     act(() =>
@@ -1835,11 +1900,25 @@ it.each([
     }
     render(<Harness />);
     act(() => {
-      state.openThreadTab("alpha", "first", "first", undefined, "main");
-      state.openThreadTab("alpha", "second", "second", undefined, "side");
+      state.openThreadTab(
+        placedTab,
+        "alpha",
+        "first",
+        "first",
+        undefined,
+        "main",
+      );
+      state.openThreadTab(
+        placedTab,
+        "alpha",
+        "second",
+        "second",
+        undefined,
+        "side",
+      );
       workspace.open({ panel, channelId: "alpha", target: "profile" }, true);
       state.setSettings({ channelId: "alpha" });
-      beta.openThreadTab("beta", "other", "other");
+      beta.openThreadTab(placedTab, "beta", "other", "other");
     });
     const target = within(
       screen.getByRole("tablist", { name: strip }),
@@ -1978,8 +2057,12 @@ it("mounts a hidden thread tab when first shown and keeps it for the visit", () 
     },
     { initialProps: { continuingVisit: true } },
   );
-  act(() => h.result.current.state.openThreadTab("alpha", "r1", "r1"));
-  act(() => h.result.current.state.openThreadTab("alpha", "r2", "r2"));
+  act(() =>
+    h.result.current.state.openThreadTab(placedTab, "alpha", "r1", "r1"),
+  );
+  act(() =>
+    h.result.current.state.openThreadTab(placedTab, "alpha", "r2", "r2"),
+  );
   expect(h.result.current.workspace.hosts).toHaveLength(2);
   h.rerender({ continuingVisit: false });
   expect(h.result.current.workspace.hosts).toHaveLength(1);
@@ -2005,7 +2088,9 @@ it("mounts a hidden thread tab when first shown and keeps it for the visit", () 
       .find((item) => item.id === "thread:alpha:r1")
       ?.close?.(),
   );
-  act(() => h.result.current.state.openThreadTab("alpha", "r1", "r1"));
+  act(() =>
+    h.result.current.state.openThreadTab(placedTab, "alpha", "r1", "r1"),
+  );
   expect(restored("thread:alpha:r1")).toBeUndefined();
 });
 
@@ -2052,9 +2137,12 @@ it("a page withholds one pane's thread content and hosts it again afterwards", (
     h.result.current.workspace.hosts.map(
       (host) => (host as { key?: string }).key,
     );
-  act(() => h.result.current.state.openThreadTab("alpha", "r1", "r1"));
+  act(() =>
+    h.result.current.state.openThreadTab(placedTab, "alpha", "r1", "r1"),
+  );
   act(() =>
     h.result.current.state.openThreadTab(
+      placedTab,
       "alpha",
       "r2",
       "r2",
@@ -2192,8 +2280,8 @@ it("a hidden retained thread tab's rows re-render for new panels, not channel-li
   });
   const first = vi.fn(() => false);
   const view = render(<Harness list={channels} openLink={first} />);
-  act(() => state.openThreadTab("alpha", roots.r1, roots.r1));
-  act(() => state.openThreadTab("alpha", roots.r2, roots.r2));
+  act(() => state.openThreadTab(placedTab, "alpha", roots.r1, roots.r1));
+  act(() => state.openThreadTab(placedTab, "alpha", roots.r2, roots.r2));
   act(() => state.select(`thread:alpha:${roots.r1}`));
   act(() => state.select(`thread:alpha:${roots.r2}`));
   // r1 is hidden but stays mounted for the visit.
@@ -2643,7 +2731,12 @@ it.each([
     });
     act(() =>
       kind === "thread"
-        ? h.result.current.state.openThreadTab("target", "root", "root")
+        ? h.result.current.state.openThreadTab(
+            placedTab,
+            "target",
+            "root",
+            "root",
+          )
         : h.result.current.state.setTabs(() => [
             { id: "conversation:target", kind, channelId: "target" },
           ]),
@@ -2710,7 +2803,9 @@ it("a thread tab hosts its thread once the relay confirms saved membership", () 
     });
     return { state, workspace };
   });
-  act(() => h.result.current.state.openThreadTab("target", "root", "root"));
+  act(() =>
+    h.result.current.state.openThreadTab(placedTab, "target", "root", "root"),
+  );
   expect(h.result.current.workspace.hosts).toHaveLength(0);
   const body = render(h.result.current.workspace.items[0]?.content);
   expect(waiting()).not.toBeNull();
@@ -2772,7 +2867,9 @@ it("a tab body follows the list and the roster read without its host", () => {
     });
     return { state, workspace };
   });
-  act(() => h.result.current.state.openThreadTab("target", "root", "root"));
+  act(() =>
+    h.result.current.state.openThreadTab(placedTab, "target", "root", "root"),
+  );
   render(h.result.current.workspace.items[0]?.content);
   expect(waiting()).not.toBeNull();
 
@@ -2863,3 +2960,93 @@ it.each([
     );
   },
 );
+
+it("routes openLinkedThread and openConversationThread through placement under Inline", () => {
+  setThreadPlacementPreference("inline");
+  const channels = [{ id: "alpha", name: "Alpha" }];
+  const session = {
+    viewer: "viewer",
+    channels: { list: () => ({ channels }), window: () => ({ rows: [] }) },
+  } as unknown as RelaySession;
+  const emptyPanels: RegisteredPanel[] = [];
+  const panels = {
+    snapshot: () => emptyPanels,
+    subscribe: () => () => {},
+  } as unknown as Panels;
+  const relay = {
+    snapshot: () => ({ status: "ready", session }),
+  } as unknown as RelayData;
+  const onOpenInlineThread = vi.fn();
+  const inlineHost = {
+    current: {
+      addressed: true,
+      channelId: "alpha",
+      composes: true,
+      threadsInPane: false,
+    },
+  };
+  const h = renderHook(() => {
+    const state = useChannelTabState(session, "alpha");
+    const workspace = useConversationTabs({
+      profiles: new Map(),
+      state,
+      relay,
+      session,
+      panels,
+      current: channels[0],
+      channels,
+      scope: "scope:viewer",
+      conversationIcon: () => null,
+      leadingIds: [],
+      continuingVisit: true,
+      isLive: () => true,
+      openLink: () => false,
+      inlineHost,
+      inlineLinks: true,
+      onOpenInlineThread,
+    });
+    return { state, workspace };
+  });
+  try {
+    // Under Inline with an addressed workspace, openLinkedThread defers to
+    // navigation (returns false) and opens zero thread tabs.
+    act(() => {
+      expect(
+        h.result.current.workspace.openLinkedThread("alpha", "reply", "root"),
+      ).toBe(false);
+    });
+    expect(h.result.current.state.tabs).toEqual([]);
+
+    // openConversationThread delegates to inline rather than creating a tab.
+    act(() => {
+      h.result.current.workspace.openConversationThread(
+        "alpha",
+        "root",
+        "root",
+        "reply",
+      );
+    });
+    expect(onOpenInlineThread).toHaveBeenCalledWith(
+      "alpha",
+      "root",
+      "root",
+      "reply",
+    );
+    expect(h.result.current.state.tabs).toEqual([]);
+
+    // Opening from the side pane is authorized ("from-side-pane") and opens a tab.
+    act(() => {
+      h.result.current.workspace.openConversationThread(
+        "alpha",
+        "root",
+        "root",
+        undefined,
+        undefined,
+        "side",
+      );
+    });
+    expect(h.result.current.state.tabs).toHaveLength(1);
+  } finally {
+    setThreadPlacementPreference("side");
+  }
+});

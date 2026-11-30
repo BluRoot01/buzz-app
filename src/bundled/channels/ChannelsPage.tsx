@@ -51,7 +51,14 @@ import {
   setReplyTarget,
   threadDraftKey,
 } from "../../features/messages/reply-target";
-import { composesIn, type InlineHost, placeIn } from "./placement";
+import {
+  composesIn,
+  type InlineHost,
+  type PlacedThreadTab,
+  placeIn,
+  placeThread,
+  placeThreadTab,
+} from "./placement";
 import {
   openedFromSide,
   openFromTab,
@@ -1562,8 +1569,38 @@ function ChannelWorkspace({
         view: Readonly<{ channelId: string; rootId?: string | undefined }>,
       ) => boolean
     >(undefined);
+  // What this page can hold inline, the one input to every opening's
+  // placement. Read when something opens, so it never re-renders rows.
+  const inlineHost = useRef<InlineHost>({
+    addressed: false,
+    channelId: undefined,
+    composes: false,
+    threadsInPane: false,
+  });
+  inlineHost.current = {
+    addressed:
+      !!conversationAddress && conversationAddress.channelId === currentId,
+    channelId: currentId,
+    composes: !!composes && current?.channelType !== "solo",
+    threadsInPane: !!threadPane,
+  };
+  // Delegates inline thread openings from `useConversationTabs` back to this
+  // page's `openChannelThread`, defined below.
+  const openInlineThreadRef =
+    useRef<
+      (
+        channelId: string,
+        messageId: string,
+        threadRootId: string,
+        intent?: "reply",
+      ) => void
+    >(undefined);
   const secondary = useConversationTabs({
     openInView: (opening, view) => inView.current?.(opening, view) ?? false,
+    inlineHost,
+    inlineLinks: !!navigator,
+    onOpenInlineThread: (channelId, messageId, rootId, intent) =>
+      openInlineThreadRef.current?.(channelId, messageId, rootId, intent),
     state: tabState,
     relay,
     session: queries,
@@ -1797,21 +1834,6 @@ function ChannelWorkspace({
     panelTrigger,
     splitTrigger,
   } = secondary;
-  // What this page can hold inline, the one input to every opening's
-  // placement. Read when something opens, so it never re-renders rows.
-  const inlineHost = useRef<InlineHost>({
-    addressed: false,
-    channelId: undefined,
-    composes: false,
-    threadsInPane: false,
-  });
-  inlineHost.current = {
-    addressed:
-      !!conversationAddress && conversationAddress.channelId === currentId,
-    channelId: currentId,
-    composes: !!composes && current?.channelType !== "solo",
-    threadsInPane: !!threadPane,
-  };
   // The repeated opening whose thread was last reselected: once each.
   const reselected = useRef<string>(undefined);
   // Read as a visit is applied, so tab changes don't reapply it.
@@ -1822,29 +1844,28 @@ function ChannelWorkspace({
     // the next destination. That handoff must not dismiss saved thread tabs.
     if (!navigation || navigation.signal.aborted) return;
     if (draft || composingMessage) open(undefined);
-    // A thread opened by its address, as from a link to it or the sidebar,
-    // reads inline over this conversation as one opened from its row does,
-    // unless a tab already shows it or the visit began in a side-pane tab,
-    // which opens the thread's tab; Open in channel reads it inline too. The
-    // visit becomes that conversation with the thread inline; the message it
-    // named, if a reply, is not singled out in the thread. Only a known root
-    // goes inline: the timeline's, or the address's hint. A bare link to a
-    // message outside the timeline still opens its tab, which reads it or
-    // says it's gone.
+    // A thread opened by its address — including a bare link whose root is not
+    // in the timeline yet — goes through `placeThread`. Under Inline it opens
+    // in `InlineThreadSheet` (carrying `inlineMessage` for provisional/reply
+    // targets so canonicalization, existing-tab handoff and missing-message
+    // settlement all run there); otherwise `placeThread` mints the branded
+    // `PlacedThreadTab` token that `enterVisit` requires.
     const routedTarget = navigation.target;
-    if (
-      routedThread &&
-      (exact?.rootId || requestedThread) &&
-      routedTarget.kind === "conversation" &&
-      // A visit that names an inline thread already is not asking for another.
-      !routedTarget.inline &&
-      !routedTarget.detail &&
-      !routedTarget.panel &&
-      !routedTarget.forward &&
-      !routedTarget.layer &&
-      placeIn(
-        { kind: "thread" },
-        inlineHost.current,
+    let placedRouted:
+      | (NonNullable<typeof routedThread> & { tab: PlacedThreadTab })
+      | undefined;
+    if (routedThread) {
+      const canInlineVisit =
+        inlineHost.current.addressed &&
+        routedTarget.kind === "conversation" &&
+        // A visit that names an inline thread already is not asking for another.
+        !routedTarget.inline &&
+        !routedTarget.detail &&
+        !routedTarget.panel &&
+        !routedTarget.forward &&
+        !routedTarget.layer;
+      const placement = placeThread(
+        { ...inlineHost.current, addressed: canInlineVisit },
         {
           channelId: routedThread.channelId,
           fromSide: openedFromSide(navigator, navigation.entryId),
@@ -1855,19 +1876,29 @@ function ChannelWorkspace({
             tab.channelId === routedThread.channelId &&
             rootOfTab(tab) === routedThread.rootId,
         ),
-      ) === "inline"
-    ) {
-      const target = routedInline(routedTarget, routedThread.rootId);
-      const offer = messageLinkOffer(navigation);
-      const placed = offer?.available()
-        ? offer.projectInline(target)
-        : navigation.resolve(target);
-      if (placed) return;
+      );
+      switch (placement.kind) {
+        case "inline":
+          if (routedTarget.kind === "conversation") {
+            const target = routedInline(
+              routedTarget,
+              routedThread.rootId,
+              !(exact?.rootId || requestedThread),
+            );
+            const offer = messageLinkOffer(navigation);
+            if (offer?.available()) offer.projectInline(target);
+            else navigation.resolve(target);
+          }
+          return;
+        case "tab":
+          placedRouted = { ...routedThread, tab: placement.tab };
+          break;
+      }
     }
     // Each visit is applied once: Back/Forward switch tabs, never close them,
     // and a closed tab is not reopened by a re-render of the same visit. A
     // message still resolving its placement waits rather than recording.
-    if (routedThread || !requestedMessage || exact?.inTimeline) {
+    if (placedRouted || !requestedMessage || exact?.inTimeline) {
       const detail =
         navigation.target.kind === "conversation"
           ? navigation.target.detail
@@ -1913,26 +1944,27 @@ function ChannelWorkspace({
               messageId:
                 hostTab?.kind === "thread" ? hostTab.messageId : layer.rootId,
               rootId: layer.rootId,
+              tab: placeThreadTab("existing-tab"),
             }
           : undefined;
       const over =
         host &&
         !(
-          routedThread?.channelId === host.channelId &&
-          routedThread.rootId === host.rootId
+          placedRouted?.channelId === host.channelId &&
+          placedRouted.rootId === host.rootId
         )
           ? host
           : undefined;
       // A thread opened from the side pane gets its tab there, whatever
       // pane the setting gives threads.
       const fromSide =
-        routedThread &&
-        !routedThread.pane &&
+        placedRouted &&
+        !placedRouted.pane &&
         openedFromSide(navigator, navigation.entryId)
-          ? { ...routedThread, pane: "side" as const }
-          : routedThread;
+          ? { ...placedRouted, pane: "side" as const }
+          : placedRouted;
       tabState.enterVisit(
-        `${navigation.entryId}:${detail ? "detail" : routedThread ? "thread" : "channel"}`,
+        `${navigation.entryId}:${detail ? "detail" : placedRouted ? "thread" : "channel"}`,
         detail && !detailReply ? undefined : fromSide,
         !!detail,
         detail && currentId
@@ -1944,9 +1976,9 @@ function ChannelWorkspace({
       // once. The link asked for its thread, so that thread's tab takes the
       // selection back from whatever was chosen since.
       const repeated = repeatedOpening(navigator);
-      if (routedThread && repeated && repeated !== reselected.current) {
+      if (placedRouted && repeated && repeated !== reselected.current) {
         reselected.current = repeated;
-        tabState.selectThread(routedThread.channelId, routedThread.rootId);
+        tabState.selectThread(placedRouted.channelId, placedRouted.rootId);
       }
       // A re-render while the return is pending must not reapply the detail
       // that was just closed.
@@ -2084,65 +2116,75 @@ function ChannelWorkspace({
       const target = navigator?.snapshot().entry.target;
       // Inline opens the thread over this conversation's composer, unless it
       // already has a tab, which is focused instead: never both.
-      if (
-        navigator &&
-        target?.kind === "conversation" &&
-        placeIn(
-          { kind: "thread" },
-          inlineHost.current,
-          { channelId },
-          hasThreadTab(channelId, threadRootId),
-        ) === "inline"
-      ) {
-        // Reply on a row answers its thread, so a reply the thread's draft
-        // was aimed at before is dropped, as a tab's reply request drops it.
-        if (intent === "reply")
-          setReplyTarget(
-            queries,
-            scope,
-            threadDraftKey(channelId, threadRootId),
-            undefined,
-          );
-        if (target.inline !== threadRootId)
-          void navigator.open({
-            version: 1,
-            kind: "conversation",
-            scope: target.scope,
-            channelId,
-            inline: threadRootId,
-          });
-        return;
-      }
-      // Every opening keeps existing work: a new thread adds a tab and an
-      // open one is selected wherever it was placed.
-      tabState.openThreadTab(
-        channelId,
-        messageId,
-        threadRootId,
-        intent,
-        threadPane,
+      const placement = placeThread(
+        {
+          ...inlineHost.current,
+          addressed:
+            inlineHost.current.addressed &&
+            !!navigator &&
+            target?.kind === "conversation",
+        },
+        { channelId },
+        hasThreadTab(channelId, threadRootId),
       );
-      if (
-        navigator &&
-        viewer &&
-        !(
-          target?.kind === "conversation" &&
-          target.channelId === channelId &&
-          target.messageId === messageId &&
-          target.threadRootId === threadRootId
-        )
-      )
-        void navigator.open({
-          version: 1,
-          kind: "conversation",
-          channelId,
-          messageId,
-          threadRootId,
-          scope: {
-            viewer,
-            communityOrigin: scope.slice(0, -(viewer.length + 1)),
-          },
-        });
+      switch (placement.kind) {
+        case "inline":
+          // Reply on a row answers its thread, so a reply the thread's draft
+          // was aimed at before is dropped, as a tab's reply request drops it.
+          if (intent === "reply")
+            setReplyTarget(
+              queries,
+              scope,
+              threadDraftKey(channelId, threadRootId),
+              undefined,
+            );
+          if (
+            navigator &&
+            target?.kind === "conversation" &&
+            target.inline !== threadRootId
+          )
+            void navigator.open({
+              version: 1,
+              kind: "conversation",
+              scope: target.scope,
+              channelId,
+              inline: threadRootId,
+            });
+          return;
+        case "tab":
+          // Every opening keeps existing work: a new thread adds a tab and an
+          // open one is selected wherever it was placed.
+          tabState.openThreadTab(
+            placement.tab,
+            channelId,
+            messageId,
+            threadRootId,
+            intent,
+            threadPane,
+          );
+          if (
+            navigator &&
+            viewer &&
+            !(
+              target?.kind === "conversation" &&
+              target.channelId === channelId &&
+              target.messageId === messageId &&
+              target.threadRootId === threadRootId
+            )
+          )
+            void navigator.open({
+              version: 1,
+              kind: "conversation",
+              channelId,
+              messageId,
+              threadRootId,
+              scope: {
+                viewer,
+                communityOrigin: scope.slice(0, -(viewer.length + 1)),
+              },
+            });
+          return;
+      }
     },
     [
       navigator,
@@ -2157,6 +2199,7 @@ function ChannelWorkspace({
       tabState.leaveVisit,
     ],
   );
+  openInlineThreadRef.current = openChannelThread;
   // A thread is never inline and in a tab at once: its tab wins.
   const inlineThread =
     inlineRoot && currentId && !hasThreadTab(currentId, inlineRoot)
@@ -2171,6 +2214,86 @@ function ChannelWorkspace({
     messageLinkOffer(navigation)
       ? navigation
       : undefined;
+  // Keep `InlineThreadSheet` mounted across provisional -> verified-root
+  // canonicalization so the sheet doesn't replay its open motion or drop its
+  // thread view.
+  const inlineKeyRef = useRef<{ root: string; key: string } | undefined>(
+    undefined,
+  );
+  if (!inlineThread) inlineKeyRef.current = undefined;
+  else if (inlineKeyRef.current?.root !== inlineThread)
+    inlineKeyRef.current = { root: inlineThread, key: inlineThread };
+  const inlineSheetKey = inlineKeyRef.current?.key;
+  // A canonicalization dismissal that lands after the initial navigation
+  // already settled must not hand a fresh navigation request back to the
+  // already-mounted inline reader.
+  const canonicalizedInline = useRef<{
+    from: string;
+    target: string;
+    arrival?: { entryId: string; signal: AbortSignal };
+  }>(undefined);
+  const pendingCanonical = canonicalizedInline.current;
+  if (
+    navigation &&
+    pendingCanonical &&
+    navigation.entryId !== pendingCanonical.from
+  ) {
+    if (
+      !pendingCanonical.arrival &&
+      targetKey(navigation.target) === pendingCanonical.target
+    )
+      pendingCanonical.arrival = {
+        entryId: navigation.entryId,
+        signal: navigation.signal,
+      };
+    else if (
+      pendingCanonical.arrival?.entryId !== navigation.entryId ||
+      pendingCanonical.arrival.signal !== navigation.signal
+    )
+      canonicalizedInline.current = undefined;
+  }
+  const isCanonicalizedReturn =
+    !!navigation &&
+    canonicalizedInline.current?.arrival?.signal === navigation.signal;
+  // Exact inline targets (linked replies and provisional bare links) own
+  // navigation settlement so missing messages fail cleanly instead of being
+  // acknowledged early by the channel timeline.
+  const inlineNavigation =
+    inlineThread &&
+    addressed?.inlineMessage &&
+    navigation?.target.kind === "conversation" &&
+    navigation.target.inline === inlineThread &&
+    !navigation.target.messageId &&
+    !navigation.target.layer &&
+    !navigation.target.detail &&
+    !navigation.target.panel &&
+    !navigation.target.forward &&
+    !isCanonicalizedReturn
+      ? navigation
+      : undefined;
+  // A thread is never inline and in a tab at once: its tab wins, shown.
+  const tabbedInline =
+    inlineRoot && currentId && hasThreadTab(currentId, inlineRoot)
+      ? inlineRoot
+      : undefined;
+  useLayoutEffect(() => {
+    if (!tabbedInline || !navigator || !currentId) return;
+    const target = navigator.snapshot().entry.target;
+    if (target.kind !== "conversation" || target.inline !== tabbedInline)
+      return;
+    const message = target.inlineMessage ?? tabbedInline;
+    const dismissal = inlineToTab(target, tabbedInline, tabbedInline, message);
+    if (!dismissal) return;
+    tabState.leaveVisit();
+    tabState.openThreadTab(
+      placeThreadTab("existing-tab"),
+      target.channelId,
+      message,
+      tabbedInline,
+      message !== tabbedInline ? "reveal" : "focus",
+    );
+    navigator.dismiss(dismissal.visits, dismissal.fallback);
+  });
   // The inline thread's and the layer's openings and closings, as
   // transforms of the visit on screen (inline-address.ts).
   const dismissInline = (
@@ -2192,12 +2315,48 @@ function ChannelWorkspace({
     if (dismissal) dismissInline(dismissal);
   };
   const resolveInlineRoot = (from: string, root: string) => {
-    const dismissal = canonicalInline(
-      navigator?.snapshot().entry.target,
-      from,
+    const entry = navigator?.snapshot().entry;
+    const target = entry?.target;
+    if (!navigator || !entry || target?.kind !== "conversation") return;
+    if (from === root || target.inline !== from) return;
+    const message = target.inlineMessage ?? from;
+    // If the verified root already has an open tab, hand off to it instead of
+    // keeping a duplicate inline sheet.
+    if (
+      routingTabs.current.some(
+        (tab) =>
+          tab.kind === "thread" &&
+          tab.channelId === target.channelId &&
+          rootOfTab(tab) === root,
+      )
+    ) {
+      const dismissal = inlineToTab(target, from, root, message);
+      if (!dismissal) return;
+      if (navigation?.resolve(dismissal.fallback)) return;
+      tabState.leaveVisit();
+      tabState.openThreadTab(
+        placeThreadTab("existing-tab"),
+        target.channelId,
+        message,
+        root,
+        message !== root ? "reveal" : "focus",
+      );
+      navigator.dismiss(dismissal.visits, dismissal.fallback);
+      return;
+    }
+    const dismissal = canonicalInline(target, from, root);
+    if (!dismissal) return;
+    inlineKeyRef.current = {
       root,
-    );
-    if (dismissal) navigator.dismiss(dismissal.visits, dismissal.fallback);
+      key:
+        inlineKeyRef.current?.root === from ? inlineKeyRef.current.key : from,
+    };
+    if (navigation?.resolve(dismissal.fallback)) return;
+    canonicalizedInline.current = {
+      from: entry.id,
+      target: targetKey(dismissal.fallback),
+    };
+    navigator.dismiss(dismissal.visits, dismissal.fallback);
   };
   // Move to side panel hands the thread over: its tab opens in place of its
   // inline visits. The draft is keyed by thread, so it follows, and the reply
@@ -2207,7 +2366,14 @@ function ChannelWorkspace({
     const dismissal = inlineToTab(target, rootId);
     if (!dismissal || target?.kind !== "conversation") return;
     tabState.leaveVisit();
-    tabState.openThreadTab(target.channelId, rootId, rootId, "focus", "side");
+    tabState.openThreadTab(
+      placeThreadTab("explicit-move"),
+      target.channelId,
+      rootId,
+      rootId,
+      "focus",
+      "side",
+    );
     dismissInline(dismissal);
   };
   // A layer (details or a panel) opens over the composer of the view it was
@@ -2939,6 +3105,7 @@ function ChannelWorkspace({
             cached={cached}
             // The composer below mounts TypingIndicator for members of a live channel.
             navigation={
+              !inlineNavigation &&
               !inlineLinkNavigation &&
               (!requestedMessage ||
                 exact?.inTimeline ||
@@ -3086,12 +3253,14 @@ function ChannelWorkspace({
         )}
       {inlineThread && current && (
         <InlineThreadSheet
-          key={inlineThread}
+          key={inlineSheetKey}
           session={queries}
           channel={current}
           rootId={inlineThread}
           messageId={addressed?.inlineMessage}
-          linkNavigation={inlineLinkNavigation}
+          navigation={inlineNavigation}
+          linkNavigation={inlineNavigation ? undefined : inlineLinkNavigation}
+          onRetryNavigation={() => void navigator?.retry()}
           // A layer over the thread grows the thread to fit it.
           tall={
             !!layerTarget &&

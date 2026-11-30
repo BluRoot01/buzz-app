@@ -43,7 +43,7 @@ import { readView, writeView } from "../../shared/view-state";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
 import { PinnedBestie } from "./PinnedBestie";
-import { bestieRoute } from "./routes";
+import { bestieInlineRoute, bestieRoute, bestieThreadTarget } from "./routes";
 import { BestieNavigationProvider } from "../../app/shell/BestieNavigation";
 import { useBestieConversation } from "../../app/shell/bestie-context";
 import type { RegisteredPage } from "../../features/pages/service";
@@ -237,7 +237,10 @@ async function fixture({
         if (
           withReply &&
           filters.some(
-            (f) => f.ids?.includes(root.id) || f["#e"]?.includes(root.id),
+            (f) =>
+              f.ids?.includes(root.id) ||
+              f.ids?.includes(response.id) ||
+              f["#e"]?.includes(root.id),
           )
         )
           return [root, response];
@@ -429,6 +432,7 @@ async function fixture({
       </ToastProvider>
     ),
     rootId: root.id,
+    replyId: response.id,
     mount: () =>
       render(
         <ToastProvider>
@@ -740,8 +744,8 @@ async function threadHistoryFixture() {
       savePosition() {},
       passThrough: () => () => {},
       forSession: () => request,
-      resolve: () => false,
-      complete: () => true,
+      resolve: (target) => controller.resolve(attempt, target),
+      complete: (result) => controller.complete(attempt, result),
     };
     return request;
   };
@@ -756,6 +760,91 @@ async function threadHistoryFixture() {
 
   return { ...f, navigator, bestie, previous, rerender, view, pageNavigation };
 }
+
+it("routes Bestie thread visits inline under Inline and hands off to an existing tab", async () => {
+  setThreadPlacementPreference("inline");
+  const rects = vi
+    .spyOn(HTMLElement.prototype, "getClientRects")
+    .mockImplementation(
+      () => [new DOMRect(0, 0, 600, 60)] as unknown as DOMRectList,
+    );
+  const f = await threadHistoryFixture();
+  const unsubscribe = f.navigator.subscribe(() => {
+    f.rerender();
+  });
+  try {
+    const { navigator, bestie, rootId, replyId } = f;
+    await screen.findByRole("textbox", { name: "Message Pollen" });
+
+    // A routed Bestie thread visit resolves to an inline sheet with zero tabs.
+    act(() => {
+      void navigator.open(
+        bestieThreadTarget(bestie, {
+          channelId: pollenDM,
+          messageId: replyId,
+          threadRootId: rootId,
+        }),
+      );
+    });
+    await vi.waitFor(() => {
+      const target = navigator.snapshot().entry.target;
+      expect(
+        target.kind === "page"
+          ? bestieInlineRoute(target.route?.params)
+          : undefined,
+      ).toEqual({
+        channelId: pollenDM,
+        inline: rootId,
+        inlineMessage: replyId,
+      });
+    });
+    expect(
+      await screen.findByRole("dialog", { name: "Thread" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("tab", { name: "Are you there?" }),
+    ).not.toBeInTheDocument();
+
+    // Moving to side panel creates the thread tab; a subsequent routed visit
+    // for that root selects the existing tab instead of duplicating inline.
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Move to side panel" }),
+    );
+    expect(
+      await screen.findByRole("tab", { name: "Are you there?" }),
+    ).toBeVisible();
+    act(() => {
+      void navigator.open(bestie);
+    });
+    act(() => {
+      void navigator.open(
+        bestieThreadTarget(bestie, {
+          channelId: pollenDM,
+          messageId: replyId,
+          threadRootId: rootId,
+        }),
+      );
+    });
+    await vi.waitFor(() => {
+      const target = navigator.snapshot().entry.target;
+      expect(
+        target.kind === "page" ? bestieRoute(target.route?.params) : undefined,
+      ).toEqual({
+        channelId: pollenDM,
+        messageId: replyId,
+        threadRootId: rootId,
+      });
+    });
+    expect(screen.queryByRole("dialog", { name: "Thread" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Are you there?" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  } finally {
+    unsubscribe();
+    rects.mockRestore();
+  }
+});
 
 it("restores Bestie threads with Back and Forward and retires every explicitly closed visit", async () => {
   setThreadPlacementPreference("side");

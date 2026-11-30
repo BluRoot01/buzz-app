@@ -44,6 +44,12 @@ import type { Navigation } from "../../features/navigation/controller";
 import { useChannelPanels } from "./useChannelPanels";
 import { focusDock } from "./useCoveredByDock";
 import {
+  type InlineHost,
+  NO_INLINE_HOST,
+  placeLinkedThread,
+  placeThread,
+} from "./placement";
+import {
   entryPane,
   panelContentTarget,
   profileContentPanel,
@@ -100,6 +106,9 @@ export function useConversationTabs({
   onClosePanel,
   onCloseTabs,
   openInView,
+  inlineHost,
+  inlineLinks = false,
+  onOpenInlineThread,
 }: {
   state: ReturnType<typeof useChannelTabState>;
   relay: RelayData;
@@ -132,6 +141,20 @@ export function useConversationTabs({
         opening: PanelOpening,
         view: Readonly<{ channelId: string; rootId?: string | undefined }>,
       ) => boolean)
+    | undefined;
+  /** The host's current inline capability, read when placing a thread. */
+  inlineHost?: RefObject<InlineHost> | undefined;
+  /** Whether right-click "Open link" on a message link should defer to
+   * navigation (`openLink`) under Inline instead of opening a thread tab. */
+  inlineLinks?: boolean | undefined;
+  /** Opens a thread inline when `placeThread` authorizes inline placement. */
+  onOpenInlineThread?:
+    | ((
+        channelId: string,
+        messageId: string,
+        rootId: string,
+        intent?: "reply",
+      ) => void)
     | undefined;
   fallbackFocus?: RefObject<HTMLElement | null>;
   eligible?(entry: PanelOpening): boolean;
@@ -673,22 +696,47 @@ export function useConversationTabs({
     rootId: string,
     intent?: "reply" | "reveal" | "focus",
     unreadSince?: number,
+    fromPane?: TabPane,
   ) => {
     if (!currentVisit()) return;
-    // Flat sessions keep their side-only host; channels support both panes.
-    tabState.openThreadTab(
-      channelId,
-      messageId,
-      rootId,
-      intent,
-      threadPane ?? (mainPane ? undefined : "side"),
-      unreadSince,
+    const hasTab = tabState.tabs.some(
+      (tab) =>
+        tab.kind === "thread" &&
+        tab.channelId === channelId &&
+        rootOfTab(tab) === rootId,
     );
-    if (
-      opening.current &&
-      panelTabId(opening.current) !== tabState.getSelected()
-    )
-      opening.current = undefined;
+    const placement = placeThread(
+      inlineHost?.current ?? NO_INLINE_HOST,
+      { channelId, fromSide: fromPane === "side" },
+      hasTab,
+    );
+    switch (placement.kind) {
+      case "inline":
+        onOpenInlineThread?.(
+          channelId,
+          messageId,
+          rootId,
+          intent === "reply" ? "reply" : undefined,
+        );
+        return;
+      case "tab":
+        // Flat sessions keep their side-only host; channels support both panes.
+        tabState.openThreadTab(
+          placement.tab,
+          channelId,
+          messageId,
+          rootId,
+          intent,
+          threadPane ?? (mainPane ? undefined : "side"),
+          unreadSince,
+        );
+        if (
+          opening.current &&
+          panelTabId(opening.current) !== tabState.getSelected()
+        )
+          opening.current = undefined;
+        return;
+    }
   };
   const openConversationLink = (
     channelId: string,
@@ -775,19 +823,29 @@ export function useConversationTabs({
     linkedThread.current = (channelId, messageId, rootId) => {
       if (!currentVisit() || !tabChannel({ kind: "thread", channelId }))
         return false;
-      tabState.openThreadTab(
-        channelId,
-        messageId,
-        rootId,
-        "reveal",
-        threadPane ?? (mainThread(channelId) ? undefined : "side"),
-      );
-      if (
-        opening.current &&
-        panelTabId(opening.current) !== tabState.getSelected()
-      )
-        opening.current = undefined;
-      return true;
+      const placement = placeLinkedThread(inlineLinks);
+      switch (placement.kind) {
+        case "inline":
+          // Let MessageLink fall back to openInternal() -> openLink(url), so
+          // navigation places the link at its destination (inline there, or in
+          // the side pane when opened from a side-pane tab).
+          return false;
+        case "tab":
+          tabState.openThreadTab(
+            placement.tab,
+            channelId,
+            messageId,
+            rootId,
+            "reveal",
+            threadPane ?? (mainThread(channelId) ? undefined : "side"),
+          );
+          if (
+            opening.current &&
+            panelTabId(opening.current) !== tabState.getSelected()
+          )
+            opening.current = undefined;
+          return true;
+      }
     };
   });
   const openLinkedThread = useCallback(
@@ -900,7 +958,14 @@ export function useConversationTabs({
                 }
                 canOpenLink={canOpenLink}
                 openThread={(id, root, intent) =>
-                  openConversationThread(channel.id, id, root, intent)
+                  openConversationThread(
+                    channel.id,
+                    id,
+                    root,
+                    intent,
+                    undefined,
+                    tabPane(tab),
+                  )
                 }
                 close={() => closeConversationTab(tab.id)}
                 parent={parentOf(tab, channel)}
@@ -1146,7 +1211,14 @@ export function useConversationTabs({
               }
               canOpenLink={canOpenLink}
               openThread={(id, root, intent) =>
-                openConversationThread(target.id, id, root, intent)
+                openConversationThread(
+                  target.id,
+                  id,
+                  root,
+                  intent,
+                  undefined,
+                  tabPane(tab),
+                )
               }
               close={() => closeConversationTab(tab.id)}
               parent={parentOf(tab, target)}

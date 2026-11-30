@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { setThreadPlacementPreference } from "../../features/messages/thread-preferences";
-import { canHoldInline, placeOpening } from "./placement";
+import {
+  canHoldInline,
+  NO_INLINE_HOST,
+  placeLinkedThread,
+  placeOpening,
+  placeThread,
+  placeThreadTab,
+} from "./placement";
 
 const open = { hasTab: false, canHold: true };
 const live = { kind: "panel", panel: { inline: false } } as const;
@@ -103,5 +110,76 @@ describe("canHoldInline", () => {
         { channelId: "alpha" },
       ),
     ).toBe(false);
+  });
+});
+
+describe("placeThread", () => {
+  const host = {
+    addressed: true,
+    channelId: "alpha",
+    composes: true,
+    threadsInPane: false,
+  };
+
+  afterEach(() => {
+    localStorage.clear();
+    setThreadPlacementPreference("side");
+  });
+
+  it("places inline under Inline when the host can hold the thread", () => {
+    setThreadPlacementPreference("inline");
+    expect(placeThread(host, { channelId: "alpha" }, false)).toEqual({
+      kind: "inline",
+    });
+  });
+
+  it("mints a PlacedThreadTab with the exact TabReason whenever a tab is required", () => {
+    setThreadPlacementPreference("side");
+    expect(placeThread(host, { channelId: "alpha" }, false)).toEqual({
+      kind: "tab",
+      tab: { reason: "preference" },
+    });
+
+    setThreadPlacementPreference("inline");
+    expect(placeThread(host, { channelId: "alpha" }, true)).toEqual({
+      kind: "tab",
+      tab: { reason: "existing-tab" },
+    });
+    expect(
+      placeThread(host, { channelId: "alpha", fromSide: true }, false),
+    ).toEqual({
+      kind: "tab",
+      tab: { reason: "from-side-pane" },
+    });
+    expect(placeThread(NO_INLINE_HOST, { channelId: "alpha" }, false)).toEqual({
+      kind: "tab",
+      tab: { reason: "host-cannot-hold" },
+    });
+    expect(
+      placeThread({ ...host, composes: false }, { channelId: "alpha" }, false),
+    ).toEqual({
+      kind: "tab",
+      tab: { reason: "host-cannot-hold" },
+    });
+  });
+
+  it("gates right-click Open link through placeLinkedThread", () => {
+    setThreadPlacementPreference("inline");
+    expect(placeLinkedThread(true)).toEqual({ kind: "inline" });
+    expect(placeLinkedThread(false)).toEqual({
+      kind: "tab",
+      tab: { reason: "host-cannot-hold" },
+    });
+    setThreadPlacementPreference("side");
+    expect(placeLinkedThread(true)).toEqual({
+      kind: "tab",
+      tab: { reason: "preference" },
+    });
+  });
+
+  it("mints fixed-reason tokens via placeThreadTab", () => {
+    expect(placeThreadTab("explicit-move").reason).toBe("explicit-move");
+    expect(placeThreadTab("existing-tab").reason).toBe("existing-tab");
+    expect(placeThreadTab("background-agent").reason).toBe("background-agent");
   });
 });

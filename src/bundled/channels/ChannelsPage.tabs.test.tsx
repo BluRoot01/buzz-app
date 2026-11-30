@@ -39,6 +39,9 @@ import {
 import { writeView } from "../../shared/view-state";
 import type { Navigation } from "../../features/navigation/controller";
 import { useChannelTabState } from "./useChannelTabState";
+import { placeThreadTab } from "./placement";
+
+const placedTab = placeThreadTab("explicit-move");
 import { setThreadPlacementPreference } from "../../features/messages/thread-preferences";
 import { SOLO_LABEL } from "../../features/solo/labels";
 import { composerDOMFixture } from "../../features/messages/composer-testing";
@@ -49,6 +52,8 @@ import { BrowserHostView } from "../../features/browser/BrowserHostView";
 import { UploadError } from "../../features/relay/attachments";
 import { BrowserSessions } from "../../features/browser/sessions";
 import type { BrowserPlatform } from "../../features/browser/platform";
+import { MessageLink } from "../../features/conversation/MessageLink";
+import { useConversation } from "../../features/conversation/Conversation";
 
 const highlighted = vi.hoisted(() => ({
   root: undefined as string | undefined,
@@ -399,7 +404,7 @@ it("passes only the visible side thread's root to the timeline and clears it whe
   expect(highlighted.root).toBe(h.root);
 
   // Retained tabs belonging to another conversation never mark this one.
-  act(() => tabs.result.current.openThreadTab("beta", root, root));
+  act(() => tabs.result.current.openThreadTab(placedTab, "beta", root, root));
   expect(highlighted.root).toBeUndefined();
   act(() => tabs.result.current.select(id));
   expect(highlighted.root).toBe(h.root);
@@ -506,7 +511,12 @@ it.each([
     const tabs = renderHook(() => useChannelTabState(h.session, "alpha"));
     act(() => {
       if (direction === "Back") tabs.result.current.leaveVisit();
-      tabs.result.current.openThreadTab("alpha", second.id, second.id);
+      tabs.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        second.id,
+        second.id,
+      );
       if (direction === "Back")
         void host.navigation.open(target("alpha", second.id));
     });
@@ -1014,7 +1024,14 @@ it("solo composer retains side-tab cycling and close focus", async () => {
   const tabs = renderHook(() => useChannelTabState(h.session, "alpha"));
   const root = "b".repeat(64);
   act(() =>
-    tabs.result.current.openThreadTab("alpha", root, root, undefined, "side"),
+    tabs.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      root,
+      root,
+      undefined,
+      "side",
+    ),
   );
   await h.open();
   const thread = screen.getByRole("tab", { name: "Thread · Alpha" });
@@ -1042,7 +1059,14 @@ it("leaves Shift+Escape (Mark all as read) to a side thread, closing it on Escap
   const tabs = renderHook(() => useChannelTabState(h.session, "alpha"));
   const root = "c".repeat(64);
   act(() =>
-    tabs.result.current.openThreadTab("alpha", root, root, undefined, "side"),
+    tabs.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      root,
+      root,
+      undefined,
+      "side",
+    ),
   );
   const thread = await screen.findByRole("tab", { name: "Thread · Alpha" });
   expect(thread).toHaveAttribute("aria-selected", "true");
@@ -1177,7 +1201,14 @@ it("holds the notice for a type the relay refuses while another main tab covers 
   const tabs = renderHook(() => useChannelTabState(h.session, "alpha"));
   const root = "d".repeat(64);
   act(() =>
-    tabs.result.current.openThreadTab("alpha", root, root, undefined, "main"),
+    tabs.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      root,
+      root,
+      undefined,
+      "main",
+    ),
   );
   const [conversation, thread] = within(
     screen.getByRole("tablist", { name: "Channel tabs" }),
@@ -1206,7 +1237,14 @@ it("close-all works while a main-pane thread covers the channel conversation", a
   const tabs = renderHook(() => useChannelTabState(h.session, "alpha"));
   const root = "a".repeat(64);
   act(() =>
-    tabs.result.current.openThreadTab("alpha", root, root, undefined, "main"),
+    tabs.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      root,
+      root,
+      undefined,
+      "main",
+    ),
   );
   expect(
     within(screen.getByRole("tablist", { name: "Channel tabs" })).getAllByRole(
@@ -1229,6 +1267,7 @@ it.each([false, true])(
       const root = "b".repeat(64);
       act(() =>
         tabs.result.current.openThreadTab(
+          placedTab,
           "alpha",
           root,
           root,
@@ -1262,7 +1301,14 @@ it.each(["side", "main"] as const)(
     const tabs = renderHook(() => useChannelTabState(h.session, "alpha"));
     const root = "c".repeat(64);
     act(() =>
-      tabs.result.current.openThreadTab("alpha", root, root, undefined, "main"),
+      tabs.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        root,
+        root,
+        undefined,
+        "main",
+      ),
     );
     await h.open();
     const main = within(screen.getByRole("tablist", { name: "Channel tabs" }));
@@ -1532,7 +1578,14 @@ it("keeps another channel's tabs resolved after that channel is archived", async
       ...items,
       { id: "conversation:beta", kind: "conversation", channelId: "beta" },
     ]);
-    tabs.result.current.openThreadTab("beta", root, root, undefined, "side");
+    tabs.result.current.openThreadTab(
+      placedTab,
+      "beta",
+      root,
+      root,
+      undefined,
+      "side",
+    );
   });
   await screen.findByRole("tab", { name: "Thread · Beta" });
   await screen.findByRole("tab", { name: "Beta" });
@@ -1565,7 +1618,14 @@ it("opens another conversation's tab in its channel, but not the current channel
   const tabs = renderHook(() => useChannelTabState(h.session, "alpha"));
   const root = "d".repeat(64);
   act(() => {
-    tabs.result.current.openThreadTab("alpha", root, root, undefined, "side");
+    tabs.result.current.openThreadTab(
+      placedTab,
+      "alpha",
+      root,
+      root,
+      undefined,
+      "side",
+    );
     tabs.result.current.setTabs((items) => [
       ...items,
       { id: "conversation:beta", kind: "conversation", channelId: "beta" },
@@ -1628,4 +1688,430 @@ it("opens another conversation's tab in its channel, but not the current channel
       context: "channel",
     }),
   );
+});
+
+async function inlineDestinationFixture({
+  excludedFromTopLevel = new Set<string>(),
+  holdThreadRead = false,
+  companion,
+}: {
+  excludedFromTopLevel?: ReadonlySet<string>;
+  holdThreadRead?: boolean;
+  companion?: React.ReactNode;
+} = {}) {
+  const viewer = keypair();
+  const authority = keypair();
+  const scope = `https://relay.test:${viewer.pubkey}`;
+  const targetScope = {
+    viewer: viewer.pubkey,
+    communityOrigin: "https://relay.test",
+  };
+  const events: RelayEvent[] = [
+    roster(authority, "alpha", [viewer.pubkey]),
+    metadata(authority, "alpha", "Alpha", undefined, [["t", "stream"]]),
+    roster(authority, "beta", [viewer.pubkey]),
+    metadata(authority, "beta", "Beta", undefined, [["t", "stream"]]),
+  ];
+  let readStarted: (() => void) | undefined;
+  const threadReadStarted = new Promise<void>((resolve) => {
+    readStarted = resolve;
+  });
+  let releaseRead: (() => void) | undefined;
+  const threadReadGate = new Promise<void>((resolve) => {
+    releaseRead = resolve;
+  });
+  let held = holdThreadRead;
+  const owner = createRelaySession(
+    {
+      viewer: viewer.pubkey,
+      relayAuthor: authority.pubkey,
+      media: () => undefined,
+      query: async (filters) => {
+        if (held && filters.some((filter) => !!filter.ids?.length)) {
+          held = false;
+          readStarted?.();
+          await threadReadGate;
+        }
+        const visible = filters.every((filter) => filter.top_level)
+          ? events.filter((event) => !excludedFromTopLevel.has(event.id))
+          : events;
+        return relayQuery(authority, visible, filters);
+      },
+      writer: {
+        sign: async (template) => signed(viewer, template),
+        publish: async () => {},
+      },
+    },
+    { outboxStorage: { load: () => [], save: () => {} } },
+  );
+  owners.push(owner);
+  writeView(scope, "selected-channel", "alpha");
+  owner.session.channels.ensureList();
+  await vi.waitFor(() =>
+    expect(owner.session.channels.list().status).toBe("ready"),
+  );
+  const snapshot = {
+    status: "ready" as const,
+    generation: 1,
+    scope,
+    viewer: viewer.pubkey,
+    session: owner.session,
+  };
+  const relay: RelayData = {
+    snapshot: () => snapshot,
+    subscribe: () => () => {},
+    retry() {},
+    tryAgain() {},
+    disconnect() {},
+    clearCache: async () => {},
+  };
+  const emptyPanels: RegisteredPanel[] = [];
+  const panels: Panels = {
+    ui: { Workspace: () => null, useSplit: vi.fn() },
+    snapshot: () => emptyPanels,
+    subscribe: () => () => {},
+    resolve: () => undefined,
+    register() {},
+    requestOpen: () => false,
+    handleOpenRequests: () => () => {},
+  };
+  const rects = vi
+    .spyOn(HTMLElement.prototype, "getClientRects")
+    .mockImplementation(
+      () => [new DOMRect(0, 0, 600, 60)] as unknown as DOMRectList,
+    );
+  const boundingRect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(() => new DOMRect(0, 0, 600, 60));
+  const originalScrollIntoView = Element.prototype.scrollIntoView;
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: () => {},
+  });
+  const alpha: OpenTarget = {
+    version: 1,
+    kind: "conversation",
+    scope: targetScope,
+    channelId: "alpha",
+  };
+  const controller = createNavigationController(createMemoryHistory(alpha));
+  const navigator = controller.navigation;
+  const currentNavigation = (): PageNavigation => {
+    const { attempt } = navigator.snapshot();
+    const request: PageNavigation = {
+      entryId: attempt.entry.id,
+      target: attempt.entry.target,
+      signal: attempt.signal,
+      ...(attempt.traversal && { traversal: attempt.traversal }),
+      ...(attempt.focus && { focus: attempt.focus }),
+      position: () => undefined,
+      savePosition() {},
+      forSession: () => request,
+      resolve: (next) => controller.resolve(attempt, next),
+      complete: (result) => controller.complete(attempt, result),
+      passThrough: () => () => {},
+    };
+    return request;
+  };
+  const renderPage = () => (
+    <ToastProvider>
+      <ChannelsPage
+        relay={relay}
+        panels={panels}
+        navigator={navigator}
+        navigation={currentNavigation()}
+        companion={companion}
+      />
+    </ToastProvider>
+  );
+  const view = render(renderPage());
+  const unsubscribe = navigator.subscribe(() => {
+    view.rerender(renderPage());
+  });
+  await screen.findByRole("textbox", { name: "Message #Alpha" });
+  const tabs = renderHook(() => useChannelTabState(owner.session, "alpha"));
+  return {
+    viewer,
+    scope: targetScope,
+    events,
+    session: owner.session,
+    navigator,
+    tabs,
+    threadReadStarted,
+    releaseRead: () => releaseRead?.(),
+    cleanup: () => {
+      unsubscribe();
+      controller.dispose();
+      rects.mockRestore();
+      boundingRect.mockRestore();
+      if (originalScrollIntoView)
+        Object.defineProperty(Element.prototype, "scrollIntoView", {
+          configurable: true,
+          value: originalScrollIntoView,
+        });
+      else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    },
+  };
+}
+
+it("opens bare replies inline, canonicalizes without unmounting, and opens zero thread tabs", async () => {
+  setThreadPlacementPreference("inline");
+  const h = await inlineDestinationFixture({ holdThreadRead: true });
+  try {
+    const root = signed(h.viewer, {
+      kind: 9,
+      tags: [["h", "alpha"]],
+      content: "Thread root for bare reply",
+    });
+    const reply = signed(h.viewer, {
+      kind: 9,
+      tags: [
+        ["h", "alpha"],
+        ["e", root.id, "", "reply"],
+      ],
+      content: "Bare linked reply body",
+    });
+    h.events.push(root, reply);
+
+    let outcome: Awaited<ReturnType<Navigation["open"]>> | undefined;
+    act(() => {
+      void h.navigator
+        .open({
+          version: 1,
+          kind: "conversation",
+          scope: h.scope,
+          channelId: "alpha",
+          messageId: reply.id,
+        })
+        .then((result) => {
+          outcome = result;
+        });
+    });
+
+    // Opens inline immediately under provisional reply ID with zero tabs.
+    const dialogBefore = await screen.findByRole("dialog", { name: "Thread" });
+    await h.threadReadStarted;
+    expect(h.navigator.snapshot().entry.target).toMatchObject({
+      kind: "conversation",
+      channelId: "alpha",
+      inline: reply.id,
+      inlineMessage: reply.id,
+    });
+    expect(h.tabs.result.current.tabs).toEqual([]);
+
+    // Release the relay read: address canonicalizes to the verified root while
+    // preserving inlineMessage and keeping the exact same dialog mounted.
+    act(() => h.releaseRead());
+    await vi.waitFor(() =>
+      expect(h.navigator.snapshot().entry.target).toMatchObject({
+        kind: "conversation",
+        channelId: "alpha",
+        inline: root.id,
+        inlineMessage: reply.id,
+      }),
+    );
+    expect(screen.getByRole("dialog", { name: "Thread" })).toBe(dialogBefore);
+    expect(
+      await within(dialogBefore).findByText("Bare linked reply body"),
+    ).toBeVisible();
+    await vi.waitFor(() => expect(outcome).toEqual({ status: "opened" }));
+    expect(h.tabs.result.current.tabs).toEqual([]);
+  } finally {
+    h.cleanup();
+  }
+});
+
+it("opens bare older roots outside the initial timeline window inline with zero thread tabs", async () => {
+  setThreadPlacementPreference("inline");
+  const author = keypair();
+  const oldRoot = signed(author, {
+    kind: 9,
+    tags: [["h", "alpha"]],
+    content: "Older root beyond initial window",
+  });
+  const h = await inlineDestinationFixture({
+    excludedFromTopLevel: new Set([oldRoot.id]),
+  });
+  try {
+    h.events.push(oldRoot);
+    let outcome: Awaited<ReturnType<Navigation["open"]>> | undefined;
+    act(() => {
+      void h.navigator
+        .open({
+          version: 1,
+          kind: "conversation",
+          scope: h.scope,
+          channelId: "alpha",
+          messageId: oldRoot.id,
+        })
+        .then((result) => {
+          outcome = result;
+        });
+    });
+
+    const dialog = await screen.findByRole("dialog", { name: "Thread" });
+    expect(
+      await within(dialog).findByText("Older root beyond initial window"),
+    ).toBeVisible();
+    await vi.waitFor(() => expect(outcome).toEqual({ status: "opened" }));
+    expect(h.tabs.result.current.tabs).toEqual([]);
+  } finally {
+    h.cleanup();
+  }
+});
+
+it("hands a bare reply off to its existing thread tab once the root verifies", async () => {
+  setThreadPlacementPreference("inline");
+  const h = await inlineDestinationFixture();
+  try {
+    const root = signed(h.viewer, {
+      kind: 9,
+      tags: [["h", "alpha"]],
+      content: "Already tabbed root",
+    });
+    const reply = signed(h.viewer, {
+      kind: 9,
+      tags: [
+        ["h", "alpha"],
+        ["e", root.id, "", "reply"],
+      ],
+      content: "Reply in tabbed thread",
+    });
+    h.events.push(root, reply);
+
+    act(() => {
+      h.tabs.result.current.openThreadTab(
+        placedTab,
+        "alpha",
+        root.id,
+        root.id,
+        undefined,
+        "side",
+      );
+    });
+    expect(h.tabs.result.current.tabs).toHaveLength(1);
+
+    let outcome: Awaited<ReturnType<Navigation["open"]>> | undefined;
+    act(() => {
+      void h.navigator
+        .open({
+          version: 1,
+          kind: "conversation",
+          scope: h.scope,
+          channelId: "alpha",
+          messageId: reply.id,
+        })
+        .then((result) => {
+          outcome = result;
+        });
+    });
+
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Thread" })).toBeNull();
+      expect(h.tabs.result.current.tabs).toHaveLength(1);
+      expect(h.tabs.result.current.tabs[0]).toMatchObject({
+        kind: "thread",
+        channelId: "alpha",
+        messageId: reply.id,
+      });
+    });
+    expect(h.tabs.result.current.selected).toBe(`thread:alpha:${root.id}`);
+    await vi.waitFor(() => expect(outcome).toEqual({ status: "opened" }));
+  } finally {
+    h.cleanup();
+  }
+});
+
+it("settles a bare link to a missing message inline as not-found with zero thread tabs", async () => {
+  setThreadPlacementPreference("inline");
+  const h = await inlineDestinationFixture();
+  try {
+    const missingId = "f".repeat(64);
+    let outcome: Awaited<ReturnType<Navigation["open"]>> | undefined;
+    act(() => {
+      void h.navigator
+        .open({
+          version: 1,
+          kind: "conversation",
+          scope: h.scope,
+          channelId: "alpha",
+          messageId: missingId,
+        })
+        .then((result) => {
+          outcome = result;
+        });
+    });
+
+    const dialog = await screen.findByRole("dialog", { name: "Thread" });
+    expect(
+      await within(dialog).findByText("This message isn’t available."),
+    ).toBeVisible();
+    await vi.waitFor(() =>
+      expect(outcome).toEqual({
+        status: "failed",
+        reason: "not-found",
+        presented: true,
+      }),
+    );
+    expect(h.tabs.result.current.tabs).toEqual([]);
+  } finally {
+    h.cleanup();
+  }
+});
+
+it("follows Inline on right-click Open link while keeping the Open link label", async () => {
+  setThreadPlacementPreference("inline");
+  const user = userEvent.setup();
+  const root = signed(keypair(), {
+    kind: 9,
+    tags: [["h", "alpha"]],
+    content: "Right-clicked target root",
+  });
+  const reply = signed(keypair(), {
+    kind: 9,
+    tags: [
+      ["h", "alpha"],
+      ["e", root.id, "", "reply"],
+    ],
+    content: "Right-clicked target reply",
+  });
+  const linkUrl = `buzz://message?channel=alpha&id=${reply.id}`;
+  function EmbeddedMessageLink() {
+    const { onOpenLink } = useConversation();
+    return (
+      <MessageLink
+        url={linkUrl}
+        registry={undefined}
+        onOpenLink={(url) => onOpenLink(url)}
+      >
+        Linked reply
+      </MessageLink>
+    );
+  }
+  const h = await inlineDestinationFixture({
+    companion: <EmbeddedMessageLink />,
+  });
+  try {
+    h.events.push(root, reply);
+    fireEvent.contextMenu(screen.getByRole("link", { name: "Linked reply" }));
+    const openItem = await screen.findByRole("menuitem", { name: "Open link" });
+    expect(openItem).toBeVisible();
+    await user.click(openItem);
+
+    const dialog = await screen.findByRole("dialog", { name: "Thread" });
+    expect(
+      await within(dialog).findByText("Right-clicked target reply"),
+    ).toBeVisible();
+    expect(h.tabs.result.current.tabs).toEqual([]);
+
+    // Switching placement to Side lets right-click Open link open a tab.
+    act(() => setThreadPlacementPreference("side"));
+    fireEvent.contextMenu(screen.getByRole("link", { name: "Linked reply" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Open link" }),
+    );
+    await vi.waitFor(() => expect(h.tabs.result.current.tabs).toHaveLength(1));
+  } finally {
+    h.cleanup();
+  }
 });

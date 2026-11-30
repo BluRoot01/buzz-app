@@ -64,6 +64,7 @@ async function links(page, app) {
     href("beta", reply.id),
     `${href("alpha", root.id)}&thread=${root.id}`,
     `${href("alpha", reply.id)}&thread=${root.id}`,
+    href("alpha", reply.id),
   ];
   const source = app.append(
     "primary",
@@ -528,6 +529,33 @@ test.describe("Inline thread placement", () => {
     expect(await offers(page)).toHaveLength(1);
 
     await dismiss(page);
+    // A bare reply link (no thread= hint) still verifies its root for the
+    // offer and canonicalizes to the verified root once the offer declines.
+    await activate(5);
+    await expect(linked).toBeVisible();
+    await expect
+      .poll(async () => (await state(page)).entry.target)
+      .toMatchObject({
+        inline: root.id,
+        inlineMessage: reply.id,
+      });
+    await expect.poll(async () => (await state(page)).status).toBe("opened");
+    expect(await offers(page)).toEqual([
+      {
+        scope: scope(app),
+        channelId: "alpha",
+        messageId: reply.id,
+        threadRootId: root.id,
+      },
+      {
+        scope: scope(app),
+        channelId: "alpha",
+        messageId: reply.id,
+        threadRootId: root.id,
+      },
+    ]);
+
+    await dismiss(page);
     await openSettings(page);
     await selectSettingsSection(page, "Manage plugins");
     await setPluginEnabled(page, "Message link fixture", false);
@@ -535,7 +563,7 @@ test.describe("Inline thread placement", () => {
     await activate(4);
     await expect(linked).toBeVisible();
     expect(page.url()).toBe(address);
-    expect(await offers(page)).toHaveLength(1);
+    expect(await offers(page)).toHaveLength(2);
   });
 
   test("a side-tab link verifies its own reply while a different thread stays inline", async ({

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { RelaySession } from "../relay/session";
 import { useChannelTabState } from "../../bundled/channels/useChannelTabState";
+import { placeThreadTab } from "../../bundled/channels/placement";
 import { readView, writeView } from "../../shared/view-state";
 import { purgeCommunityDeviceState } from "./device-state";
 import { localCommunityNameKey } from "./names";
@@ -226,6 +227,7 @@ it("leave purges retained tab visit addresses before same-window rejoin and reje
         channelId: "alpha",
         messageId: "reply",
         rootId: "verified",
+        tab: placeThreadTab("explicit-move"),
       });
     });
   expect(await purgeCommunityDeviceState(left, viewer)).toEqual([]);

@@ -17,6 +17,7 @@ import {
   profileHistoryBase,
   profilePanelKey,
 } from "../../features/profiles/target";
+import { type PlacedThreadTab, placeThreadTab } from "./placement";
 
 export type ConversationTab =
   | {
@@ -185,6 +186,7 @@ export type ThreadIntent = "reply" | "select" | "reveal" | "focus";
 
 /** Opening a thread selects its existing tab or adds one in `pane`. */
 function withThread(
+  _placed: PlacedThreadTab,
   state: State,
   channelId: string,
   messageId: string,
@@ -524,6 +526,7 @@ export function channelTabs(session: RelaySession, navigation?: Navigation) {
         // Solo chats have no main tab workspace.
         const pane = channel.channelType === "solo" ? "side" : threadTabPane();
         const opened = withThread(
+          placeThreadTab("background-agent"),
           state,
           channelId,
           rootId,
@@ -632,9 +635,11 @@ export function useChannelTabState(
     [update],
   );
   // Opening and selection are one channel-store update. The caller owns
-  // current access/visit checks; no navigation request is retained here.
+  // current access/visit checks and must supply a `PlacedThreadTab` token from
+  // `placement.ts`; no navigation request is retained here.
   const openThreadTab = useCallback(
     (
+      placed: PlacedThreadTab,
       channelId: string,
       messageId: string,
       rootId: string,
@@ -644,6 +649,7 @@ export function useChannelTabState(
     ) =>
       update((state) =>
         withThread(
+          placed,
           state,
           channelId,
           messageId,
@@ -686,6 +692,7 @@ export function useChannelTabState(
           ),
         };
         const next = withThread(
+          placeThreadTab("existing-tab"),
           restored,
           tab.channelId,
           requested,
@@ -712,11 +719,17 @@ export function useChannelTabState(
         messageId: string;
         rootId: string;
         pane?: TabPane | undefined;
+        tab: PlacedThreadTab;
       },
       /** A new visit keeps the current selection instead of the conversation. */
       keep = false,
       detail?: { channelId: string; target: string },
-      host?: { channelId: string; messageId: string; rootId: string },
+      host?: {
+        channelId: string;
+        messageId: string;
+        rootId: string;
+        tab: PlacedThreadTab;
+      },
     ) =>
       update((state) => {
         if (state.visit === visit) return state;
@@ -757,6 +770,7 @@ export function useChannelTabState(
         const saved = visits?.[visit];
         const entered = thread
           ? withThread(
+              thread.tab,
               next,
               thread.channelId,
               thread.messageId,
@@ -773,6 +787,7 @@ export function useChannelTabState(
               : { ...next, mainSelected: undefined };
         return host
           ? withThread(
+              host.tab,
               entered,
               host.channelId,
               host.messageId,

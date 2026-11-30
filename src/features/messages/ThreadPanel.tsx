@@ -83,7 +83,7 @@ import {
   threadDraftKey,
   useReplyTarget,
 } from "./reply-target";
-import type { PageNavigation } from "../navigation/service";
+import { messageLinkOffer, type PageNavigation } from "../navigation/service";
 import { messageViewKey } from "./view-key";
 import { useKnownAgentPubkeys } from "../agents/use-known";
 import { JumpToLatestButton } from "./JumpToLatestButton";
@@ -325,6 +325,7 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
     channelId,
     messageId,
     navigation,
+    linkNavigation,
     onRetryNavigation,
     revealSelected,
     revealRequest,
@@ -358,12 +359,12 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
       const prior = current.current;
       if (
         prior &&
-        !navigation &&
         prior.messageId === messageId &&
         prior.revealRequest === revealRequest &&
-        !retrying.current
+        !retrying.current &&
+        (!navigation || prior.navigation?.signal === navigation.signal)
       ) {
-        const next = { ...prior, navigation: undefined, unreadRequest };
+        const next = { ...prior, navigation, unreadRequest };
         current.current = next;
         setOpening(next);
         return;
@@ -455,6 +456,9 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
     unreadRequest,
     attempt,
   ]);
+  useLayoutEffect(() => {
+    if (error && !navigation) linkNavigation?.complete({ status: "opened" });
+  }, [error, navigation, linkNavigation]);
   return (
     <>
       {error && !opening && (
@@ -640,7 +644,7 @@ function ThreadMessages({
   replyRequest,
   focusRequest,
   autoFocus,
-  active,
+  active = true,
   shown: composerShown,
   revealSelected,
   revealFocus,
@@ -1114,9 +1118,18 @@ function ThreadMessages({
     )
       linkNavigation.complete({ status: "opened" });
   }, [linkNavigation, offeringLink, snapshot.status, snapshot.targetStatus]);
+  // Hold inline root canonicalization while a projected message-link offer is
+  // live so canonicalization cannot interrupt the offer before it settles.
+  const holdingRootForOffer =
+    !!linkNavigation ||
+    (navigation?.target.kind === "conversation" &&
+      !!navigation.target.inline &&
+      !navigation.target.messageId &&
+      !!messageLinkOffer(navigation));
   useEffect(() => {
-    if (resolvedRoot && !linkNavigation) reportRoot.current?.(resolvedRoot);
-  }, [resolvedRoot, linkNavigation]);
+    if (resolvedRoot && !holdingRootForOffer)
+      reportRoot.current?.(resolvedRoot);
+  }, [resolvedRoot, holdingRootForOffer]);
   // Ordinary opens are positioned, not revealed; so is a return to a saved place.
   const positionedVisit = rootTarget || returning;
   // Reopening an already-shown thread selects nothing new, so its reader needs

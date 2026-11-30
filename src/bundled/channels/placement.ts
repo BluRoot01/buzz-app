@@ -2,6 +2,43 @@ import { threadPlacementPreference } from "../../features/messages/thread-prefer
 import type { Panel } from "../../features/panels/service";
 import type { ChannelSummary } from "../../features/relay/contracts";
 
+declare const threadTabBrand: unique symbol;
+
+/** Closed set of reasons a thread opening may create or select a thread tab
+ * instead of reading inline. */
+export type TabReason =
+  | "preference"
+  | "existing-tab"
+  | "explicit-move"
+  | "from-side-pane"
+  | "host-cannot-hold"
+  | "background-agent";
+
+/** Compile-time proof minted only by `placement.ts` that a thread opening is
+ * authorized to create or select a thread tab. Tab-opening APIs require this
+ * token so no surface can bypass placement. */
+export type PlacedThreadTab = Readonly<{
+  readonly [threadTabBrand]: true;
+  readonly reason: TabReason;
+}>;
+
+const mintThreadTab = (reason: TabReason): PlacedThreadTab =>
+  Object.freeze({ reason }) as PlacedThreadTab;
+
+/** Exhaustive placement decision for a thread opening. */
+export type ThreadPlacement =
+  | Readonly<{ kind: "inline" }>
+  | Readonly<{ kind: "tab"; tab: PlacedThreadTab }>;
+
+/** Host descriptor for pages without an inline conversation surface (such as
+ * standalone tabbed pages). */
+export const NO_INLINE_HOST: InlineHost = Object.freeze({
+  addressed: false,
+  channelId: undefined,
+  composes: false,
+  threadsInPane: false,
+});
+
 /** What the viewer opened from a view: a thread, a panel (a profile, a pull
  * request, a diff, a plugin's link panel), media, or a link to a Solo chat. */
 export type Opening =
@@ -112,3 +149,44 @@ export const placeIn = (
     hasTab,
     canHold: canHoldInline(opening, host, view),
   });
+
+/** Decides whether a thread opening reads inline or in a tab, and mints the
+ * branded `PlacedThreadTab` token with its exact `TabReason` whenever a tab is
+ * authorized. */
+export function placeThread(
+  host: InlineHost,
+  view: InlineView,
+  hasTab: boolean,
+): ThreadPlacement {
+  if (threadPlacementPreference() !== "inline")
+    return { kind: "tab", tab: mintThreadTab("preference") };
+  if (hasTab) return { kind: "tab", tab: mintThreadTab("existing-tab") };
+  if (view.fromSide)
+    return { kind: "tab", tab: mintThreadTab("from-side-pane") };
+  if (!canHoldInline({ kind: "thread" }, host, view))
+    return { kind: "tab", tab: mintThreadTab("host-cannot-hold") };
+  return { kind: "inline" };
+}
+
+/** Places a message link chosen via right-click "Open link". Under Inline, an
+ * addressed workspace lets navigation place the link at its destination (inline
+ * there, or in a tab if that destination cannot hold it or the link was opened
+ * from the side pane). Under a tab preference, or without an addressed
+ * workspace, it mints the tab token directly. */
+export function placeLinkedThread(routed: boolean): ThreadPlacement {
+  if (threadPlacementPreference() !== "inline")
+    return { kind: "tab", tab: mintThreadTab("preference") };
+  if (!routed) return { kind: "tab", tab: mintThreadTab("host-cannot-hold") };
+  return { kind: "inline" };
+}
+
+/** Mints a `PlacedThreadTab` token for thread-tab openings whose reason is
+ * structurally fixed rather than a host placement decision:
+ * - `"explicit-move"`: the user explicitly chose Move to side panel.
+ * - `"existing-tab"`: handing off to or focusing a tab that already exists.
+ * - `"background-agent"`: a background agent opening a tab via tool API. */
+export function placeThreadTab(
+  reason: "explicit-move" | "existing-tab" | "background-agent",
+): PlacedThreadTab {
+  return mintThreadTab(reason);
+}

@@ -73,29 +73,45 @@ describe("inline address", () => {
     expect(inlineToTab(tab, root)?.visits(earlier)).toBe(false);
   });
 
-  it("renames a reply's inline visits to its root, and only when they differ", () => {
+  it("renames a reply's inline visits to its root while preserving the target message", () => {
     const named = { ...conversation, inline: reply };
     const dismissal = canonicalInline(named, reply, root);
-    expect(dismissal?.fallback).toEqual(inline);
+    expect(dismissal?.fallback).toEqual({ ...inline, inlineMessage: reply });
     expect(dismissal?.visits(named)).toBe(true);
     // The linked reply stays named under its verified root.
     expect(
       canonicalInline({ ...named, inlineMessage: reply }, reply, root)
         ?.fallback,
     ).toEqual({ ...inline, inlineMessage: reply });
+    // A wrong hint targeting the root itself drops the redundant inlineMessage.
+    expect(
+      canonicalInline({ ...named, inlineMessage: root }, reply, root)?.fallback,
+    ).toEqual(inline);
     expect(canonicalInline(inline, root, root)).toBeUndefined();
   });
 
-  it("hands the inline thread to the visit of its tab", () => {
+  it("hands the inline thread to the visit of its tab, including provisional handoffs", () => {
     expect(inlineToTab(inline, root)?.fallback).toEqual({
       ...conversation,
       messageId: root,
       threadRootId: root,
     });
+    expect(
+      inlineToTab(
+        { ...conversation, inline: reply, inlineMessage: reply },
+        reply,
+        root,
+        reply,
+      )?.fallback,
+    ).toEqual({
+      ...conversation,
+      messageId: reply,
+      threadRootId: root,
+    });
     expect(inlineToTab(conversation, root)).toBeUndefined();
   });
 
-  it("resolves a routed thread to its conversation with the thread inline at the linked reply", () => {
+  it("resolves a routed thread to its conversation with the thread inline at the linked reply or provisional message", () => {
     expect(
       routedInline(
         { ...conversation, messageId: reply, threadRootId: root },
@@ -108,6 +124,11 @@ describe("inline address", () => {
         root,
       ),
     ).toEqual(inline);
+    // A bare link without a verified/hinted root keeps inlineMessage so the
+    // reader runs an exact lookup for replies, older roots and missing messages.
+    expect(
+      routedInline({ ...conversation, messageId: reply }, reply, true),
+    ).toEqual({ ...conversation, inline: reply, inlineMessage: reply });
   });
 
   it("opens a layer over the view it came from and closes it to what was under it", () => {
