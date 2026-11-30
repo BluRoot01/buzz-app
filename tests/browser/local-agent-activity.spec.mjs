@@ -110,9 +110,19 @@ test("local agent receipt, work and failure agree across sidebar, thread and exa
   await expect(waiting).toHaveAccessibleName(
     /Local tester, Received · waiting to start/,
   );
-  await expect(
-    waiting.locator('[data-state="waiting"] > span').first(),
-  ).toHaveCSS("animation-duration", "2.4s");
+  await expect
+    .poll(() =>
+      waiting
+        .locator('[data-state="waiting"] > span')
+        .first()
+        .evaluate((dot) =>
+          dot.getAnimations().map((animation) => {
+            const timing = animation.effect.getComputedTiming();
+            return [timing.duration, timing.iterations];
+          }),
+        ),
+    )
+    .toEqual([[2400, Infinity]]);
   const sidebar = page.locator(
     '[data-channel-id="alpha"] [data-channel-working]',
   );
@@ -147,11 +157,16 @@ test("local agent receipt, work and failure agree across sidebar, thread and exa
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(dots).toHaveCount(3);
   await expect(dots.first()).toBeVisible();
-  await expect(dots.first()).toHaveCSS("animation-name", "none");
+  await expect
+    .poll(() => dots.first().evaluate((dot) => dot.getAnimations().length))
+    .toBe(0);
   await page.screenshot({
     path: testInfo.outputPath("local-working-reduced-motion.png"),
   });
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect
+    .poll(() => dots.first().evaluate((dot) => dot.getAnimations().length))
+    .toBe(1);
   // Work remains after run() returns; only actual completion settles it.
   await page.evaluate(
     (id) => window.localAgentFixture.finish(id, false),
