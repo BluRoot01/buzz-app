@@ -775,6 +775,9 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
   letter-spacing: var(--text-caption--letter-spacing);
   font-weight: var(--type-weight-normal);
 }
+.settingsFooter:hover .settingsFooterContent {
+  color: var(--text-subtle);
+}
 .settingsFooterCopy {
   display: inline-flex;
   align-items: baseline;

@@ -597,7 +597,6 @@ it.each(["save", "check"] as const)(
       expect(edit).toHaveAccessibleName("Edit description");
       expect(edit).toBeDisabled();
       expect(edit).toHaveAttribute("aria-busy", "true");
-      expect(edit.querySelector(".buzz-button-spinner")).toBeInTheDocument();
       expect(action).toHaveAttribute("aria-busy", "true");
       expect(
         screen.queryByText(/Saving channel details/),

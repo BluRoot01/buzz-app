@@ -11,57 +11,72 @@ type ControlLabel = {
   "aria-describedby"?: string | undefined;
 };
 
-/** Shared settings layout. Trailing controls own their state; pass `onClick` for a whole-row action. */
-export function PreferenceRow({
-  id: rowId,
-  variant = "default",
-  tone = "default",
-  icon,
-  title,
-  subtitle,
-  trailing,
-  feedback,
-  controlId,
-  accessibleTitle,
-  disabled = false,
-  loading = false,
-  onClick,
-  "aria-label": ariaLabel,
-  "aria-description": ariaDescription,
-  "aria-haspopup": ariaHasPopup,
-  "aria-busy": ariaBusy,
-}: {
+type PreferenceRowBaseProps = {
   id?: string;
   variant?: "default" | "search";
   tone?: "default" | "danger";
   icon?: ReactNode;
   title: ReactNode;
   subtitle?: ReactNode;
+  accessibleTitle?: string | undefined;
+  disabled?: boolean | undefined;
+};
+
+type StaticPreferenceRowProps = PreferenceRowBaseProps & {
+  onClick?: undefined;
   trailing?: ReactNode | ((label: ControlLabel) => ReactNode);
   /** Inline error or status rendered across the bottom of the row. */
   feedback?: ReactNode;
   /** Associate the title with a switch, checkbox, or other labelled input. */
   controlId?: string;
-  accessibleTitle?: string | undefined;
-  disabled?: boolean | undefined;
+  loading?: never;
+  "aria-label"?: never;
+  "aria-description"?: never;
+  "aria-haspopup"?: never;
+  "aria-busy"?: never;
+};
+
+type ActionPreferenceRowProps = PreferenceRowBaseProps & {
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
+  trailing?: ReactNode;
+  feedback?: never;
+  controlId?: never;
   loading?: boolean | undefined;
-  onClick?: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined;
   "aria-label"?: string | undefined;
   "aria-description"?: string | undefined;
   "aria-haspopup"?: ComponentProps<"button">["aria-haspopup"];
   "aria-busy"?: ComponentProps<"button">["aria-busy"];
-}) {
+};
+
+export type PreferenceRowProps =
+  | StaticPreferenceRowProps
+  | ActionPreferenceRowProps;
+
+/** Shared settings layout. Trailing controls own their state; pass `onClick` for a whole-row action. */
+export function PreferenceRow(props: PreferenceRowProps) {
+  const {
+    id: rowId,
+    variant = "default",
+    tone = "default",
+    icon,
+    title,
+    subtitle,
+    accessibleTitle,
+    disabled = false,
+  } = props;
   const id = useId();
   const titleId = `${id}-title`;
   const subtitleId = subtitle ? `${id}-subtitle` : undefined;
-  const trailingContent =
-    typeof trailing === "function"
-      ? trailing({
-          "aria-labelledby": titleId,
-          "aria-describedby": subtitleId,
-        })
-      : trailing;
-  if (onClick) {
+  if (props.onClick) {
+    const {
+      onClick,
+      trailing,
+      loading = false,
+      "aria-label": ariaLabel,
+      "aria-description": ariaDescription,
+      "aria-haspopup": ariaHasPopup,
+      "aria-busy": ariaBusy,
+    } = props;
     return (
       <BaseButton
         id={rowId}
@@ -101,14 +116,20 @@ export function PreferenceRow({
             </span>
           )}
         </span>
-        {trailingContent != null && (
-          <span className="buzz-preference-row-trailing">
-            {trailingContent}
-          </span>
+        {trailing != null && (
+          <span className="buzz-preference-row-trailing">{trailing}</span>
         )}
       </BaseButton>
     );
   }
+  const { controlId, feedback, trailing } = props;
+  const trailingContent =
+    typeof trailing === "function"
+      ? trailing({
+          "aria-labelledby": titleId,
+          "aria-describedby": subtitleId,
+        })
+      : trailing;
   const Title = controlId && variant !== "search" ? "label" : "div";
   return (
     <div

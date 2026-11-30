@@ -7,11 +7,10 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
-import { afterEach, assert, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { ChannelSettingsPanel } from "./ChannelSettingsPanel";
 import type { ChannelSummary } from "../../features/relay/contracts";
 import {
@@ -187,12 +186,11 @@ it.each([
         Diagnostics
       </ChannelSettingsPanel>,
     );
-    const row = screen
-      .getByText("Access", { exact: true })
-      .closest<HTMLElement>(".buzz-preference-row");
-    assert(row);
-    expect(row).toHaveTextContent(new RegExp(`^Access${label}$`));
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByText("Access", { exact: true })).toBeVisible();
+    expect(screen.getAllByText(label, { exact: true })).toHaveLength(2);
+    expect(
+      screen.queryByRole("button", { name: "Change access" }),
+    ).not.toBeInTheDocument();
   },
 );
 
@@ -714,12 +712,11 @@ it("shows duration for active group channels and omits it when archived, cached,
       Diagnostics
     </ChannelSettingsPanel>,
   );
-  const row = screen
-    .getByText("Duration", { exact: true })
-    .closest<HTMLElement>(".buzz-preference-row");
-  assert(row);
-  expect(row).toHaveTextContent(/^Duration7 days$/);
-  expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+  expect(screen.getByText("Duration", { exact: true })).toBeVisible();
+  expect(screen.getByText("7 days", { exact: true })).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Edit duration" }),
+  ).not.toBeInTheDocument();
 
   rerender(
     <ChannelSettingsPanel
@@ -735,11 +732,11 @@ it("shows duration for active group channels and omits it when archived, cached,
       Diagnostics
     </ChannelSettingsPanel>,
   );
+  expect(screen.getByText("Duration", { exact: true })).toBeVisible();
+  expect(screen.getByText("Ongoing", { exact: true })).toBeVisible();
   expect(
-    screen
-      .getByText("Duration", { exact: true })
-      .closest(".buzz-preference-row"),
-  ).toHaveTextContent(/^DurationOngoing$/);
+    screen.queryByRole("button", { name: "Edit duration" }),
+  ).not.toBeInTheDocument();
 
   for (const hidden of [
     { ...publicStream, archived: true as const },

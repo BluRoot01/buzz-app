@@ -572,38 +572,37 @@ function SettingsRow({
   loading?: boolean | undefined;
   onOpen?: ((trigger: HTMLButtonElement) => void) | undefined;
 }) {
+  const trailing = (
+    <span className={styles.settingsRowValue}>
+      <span>{value}</span>
+      {onOpen && (
+        <span className={styles.settingsRowChevron} aria-hidden="true">
+          {loading ? (
+            <CircleNotchIcon size={14} className="motion-safe:animate-spin" />
+          ) : (
+            <CaretRightIcon size={16} />
+          )}
+        </span>
+      )}
+    </span>
+  );
+  if (!onOpen) {
+    return <PreferenceRow icon={icon} title={label} trailing={trailing} />;
+  }
   return (
     <PreferenceRow
       icon={icon}
       title={label}
       loading={loading}
       aria-label={
-        onOpen
-          ? actionLabel
-            ? `${actionLabel} ${label.toLowerCase()}`
-            : `View ${label.toLowerCase()}`
-          : undefined
+        actionLabel
+          ? `${actionLabel} ${label.toLowerCase()}`
+          : `View ${label.toLowerCase()}`
       }
-      aria-description={onOpen ? value : undefined}
-      aria-haspopup={onOpen ? "dialog" : undefined}
-      onClick={onOpen ? (event) => onOpen(event.currentTarget) : undefined}
-      trailing={
-        <span className={styles.settingsRowValue}>
-          <span>{value}</span>
-          {onOpen && (
-            <span className={styles.settingsRowChevron} aria-hidden="true">
-              {loading ? (
-                <CircleNotchIcon
-                  size={14}
-                  className="motion-safe:animate-spin"
-                />
-              ) : (
-                <CaretRightIcon size={16} />
-              )}
-            </span>
-          )}
-        </span>
-      }
+      aria-description={value}
+      aria-haspopup="dialog"
+      onClick={(event) => onOpen(event.currentTarget)}
+      trailing={trailing}
     />
   );
 }
