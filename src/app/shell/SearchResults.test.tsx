@@ -8829,10 +8829,15 @@ it("lists people and your DMs with them as one People list, closest and most rec
     other = keypair(),
     robin = keypair(),
     jordan = keypair(),
-    busam = keypair();
+    busam = keypair(),
+    ann = keypair(),
+    quinn = keypair(),
+    zed = keypair();
   // A DM is named after its members' profiles.
   const profiles = [
     profile(busam, { name: "Busam Kay" }),
+    profile(quinn, { name: "Quinn Lake", is_agent: true }),
+    profile(zed, { name: "Zed Moss", is_agent: true }),
     profile(robin, { name: "Robin Jordan" }),
     profile(older, { name: "Sam Older" }),
   ];
@@ -8851,6 +8856,7 @@ it("lists people and your DMs with them as one People list, closest and most rec
     { pubkey: jordan.pubkey, name: "Jordan Other" },
     { pubkey: robin.pubkey, name: "Robin Jordan" },
     { pubkey: busam.pubkey, name: "Busam Kay" },
+    { pubkey: ann.pubkey, name: "Ann Quinn" },
   ]);
   const now = Math.floor(Date.now() / 1000);
   const dm = (pubkey: string, lastActivityAt: number) => ({
@@ -8872,6 +8878,13 @@ it("lists people and your DMs with them as one People list, closest and most rec
         ...dm(busam.pubkey, now),
         id: "group",
         participants: [busam.pubkey, robin.pubkey],
+      },
+      dm(ann.pubkey, now - 60),
+      // A group DM with two agents, who are listed under Agents, not People.
+      {
+        ...dm(quinn.pubkey, now - 120),
+        id: "group-quinn",
+        participants: [quinn.pubkey, zed.pubkey],
       },
     ],
   };
@@ -8896,6 +8909,8 @@ it("lists people and your DMs with them as one People list, closest and most rec
       busam.pubkey,
       robin.pubkey,
       older.pubkey,
+      quinn.pubkey,
+      zed.pubkey,
     ]);
     const mounted = render(<SearchResults {...props} query="sam" />);
     // People you DM come first; equal matches put the newer conversation
@@ -8919,6 +8934,21 @@ it("lists people and your DMs with them as one People list, closest and most rec
         expect.stringMatching(/Robin Jordan.*Last message 10 minutes ago$/),
         expect.stringMatching(/Busam Kay, Robin Jordan/),
         expect.stringMatching(/Jordan Other.*Start a direct message$/),
+      ]),
+    );
+    expect(
+      within(screen.getByRole("group", { name: "People" })).getByText(
+        /Name starts with it/,
+      ),
+    ).toBeInTheDocument();
+    // The grade comes from the best row, not the first: a person you DM,
+    // found by a later word, leads, and a group DM whose name starts with the
+    // text follows.
+    mounted.rerender(<SearchResults {...props} query="quinn" />);
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        expect.stringMatching(/Ann Quinn.*Last message 1 minute ago$/),
+        expect.stringMatching(/Quinn Lake, Zed Moss/),
       ]),
     );
     expect(
@@ -10667,11 +10697,28 @@ it("loads verified names for a settled search page in the background and shows t
     signal: AbortSignal | undefined;
     release: () => void;
   }[] = [];
+  const discovery = [
+    metadata(relay, "notes", "notes"),
+    roster(relay, "notes", [viewer.pubkey]),
+  ];
+  // A full first page of hits, so Messages answer the text strongly.
+  const hits = Array.from({ length: 20 }, (_, i) =>
+    message(viewer, "notes", `fake note ${i}`, 1700000100 - i),
+  );
   const owner = createRelaySession({
     ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
     verifiedProfiles: { pubkey: relay.pubkey, multipleIssuers: false },
     async query(filters, signal) {
-      if (!filters.some((filter) => filter.kinds?.includes(30382))) return [];
+      if (
+        filters.some(
+          (filter) => filter.search !== undefined && !filter.kinds?.includes(0),
+        )
+      )
+        return hits;
+      if (!filters.some((filter) => filter.kinds?.includes(30382)))
+        return discovery.filter((event) =>
+          filters.some((filter) => matchFilter(filter as Filter, event)),
+        );
       await new Promise<void>((release) =>
         reads.push({ subjects: filters[0]?.["#d"], signal, release }),
       );
@@ -10738,6 +10785,15 @@ it("loads verified names for a settled search page in the background and shows t
         /fnameFake Name · Start a direct message$/,
       ),
     );
+    // The label is now a username without the text, but the full name starts
+    // with it, so People still lead a full page of message hits.
+    await screen.findByRole("option", { name: /fake note 0/ });
+    expect(
+      within(screen.getByRole("listbox"))
+        .getAllByRole("group")
+        .map((group) => group.getAttribute("aria-label")),
+    ).toEqual(["People", "Messages"]);
+    expect(people).toHaveTextContent("Name starts with it");
     // Refining the query keeps the row by its verified full name and does not
     // ask about someone already looked up.
     mounted.rerender(<SearchResults {...props} query="fake n" />);
