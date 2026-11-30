@@ -172,6 +172,7 @@ afterEach(async () => {
   await services?.dispose();
   services = undefined;
   holdQueries = false;
+  deleted.clear();
   claim.mode = "match";
   claim.seen = [];
   claim.other = "decline";
@@ -185,6 +186,8 @@ afterEach(async () => {
 
 // While set, relay reads never answer, so a conversation stays opening.
 let holdQueries = false;
+// Messages deleted from the relay: reads no longer return them.
+const deleted = new Set<string>();
 /** The app with Messages, Activity and Bestie in the dock; `channel` serves
  * channel alpha with one thread root. */
 function dockFixture({ channel = false } = {}) {
@@ -227,11 +230,12 @@ function dockFixture({ channel = false } = {}) {
         if (holdQueries) return new Promise<Response>(() => {});
         if (!channel) return Response.json([]);
         const filters = JSON.parse(String(options?.body)) as ReadFilter[];
+        const kept = events.filter((event) => !deleted.has(event.id));
         // A channel's history window comes with its bounds.
         if (filters.some((filter) => filter.kinds?.includes(9)))
-          return Response.json(events);
+          return Response.json(kept);
         return Response.json(
-          events.filter((event) =>
+          kept.filter((event) =>
             filters.some((filter) => matchesEvent(event, filter)),
           ),
         );
@@ -752,4 +756,72 @@ it("doesn't settle a reopened claimed link while the page's offer is pending", a
       entry: { target: { kind: "page", pluginId: "test.claim" } },
     }),
   );
+});
+
+// A link no page claimed opened at its reading place in Messages. Messages
+// returns there as to any channel, without offering the link to pages again.
+it.each([
+  ["no page claimed it", false],
+  ["its page declined it on the dock's return", true],
+])(
+  "Messages returns to a message link %s without offering it again",
+  async (_, returned) => {
+    let app: AppServices;
+    if (returned) {
+      app = await claimedVisit();
+      claim.mode = "decline";
+      await userEvent.click(claimTab());
+      await opened(app, claimedLink);
+    } else {
+      app = dockFixture({ channel: true });
+      claim.mode = "decline";
+      // Opened with focus kept where it was, so jsdom needn't reveal it.
+      act(() => {
+        void app.navigation.open(claimedLink, { focus: "preserve" });
+      });
+      await opened(app, claimedLink);
+    }
+    const offers = claim.seen.length;
+    await bestie();
+    // The page would claim it now.
+    claim.mode = "match";
+    await userEvent.click(messagesTab());
+    const { messageLink: _messageLink, ...place } = claimedLink as Extract<
+      OpenTarget,
+      { kind: "conversation" }
+    >;
+    await opened(app, place);
+    expect(claim.seen).toHaveLength(offers);
+    // And it stays Messages' place.
+    await bestie();
+    await userEvent.click(messagesTab());
+    await opened(app, place);
+    expect(claim.seen).toHaveLength(offers);
+  },
+);
+
+it("opens the app's own page when its claimed link's message is gone", async () => {
+  // The channel stays readable; only the linked thread's root is deleted.
+  const link: OpenTarget = { ...claimedLink, threadRootId: root.id };
+  const app = dockFixture({ channel: true });
+  act(() => {
+    void app.navigation.open(link);
+  });
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { target: { kind: "page", pluginId: "test.claim" } },
+    }),
+  );
+  await bestie();
+  claim.mode = "decline";
+  deleted.add(root.id);
+  await userEvent.click(claimTab());
+  // The page declines, so the link opens in Messages, whose thread reader
+  // shows that its message is gone. That is no longer this app's place: it
+  // forgets the link and opens its own page.
+  await opened(app, claimPage);
+  await bestie();
+  await userEvent.click(claimTab());
+  await opened(app, claimPage);
 });

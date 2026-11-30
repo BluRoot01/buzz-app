@@ -36,6 +36,8 @@ export function dockOwner(
  *
  * A `claimed` visit is a message link a page of `owner` claimed: `last` is the
  * link itself, which reopens through admission and the page's offer again.
+ * Any other link opened where it is, at its reading place, and reopens there
+ * as a plain address: no page is offered it again.
  */
 export function dockReturn(
   pages: readonly RegisteredPage[],
@@ -68,9 +70,11 @@ export function dockReturn(
     panel: _panel,
     forward: _forward,
     context: _context,
+    messageLink,
     threadRootId,
-    ...place
+    ...address
   } = visit;
+  const place = claimed && messageLink ? { ...address, messageLink } : address;
   // A reply's thread root is only a hint, and a wrong one can fold another
   // open thread away. The reply alone lets its reader find its thread.
   return threadRootId && threadRootId === place.messageId

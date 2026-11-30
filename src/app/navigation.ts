@@ -769,6 +769,8 @@ export function useAppNavigation(
           // lost access to) is forgotten, and the app's own page takes its
           // visit. A failure its page shows in place, beside its own Retry, or
           // one that may pass (a timeout, a sign-in, no connection) keeps it.
+          // A return that settles in another app is no longer this app's
+          // place, whatever its result.
           const forget = () => {
             const failed = targetKey(last.target);
             const kept = dockVisits.current
@@ -789,23 +791,23 @@ export function useAppNavigation(
                 const now = navigation.snapshot();
                 return sameOpen(now.attempt, attempt) ? now : undefined;
               };
+              const now = current();
+              const elsewhere =
+                !!now && dockOwner(pages, now.entry.target) !== key;
               if (result.status === "opened") {
-                if (!last.claimed) return;
-                const now = current();
-                if (!now) return;
                 // A link this app's page no longer claims opened in Channels,
                 // at its reading place, or on another app's page that claimed
                 // it instead; either way this app's place is no longer that link.
-                if (
-                  !now.attempt.address ||
-                  dockOwner(pages, now.entry.target) !== key
-                )
+                if (elsewhere || (last.claimed && now && !now.attempt.address))
                   forget();
                 return;
               }
+              // A failure shown in another app, such as a claimed link whose
+              // message is gone, failing in Channels' reader, is not one this
+              // app's page shows beside its own Retry.
               if (
                 result.status !== "failed" ||
-                result.presented ||
+                (result.presented && !elsewhere) ||
                 result.reauthorize ||
                 result.reason === "timeout" ||
                 dockOffline.current

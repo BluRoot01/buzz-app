@@ -143,3 +143,22 @@ it("reopens a message link a page claimed as the link, for that page's app", () 
     dockReturn(claiming, "test.claim/claim", link, other, true),
   ).toBeUndefined();
 });
+
+it("reopens a message link no page claimed at its reading place, offering it to no page", () => {
+  const { messageLink: _messageLink, ...place } = {
+    version: 1,
+    kind: "conversation",
+    scope,
+    channelId: "alpha",
+    messageId: "b".repeat(64),
+    messageLink: true,
+  } as const;
+  expect(
+    dockReturn(
+      pages,
+      "buzz.channels/channels",
+      { ...place, messageLink: true },
+      scope,
+    ),
+  ).toEqual(place);
+});
