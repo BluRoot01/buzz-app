@@ -18,14 +18,14 @@ const pullLink = (scope) =>
   scope.getByRole("link", { name: "project#42 · Fixture change", exact: true });
 const pullHeading = (scope) =>
   scope.getByRole("heading", { name: "Fixture change #42", exact: true });
-const routePull = (page) =>
+const routePull = (page, body = "Read-only fixture content") =>
   page.route("https://api.github.com/repos/sample/project/pulls/*", (route) =>
     route.fulfill({
       json: {
         title: "Fixture change",
         state: "open",
         user: { login: "fixture" },
-        body: "Read-only fixture content",
+        body,
       },
     }),
   );
@@ -541,11 +541,15 @@ test.describe("Inline", () => {
     });
   });
 
-  test("a pull request and a profile open over the conversation; Open as tab hands them to a tab", async ({
+  test("a pull request and a profile open inline and can move to the side panel", async ({
     page,
     app,
   }) => {
-    await routePull(page);
+    const endOfDescription = "End of the pull request description";
+    await routePull(
+      page,
+      `${"Read-only fixture content.\n\n".repeat(60)}${endOfDescription}`,
+    );
     await open(page, app);
     await settle(page);
     app.append("primary", "alpha", `Review ${pull}`);
@@ -564,6 +568,15 @@ test.describe("Inline", () => {
     // The conversation's own dialog: no view root.
     expect((await address(page)).layer).toMatchObject({ target: pull });
     expect((await address(page)).layer.rootId).toBeUndefined();
+    await github(page).getByText(endOfDescription).scrollIntoViewIfNeeded();
+    const moveToSidePanel = github(page).getByRole("button", {
+      name: "Move to side panel",
+      exact: true,
+    });
+    await expect(moveToSidePanel).toBeInViewport();
+    await expect(
+      github(page).locator("header").getByText("GitHub", { exact: true }),
+    ).toBeInViewport();
     // Back and Forward walk it as a dialog; reload restores it.
     await page.goBack();
     await expect(github(page)).toHaveCount(0);
@@ -571,10 +584,8 @@ test.describe("Inline", () => {
     await expect(pullHeading(github(page))).toBeVisible();
     await page.reload();
     await expect(pullHeading(github(page))).toBeVisible();
-    // Open as tab: the layer closes and its tab opens; the draft stays.
-    await github(page)
-      .getByRole("button", { name: "Open as tab", exact: true })
-      .click();
+    // The layer closes and its tab opens. The draft stays.
+    await moveToSidePanel.click();
     await expect(github(page)).toHaveCount(0);
     await expect(
       pullHeading(page.getByRole("complementary", { name: "GitHub" })),

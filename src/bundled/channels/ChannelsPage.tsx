@@ -2225,7 +2225,7 @@ function ChannelWorkspace({
     [navigator],
   );
   /** ✕, Escape or a send: the layer's visits retire, and what was under it
-   * stays. `fallback` lands somewhere else instead, as Open as tab does.
+   * stays. `fallback` lands somewhere else instead, as Move to side panel does.
    * `only` names the layer meant, and closes nothing once another is open. */
   const dismissLayer = useCallback(
     (fallback?: OpenTarget, only?: OpenLayer) => {
@@ -2269,8 +2269,7 @@ function ChannelWorkspace({
     return true;
   };
   inView.current = openInView;
-  // Draws the addressed panel layer. Its own links stay in its view; Open as
-  // tab hands it to a tab.
+  // Draws the addressed panel layer. Its own links stay in its view.
   const renderLayer = (layer: PanelLayerAddress) => {
     const panel = panels.resolve(layer.target);
     if (!panel) return undefined;
@@ -2300,7 +2299,7 @@ function ChannelWorkspace({
       content,
       openingTrigger:
         navigation && !navigation.traversal ? panelTrigger.current : null,
-      openAsTab: () => {
+      moveToSidePanel: () => {
         const entry = navigator?.snapshot().entry;
         if (entry?.target.kind !== "conversation") return;
         const target = entry.target;

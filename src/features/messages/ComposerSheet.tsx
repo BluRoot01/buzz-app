@@ -4,20 +4,18 @@ import {
   type CSSProperties,
   type ReactNode,
   type RefObject,
+  type UIEvent,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import {
-  ArrowSquareOutIcon,
-  SidebarRightIcon,
-  XIcon,
-} from "../../shared/design-system/icons";
+import { SidebarRightIcon, XIcon } from "../../shared/design-system/icons";
 import { activeModal } from "../../shared/design-system/overlayLayer";
 import { DialogBarMaterial } from "../../shared/design-system/ui/DialogBarMaterial";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { TypingDots } from "../../shared/design-system/ui/TypingDots";
 import { useFinalFocusUnlessMoved } from "../../shared/design-system/ui/finalFocus";
+import { PanelHeadingContext } from "../panels/PanelHeading";
 import type { ComposerOverlayHost } from "./composer-overlay";
 import {
   type InlineThreadIntroStep,
@@ -483,7 +481,6 @@ function SheetHeader({
   headerActions,
   material,
   onMoveToTab,
-  onOpenAsTab,
   spotlight,
   onSpotlightAnchor,
   covered = false,
@@ -496,7 +493,6 @@ function SheetHeader({
   /** The progressive material behind it, for a reader that runs beneath. */
   material: boolean;
   onMoveToTab?: (() => void) | undefined;
-  onOpenAsTab?: (() => void) | undefined;
   spotlight?: InlineThreadIntroStep | undefined;
   onSpotlightAnchor?: ((element: HTMLElement | null) => void) | undefined;
   /** A layer covers it: its controls leave the focus order as well as the
@@ -534,17 +530,6 @@ function SheetHeader({
       </div>
       <div className="buzz-dialog-header-actions">
         {headerActions}
-        {onOpenAsTab && (
-          <IconButton
-            aria-label="Open as tab"
-            title="Open as tab"
-            variant="glass"
-            shape="round"
-            size="compact"
-            icon={<ArrowSquareOutIcon size={16} aria-hidden="true" />}
-            onClick={onOpenAsTab}
-          />
-        )}
         {onMoveToTab && (
           <IntroSpotlight
             shape="ring"
@@ -668,7 +653,6 @@ export function ComposerSheet({
   tall = false,
   onClosed,
   onMoveToTab,
-  onOpenAsTab,
   spotlight,
   onSpotlightAnchor,
   quick,
@@ -704,8 +688,6 @@ export function ComposerSheet({
   onClosed?: (() => void) | undefined;
   /** Hands what this sheet reads to a side-pane tab. */
   onMoveToTab?: (() => void) | undefined;
-  /** Closes this sheet and opens what it reads as a tab. */
-  onOpenAsTab?: (() => void) | undefined;
   /** The intro step pointing into this sheet: 1 its title, 2 Move to side
    * panel. */
   spotlight?: InlineThreadIntroStep | undefined;
@@ -738,6 +720,7 @@ export function ComposerSheet({
     const element = popup.current;
     if (!element) return;
     element.removeAttribute("data-scrolled");
+    element.removeAttribute("data-artwork-under-header");
     const { activeElement, body } = element.ownerDocument;
     if (activeElement === body || activeElement === openingTrigger)
       element.focus({ preventScroll: true });
@@ -808,18 +791,7 @@ export function ComposerSheet({
             // A thread places focus in its reply box; a reader takes it itself.
             initialFocus={containsComposer ? false : popup}
             finalFocus={focus.finalFocus}
-            // A panel under its header shows that header's material once
-            // scrolled.
-            onScrollCapture={
-              readerOnly
-                ? (event) =>
-                    event.currentTarget.toggleAttribute(
-                      "data-scrolled",
-                      event.target instanceof Element &&
-                        event.target.scrollTop > 0,
-                    )
-                : undefined
-            }
+            onScrollCapture={readerOnly ? updateReaderHeader : undefined}
           >
             <div className={styles.content}>
               <SheetHeader
@@ -829,7 +801,6 @@ export function ComposerSheet({
                 closeLabel={closeLabel}
                 material={containsComposer || readerOnly}
                 onMoveToTab={onMoveToTab}
-                onOpenAsTab={onOpenAsTab}
                 spotlight={spotlight}
                 onSpotlightAnchor={onSpotlightAnchor}
                 covered={tall}
@@ -842,7 +813,9 @@ export function ComposerSheet({
                   <SheetRevealContext.Provider
                     value={quick ? handoff.reveal : undefined}
                   >
-                    {children}
+                    <PanelHeadingContext value={readerOnly}>
+                      {children}
+                    </PanelHeadingContext>
                   </SheetRevealContext.Provider>
                 </div>
               </div>
@@ -861,6 +834,22 @@ export function ComposerSheet({
       </BaseDialog.Portal>
     </SheetRoot>
   );
+}
+
+/** Apply the neutral header fill when scrolled past the panel artwork. */
+function updateReaderHeader({ currentTarget: sheet, target }: UIEvent) {
+  if (
+    !(target instanceof Element) ||
+    target.closest("[data-details-sheet-surface]") !== sheet
+  )
+    return;
+  const scrolled = target.scrollTop > 0;
+  const artwork = target.querySelector("[data-panel-artwork]");
+  const overArtwork =
+    artwork !== null &&
+    artwork.getBoundingClientRect().bottom > sheet.getBoundingClientRect().top;
+  sheet.toggleAttribute("data-scrolled", scrolled);
+  sheet.toggleAttribute("data-artwork-under-header", overArtwork);
 }
 
 /** Clips the quick open's motion at the sheet's bottom edge. */
