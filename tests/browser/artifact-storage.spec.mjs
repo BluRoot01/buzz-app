@@ -149,6 +149,52 @@ test("runs scoped artifact reads and committed hints in a revocable plugin worke
   expect(result.disabled).toBe(true);
 });
 
+test("carries unavailable and deleted identity through worker reads without saved content", async ({
+  page,
+  storageUrl,
+}) => {
+  await open(page, storageUrl);
+  const observations = await page.evaluate(async () => {
+    const fixture = await window.artifactTest.setupWorker();
+    const worker = fixture.launch();
+    const query = { index: "archive", value: "false" };
+    const initial = await fixture.ask(worker, "getMany", ["b"]);
+    const changes = [];
+    for (const state of ["unavailable", "deleted", "available"]) {
+      const changed = fixture.receive(worker);
+      await fixture.availability(state);
+      changes.push({
+        committed: await changed,
+        page: await fixture.ask(worker, "page", query),
+      });
+    }
+    await fixture.stopPlugin();
+    return { initial, changes };
+  });
+  const [available] = observations.initial.result;
+  expect(available).toMatchObject({
+    record: {
+      id: "b",
+      current: { id: "head-b" },
+      local: { title: "Saved" },
+      availability: { state: "available" },
+    },
+    preference: { snapshot: { title: "Preferred" } },
+  });
+  for (const [index, state] of ["unavailable", "deleted"].entries()) {
+    const marker = { record: { id: "b", availability: { state } } };
+    expect(observations.changes[index].committed).toEqual({
+      ids: ["b"],
+      entries: [marker],
+    });
+    expect(observations.changes[index].page.result.entries).toContainEqual(
+      marker,
+    );
+  }
+  expect(observations.changes[2].committed.entries).toEqual([available]);
+  expect(observations.changes[2].page.result.entries).toContainEqual(available);
+});
+
 // Real IndexedDB completion, restart and BroadcastChannel cannot be proved in a DOM emulator.
 test("commits across windows and survives offline restart with isolated scopes", async ({
   page,

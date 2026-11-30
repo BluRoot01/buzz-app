@@ -167,8 +167,9 @@ exchange structured-clone messages. Use the messages for visible results and
 queries. The worker can read up to 100 rows at a time with `artifacts.page`
 or look up 100 IDs with `artifacts.getMany`. A page can be empty after
 access filtering and still have a `next` cursor. Cursors apply to the same
-index and value in that worker. A missing or inaccessible lookup is
-`undefined` at the matching input position.
+index and value in that worker. Unavailable and deleted rows return only
+the record ID and availability state. A missing row or an available row
+without current access is `undefined` at the matching lookup position.
 
 Subscribe to `artifacts.subscribeChanges` before scanning and buffer hints
 during the scan. After a committed change, re-read the changed IDs. A reset

@@ -46,11 +46,14 @@ async function readable(entries: readonly (ArtifactEntry | undefined)[]) {
   return entries.map((entry) => {
     const record = entry?.record;
     if (!record) return undefined;
+    const { state } = record.availability;
+    if (state === "unavailable" || state === "deleted")
+      return { record: { id: record.id, availability: { state } } };
     if (record.channelId === undefined && record.current === undefined)
       return entry;
     if (
       record.channelId &&
-      record.availability.state === "available" &&
+      state === "available" &&
       allowed.has(record.channelId)
     )
       return entry;

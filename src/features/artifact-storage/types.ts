@@ -70,9 +70,11 @@ export type ArtifactWorkerContext<
 > = Readonly<{
   artifacts: Readonly<{
     scope: ArtifactCollection["scope"];
-    /** At most 100 rows. A filtered page can be empty and still have a cursor. */
+    /** At most 100 rows. Unavailable or deleted rows contain only ID and state.
+     * A filtered page can be empty and still have a cursor. */
     page(query: ArtifactWorkerPageQuery): Promise<ArtifactWorkerPage>;
-    /** At most 100 IDs. Missing or unreadable entries are undefined in place. */
+    /** At most 100 IDs, with the same redaction as page.
+     * Missing entries and denied available entries are undefined in place. */
     getMany(
       ids: readonly string[],
     ): Promise<readonly (ArtifactEntry | undefined)[]>;

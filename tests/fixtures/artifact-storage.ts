@@ -101,7 +101,10 @@ async function setupWorker() {
   ].map((record) => ({
     ...record,
     type: definition.type,
-    revision: { id: `head-${record.id}`, content: "{}" },
+    revision: {
+      id: `head-${record.id}`,
+      content: JSON.stringify({ title: "Shared" }),
+    },
   }));
   await host.applyBatch({
     source: "test",
@@ -114,7 +117,11 @@ async function setupWorker() {
     })),
   });
   await collection.importBatch({
-    records: [{ id: "c", local: { title: "Local" } }],
+    records: [
+      { id: "b", local: { title: "Saved" } },
+      { id: "c", local: { title: "Local" } },
+    ],
+    preferences: [{ id: "b", value: { snapshot: { title: "Preferred" } } }],
   });
   let binding = new AbortController();
   const launch = (
@@ -167,6 +174,22 @@ async function setupWorker() {
     },
     pin() {
       return collection.preferences.update("b", () => ({ pinned: true }));
+    },
+    availability(state: "available" | "unavailable" | "deleted") {
+      return host.applyBatch({
+        source: "test",
+        refresh,
+        availability: [
+          {
+            id: "b",
+            expectedRevision: "head-b",
+            value: {
+              state,
+              ...(state !== "available" && { reason: "Protected" }),
+            },
+          },
+        ],
+      });
     },
     endBinding() {
       binding.abort();
