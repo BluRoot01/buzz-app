@@ -24,7 +24,9 @@ import type {
   Navigation,
   NavigationOpenOptions,
   NavigationSnapshot,
+  TrackedOpen,
 } from "../features/navigation/controller";
+import { sameOpen } from "../features/navigation/controller";
 import { isBuiltInSettingsSection } from "./settings-sections";
 import { linkedPage, linkedPageTarget } from "../features/pages/plugin-link";
 import { offerMessageLink } from "../features/pages/message-link";
@@ -763,33 +765,6 @@ export function useAppNavigation(
         destination = returned || own;
         if (returned) {
           const focus = options?.focus ? { focus: options.focus } : {};
-          // The attempt this open starts. A departure guard, such as unsaved
-          // Settings, holds it until the person approves leaving, so it can
-          // start after open() returns; both outcomes below judge only it.
-          const leaving = navigation.snapshot().attempt.id;
-          let started: OpenAttempt | undefined;
-          const track = () => {
-            const { attempt } = navigation.snapshot();
-            if (
-              started ||
-              attempt.id === leaving ||
-              targetKey(attempt.entry.target) !== targetKey(returned)
-            )
-              return;
-            started = attempt;
-            stop();
-          };
-          const stop = navigation.subscribe(track);
-          const opening = navigation.open(returned, {
-            ...focus,
-            ...(options?.replace ? { replace: true } : {}),
-          });
-          track();
-          // Still this open's attempt: not a newer visit, or a retry of this one.
-          const current = () => {
-            const now = navigation.snapshot();
-            return started && now.attempt.id === started.id ? now : undefined;
-          };
           // A place that no longer opens (a deleted channel, or one the person
           // lost access to) is forgotten, and the app's own page takes its
           // visit. A failure its page shows in place, beside its own Retry, or
@@ -802,35 +777,50 @@ export function useAppNavigation(
             if (kept?.length) dockVisits.current.set(key, kept);
             else dockVisits.current.delete(key);
           };
-          void opening.then((result) => {
-            stop();
-            if (result.status === "opened") {
-              if (!last.claimed) return;
-              const now = current();
-              if (!now) return;
-              // A link this app's page no longer claims opened in Channels,
-              // at its reading place, or on another app's page that claimed
-              // it instead; either way this app's place is no longer that link.
+          // The attempt this open starts and its own result. A departure
+          // guard, such as unsaved Settings, holds it until the person
+          // approves leaving, and a return through browser history lands
+          // after open() resolves; either way open()'s promise describes the
+          // visit being left, so only this attempt is judged.
+          const judge = ({ attempt, result }: TrackedOpen) =>
+            void result.then((result) => {
+              // Still this open's attempt: not a newer visit, or a retry.
+              const current = () => {
+                const now = navigation.snapshot();
+                return sameOpen(now.attempt, attempt) ? now : undefined;
+              };
+              if (result.status === "opened") {
+                if (!last.claimed) return;
+                const now = current();
+                if (!now) return;
+                // A link this app's page no longer claims opened in Channels,
+                // at its reading place, or on another app's page that claimed
+                // it instead; either way this app's place is no longer that link.
+                if (
+                  !now.attempt.address ||
+                  dockOwner(pages, now.entry.target) !== key
+                )
+                  forget();
+                return;
+              }
               if (
-                !now.attempt.address ||
-                dockOwner(pages, now.entry.target) !== key
+                result.status !== "failed" ||
+                result.presented ||
+                result.reauthorize ||
+                result.reason === "timeout" ||
+                dockOffline.current
               )
-                forget();
-              return;
-            }
-            if (
-              result.status !== "failed" ||
-              result.presented ||
-              result.reauthorize ||
-              result.reason === "timeout" ||
-              dockOffline.current
-            )
-              return;
-            forget();
-            // Only while that failure is still what shows: a newer visit, or a
-            // retry of this one, is the person's.
-            if (current()?.status === "failed")
-              void navigation.open(own, { ...focus, replace: true });
+                return;
+              forget();
+              // Only while that failure is still what shows: a newer visit, or
+              // a retry of this one, is the person's.
+              if (current()?.status === "failed")
+                void navigation.open(own, { ...focus, replace: true });
+            });
+          void navigation.open(returned, {
+            ...focus,
+            ...(options?.replace ? { replace: true } : {}),
+            onAttempt: judge,
           });
           return;
         }

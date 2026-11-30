@@ -4,6 +4,7 @@ import { stubAvatarBrowserApis } from "../features/agents/avatar-testing";
 stubAvatarBrowserApis();
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getPublicKey } from "nostr-tools";
 import { App } from "./App";
@@ -82,6 +83,32 @@ vi.mock("../bundled", async () => ({
                   ? undefined
                   : `${link.messageId}:${claim.seen.length}`;
               },
+            },
+          }),
+      },
+    },
+    {
+      // A new conversation's empty draft: a visit the next page replaces,
+      // or, when that page is the one beneath it, returns to.
+      manifest: { id: "test.pass", name: "Pass", apiVersion: 1 },
+      module: {
+        inject: ["pages"],
+        apply: (ctx: { pages: { register(page: unknown): void } }) =>
+          ctx.pages.register({
+            id: "pass",
+            title: "Pass",
+            primary: true,
+            placement: "dock",
+            component: function Pass({
+              navigation,
+            }: {
+              navigation?: { passThrough(passes: () => boolean): () => void };
+            }) {
+              useEffect(
+                () => navigation?.passThrough(() => true),
+                [navigation],
+              );
+              return <p>Empty draft</p>;
             },
           }),
       },
@@ -171,6 +198,7 @@ function dockFixture({ channel = false } = {}) {
         "buzz.inbox": true,
         "test.claim": true,
         "test.other": true,
+        "test.pass": true,
       },
     }),
   );
@@ -654,6 +682,57 @@ it("opens the app's own page when a guarded return to its link fails", async () 
   unguard();
   // The failed link is forgotten, and the app's own page takes its visit.
   await opened(app, claimPage);
+  await bestie();
+  await userEvent.click(claimTab());
+  await opened(app, claimPage);
+});
+
+const passPage: OpenTarget = {
+  version: 1,
+  kind: "page",
+  pluginId: "test.pass",
+  pageId: "pass",
+  scope: scope(),
+};
+/** The claimed link's visit, then an empty draft over it: the dock's return
+ * goes back through browser history, which lands after open() resolves. */
+async function draftOverClaimedLink() {
+  const app = dockFixture({ channel: true });
+  act(() => {
+    void app.navigation.open(claimedLink);
+  });
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { target: { kind: "page", pluginId: "test.claim" } },
+    }),
+  );
+  await visit(app, passPage);
+  await screen.findByText("Empty draft");
+  return app;
+}
+
+it("forgets a declined claimed link that the dock returns to through history", async () => {
+  const app = await draftOverClaimedLink();
+  claim.mode = "decline";
+  const length = window.history.length;
+  await userEvent.click(claimTab());
+  await opened(app, claimedLink);
+  // The draft's visit was returned from, not pushed over.
+  expect(window.history.length).toBe(length);
+  await bestie();
+  await userEvent.click(claimTab());
+  await opened(app, claimPage);
+});
+
+it("opens the app's own page when a return through history to its link fails", async () => {
+  const app = await draftOverClaimedLink();
+  claim.broken = true;
+  const length = window.history.length;
+  await userEvent.click(claimTab());
+  // The failed link is forgotten, and the app's own page takes its visit.
+  await opened(app, claimPage);
+  expect(window.history.length).toBe(length);
   await bestie();
   await userEvent.click(claimTab());
   await opened(app, claimPage);
