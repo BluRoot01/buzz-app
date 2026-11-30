@@ -37,6 +37,7 @@ export const historySize = 640;
 export const test = base.extend({
   productionBroker: [false, { option: true }],
   openingAdminSetup: [false, { option: true }],
+  newChatCreation: [false, { option: true }],
   enabledPlugins: [[], { option: true }],
   builderlab: [{}, { option: true }],
   /** The production broker's live setup deadline. It runs in Node, so the
@@ -157,6 +158,7 @@ export const test = base.extend({
       browser,
       productionBroker,
       openingAdminSetup,
+      newChatCreation,
       enabledPlugins,
       builderlab,
       liveSetupTimeoutMs,
@@ -1149,7 +1151,10 @@ export const test = base.extend({
         .map((entry) => entry.event);
     };
     const answer = (community, filter) => {
-      if (openingAdminSetup && (filter.ids || filter.kinds?.includes(9007)))
+      if (
+        (openingAdminSetup || newChatCreation) &&
+        (filter.ids || filter.kinds?.includes(9007))
+      )
         return [
           report.setupCreation,
           ...report.publications.map((item) => item.event),
@@ -2297,6 +2302,7 @@ export const test = base.extend({
           searchProfiles,
           report,
           pending,
+          newChatCreation,
           olderPageDelayMs,
           // The production broker advertises read-state writes for every session,
           // not only tests opting into complete snapshot reads.
@@ -2308,6 +2314,41 @@ export const test = base.extend({
                 acceptPublication: (community, event) => {
                   expect(verifyEvent(event)).toBe(true);
                   expect(event.pubkey).toBe(viewer);
+                  if (newChatCreation && event.kind === 9007) {
+                    const id = event.tags.find(([key]) => key === "h")[1];
+                    const name = event.tags.find(([key]) => key === "name")[1];
+                    rosterIds.push(id);
+                    histories.set(`${community}/${id}`, []);
+                    servedMembers.set(
+                      id,
+                      event.tags
+                        .filter(([key]) => key === "p")
+                        .map(([, key]) => key),
+                    );
+                    soloDetails.set(
+                      `${community}/${id}`,
+                      sign(
+                        39000,
+                        [
+                          ["d", id],
+                          ["name", name],
+                          ["t", "stream"],
+                          ["t", "buzz.solo"],
+                          ["private"],
+                          ["P", viewer],
+                        ],
+                        "",
+                        relayKey,
+                        ++lifecycleTime,
+                      ),
+                    );
+                    report.publications.push({ community, event });
+                    return;
+                  }
+                  if (newChatCreation && event.kind === 9000) {
+                    report.publications.push({ community, event });
+                    return;
+                  }
                   if (memberRoleChanges && event.kind === 9050) {
                     report.publications.push({ community, event });
                     return;
@@ -2319,7 +2360,11 @@ export const test = base.extend({
                     return acceptReadPublication(community, event);
                   if (event.kind === 30078 || event.kind === 20002)
                     return acceptReadPublication(community, event);
-                  if (openingAdminSetup && [9000, 9].includes(event.kind)) {
+                  if (
+                    openingAdminSetup &&
+                    !newChatCreation &&
+                    [9000, 9].includes(event.kind)
+                  ) {
                     // This receiver's clock is independently controlled by the journey.
                     expect(
                       Math.abs(report.setupReceiverTime - event.created_at),
@@ -2358,12 +2403,16 @@ export const test = base.extend({
             : {}),
           discovery: (community) => ({
             self: getPublicKey(relayKey),
-            ...(openingAdminSetup ? { supported_nips: [29] } : {}),
+            ...(openingAdminSetup || newChatCreation
+              ? { supported_nips: [29] }
+              : {}),
             // Solo details publications below retain label changes as well as names.
-            ...(ownSoloChannels.length || memberRoleChanges
+            ...(ownSoloChannels.length || memberRoleChanges || newChatCreation
               ? {
                   supported_extensions: [
-                    ...(ownSoloChannels.length ? ["nip-cl"] : []),
+                    ...(ownSoloChannels.length || newChatCreation
+                      ? ["nip-cl"]
+                      : []),
                     ...(memberRoleChanges ? ["buzz-solo-member-role"] : []),
                   ],
                 }

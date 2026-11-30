@@ -4,6 +4,7 @@ import type { Contribution, MatchOrder } from "../../plugins/contributions";
 import type { VoiceRecording } from "../relay/voice-media";
 import type { Attachment, ChannelMessage } from "../relay/contracts";
 import type { RelaySession } from "../relay/session";
+import type { PageNavigation } from "../navigation/service";
 import type { ComposerSession } from "../messages/composer-session";
 import type { OutgoingMessage } from "../messages/outgoing-message";
 import type { Panels } from "../panels/service";
@@ -537,6 +538,16 @@ export type WorkspaceSlots = Readonly<{
   headerActions?: true;
   trailing?: true;
   aside?: true;
+}>;
+/** The ordinary Solo New chat editor in a plugin-owned page. */
+export type NewChatProps = Readonly<{
+  visit: PageNavigation;
+  initialWorkspaceId?: string | undefined;
+  initialAgentPubkey?: string | undefined;
+  onCreated(result: {
+    channelId: string;
+    requestedWorkspaceId?: string | undefined;
+  }): void;
 }>;
 /** A page-owned conversation with the host's reader, composer, and side pane. */
 export type ConversationWorkspaceProps = {

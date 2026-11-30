@@ -83,7 +83,7 @@ Each line is the main call. Read the types for every field.
 | `settingsCards` | A Settings destination | `ctx.settingsCards.register({ id, title, component })`. The host supplies navigation and the column, not a heading. |
 | `accountActions` | An account menu entry | `ctx.accountActions.register({ id, title, component })` |
 | `sidebarSections` (optional) | A Team sidebar section | `register({ version: 1, id, title, icon, rows, select })` |
-| `conversation` | Composer and message UI | `registerAccessory`, `registerMessage`, `registerMessageAction`, `registerLink`, `registerLinkPreview` (a link-preview renderer that needs setup first adds `status()`, `subscribe(listener)` and `settings`, its Settings card id; while `status()` is `"needs-setup"` the host draws a card that opens that Settings card), `registerSendGate`, and host components under `ctx.conversation.ui` (Markdown, DocumentEditor, ImageViewer, MembersDialog, Workspace) |
+| `conversation` | Composer and message UI | `registerAccessory`, `registerMessage`, `registerMessageAction`, `registerLink`, `registerLinkPreview` (a link-preview renderer that needs setup first adds `status()`, `subscribe(listener)` and `settings`, its Settings card id; while `status()` is `"needs-setup"` the host draws a card that opens that Settings card), `registerSendGate`, and host components under `ctx.conversation.ui` (Markdown, DocumentEditor, ImageViewer, MembersDialog, Workspace, NewChat) |
 | `agents` | Agent tools and instructions | `ctx.agents.addTool({ name, description, inputSchema, call })`; `addInstructions({ id, text })`; `wake`; hooks need `host.agentHooks` |
 | `shortcuts` | Key bindings | `ctx.shortcuts.register({ id, title, binding, run })` |
 | `navigation` | Open a destination | `await ctx.navigation.open({ version: 1, kind: "plugin", pluginId, pageId? })` |
@@ -301,3 +301,9 @@ Channel panels can use `panels.useTabTitle`.
 - Expecting `plugin_reload` to apply a `manifest.host` change.
 - Invalid ids, or an unknown manifest key.
 - Expecting React state to survive a reload, or a dragged-in folder to be reloadable.
+
+### Embedded New chat
+
+`ctx.conversation.ui.NewChat` is optional. Pass the page's dedicated `navigation` visit and, optionally, `initialWorkspaceId` and `initialAgentPubkey`. Buzz renders its ordinary Solo editor, using the same saved draft slot as Messages for the launch workspace. Only one editor writes that slot in a window. The page owns Back and placement; leaving a written draft keeps it under Buzz's normal draft rules.
+
+`onCreated({ channelId, requestedWorkspaceId })` fires once when the create is confirmed for the live visit. The workspace is the choice at Send, which may differ from the initial value. Creation, roster visibility, workspace filing and first-message delivery are separate: wait for the joined chat and confirmed filing before opening a `Workspace`. Refused creation uses Buzz's native draft recovery. Older hosts without `NewChat` can open the Messages `solo-draft` route.
