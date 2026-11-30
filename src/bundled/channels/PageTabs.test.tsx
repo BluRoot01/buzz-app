@@ -254,6 +254,9 @@ it.each(["archive", "guest"])(
     expect(page.open({ channelId, threadId: "root" })).toBe(true);
     expect(screen.getByText(`thread in ${channelId}`)).toBeVisible();
     expect(page.close({ channelId, threadId: "root" })).toBe(true);
+    // Under Inline, Open link opens as a click does, so only a pane
+    // setting opens its tab here.
+    setThreadPlacementPreference("side");
     expect(page.link(channelId, "root")).toBe(true);
     expect(screen.getByText(`thread in ${channelId}`)).toBeVisible();
   },

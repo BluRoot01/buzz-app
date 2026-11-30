@@ -1,7 +1,8 @@
 import { finalizeEvent } from "nostr-tools";
+import { npubEncode } from "nostr-tools/nip19";
 import { hoverMessage } from "./message-actions.mjs";
 import { test, expect } from "./fixture.mjs";
-import { open } from "./timeline.mjs";
+import { activate, open } from "./timeline.mjs";
 import { animationsSettled } from "./animations.mjs";
 
 const localAgentKey =
@@ -16,6 +17,47 @@ test.use({
   historyCounts: { alpha: 2, beta: 1 },
   localAgentActivity: true,
 });
+
+test.describe("Inline agent profiles", () => {
+  test.use({ threadPlacement: "inline" });
+
+  test("an owned agent profile can close or move to the side panel", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    await page.waitForFunction(
+      (key) => !!window.localAgentFixture?.services().agents.find(key),
+      localAgentKey,
+    );
+    app.append(
+      "primary",
+      "alpha",
+      `[@Local tester](nostr:${npubEncode(localAgentKey)})`,
+    );
+    const mention = page.getByRole("button", {
+      name: "View Local tester profile",
+      exact: true,
+    });
+    const profile = page.getByRole("dialog", { name: "Profile", exact: true });
+    const close = profile.getByRole("button", { name: "Close", exact: true });
+    await activate(mention);
+    await expect(
+      profile.getByRole("heading", { name: "Local tester", exact: true }),
+    ).toBeVisible();
+    await expect(close).toHaveCount(1);
+    await close.click();
+    await expect(profile).toHaveCount(0);
+
+    await activate(mention);
+    await profile.getByRole("button", { name: "Move to side panel" }).click();
+    await expect(profile).toHaveCount(0);
+    await expect(
+      page.getByRole("tab", { name: "Local tester", exact: true }),
+    ).toBeVisible();
+  });
+});
+
 test("local agent receipt, work and failure agree across sidebar, thread and exact message", async ({
   page,
   app,
