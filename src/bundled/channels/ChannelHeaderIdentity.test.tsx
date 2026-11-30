@@ -30,7 +30,7 @@ const header = (isPrivate?: boolean) =>
     <ChannelHeaderIdentity
       session={session}
       channelId="channel"
-      name="wen"
+      name="Alpha"
       private={isPrivate}
       access={memberAccess(undefined)}
     />,
@@ -38,10 +38,10 @@ const header = (isPrivate?: boolean) =>
 
 it("shows the sidebar's lock beside a private channel's name", () => {
   header(true);
-  expect(screen.getByText("wen").previousElementSibling?.tagName).toBe("svg");
+  expect(screen.getByText("Alpha").previousElementSibling?.tagName).toBe("svg");
 });
 
 it("shows no lock beside a public channel's name", () => {
   header();
-  expect(screen.getByText("wen").previousElementSibling).toBeNull();
+  expect(screen.getByText("Alpha").previousElementSibling).toBeNull();
 });
