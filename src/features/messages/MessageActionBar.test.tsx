@@ -1027,3 +1027,72 @@ it("opens a list's menu from the keyboard and keeps its focus in the list", asyn
   fireEvent.keyDown(menu, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(control));
 });
+
+it("hides a revealed floating toolbar when a side workspace mounts over it", async () => {
+  pointerMedia();
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  const show = vi.fn();
+  const hide = vi.fn();
+  HTMLElement.prototype.showPopover = show;
+  HTMLElement.prototype.hidePopover = hide;
+  let frontElement: Element | null = null;
+  const originalElementsFromPoint = document.elementsFromPoint;
+  document.elementsFromPoint = () => (frontElement ? [frontElement] : []);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.hasAttribute("data-panel-workspace"))
+        return new DOMRect(0, 0, 400, 600);
+      if (this.hasAttribute("data-main-workspace"))
+        return new DOMRect(0, 0, 400, 600);
+      return new DOMRect(20, 40, 200, 30);
+    },
+  );
+  function WorkspaceRow({ sideOpen }: { sideOpen: boolean }) {
+    const rowRef = useRef<HTMLDivElement>(null);
+    return (
+      <>
+        <div data-main-workspace="">
+          <div ref={rowRef} data-testid="row">
+            <div data-message-action-anchor="">Hello</div>
+            <MessageActionBar rowRef={rowRef} copyText={() => "Hello"} />
+          </div>
+        </div>
+        {sideOpen && (
+          <div data-panel-workspace="">
+            <div data-testid="side-pane">Thread</div>
+          </div>
+        )}
+      </>
+    );
+  }
+  try {
+    const view = render(<WorkspaceRow sideOpen={false} />);
+    const row = screen.getByTestId("row");
+    fireEvent.pointerEnter(row);
+    fireEvent.pointerOver(screen.getByText("Hello"));
+    expect(row.hasAttribute("data-actions-revealed")).toBe(true);
+    expect(show).toHaveBeenCalled();
+    hide.mockClear();
+
+    view.rerender(<WorkspaceRow sideOpen />);
+    frontElement = screen.getByTestId("side-pane");
+    // Let the DOM mutation observer invalidate the cached workspaces before rAF.
+    await act(async () => {
+      await Promise.resolve();
+      const pending = frames.splice(0);
+      for (const callback of pending) callback(16);
+    });
+    expect(hide).toHaveBeenCalled();
+    expect(row.hasAttribute("data-actions-revealed")).toBe(false);
+  } finally {
+    document.elementsFromPoint = originalElementsFromPoint;
+    Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+    Reflect.deleteProperty(HTMLElement.prototype, "hidePopover");
+    vi.unstubAllGlobals();
+  }
+});

@@ -3785,3 +3785,84 @@ it("reveals a completed step selected by an exact thread link", async () => {
     screen.getByRole("button", { name: /Collapse activity history/ }),
   ).toBeVisible();
 });
+
+it("anchors older pages on a visible top-level reply when an earlier branch is expanded", () => {
+  const h = messagesHarness();
+  const branchParent = {
+    ...row,
+    id: "reply-branch",
+    content: "branch parent",
+    createdAt: 10,
+    createdAtMs: 10_000,
+    threadRootId: row.id,
+    replyParentId: row.id,
+  };
+  const branchChild = {
+    ...row,
+    id: "reply-child",
+    content: "branch child",
+    createdAt: 11,
+    createdAtMs: 11_000,
+    threadRootId: row.id,
+    replyParentId: branchParent.id,
+  };
+  const topLevel = {
+    ...row,
+    id: "reply-top",
+    content: "top level reply",
+    createdAt: 12,
+    createdAtMs: 12_000,
+    threadRootId: row.id,
+    replyParentId: row.id,
+  };
+  const olderReply = {
+    ...row,
+    id: "reply-older",
+    content: "older reply",
+    createdAt: 5,
+    createdAtMs: 5_000,
+    threadRootId: row.id,
+    replyParentId: row.id,
+  };
+  h.snapshot.direction = "older";
+  h.snapshot.canLoadMore = true;
+  h.snapshot.replies = [branchParent, branchChild, topLevel];
+  const section = h.render();
+
+  fireEvent.click(
+    within(section).getByRole("button", { name: "View 1 reply" }),
+  );
+  expect(within(section).getByText("branch child")).toBeVisible();
+
+  let shifted = 0;
+  const rect = (top: number, height: number) =>
+    new DOMRect(0, top, 400, height);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this === h.element) return rect(0, 600);
+      if (this.tagName === "OL") return rect(-400 + shifted, 1200);
+      const id =
+        this.dataset.messageId ??
+        (this.tagName === "LI"
+          ? this.querySelector<HTMLElement>("[data-message-id]")?.dataset
+              .messageId
+          : undefined);
+      if (id === olderReply.id) return rect(-700 + shifted, 300);
+      if (id === branchParent.id)
+        return rect(-400 + shifted, this.tagName === "LI" ? 300 : 120);
+      if (id === branchChild.id) return rect(-250 + shifted, 100);
+      if (id === topLevel.id) return rect(100 + shifted, 120);
+      return rect(-500, 80);
+    },
+  );
+
+  fireEvent.wheel(section, { deltaY: -1 });
+  h.scroll(500);
+  expect(h.view.loadMore).toHaveBeenCalledOnce();
+
+  shifted = 300;
+  h.resize(4300);
+  h.snapshot.replies = [olderReply, branchParent, branchChild, topLevel];
+  h.render();
+  expect(h.element.scrollTop).toBe(800);
+});
