@@ -3321,12 +3321,27 @@ export class AgentRunners {
       job.channelId ??
       event.tags.find(([key]) => key === "h")?.[1];
     if (!scope || !channelId) return;
-    const threadRootId = threadReference(event)?.rootId;
     const channel = this.host.channel(agent, event);
-    const thread =
-      threadRootId &&
-      (trigger.type === "mention" ||
-        (channel?.channelType !== "solo" && channel?.channelType !== "dm"));
+    // A mention's work is where its turn will be, by the turn's own rule:
+    // a thread on a top-level mention, from the start, or where a resumed
+    // turn was placed. `placed` moves it if a plugin places the turn
+    // elsewhere. A DM is answered at its top level, so its work stays there.
+    const place =
+      trigger.type === "mention" && channel?.channelType !== "dm"
+        ? placeOf(
+            trigger,
+            channelId,
+            channel?.channelType === "solo",
+            job.placed?.placement,
+          )
+        : undefined;
+    const threadRootId =
+      place && "root" in place ? place.root : threadReference(event)?.rootId;
+    const thread = place
+      ? "root" in place
+      : threadRootId &&
+        channel?.channelType !== "solo" &&
+        channel?.channelType !== "dm";
     const soloChat =
       channel?.channelType === "solo" &&
       !channel.cached &&
@@ -3888,6 +3903,8 @@ export class AgentRunners {
                 // While a route chooses, its Stop calls this one too.
                 if (!selecting) job.work?.interruptible(stop);
               },
+              action: (eventId: string, observedAt?: number) =>
+                job.work?.action(eventId, observedAt),
               step: (tool: string, target?: string, origin?: StepOrigin) =>
                 job.work?.step(tool, target, origin),
             }
@@ -4522,6 +4539,9 @@ export class AgentRunners {
             resumable,
             entry(!!nativePlacement || savedNative !== undefined),
           );
+        // Its activity follows, as the typing does.
+        if (decided && trigger.type === "mention")
+          work?.placed("root" in decided ? decided.root : undefined);
       },
       pinNativePlacement: () => {
         if (holds <= 0 || !resumable || nativePlacement) return;
