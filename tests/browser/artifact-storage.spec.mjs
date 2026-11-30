@@ -31,6 +31,124 @@ async function open(page, url) {
   await page.waitForFunction(() => !!window.artifactTest);
 }
 
+test("runs scoped artifact reads and committed hints in a revocable plugin worker", async ({
+  page,
+  storageUrl,
+}) => {
+  await open(page, storageUrl);
+  const result = await page.evaluate(async () => {
+    const fixture = await window.artifactTest.setupWorker();
+    const query = { index: "archive", value: "false", limit: 1 };
+    const broken = fixture.launch(undefined, undefined, "export {}");
+    await new Promise((resolve) =>
+      broken.signal.addEventListener("abort", resolve, { once: true }),
+    );
+    const worker = fixture.launch();
+    const error = (operation) => {
+      try {
+        operation();
+        return null;
+      } catch (failure) {
+        return failure.message;
+      }
+    };
+    const otherPlugin = error(() => fixture.otherPlugin());
+    const duplicate = error(() => fixture.launch());
+    const first = await fixture.ask(worker, "page", query);
+    const second = await fixture.ask(worker, "page", {
+      ...query,
+      after: first.result.next,
+    });
+    const lookup = await fixture.ask(worker, "getMany", ["c", "a", "missing"]);
+    const wide = await fixture.ask(worker, "page", { ...query, limit: 101 });
+    const changed = fixture.receive(worker);
+    await fixture.pin();
+    const committed = await changed;
+    const gaining = fixture.receive(worker);
+    fixture.grant("denied");
+    const reset = await gaining;
+    const granted = await fixture.ask(worker, "getMany", ["a"]);
+
+    const late = [];
+    worker.subscribe((value) => late.push(value));
+    worker.postMessage({ method: "getMany", argument: ["b"] });
+    fixture.revoke("allowed");
+    const revoked = worker.signal.aborted;
+    const closed = error(() => worker.postMessage(null));
+    const replacement = fixture.launch();
+    const filtered = await fixture.ask(replacement, "getMany", ["a", "b"]);
+    fixture.endBinding();
+    const bindingEnded = replacement.signal.aborted;
+
+    const account = fixture.launch();
+    fixture.switchScope("other-viewer", "https://worker.test");
+    const switchedAccount = account.signal.aborted;
+    const sameRelay = fixture.launch();
+    const otherAccount = await fixture.ask(sameRelay, "getMany", ["a", "c"]);
+    fixture.switchScope("worker-viewer", "https://other-worker.test");
+    const switchedCommunity = sameRelay.signal.aborted;
+    const sameAccount = fixture.launch();
+    const otherRelay = await fixture.ask(sameAccount, "getMany", ["a", "c"]);
+    await fixture.stopPlugin();
+
+    return {
+      loadFailure: broken.signal.reason.message,
+      otherPlugin,
+      duplicate,
+      first,
+      second,
+      lookup,
+      wide,
+      committed,
+      reset,
+      granted,
+      revoked,
+      late,
+      closed,
+      filtered,
+      bindingEnded,
+      switchedAccount,
+      otherAccount,
+      switchedCommunity,
+      otherRelay,
+      disabled: sameAccount.signal.aborted,
+    };
+  });
+  expect(result.loadFailure).toContain("export start(context)");
+  expect(result.otherPlugin).toContain("owned by this plugin");
+  expect(result.duplicate).toContain("already open");
+  expect(result.first).toEqual({
+    inWorker: true,
+    result: { entries: [], next: expect.any(String) },
+  });
+  expect(result.second.result.entries.map(({ record }) => record.id)).toEqual([
+    "b",
+  ]);
+  expect(result.lookup.result).toEqual([
+    expect.objectContaining({ record: expect.objectContaining({ id: "c" }) }),
+    undefined,
+    undefined,
+  ]);
+  expect(result.wide.error).toContain("1 to 100");
+  expect(result.committed).toMatchObject({
+    ids: ["b"],
+    entries: [{ preference: { pinned: true } }],
+  });
+  expect(result.reset).toEqual({ reset: true });
+  expect(result.granted.result[0].record.id).toBe("a");
+  expect(result.revoked).toBe(true);
+  expect(result.closed).toContain("access changed");
+  expect(result.late).toEqual([]);
+  expect(result.filtered.result[0].record.id).toBe("a");
+  expect(result.filtered.result[1]).toBeUndefined();
+  expect(result.bindingEnded).toBe(true);
+  expect(result.switchedAccount).toBe(true);
+  expect(result.otherAccount.result).toEqual([undefined, undefined]);
+  expect(result.switchedCommunity).toBe(true);
+  expect(result.otherRelay.result).toEqual([undefined, undefined]);
+  expect(result.disabled).toBe(true);
+});
+
 // Real IndexedDB completion, restart and BroadcastChannel cannot be proved in a DOM emulator.
 test("commits across windows and survives offline restart with isolated scopes", async ({
   page,

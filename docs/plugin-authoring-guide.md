@@ -152,6 +152,36 @@ close it after a pick. Messages under the overlay are not marked read.
 
 For `ctx.agents.ui.Transcript`, give each turn a unique `turnId` that stays the same across reads. Return a new turn when it changes. Leave previously returned turns and their items untouched.
 
+### Background artifact reads
+
+On hosts with `ctx.artifactStorage.openWorker`, a plugin can read and project
+one existing artifact collection in a dedicated worker. Pass the collection
+returned by `ctx.artifactStorage.open`, a binding's abort signal, and a
+self-contained JavaScript module as a string. Bundle it into `plugin.js` and
+give the worker module a named `start(context)` export. On older hosts, keep
+using the collection API and the existing view.
+
+`start` receives `artifacts`, `postMessage`, and `subscribe`. Register
+subscriptions before the first asynchronous read. The app and worker
+exchange structured-clone messages. Use the messages for visible results and
+queries. The worker can read up to 100 rows at a time with `artifacts.page`
+or look up 100 IDs with `artifacts.getMany`. A page can be empty after
+access filtering and still have a `next` cursor. Cursors apply to the same
+index and value in that worker. A missing or inaccessible lookup is
+`undefined` at the matching input position.
+
+Subscribe to `artifacts.subscribeChanges` before scanning and buffer hints
+during the scan. After a committed change, re-read the changed IDs. A reset
+requires a new scan. Buzz reads the existing store in the worker and checks
+the current session's access to each shared record's channel. The collection
+and the existing host services still own writes and sync. Workers run
+trusted plugin code under the existing plugin trust model.
+
+Share the worker handle across consumers of the collection. Unsubscribe when
+a view closes. Clear visible and retained data when the handle's `signal`
+aborts. Buzz stops the worker when the binding or the collection ends, or
+when the session loses access to a channel whose records it released.
+
 ### Installed plugin artifact hash
 
 The optional `pluginInstaller` service has an optional `getInstallationArtifactHash(id)` capability on newer hosts. It returns only the native SHA-256 recorded for that plugin's catalogued revision. The lookup and subscription read catalog state; neither rehashes the current package file, so an `available` result is not a fresh integrity check. The `PluginInstallationArtifactHash` result type is exported from `@buzz/author`:

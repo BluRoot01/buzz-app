@@ -47,6 +47,46 @@ export type ArtifactPage = Readonly<{
   entries: readonly ArtifactEntry[];
   next?: Readonly<{ order: string; id: string }>;
 }>;
+export type ArtifactWorkerPageQuery = Omit<ArtifactPageQuery, "after"> &
+  Readonly<{ after?: string }>;
+export type ArtifactWorkerPage = Readonly<{
+  entries: readonly ArtifactEntry[];
+  /** An opaque cursor for the same index and value, in this worker only. */
+  next?: string;
+}>;
+export type ArtifactWorker<
+  ToWorker = unknown,
+  FromWorker = unknown,
+> = Readonly<{
+  postMessage(message: ToWorker): void;
+  subscribe(listener: (message: FromWorker) => void): () => void;
+  /** Aborts on close, load failure or loss of the binding or its access. */
+  signal: AbortSignal;
+  close(): void;
+}>;
+export type ArtifactWorkerContext<
+  FromHost = unknown,
+  ToHost = unknown,
+> = Readonly<{
+  artifacts: Readonly<{
+    scope: ArtifactCollection["scope"];
+    /** At most 100 rows. A filtered page can be empty and still have a cursor. */
+    page(query: ArtifactWorkerPageQuery): Promise<ArtifactWorkerPage>;
+    /** At most 100 IDs. Missing or unreadable entries are undefined in place. */
+    getMany(
+      ids: readonly string[],
+    ): Promise<readonly (ArtifactEntry | undefined)[]>;
+    /** Subscribe before reading. On reset, discard the resulting view and scan again. */
+    subscribeChanges(
+      listener: (change: ArtifactCollectionChange) => void,
+    ): () => void;
+  }>;
+  postMessage(message: ToHost): void;
+  subscribe(listener: (message: FromHost) => void): () => void;
+}>;
+export type ArtifactWorkerStart<FromHost = unknown, ToHost = unknown> = (
+  context: ArtifactWorkerContext<FromHost, ToHost>,
+) => void | Promise<void>;
 export type ArtifactImport = Readonly<{
   records?: readonly Readonly<{ id: string; local: JsonValue }>[];
   preferences?: readonly Readonly<{ id: string; value: JsonValue }>[];

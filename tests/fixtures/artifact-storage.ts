@@ -1,6 +1,10 @@
+import { Context } from "@deepseek-ai/cordis";
+import { ArtifactStorageService } from "../../src/features/artifact-storage/service";
 import { createArtifactStore } from "../../src/features/artifact-storage/store";
 import type {
+  ArtifactCollection,
   ArtifactCollectionDefinition,
+  ArtifactWorker,
   HostArtifactCollection,
 } from "../../src/features/artifact-storage/types";
 const stores: ReturnType<typeof createArtifactStore>[] = [];
@@ -22,7 +26,165 @@ const definition: ArtifactCollectionDefinition = {
     ];
   },
 };
+
+const workerSource = `
+export function start({ artifacts, postMessage, subscribe }) {
+  artifacts.subscribeChanges(async (change) => {
+    if ("reset" in change) postMessage(change);
+    else postMessage({ ...change, entries: await artifacts.getMany(change.ids) });
+  });
+  subscribe(async ({ method, argument }) => {
+    try {
+      const result = await artifacts[method](argument);
+      postMessage({ result, inWorker: typeof document === "undefined" });
+    } catch (error) {
+      postMessage({ error: error.message });
+    }
+  });
+}
+`;
+
+async function setupWorker() {
+  const root = new Context();
+  let viewer = "worker-viewer";
+  let origin = "https://worker.test";
+  let generation = 1;
+  const granted = new Set(["allowed"]);
+  const scopes = new Set<() => void>();
+  const discovery = new Set<() => void>();
+  const revocations = new Set<(ids: readonly string[]) => void>();
+  const session = {
+    artifacts: {
+      workerAccess: {
+        active: () => true,
+        canRead: (id: string) => granted.has(id),
+        subscribeRevocations(listener: (ids: readonly string[]) => void) {
+          revocations.add(listener);
+          return () => revocations.delete(listener);
+        },
+        subscribeDiscovery(listener: () => void) {
+          discovery.add(listener);
+          return () => discovery.delete(listener);
+        },
+      },
+    },
+  };
+  function subscribe(listener: () => void) {
+    scopes.add(listener);
+    return () => scopes.delete(listener);
+  }
+  root.provide("relay", {
+    snapshot: () => ({ viewer, origin, status: "ready", generation, session }),
+    subscribe,
+  });
+  root.provide("communityReader", {
+    snapshot: () => ({ viewer, selected: origin }),
+    subscribe,
+  });
+  const storage = new ArtifactStorageService(root);
+  let host!: HostArtifactCollection;
+  storage.onOpen((entry) => {
+    host = entry.collection;
+  });
+  const activation = root
+    .extend({ pluginOwner: { id: "test.worker", revision: "one" } })
+    .plugin({
+      apply() {},
+    });
+  await activation.await();
+  const plugin = activation.ctx;
+  let collection = plugin.artifactStorage.open(definition);
+  const refresh = await host.beginRefresh("test");
+  const shared = [
+    { id: "a", channelId: "denied" },
+    { id: "b", channelId: "allowed" },
+  ].map((record) => ({
+    ...record,
+    type: definition.type,
+    revision: { id: `head-${record.id}`, content: "{}" },
+  }));
+  await host.applyBatch({
+    source: "test",
+    refresh,
+    records: shared,
+    availability: shared.map(({ id, revision }) => ({
+      id,
+      expectedRevision: revision.id,
+      value: { state: "available" },
+    })),
+  });
+  await collection.importBatch({
+    records: [{ id: "c", local: { title: "Local" } }],
+  });
+  let binding = new AbortController();
+  const launch = (
+    context = plugin,
+    handle: ArtifactCollection = collection,
+    source = workerSource,
+  ) => {
+    const storage = context.artifactStorage;
+    if (!storage.openWorker) throw new Error("Artifact worker is unavailable");
+    return storage.openWorker(handle, {
+      source,
+      signal: binding.signal,
+    });
+  };
+  const receive = (worker: ArtifactWorker) =>
+    new Promise((resolve, reject) => {
+      worker.signal.throwIfAborted();
+      const abort = () => {
+        stop();
+        reject(worker.signal.reason);
+      };
+      const stop = worker.subscribe((value) => {
+        stop();
+        worker.signal.removeEventListener("abort", abort);
+        resolve(value);
+      });
+      worker.signal.addEventListener("abort", abort, { once: true });
+    });
+  return {
+    launch,
+    receive,
+    ask(worker: ArtifactWorker, method: string, argument: unknown) {
+      const response = receive(worker);
+      worker.postMessage({ method, argument });
+      return response;
+    },
+    otherPlugin() {
+      const other = root.extend({
+        pluginOwner: { id: "test.other", revision: "one" },
+      });
+      return launch(other);
+    },
+    grant(id: string) {
+      granted.add(id);
+      for (const listener of discovery) listener();
+    },
+    revoke(id: string) {
+      granted.delete(id);
+      for (const listener of revocations) listener([id]);
+    },
+    pin() {
+      return collection.preferences.update("b", () => ({ pinned: true }));
+    },
+    endBinding() {
+      binding.abort();
+      binding = new AbortController();
+    },
+    switchScope(nextViewer: string, nextOrigin: string) {
+      viewer = nextViewer;
+      origin = nextOrigin;
+      generation++;
+      for (const listener of scopes) listener();
+      collection = plugin.artifactStorage.open(definition);
+    },
+    stopPlugin: () => activation.dispose(),
+  };
+}
+
 const api = {
+  setupWorker,
   open(
     viewer = "viewer",
     relay = "relay",

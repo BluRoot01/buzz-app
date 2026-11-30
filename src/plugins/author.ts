@@ -237,6 +237,13 @@ export type {
 
 export type { ArtifactStorage } from "../features/artifact-storage/service";
 export type {
+  ArtifactWorker,
+  ArtifactWorkerContext,
+  ArtifactWorkerPage,
+  ArtifactWorkerPageQuery,
+  ArtifactWorkerStart,
+} from "../features/artifact-storage/types";
+export type {
   AgentExecution,
   AgentExecutionBinding,
   AgentExecutionProvider,

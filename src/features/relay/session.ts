@@ -326,6 +326,10 @@ export function createRelaySession(
   // Access changes update every owned snapshot before invoking subscribers.
   // A subscriber of one projection may synchronously read any other projection.
   let revoking = 0;
+  const artifactAccessListeners = new Set<(ids?: readonly string[]) => void>();
+  function artifactAccessChanged(ids?: readonly string[]) {
+    for (const listener of artifactAccessListeners) listener(ids);
+  }
   const notifications = new Set<() => void>();
   const notify = (listener: () => void) => {
     if (revoking) notifications.add(listener);
@@ -607,6 +611,7 @@ export function createRelaySession(
       if (--revoking === 0) {
         const pending = [...notifications];
         notifications.clear();
+        artifactAccessChanged(ids);
         for (const listener of pending) notify(listener);
         for (const revoked of [...followRevocations]) revoked();
       }
@@ -3457,6 +3462,28 @@ export function createRelaySession(
      * this relay has no sync; use read() with `artifact: "current"` instead.
      * Dispose with the plugin's scope. */
     artifacts: {
+      /** Scope and channel checks for the host's persisted artifact reader. */
+      workerAccess: {
+        active: () => !closed && !cacheClearing && !options.cachedOnly,
+        canRead(id: string) {
+          const channel = channels.queries.get?.(id);
+          return (
+            !!channel &&
+            canAccess(id) &&
+            !channel.cached &&
+            !channel.pending &&
+            !channel.metadataPending &&
+            !channel.metadataCached
+          );
+        },
+        subscribeRevocations(listener: (ids?: readonly string[]) => void) {
+          artifactAccessListeners.add(listener);
+          return () => {
+            artifactAccessListeners.delete(listener);
+          };
+        },
+        subscribeDiscovery: channels.queries.subscribeList,
+      },
       sync(filter: unknown): ArtifactSyncView {
         if (closed || artifactSyncs.size >= ARTIFACT_SYNC_MAX_VIEWS)
           throw new Error("Artifact sync capacity unavailable");
@@ -4472,6 +4499,7 @@ export function createRelaySession(
       // Keep memory admission closed through asynchronous and overlapping purges.
       cacheClearing++;
       try {
+        artifactAccessChanged();
         accessEpoch++;
         cancelUploads();
         cacheClearEpoch++;
@@ -4520,6 +4548,8 @@ export function createRelaySession(
     },
     dispose() {
       closed = true;
+      artifactAccessChanged();
+      artifactAccessListeners.clear();
       resumes.clear();
       stopLiveRecovery();
       recovery?.dispose();

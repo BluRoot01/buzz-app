@@ -27,7 +27,7 @@ type StoredPreference = { value: JsonValue };
 // Bound both transaction hints and queued delivery, including unusually long IDs.
 const MAX_CHANGE_IDS = 512;
 const MAX_CHANGE_CHARACTERS = 16_384;
-function changeBuffer() {
+export function artifactChangeBuffer() {
   let ids = new Set<string>();
   let characters = 0;
   let reset = false;
@@ -83,7 +83,7 @@ function receivedChange(data: unknown): ArtifactCollectionChange | undefined {
       change.ids.length <= MAX_CHANGE_IDS &&
       change.ids.every((id) => typeof id === "string" && id.length > 0)
     ) {
-      const buffer = changeBuffer();
+      const buffer = artifactChangeBuffer();
       buffer.add({ ids: change.ids });
       return buffer.take();
     }
@@ -131,6 +131,23 @@ function sameRefresh(
 
 /** Same IndexedDB transaction boundary as the relay journals. No head-cache eviction. */
 export function createArtifactStore(viewer: string, relay: string) {
+  return createStore(viewer, relay, false);
+}
+
+export function openArtifactReader(
+  scope: { viewer: string; relay: string },
+  owner: string,
+  definition: Omit<ArtifactCollectionDefinition, "project">,
+) {
+  const store = createStore(scope.viewer, scope.relay, true);
+  const { page, getMany } = store.collection(owner, {
+    ...definition,
+    project: () => [],
+  });
+  return { page, getMany };
+}
+
+function createStore(viewer: string, relay: string, readOnly: boolean) {
   if (!viewer || !relay)
     throw new Error("Artifact storage needs an identity and relay");
   const scope = relayPartition(relay, viewer);
@@ -144,6 +161,10 @@ export function createArtifactStore(viewer: string, relay: string) {
         const request = indexedDB.open(DB, 3);
         let blocked = false;
         request.onupgradeneeded = () => {
+          if (readOnly) {
+            request.transaction?.abort();
+            return;
+          }
           const db = request.result;
           if (db.objectStoreNames.contains("members"))
             db.deleteObjectStore("members");
@@ -217,6 +238,8 @@ export function createArtifactStore(viewer: string, relay: string) {
     signal?: AbortSignal,
   ): Promise<T> {
     signal?.throwIfAborted();
+    if (readOnly && mode !== "readonly")
+      throw new Error("Artifact reader cannot write");
     const db = await database();
     signal?.throwIfAborted();
     if (closed) throw new Error("Artifact storage closed");
@@ -274,7 +297,11 @@ export function createArtifactStore(viewer: string, relay: string) {
   function collection(
     owner: string,
     definition: ArtifactCollectionDefinition,
-  ): HostArtifactCollection {
+  ): HostArtifactCollection & {
+    getMany(
+      ids: readonly string[],
+    ): Promise<readonly (ArtifactEntry | undefined)[]>;
+  } {
     if (closed) throw new Error("Artifact storage closed");
     if (
       !owner ||
@@ -295,7 +322,7 @@ export function createArtifactStore(viewer: string, relay: string) {
     const changeListeners = new Set<
       (change: ArtifactCollectionChange) => void
     >();
-    const pending = changeBuffer();
+    const pending = artifactChangeBuffer();
     let scheduled = false;
     const notifyChanges = (change: ArtifactCollectionChange | undefined) => {
       if (disposed || !change || !changeListeners.size) return;
@@ -313,19 +340,21 @@ export function createArtifactStore(viewer: string, relay: string) {
       });
     };
     const channelName = `${DB}:${JSON.stringify(prefix)}`;
-    const channel = new BroadcastChannel(channelName);
+    const channel = readOnly ? undefined : new BroadcastChannel(channelName);
     const changed = () => {
       for (const listener of listeners)
         queueMicrotask(() => {
           if (!disposed && listeners.has(listener)) listener();
         });
     };
-    channel.onmessage = (event) => {
-      changed();
-      notifyChanges(receivedChange(event.data));
-    };
     const resetChanges = () => notifyChanges({ reset: true });
-    channel.onmessageerror = resetChanges;
+    if (channel) {
+      channel.onmessage = (event) => {
+        changed();
+        notifyChanges(receivedChange(event.data));
+      };
+      channel.onmessageerror = resetChanges;
+    }
     const resume = () => {
       if (document.visibilityState === "visible") resetChanges();
     };
@@ -337,6 +366,7 @@ export function createArtifactStore(viewer: string, relay: string) {
       window.addEventListener("pageshow", restore);
     }
     const publish = (change?: ArtifactCollectionChange) => {
+      if (!channel) return;
       const message = { version: 1, change: change ?? null };
       if (!disposed) {
         changed();
@@ -390,51 +420,53 @@ export function createArtifactStore(viewer: string, relay: string) {
       );
     }
     let upgraded = false;
-    const ready = transact<void>(
-      "readwrite",
-      STORES,
-      (tx, then, done) => {
-        const metadata = tx.objectStore("metadata");
-        then(metadata.get(key("schema")), (schema) => {
-          if (schema?.type && schema.type !== definition.type)
-            throw new Error("Artifact collection type changed");
-          if (schema?.version === definition.version) {
-            done();
-            return;
-          }
-          if (schema?.version > definition.version)
-            throw new Error("Artifact collection requires a newer plugin");
-          upgraded = !!schema;
-          metadata.delete(key("source"));
-          metadata.delete(key("refresh"));
-          metadata.delete(key("checkpoint"));
-          const request = tx.objectStore("records").openCursor(range(prefix));
-          then(request, (cursor) => {
-            if (!cursor) {
-              metadata.put({
-                scope,
-                collection,
-                key: "schema",
-                version: definition.version,
-                type: definition.type,
-              });
+    const prepare = () =>
+      transact<void>(
+        "readwrite",
+        STORES,
+        (tx, then, done) => {
+          const metadata = tx.objectStore("metadata");
+          then(metadata.get(key("schema")), (schema) => {
+            if (schema?.type && schema.type !== definition.type)
+              throw new Error("Artifact collection type changed");
+            if (schema?.version === definition.version) {
               done();
               return;
             }
-            then(
-              tx.objectStore("preferences").get(key(cursor.value.id)),
-              (pref: StoredPreference | undefined) =>
-                reindex(tx, then, cursor.value, pref?.value, () =>
-                  cursor.continue(),
-                ),
-            );
+            if (schema?.version > definition.version)
+              throw new Error("Artifact collection requires a newer plugin");
+            upgraded = !!schema;
+            metadata.delete(key("source"));
+            metadata.delete(key("refresh"));
+            metadata.delete(key("checkpoint"));
+            const request = tx.objectStore("records").openCursor(range(prefix));
+            then(request, (cursor) => {
+              if (!cursor) {
+                metadata.put({
+                  scope,
+                  collection,
+                  key: "schema",
+                  version: definition.version,
+                  type: definition.type,
+                });
+                done();
+                return;
+              }
+              then(
+                tx.objectStore("preferences").get(key(cursor.value.id)),
+                (pref: StoredPreference | undefined) =>
+                  reindex(tx, then, cursor.value, pref?.value, () =>
+                    cursor.continue(),
+                  ),
+              );
+            });
           });
-        });
-      },
-      lifetime.signal,
-    ).then(() => {
-      if (upgraded) publish({ reset: true });
-    });
+        },
+        lifetime.signal,
+      ).then(() => {
+        if (upgraded) publish({ reset: true });
+      });
+    const ready = readOnly ? Promise.resolve() : prepare();
     // Keep an unopened handle's initialization rejection observable by its first operation.
     void ready.catch(() => {});
     async function run<T>(
@@ -518,7 +550,7 @@ export function createArtifactStore(viewer: string, relay: string) {
         preference: JsonValue | undefined,
       ) => { row: Row; preference?: JsonValue },
       next: () => void,
-      changes: ReturnType<typeof changeBuffer>,
+      changes: ReturnType<typeof artifactChangeBuffer>,
     ) {
       if (!id) throw new Error("Artifact identity is empty");
       then(tx.objectStore("records").get(key(id)), (saved: Row | undefined) => {
@@ -566,14 +598,31 @@ export function createArtifactStore(viewer: string, relay: string) {
         items[at++]?.();
       };
     }
-    const handle: HostArtifactCollection = {
+    const handle = {
       scope: Object.freeze({ viewer, relay, partition: scope }),
-      get: (id) =>
+      get: (id: string) =>
         run<ArtifactEntry | undefined>(
           "readonly",
           ["metadata", "records", "preferences"],
           (tx, then, done) => readEntry(tx, then, id, done),
         ),
+      getMany(ids: readonly string[]) {
+        return run<readonly (ArtifactEntry | undefined)[]>(
+          "readonly",
+          ["metadata", "records", "preferences"],
+          (tx, then, done) => {
+            const entries: (ArtifactEntry | undefined)[] = [];
+            let remaining = ids.length;
+            if (!remaining) done(entries);
+            ids.forEach((id, index) => {
+              readEntry(tx, then, id, (entry) => {
+                entries[index] = entry;
+                if (--remaining === 0) done(entries);
+              });
+            });
+          },
+        );
+      },
       page(query: ArtifactPageQuery) {
         const limit = query.limit ?? 100;
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000)
@@ -633,7 +682,7 @@ export function createArtifactStore(viewer: string, relay: string) {
               ),
           ),
         async update(id, change) {
-          const changes = changeBuffer();
+          const changes = artifactChangeBuffer();
           await run<void>("readwrite", STORES, (tx, then, done) =>
             mutate(
               tx,
@@ -648,7 +697,7 @@ export function createArtifactStore(viewer: string, relay: string) {
         },
       },
       async importBatch(batch: ArtifactImport) {
-        const changes = changeBuffer();
+        const changes = artifactChangeBuffer();
         await run<void>("readwrite", STORES, (tx, then, done) => {
           const jobs: (() => void)[] = [];
           const next = series(jobs);
@@ -829,7 +878,7 @@ export function createArtifactStore(viewer: string, relay: string) {
         publish();
       },
       async applyBatch(batch: ArtifactBatch, signal) {
-        const changes = changeBuffer();
+        const changes = artifactChangeBuffer();
         await run<void>(
           "readwrite",
           STORES,
@@ -921,9 +970,13 @@ export function createArtifactStore(viewer: string, relay: string) {
           document.removeEventListener("visibilitychange", resume);
           window.removeEventListener("pageshow", restore);
         }
-        channel.close();
+        channel?.close();
         collections.delete(handle);
       },
+    } satisfies HostArtifactCollection & {
+      getMany(
+        ids: readonly string[],
+      ): Promise<readonly (ArtifactEntry | undefined)[]>;
     };
     collections.add(handle);
     return handle;

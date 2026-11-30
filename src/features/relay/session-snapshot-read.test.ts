@@ -254,6 +254,7 @@ it("refuses remote pages on a cached-only session", async () => {
   await expect(
     owner.session.readRemote([{ kinds: [9], limit: 50 }]),
   ).rejects.toThrow(/Reconnect/);
+  expect(owner.session.artifacts.workerAccess.active()).toBe(false);
   expect(query).not.toHaveBeenCalled();
 });
 
@@ -282,7 +283,12 @@ it("does not complete a held remote page across a membership revocation", async 
   });
   owners.push(owner);
   const discovery = [{ kinds: [39000, 39002], limit: 10 }];
+  const access = owner.session.artifacts.workerAccess;
+  expect(access.canRead(channel)).toBe(false);
   await owner.session.read(discovery);
+  expect(access.canRead(channel)).toBe(true);
+  const revoked = vi.fn(() => access.canRead(channel));
+  const off = access.subscribeRevocations(revoked);
   const read = owner.session.readRemote([
     { kinds: [9], "#h": [channel], limit: 50 },
   ]);
@@ -292,9 +298,11 @@ it("does not complete a held remote page across a membership revocation", async 
     members = [];
     time++;
     await owner.session.read(discovery);
+    expect(revoked.mock.results.map(({ value }) => value)).toContain(false);
     held.resolve([message(viewer, channel, "formerly accessible", 1700000000)]);
     await rejected;
   } finally {
+    off();
     held.resolve([]);
   }
 });
