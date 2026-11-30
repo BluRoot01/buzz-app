@@ -15,16 +15,22 @@ mod macos {
         runtime::{AnyObject, ProtocolObject, Sel},
         sel, DefinedClass, MainThreadOnly,
     };
-    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+    use objc2_app_kit::{
+        NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType,
+        NSImage,
+    };
     use objc2_foundation::{
-        MainThreadMarker, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString,
-        NSURLErrorCancelled, NSURLErrorDomain, NSURLRequest, NSURL,
+        MainThreadMarker, NSDictionary, NSError, NSObject, NSObjectProtocol, NSPoint,
+        NSProcessInfo, NSRange, NSString, NSURLErrorCancelled, NSURLErrorDomain, NSURLRequest,
+        NSURL,
     };
     use objc2_web_kit::{
         WKFrameInfo, WKMediaCaptureType, WKNavigation, WKNavigationDelegate, WKPermissionDecision,
         WKSecurityOrigin, WKUIDelegate, WKWebView,
     };
     use wry::{WebView, WebViewExtMacOS};
+
+    use super::super::{BrowserInput, BrowserModifier};
 
     define_class!(
         #[unsafe(super(NSObject))]
@@ -533,6 +539,138 @@ mod macos {
         }
     }
 
+    /// The window point of a spot in the guest, given as fractions of its size.
+    fn spot(view: &WKWebView, x: f64, y: f64) -> NSPoint {
+        let bounds = view.bounds();
+        let down = if view.isFlipped() { y } else { 1.0 - y };
+        view.convertPoint_toView(
+            NSPoint::new(
+                bounds.origin.x + x * bounds.size.width,
+                bounds.origin.y + down * bounds.size.height,
+            ),
+            None,
+        )
+    }
+
+    /// The virtual key and characters of a named key or a single character.
+    fn key_of(key: &str) -> Option<(u16, String)> {
+        const NAMED: [(&str, u16, &str); 14] = [
+            ("Enter", 36, "\r"),
+            ("Tab", 48, "\t"),
+            ("Escape", 53, "\u{1b}"),
+            ("Backspace", 51, "\u{7f}"),
+            ("Delete", 117, "\u{f728}"),
+            ("Space", 49, " "),
+            ("ArrowUp", 126, "\u{f700}"),
+            ("ArrowDown", 125, "\u{f701}"),
+            ("ArrowLeft", 123, "\u{f702}"),
+            ("ArrowRight", 124, "\u{f703}"),
+            ("Home", 115, "\u{f729}"),
+            ("End", 119, "\u{f72b}"),
+            ("PageUp", 116, "\u{f72c}"),
+            ("PageDown", 121, "\u{f72d}"),
+        ];
+        // ANSI layout positions, which is what a page reads as the key's code.
+        const PLAIN: &str = "asdfhgzxcv\u{0}bqweryt123465=97-80]ou[ip\u{0}lj'k;\\,/nm.";
+        if let Some((_, code, characters)) = NAMED.iter().find(|(name, ..)| *name == key) {
+            return Some((*code, (*characters).into()));
+        }
+        let mut characters = key.chars();
+        let character = characters.next().filter(|_| characters.next().is_none())?;
+        let code = PLAIN
+            .chars()
+            .position(|plain| plain != '\0' && plain == character.to_ascii_lowercase())?;
+        Some((code as u16, character.to_string()))
+    }
+
+    /// Does `input` in the guest as its viewer would, without taking the
+    /// keyboard from wherever the viewer is typing.
+    pub fn input(guest: &WebView, input: &BrowserInput) -> Result<(), String> {
+        let view = guest.webview();
+        let window = view.window().ok_or("The page is not in a window")?;
+        let now = NSProcessInfo::processInfo().systemUptime();
+        match input {
+            BrowserInput::Click { x, y } => {
+                if !(0.0..=1.0).contains(x) || !(0.0..=1.0).contains(y) {
+                    return Err("x and y are fractions of the view, from 0 to 1".into());
+                }
+                let at = spot(&view, *x, *y);
+                for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+                    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                        kind,
+                        at,
+                        NSEventModifierFlags::empty(),
+                        now,
+                        window.windowNumber(),
+                        None,
+                        0,
+                        1,
+                        1.0,
+                    )
+                    .ok_or("The click could not be made")?;
+                    if kind == NSEventType::LeftMouseDown {
+                        view.mouseDown(&event);
+                    } else {
+                        view.mouseUp(&event);
+                    }
+                }
+            }
+            BrowserInput::Text { text } => {
+                let text = NSString::from_str(text);
+                // NSNotFound: at the insertion point.
+                let nowhere = NSRange::new(isize::MAX as usize, 0);
+                let _: () = unsafe {
+                    msg_send![&*view, insertText: &*text as &AnyObject, replacementRange: nowhere]
+                };
+            }
+            BrowserInput::Key { key, modifiers } => {
+                let (code, plain) = key_of(key).ok_or_else(|| {
+                    format!("{key} is not a key this can press: use one character or a name such as Enter, Tab, Escape, Backspace, ArrowDown or PageDown")
+                })?;
+                let mut flags = NSEventModifierFlags::empty();
+                for modifier in modifiers {
+                    flags |= match modifier {
+                        BrowserModifier::Shift => NSEventModifierFlags::Shift,
+                        BrowserModifier::Control => NSEventModifierFlags::Control,
+                        BrowserModifier::Alt => NSEventModifierFlags::Option,
+                        BrowserModifier::Meta => NSEventModifierFlags::Command,
+                    };
+                }
+                // With Control a letter arrives as its control character.
+                let typed = match plain.chars().next() {
+                    Some(letter)
+                        if flags.contains(NSEventModifierFlags::Control)
+                            && letter.is_ascii_alphabetic() =>
+                    {
+                        char::from(letter.to_ascii_uppercase() as u8 - 64).to_string()
+                    }
+                    _ => plain.clone(),
+                };
+                for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+                    let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                        kind,
+                        NSPoint::new(0.0, 0.0),
+                        flags,
+                        now,
+                        window.windowNumber(),
+                        None,
+                        &NSString::from_str(&typed),
+                        &NSString::from_str(&plain),
+                        false,
+                        code,
+                    )
+                    .ok_or("The key could not be pressed")?;
+                    if kind == NSEventType::KeyDown {
+                        view.keyDown(&event);
+                    } else {
+                        view.keyUp(&event);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn png(image: &NSImage) -> Result<Vec<u8>, String> {
         image
             .TIFFRepresentation()
@@ -698,7 +836,7 @@ pub(super) fn resize_guest(
 #[cfg(target_os = "macos")]
 pub(super) use macos::{
     back, capture, current_url, deny_permissions, focused, forward, fullscreen, in_host_window,
-    install_builderlab_cookie, leave_fullscreen, load, loading, observe_fullscreen,
+    input, install_builderlab_cookie, leave_fullscreen, load, loading, observe_fullscreen,
     observe_navigation, set_media_suspended, Fullscreen,
 };
 #[cfg(target_os = "macos")]
@@ -768,6 +906,11 @@ pub(super) fn capture(_guest: &WebView, done: impl FnOnce(Result<Vec<u8>, String
     done(Err(
         "Taking a picture of a page is supported only on macOS".into()
     ));
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn input(_guest: &WebView, _input: &super::BrowserInput) -> Result<(), String> {
+    Err("Acting in a page is supported only on macOS".into())
 }
 
 #[cfg(not(target_os = "macos"))]

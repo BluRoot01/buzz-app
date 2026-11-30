@@ -54,6 +54,7 @@ function fakePlatform(): BrowserPlatform {
       error: null,
     })),
     capture: vi.fn(async () => "cGljdHVyZQ=="),
+    input: vi.fn(async () => {}),
     detach: vi.fn(async () => {}),
     openExternal: vi.fn(async () => {}),
   };
@@ -329,6 +330,9 @@ it("hides while its tab is covered and shows when it is selected again", async (
   );
   // Nobody can see the page, so nobody is given its picture.
   await expect(page.current?.capture()).rejects.toThrow("not showing");
+  await expect(
+    page.current?.input({ type: "text", text: "hi" }),
+  ).rejects.toThrow("not showing");
   pane.removeAttribute("data-covered");
   pane.removeAttribute("inert");
   await waitFor(() =>
@@ -342,6 +346,11 @@ it("hides while its tab is covered and shows when it is selected again", async (
   await expect(page.current?.capture()).resolves.toEqual({
     data: "cGljdHVyZQ==",
     type: "image/png",
+  });
+  await page.current?.input({ type: "key", key: "Enter" });
+  expect(platform.input).toHaveBeenCalledWith(expect.any(String), {
+    type: "key",
+    key: "Enter",
   });
 });
 

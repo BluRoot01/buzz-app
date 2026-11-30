@@ -239,6 +239,7 @@
     "allow-browser-action",
     "allow-browser-status",
     "allow-browser-capture",
+    "allow-browser-input",
     "core:app:allow-version",
     "core:event:allow-listen",
     "core:event:allow-unlisten",

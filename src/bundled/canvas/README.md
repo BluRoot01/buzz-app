@@ -18,8 +18,9 @@ any member's change is shared.
 Agents use `canvas_read`, `canvas_open`, `canvas_update`, `canvas_close` and
 `canvas_drive`, which give an agent a description of each view. With
 `canvas_look` an agent sees a browser view you have showing as a picture, your
-signed-in pages included, and the canvas says who looked. This needs the
-desktop app on macOS.
+signed-in pages included, and with `canvas_act` it clicks, types or presses a
+key in that view. The canvas says who looked or acted. Both need the desktop
+app on macOS.
 
 A canvas is saved in its conversation, so its members and the relay operator
 can read it. It is not end-to-end encrypted. Saving requires a community that

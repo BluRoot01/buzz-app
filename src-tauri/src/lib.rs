@@ -18,8 +18,8 @@ mod qr;
 mod quit_signal;
 mod sharing;
 use browser::{
-    browser_action, browser_attach, browser_capture, browser_detach, browser_navigate,
-    browser_set_bounds, browser_set_media_suspended, browser_status,
+    browser_action, browser_attach, browser_capture, browser_detach, browser_input,
+    browser_navigate, browser_set_bounds, browser_set_media_suspended, browser_status,
 };
 mod agent_state;
 mod app_agents;
@@ -1339,7 +1339,8 @@ pub fn run() {
                 browser_navigate,
                 browser_action,
                 browser_status,
-                browser_capture
+                browser_capture,
+                browser_input
             ];
             let mesh_commands = mesh_compute::commands();
             // Browser embeds a real native view; existing commands also support MockRuntime.

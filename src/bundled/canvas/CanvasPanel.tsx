@@ -18,14 +18,14 @@ import {
   type CanvasItem,
   type CanvasScene,
 } from "./scene";
-import type { ChannelLooks } from "./looks";
+import type { ChannelLooks, Look } from "./looks";
 import type { CanvasChannel } from "./store";
 import type { CanvasViews } from "./view";
 import styles from "./CanvasPanel.module.css";
 
 type Edit = (scene: CanvasScene) => CanvasScene;
 
-/** How long the canvas says an agent looked at it. */
+/** How long the canvas says an agent looked at it or acted in it. */
 const LOOKED = 8000;
 
 /** Applies each edit that still makes sense: a view it changed may be gone. */
@@ -60,12 +60,12 @@ export function CanvasPanel({
   // Set while this viewer looks around alone instead of following the driver:
   // the scene they left, and what they have done to it since.
   const [own, setOwn] = useState<{ base: CanvasScene; edits: Edit[] }>();
-  // Who just looked at a view here, shown for a while.
-  const [looked, setLooked] = useState<string>();
+  // Who just looked at or acted in a view here, shown for a while.
+  const [looked, setLooked] = useState<{ by: string; did: Look }>();
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = looks?.watch((_item, by) => {
-      setLooked(by);
+    const stop = looks?.watch((_item, by, did) => {
+      setLooked({ by, did });
       clearTimeout(timer);
       timer = setTimeout(() => setLooked(undefined), LOOKED);
     });
@@ -114,7 +114,7 @@ export function CanvasPanel({
   };
   const driverName = driver ? name(driver) : "";
   const status = looked
-    ? `${name(looked)} looked at this view.`
+    ? `${name(looked.by)} ${looked.did === "acted" ? "acted in" : "looked at"} this view.`
     : driving
       ? "You are driving. Followers see what you see."
       : following
@@ -146,7 +146,9 @@ export function CanvasPanel({
           update={(next) =>
             change((current) => updateItem(current, views, item.id, next))
           }
-          offerPicture={looks && ((take) => looks.offer(item.id, take))}
+          offerPicture={
+            looks && ((take, act) => looks.offer(item.id, take, act))
+          }
         />
       </div>
     );

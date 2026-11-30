@@ -440,6 +440,12 @@ export function BrowserHostView({
           type: "image/png",
         };
       },
+      input: async (input) => {
+        const sessionId = session.current;
+        if (!sessionId || !sessions.shows(sessionId))
+          throw new Error("This page is not showing now.");
+        await platform.input(sessionId, input);
+      },
     }),
     [platform, sessions],
   );

@@ -795,6 +795,53 @@ fn fit_capture(png: &[u8]) -> Result<Vec<u8>, String> {
     Ok(fitted.into_inner())
 }
 
+/// What someone asked to act does in a page: a click at a spot given as
+/// fractions of the view, text at the insertion point, or one key.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum BrowserInput {
+    Click {
+        x: f64,
+        y: f64,
+    },
+    Text {
+        text: String,
+    },
+    Key {
+        key: String,
+        #[serde(default)]
+        modifiers: Vec<BrowserModifier>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BrowserModifier {
+    Shift,
+    Control,
+    Alt,
+    Meta,
+}
+
+/// Clicks, types or presses a key in the page, as its viewer would. The main
+/// webview decides who may ask.
+#[tauri::command]
+pub async fn browser_input(
+    app: AppHandle,
+    session_id: String,
+    input: BrowserInput,
+) -> Result<(), String> {
+    on_main_thread(&app, move || {
+        with_browser(&session_id, |browser| {
+            if platform::fullscreen(&browser.guest) {
+                return Err("The page is fullscreen".into());
+            }
+            platform::input(&browser.guest, &input)
+        })
+    })
+    .await
+}
+
 /// A base64 PNG of what the page shows now. The main webview decides who may
 /// ask; the guest itself is never told.
 #[tauri::command]

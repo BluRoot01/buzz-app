@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import type { TakePicture } from "./looks";
+import type { ActInView, TakePicture } from "./looks";
 
 /** What a view receives. It renders from `state` alone, so a follower's copy
  * shows what the driver's does. */
@@ -9,9 +9,12 @@ export type CanvasViewProps<S> = {
   interactive: boolean;
   /** Report a change the viewer made, such as a navigation or a map move. */
   update(next: S): void;
-  /** Offers a picture of what this viewer sees, for an agent asked to look.
-   * Returns how to withdraw it. Only a view that can picture itself calls it. */
-  offerPicture?: ((take: TakePicture) => () => void) | undefined;
+  /** Offers a picture of what this viewer sees, for an agent asked to look,
+   * and a way to act in it when the view has one. Returns how to withdraw
+   * them. Only a view that can picture itself calls it. */
+  offerPicture?:
+    | ((take: TakePicture, act?: ActInView) => () => void)
+    | undefined;
 };
 
 /** One kind of thing a canvas can hold. `state` is plain JSON the type owns. */

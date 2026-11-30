@@ -91,10 +91,16 @@ function HostPage({
   offer.current = offerPicture;
   useEffect(
     () =>
-      offer.current?.(async () => {
-        if (!page.current) throw new Error("This page is not showing now.");
-        return page.current.capture();
-      }),
+      offer.current?.(
+        async () => {
+          if (!page.current) throw new Error("This page is not showing now.");
+          return page.current.capture();
+        },
+        async (input) => {
+          if (!page.current) throw new Error("This page is not showing now.");
+          return page.current.input(input);
+        },
+      ),
     [],
   );
   // A new address from someone else is a new guest: the host view keeps the

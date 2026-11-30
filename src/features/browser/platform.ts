@@ -1,4 +1,4 @@
-import type { BuilderlabViewerSession } from "./api";
+import type { BrowserInput, BuilderlabViewerSession } from "./api";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 const MAX_URL_BYTES = 2048;
 const encoder = new TextEncoder();
@@ -90,6 +90,8 @@ export interface BrowserPlatform {
   status(sessionId: string): Promise<BrowserStatus>;
   /** A base64 PNG of what the page shows now. */
   capture(sessionId: string): Promise<string>;
+  /** Clicks, types or presses a key in the page, as its viewer would. */
+  input(sessionId: string, input: BrowserInput): Promise<void>;
   detach(sessionId: string): Promise<void>;
   /** Opens `url` in the system browser, outside Buzz. */
   openExternal(url: string): Promise<void>;
@@ -192,6 +194,7 @@ export function createBrowserPlatform(): BrowserPlatform {
     status: (sessionId) =>
       invoke<BrowserStatus>("browser_status", { sessionId }),
     capture: (sessionId) => invoke<string>("browser_capture", { sessionId }),
+    input: (sessionId, input) => invoke("browser_input", { sessionId, input }),
     detach: (sessionId) => invoke("browser_detach", { sessionId }),
     openExternal: async (url) =>
       invoke("plugin:opener|open_url", { url: normalizedUrl(url) }),

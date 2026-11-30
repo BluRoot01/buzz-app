@@ -12,12 +12,28 @@ export type BuilderlabViewerSession = Readonly<
 /** A picture of a page: base64 `data` of media type `type`. */
 export type BrowserCapture = Readonly<{ data: string; type: string }>;
 
+/** Something done in a page as its viewer would do it. A click's `x` and `y`
+ * are fractions of the view from its top left, so they hold for a picture of
+ * any size. `text` goes in at the insertion point. `key` is one character or
+ * a name such as Enter, Tab, Escape, Backspace, ArrowDown or PageDown. */
+export type BrowserInput =
+  | Readonly<{ type: "click"; x: number; y: number }>
+  | Readonly<{ type: "text"; text: string }>
+  | Readonly<{
+      type: "key";
+      key: string;
+      modifiers?: readonly ("shift" | "control" | "alt" | "meta")[];
+    }>;
+
 /** What whoever shows a browser view can ask of it, through `ref`. */
 export type BrowserViewHandle = Readonly<{
   /** A picture of the page as the viewer sees it now, sign-ins included, so
    * tell the viewer when it is taken. Refused while the view isn't showing
    * the page. */
   capture(): Promise<BrowserCapture>;
+  /** Acts in the page with the viewer's sign-ins, so tell the viewer when it
+   * does. Refused while the view isn't showing the page. */
+  input(input: BrowserInput): Promise<void>;
 }>;
 
 export type BrowserViewProps = Readonly<{

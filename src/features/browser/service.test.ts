@@ -18,6 +18,7 @@ function platform(available: boolean): BrowserPlatform {
     action: vi.fn(),
     status: vi.fn(),
     capture: vi.fn(),
+    input: vi.fn(async () => {}),
     detach: vi.fn(),
     openExternal: vi.fn(),
   };
