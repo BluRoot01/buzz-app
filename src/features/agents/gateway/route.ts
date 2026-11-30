@@ -167,6 +167,7 @@ export class GatewayRoutes {
    * never reuses a revision. */
   private readonly revisions = new Map<AgentKey, number>();
   private readonly listeners = new Map<AgentKey, Set<() => void>>();
+  private readonly everyListener = new Set<() => void>();
   private request: GatewayRequest | undefined;
   /** This launch's harness list from a plugin (`selectHarnesses`), in place
    * of each access check's: a promise until it settles, then its list, or
@@ -387,6 +388,36 @@ export class GatewayRoutes {
     return this.routeFor(key);
   }
 
+  /** Whether the membership's route is eligible now and enables
+   * `harness`: pending, blocked, external or a harness it doesn't list is
+   * no. */
+  routesHarness(key: AgentKey, harness: string) {
+    const route = this.routeFor(key);
+    return route.kind === "eligible" && route.harnesses.includes(harness);
+  }
+
+  /** Whether `owner` has a membership on `origin` whose route is eligible
+   * now and enables `harness` (`routesHarness`): for what applies to an
+   * agent `owner` has yet to create there. With none there, no. */
+  harnessIn(origin: string, owner: string, harness: string) {
+    for (const member of this.members.values())
+      if (
+        member.origin === origin &&
+        member.owner === owner &&
+        this.routesHarness(member.key, harness)
+      )
+        return true;
+    return false;
+  }
+
+  /** Hears when any membership's route may have changed. */
+  subscribeRoutes(listener: () => void) {
+    this.everyListener.add(listener);
+    return () => {
+      this.everyListener.delete(listener);
+    };
+  }
+
   subscribeRoute(key: AgentKey, listener: () => void) {
     const set = this.listeners.get(key) ?? new Set();
     set.add(listener);
@@ -570,6 +601,7 @@ export class GatewayRoutes {
 
   private notify(key: AgentKey) {
     for (const listener of [...(this.listeners.get(key) ?? [])]) listener();
+    for (const listener of [...this.everyListener]) listener();
   }
 }
 
