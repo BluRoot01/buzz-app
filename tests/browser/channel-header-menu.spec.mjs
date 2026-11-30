@@ -209,21 +209,16 @@ test("header actions use the full-size menu and retain pane/dialog focus owners"
     exact: true,
   });
   await copy.scrollIntoViewIfNeeded();
-  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  const copyStatus = settings.getByRole("status");
+  await expect(copyStatus).toBeEmpty();
   await copy.click();
-  await expect(page.getByRole("tooltip")).toHaveText("Channel ID copied");
-  await expect(settings.getByText("Channel ID copied")).toHaveCount(0);
+  await expect(copyStatus).toHaveText("Copied");
   if (browserName === "chromium") {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
       channelId,
     );
   }
-  // Once dismissed, a previous copy result must not reopen on hover/focus.
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("tooltip")).toHaveCount(0);
-  await page.mouse.move(0, 0);
-  await copy.hover();
-  await expect(page.getByRole("tooltip")).toHaveCount(0);
+  await expect(copyStatus).toBeEmpty();
   await settings.screenshot({
     path: testInfo.outputPath("channel-details-actions.png"),
   });

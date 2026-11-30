@@ -288,58 +288,39 @@ it("copies the exact channel ID with keyboard access and reports success", async
   const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   render(idPanel());
   const copy = screen.getByRole("button", { name: "Copy channel id" });
-  expect(copy).toHaveAttribute("aria-haspopup", "false");
-  expect(copy).toHaveTextContent(
-    "Channel ID11111111-1111-4111-8111-111111111111",
+  const status = screen.getByRole("status");
+  expect(status).toBeEmptyDOMElement();
+  expect(copy).toHaveAccessibleDescription(
+    "11111111-1111-4111-8111-111111111111",
   );
-  expect(copy.querySelector("svg")?.parentElement).toHaveAttribute(
-    "aria-hidden",
-    "true",
-  );
-  expect(copy.querySelector("svg")).toHaveAttribute("width", "0.875rem");
-  await user.hover(copy);
-  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   copy.focus();
-  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   await user.keyboard("{Enter}");
   expect(write).toHaveBeenCalledExactlyOnceWith(
     "11111111-1111-4111-8111-111111111111",
   );
-  expect(await screen.findByRole("tooltip")).toHaveTextContent(
-    "Channel ID copied",
-  );
+  expect(status).toHaveTextContent("Copied");
   expect(copy).toHaveFocus();
-  await user.keyboard("{Escape}");
-  await waitFor(() =>
-    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument(),
-  );
-  await user.unhover(copy);
-  await user.hover(copy);
-  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 });
 
-it("keeps the ID visible after clipboard denial and supports retry", async () => {
+it("reveals the full channel ID after clipboard denial and supports retry", async () => {
   const user = userEvent.setup();
   const write = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValueOnce(new Error("denied"))
     .mockResolvedValue();
-  render(idPanel("alpha"));
+  render(idPanel());
   const copy = screen.getByRole("button", { name: "Copy channel id" });
   await user.click(copy);
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Couldn’t copy channel ID. Try again.",
+    "Couldn’t copy channel ID. Try again or select the ID below.",
   );
-  expect(screen.getByText("alpha")).toBeVisible();
-  expect(
-    screen.queryByRole("button", { name: "Canvas" }),
-  ).not.toBeInTheDocument();
-  expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  const fallback = screen.getByRole("code");
+  expect(fallback).toBeVisible();
+  expect(fallback).toHaveTextContent("11111111-1111-4111-8111-111111111111");
   expect(copy).toBeEnabled();
   await user.click(copy);
-  expect(await screen.findByRole("tooltip")).toHaveTextContent(
-    "Channel ID copied",
-  );
+  expect(screen.getByRole("status")).toHaveTextContent("Copied");
+  expect(fallback).not.toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(write).toHaveBeenCalledTimes(2);
 });
@@ -392,13 +373,11 @@ it.each(["resolve", "reject"])(
         outcome === "resolve" ? resolve() : reject(new Error("denied")),
       );
     }
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
-    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Copy channel id" }));
     expect(write).toHaveBeenLastCalledWith("beta");
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Channel ID copied",
-    );
+    expect(screen.getByRole("status")).toHaveTextContent("Copied");
   },
 );
 
