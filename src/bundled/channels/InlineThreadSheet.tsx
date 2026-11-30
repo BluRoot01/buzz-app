@@ -127,6 +127,7 @@ export function InlineThreadSheet({
                   linkNavigation={linkNavigation}
                   focusRequest={focusRequest}
                   onResolvedRoot={onResolvedRoot}
+                  threadRootId={rootId}
                 />
                 <LayerReader channelId={confirmed.id} />
               </ComposerScopeProvider>
