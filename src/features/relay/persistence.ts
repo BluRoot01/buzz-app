@@ -43,9 +43,9 @@ export class StartupCacheOverBudget extends Error {
 }
 
 type RosterChanges = {
-  removalFor?: (channel: string) => RosterRemoval | undefined;
-  signedRemovals?: () => Iterable<SignedRemovalVersion>;
-  includesGrant?: (channel: string) => boolean;
+  removalFor?: ((channel: string) => RosterRemoval | undefined) | undefined;
+  signedRemovals?: (() => Iterable<SignedRemovalVersion>) | undefined;
+  includesGrant?: ((channel: string) => boolean) | undefined;
   mergePeerUpdates?: boolean;
 };
 
