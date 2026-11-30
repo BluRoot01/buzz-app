@@ -9,8 +9,8 @@ import {
 } from "../../shared/design-system/ui/PanelHeader";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import {
-  useCallback,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -38,7 +38,12 @@ import { useMediaElementSource } from "./use-media-element-source";
 import { isNativeMediaSource } from "./attachment-source";
 import { MediaContextMenu } from "./MediaContextMenu";
 import { MediaActionAnnouncements } from "./MediaActionAnnouncements";
-import { type PlaybackHandoff, usePlaybackHandoff } from "./playback-handoff";
+import {
+  liveKey,
+  type PlaybackHandoff,
+  useBorrowedMedia,
+  useLiveMediaOwner,
+} from "./live-media";
 
 export type MediaPlayback = Readonly<{
   attachmentUrl: string;
@@ -58,10 +63,11 @@ type MediaAttachmentProps = {
   compact?: boolean;
   overlayCount?: number;
   label?: string;
-  /** Shares a video's playback between a message's brief and its reader. */
+  /** A details message's video: its brief's player is the one live player,
+   * and its reader borrows it rather than load the video again. */
   handoff?: PlaybackHandoff | undefined;
-  /** Whether a reader holds the playback it took from this brief, and will
-   * hand it back. Must be stable. */
+  /** Whether a reader has borrowed this brief's player, and will give it
+   * back. Must be stable. */
   onLent?: ((lent: boolean) => void) | undefined;
 };
 
@@ -124,14 +130,9 @@ export function MediaAttachment({
   const [currentTime, setCurrentTime] = useState(seekTo ?? 0);
   const [playing, setPlaying] = useState(false);
   const [started, setStarted] = useState(false);
-  // Handed a video that has played, it shows no poster again: its own frame,
-  // or a still of the one it was handed until then.
-  const [handed, setHanded] = useState(false);
   const still = useRef<HTMLSpanElement>(null);
-  const takeOver = useCallback((posterless: boolean) => {
-    setStarted(true);
-    if (posterless) setHanded(true);
-  }, []);
+  const home = useRef<HTMLSpanElement>(null);
+  const slot = useRef<HTMLSpanElement>(null);
   const [failed, setFailed] = useState(false);
   const captured = source ? openingFrame(source) : undefined;
   const openingSeek = useRef<{ time: number; capture: number }>(undefined);
@@ -157,27 +158,43 @@ export function MediaAttachment({
     active ? videoSource : undefined,
     () => setFailed(true),
   );
-  usePlaybackHandoff(
-    video,
+  const live =
     handoff &&
-      attachment.kind === "video" &&
-      !compact &&
-      source &&
-      !failed &&
-      !element.unavailable
-      ? `${handoff.messageId}\n${attachment.url}`
-      : undefined,
-    {
-      reader: !!handoff?.reader,
-      active,
-      started,
-      start: takeOver,
-      still,
-      onLent,
-    },
+    attachment.kind === "video" &&
+    !compact &&
+    source &&
+    !failed &&
+    !element.unavailable
+      ? liveKey(handoff, attachment.url)
+      : undefined;
+  const brief = !!handoff && !handoff.reader;
+  const { host, lent } = useLiveMediaOwner(brief ? live : undefined, video, {
+    ...(brief && { home, still }),
+    onLent,
+  });
+  const borrowed = useBorrowedMedia(brief ? undefined : live, slot);
+  // A reader shows the brief's player as its own.
+  useLayoutEffect(() => {
+    if (!borrowed) return;
+    const sync = () => {
+      setPlaying(!borrowed.paused && !borrowed.ended);
+      if (!borrowed.paused || borrowed.currentTime > 0) setStarted(true);
+      setCurrentTime(borrowed.currentTime);
+    };
+    sync();
+    const events = ["play", "pause", "ended", "timeupdate", "seeked"];
+    for (const name of events) borrowed.addEventListener(name, sync);
+    return () => {
+      for (const name of events) borrowed.removeEventListener(name, sync);
+    };
+  }, [borrowed]);
+  const controlled = useMemo(
+    () =>
+      borrowed instanceof HTMLVideoElement ? { current: borrowed } : video,
+    [borrowed],
   );
   const viewMedia = (seconds: number) => {
-    video.current?.pause();
+    (borrowed ?? video.current)?.pause();
     if (onOpenReview) onOpenReview(attachment, seconds);
     else setViewerOpen(true);
   };
@@ -305,7 +322,7 @@ export function MediaAttachment({
         source && isNativeMediaSource(source) ? "anonymous" : undefined
       }
       src={videoSource}
-      poster={handed ? undefined : visiblePreview}
+      poster={visiblePreview}
       preload={compact ? "metadata" : preload}
       playsInline
       style={previewStyle}
@@ -480,6 +497,7 @@ export function MediaAttachment({
             data-color-mode="dark"
           >
             {!started &&
+              !borrowed &&
               (preview ? (
                 <img
                   className={styles.mediaPoster}
@@ -490,11 +508,20 @@ export function MediaAttachment({
               ) : (
                 capturedPreview && <CapturedPoster frame={capturedPreview} />
               ))}
-            {videoElement}
-            {handoff && (
+            {borrowed ? (
+              <span ref={slot} style={{ display: "contents" }} />
+            ) : host && live ? (
+              <>
+                <span ref={home} style={{ display: "contents" }} />
+                {createPortal(videoElement, host)}
+              </>
+            ) : (
+              videoElement
+            )}
+            {brief && (
               <span ref={still} className={styles.mediaStill} aria-hidden />
             )}
-            {active && <VideoControls videoRef={video} inline />}
+            {active && !lent && <VideoControls videoRef={controlled} inline />}
             <span className={styles.mediaExpand}>
               <IconButton
                 size="compact"

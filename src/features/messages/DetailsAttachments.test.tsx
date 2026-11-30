@@ -169,20 +169,18 @@ it("plays a details message's audio on in the dialog that opens it whole, and ba
   fireEvent.click(screen.getByRole("button", { name: "Play voice.mp3" }));
   brief.currentTime = 42;
   fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  // The row's clip falls silent, and the dialog's plays on from its place
-  // rather than offer Play at 0:00.
+  // The dialog plays the row's own clip on from its place: it loads no copy
+  // and offers no Play at 0:00.
   const dialog = within(screen.getByRole("dialog"));
-  const reader = screen.getByRole("dialog").querySelector("audio");
-  if (!reader) throw new Error("Missing reader audio");
-  expect(brief.paused).toBe(true);
-  expect(reader.paused).toBe(false);
-  expect(reader.currentTime).toBe(42);
+  expect(screen.getByRole("dialog").querySelector("audio")).toBeNull();
+  expect(brief.paused).toBe(false);
   expect(dialog.getByText("00:42")).toBeInTheDocument();
 
-  Object.defineProperty(reader, "readyState", { value: 1 });
-  fireEvent.loadedMetadata(reader);
   fireEvent.click(dialog.getByRole("button", { name: "Pause voice.mp3" }));
-  reader.currentTime = 50;
+  expect(brief.paused).toBe(true);
+  brief.currentTime = 50;
+  fireEvent.timeUpdate(brief);
+  expect(dialog.getByText("00:50")).toBeInTheDocument();
   fireEvent.click(dialog.getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(brief.currentTime).toBe(50);
@@ -279,7 +277,7 @@ it("draws no player in the reader for a video the row shows as a gallery tile", 
 it("keeps a row mounted while a reader plays its video, to take it back", async () => {
   const release = vi.fn();
   const keepMounted = vi.fn(() => release);
-  render(row([video], { keepMounted }));
+  const chat = render(row([video], { keepMounted }));
   const brief = document.querySelector("video");
   if (!brief) throw new Error("Missing brief video");
   fireEvent.click(screen.getByRole("button", { name: "Play video" }));
@@ -295,10 +293,14 @@ it("keeps a row mounted while a reader plays its video, to take it back", async 
       handoff={{ messageId: "root", reader: true }}
     />,
   );
-  expect(brief.paused).toBe(true);
+  // The reader shows the row's own player, which plays on.
+  expect(reader.container.querySelector("video")).toBe(brief);
+  expect(chat.container.contains(brief)).toBe(false);
+  expect(brief.paused).toBe(false);
   await later();
   expect(release).not.toHaveBeenCalled();
   reader.unmount();
+  expect(chat.container.contains(brief)).toBe(true);
   expect(brief.paused).toBe(false);
   await later();
   expect(release).not.toHaveBeenCalled();

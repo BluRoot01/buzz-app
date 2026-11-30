@@ -627,13 +627,13 @@ function MessageRowContent({
       setMediaPlaying([...attachmentLists.current].some(playingIn));
     };
   }, []);
-  // A reader that took a video's playback from this row hands it back here
-  // when it closes. The row's own player is paused meanwhile.
+  // A reader that borrowed this row's player gives it back here when it
+  // closes. Meanwhile the player plays in the reader, outside the row's DOM.
   const [lent, setLent] = useState(0);
   const trackLent = useCallback((held: boolean) => {
     setLent((count) => count + (held ? 1 : -1));
-    // Handed back, the player plays before its play event says so; reading it
-    // now leaves no moment unpinned between the two.
+    // Given back, the player is in the row's DOM again; reading it now leaves
+    // no moment unpinned between the two.
     setMediaPlaying([...attachmentLists.current].some(playingIn));
   }, []);
   const keepAlive =

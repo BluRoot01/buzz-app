@@ -18,7 +18,7 @@ import { AudioAttachment } from "./AudioAttachment";
 import { FileAttachment } from "./FileAttachment";
 import { MediaAttachment, type MediaPlayback } from "./MediaAttachment";
 import styles from "./Messages.module.css";
-import { briefOf, quietBriefs } from "./playback-handoff";
+import { briefOf, quietBriefs } from "./live-media";
 
 type Attachment = ChannelMessage["attachments"][number];
 const none: readonly never[] = [];
