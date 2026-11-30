@@ -267,7 +267,10 @@ async function pickFor(
   if (!model && !effort) return {};
   try {
     const offered = await type.models?.(agent);
-    const picked = offered?.models.find((item) => item.id === model);
+    // One listed only as what the agent runs on can't be picked.
+    const picked = offered?.models.find(
+      (item) => item.id === model && !item.unavailable,
+    );
     const runs =
       picked ?? offered?.models.find((item) => item.id === offered.current);
     return {

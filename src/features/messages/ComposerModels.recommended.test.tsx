@@ -283,3 +283,31 @@ it("shows what an agent's route chose for its latest turn", async () => {
   );
   expect(line.querySelectorAll("wbr")).toHaveLength(3);
 });
+
+it("shows a model the agent runs on but can't pick with its notice, and doesn't offer it", async () => {
+  const notice = "Its model policy doesn't allow this model.";
+  renderFor(
+    "goose",
+    { model: "kept" },
+    {
+      models: {
+        current: "kept",
+        models: [
+          { id: "kept", label: "Kept", efforts: [], unavailable: notice },
+          ...catalog.models,
+        ],
+      },
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /^Model and effort/ }),
+  );
+  expect(await screen.findByText(notice)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /^Model for Agent A/ }));
+  expect(
+    await screen.findByRole("menuitemradio", { name: "Kept" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  expect(
+    screen.getByRole("menuitemradio", { name: "Model A" }),
+  ).not.toHaveAttribute("aria-disabled", "true");
+});

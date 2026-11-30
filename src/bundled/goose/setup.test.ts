@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Spawn } from "./goose";
 import { fakeSpawn, flush } from "./goose-testing";
-import { explainTurn, GooseSetup, keyLabel, modelFilter } from "./setup";
+import {
+  explainTurn,
+  GooseSetup,
+  keyLabel,
+  modelFilter,
+  NOT_ALLOWED,
+} from "./setup";
 import manifest from "./manifest.json";
 
 it("declares protected file reads through the bundled helper with a positional path", () => {
@@ -635,6 +641,104 @@ describe("GooseSetup", () => {
 
     const empty = setup({ providers: [v2], supported, modelFilter: "none-*" });
     expect(await empty.setup.models("databricks_v2")).toEqual([]);
+  });
+
+  it("offers an agent only what its model policy allows, by its labels, and keeps a saved choice it doesn't as current", async () => {
+    const policy = Object.freeze({
+      providers: ["databricks_v2"],
+      models: { databricks_v2: ["acme.prod.*"] },
+      labels: { databricks_v2: "AI Gateway" },
+    });
+    // The policy applies to the "routed" membership, and to a new agent in
+    // the selected community while `selected` is.
+    let selected = true;
+    const fake = fakeSpawn({
+      providers: [
+        {
+          providerId: "databricks_v2",
+          providerName: "Databricks AI Gateway",
+          configured: true,
+          visibleInSetup: true,
+        },
+        {
+          providerId: "ollama",
+          providerName: "Ollama",
+          configured: true,
+          visibleInSetup: true,
+        },
+      ],
+      defaults: { providerId: "ollama", modelId: "qwen3" },
+      supported: ["acme.prod.gpt", "acme.stage.gpt", "acme.prod.secret"],
+      modelFilter: "acme.prod.gpt, acme.stage.*",
+      thinking: { "": { current: "", levels: [] } },
+    });
+    const goose = new GooseSetup(fake, undefined, true, {
+      read: (key) =>
+        (key === undefined ? selected : key === "routed") ? policy : undefined,
+      subscribe: () => () => {},
+    });
+
+    // Only its providers, by its labels; models match its patterns and
+    // goose's DATABRICKS_MODEL_FILTER both.
+    const listed = await goose.providers("routed");
+    expect(listed.providers.map(({ id, name }) => [id, name])).toEqual([
+      ["databricks_v2", "AI Gateway"],
+    ]);
+    expect(listed.policy).toBe(policy);
+    expect(
+      (await goose.models("databricks_v2", "routed")).map(({ id }) => id),
+    ).toEqual(["acme.prod.gpt"]);
+    expect(await goose.models("ollama", "routed")).toEqual([]);
+
+    // An agent it doesn't apply to sees what it would without one.
+    const open = await goose.providers("direct");
+    expect(open.providers.map(({ id, name }) => [id, name])).toEqual([
+      ["databricks_v2", "Databricks AI Gateway"],
+      ["ollama", "Ollama"],
+    ]);
+    expect(open.policy).toBeUndefined();
+    expect(
+      (await goose.models("databricks_v2", "direct")).map(({ id }) => id),
+    ).toEqual(["acme.prod.gpt", "acme.stage.gpt"]);
+
+    // A saved choice it doesn't allow is still what the agent runs on, but
+    // can't be picked; goose's config counts as the agent's choice.
+    await expect(
+      goose.picks({ provider: "", model: "" }, "routed"),
+    ).resolves.toEqual({
+      current: "qwen3",
+      models: [
+        { id: "qwen3", label: "qwen3", efforts: [], unavailable: NOT_ALLOWED },
+      ],
+    });
+    const stage = await goose.picks(
+      { provider: "databricks_v2", model: "acme.stage.gpt" },
+      "routed",
+    );
+    expect(stage.current).toBe("acme.stage.gpt");
+    expect(
+      stage.models.map(({ id, unavailable }) => [id, unavailable]),
+    ).toEqual([
+      ["acme.stage.gpt", NOT_ALLOWED],
+      ["acme.prod.gpt", undefined],
+    ]);
+    const allowed = await goose.picks(
+      { provider: "databricks_v2", model: "acme.prod.gpt" },
+      "routed",
+    );
+    expect(
+      allowed.models.map(({ id, unavailable }) => [id, unavailable]),
+    ).toEqual([["acme.prod.gpt", undefined]]);
+    // Unrestricted, the same saved choice is an ordinary one.
+    const direct = await goose.picks({ provider: "", model: "" }, "direct");
+    expect(direct.models.some((model) => model.unavailable)).toBe(false);
+
+    // Automatic follows the selected community's: off-policy candidates
+    // aren't offered while it applies.
+    const candidate = { provider: "ollama", model: "qwen3", effort: "" };
+    await expect(goose.offers(candidate)).resolves.toBe(false);
+    selected = false;
+    expect((await goose.providers()).providers).toHaveLength(2);
   });
 
   it("discovers Databricks V2 models despite a populated catalog and refreshes on check", async () => {

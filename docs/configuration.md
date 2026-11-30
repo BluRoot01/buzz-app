@@ -124,6 +124,55 @@ blank, the build uses the entry whose `communities` include
 `BUZZ_DEFAULT_COMMUNITY_URL`. A `ws://` relay never matches, and an explicit
 `BUZZ_AGENT_GATEWAY` overrides the file.
 
+### Model policy
+
+A bundled plugin can limit which providers and models a harness's pickers
+offer agents that use the gateway, with `ctx.agents.modelPolicy(source)`:
+
+```ts
+ctx.agents.modelPolicy(async () => ({
+  goose: {
+    providers: ["example_gateway"],
+    models: { example_gateway: ["example.prod.*"] },
+    labels: { example_gateway: "AI Gateway" },
+  },
+}));
+```
+
+- Keys are harness names. `providers` lists the provider IDs that may be
+  chosen, 1 to 32 of them.
+- `models` is optional. For each provider it gives up to 32 patterns, matched
+  against whole model IDs, case-sensitively. `*` matches any characters and
+  `?` matches one. Patterns can't contain commas. A provider with no patterns
+  keeps all of its models.
+- `labels` is optional. It renames providers in the pickers.
+- Only Goose reads the policy today. Its listed models must also pass Goose's
+  `DATABRICKS_MODEL_FILTER`.
+
+**When it applies.** The policy applies to an agent only while its route is
+eligible and the access check lists the harness. It does not apply to a route
+that is external, blocked for any reason or still pending. A new agent, and
+Goose's own defaults, follow the selected community: the policy applies when
+one of the viewer's agents there routes that harness. Pickers that are open
+update when a route settles.
+
+**What it limits.**
+- The create form, agent settings, the Model menu and Goose's defaults list
+  only what the policy allows. With a policy, custom model IDs can't be
+  entered.
+- Automatic skips a candidate the policy doesn't allow.
+- An agent saved on a provider or model the policy doesn't allow keeps it.
+  Its pickers show that choice as current but not selectable, with a notice.
+  Its turns still run. Its other settings still save, and any new provider or
+  model must be one the policy allows.
+- The protection review picker ignores the policy.
+
+**Lifecycle.** Call `modelPolicy` while the plugin starts. Buzz waits for the
+call and the answer the same way it waits for `gatewayHarnesses`. Only the
+first bundled plugin to call it is asked, and later calls are ignored. A call
+from an installed plugin throws. A failure, a late answer or an invalid policy
+limits nothing and logs a console warning.
+
 ## Recommended agent
 
 This offers new agents an **Automatic** AI setup: a ranked list of harness,

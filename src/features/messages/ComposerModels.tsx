@@ -631,7 +631,13 @@ function AgentChoice({
           <MenuPopup size="compact" side="top" align="end">
             <MenuRadioGroup value={runs.id} onValueChange={chooseModel}>
               {choice.models.map((item) => (
-                <MenuRadioItem key={item.id} value={item.id} closeOnClick>
+                <MenuRadioItem
+                  key={item.id}
+                  value={item.id}
+                  closeOnClick
+                  // Listed only as what it runs on; it can't be picked.
+                  disabled={!!item.unavailable}
+                >
                   {routeOf(item.id) && (
                     <ArrowsSplitIcon size={16} aria-hidden="true" />
                   )}
@@ -725,6 +731,13 @@ function AgentChoice({
               </div>
             </div>
           )}
+        </div>
+      )}
+      {!choice.automatic && !choice.failed && runs.unavailable && (
+        <div className={styles.status}>
+          <span className={styles.statusCopy} role="note">
+            {runs.unavailable}
+          </span>
         </div>
       )}
       {chose && (

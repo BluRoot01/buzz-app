@@ -79,7 +79,12 @@ export const apply: PluginModule["apply"] = (ctx) => {
           resolveDirectory: host.resolveDirectory.bind(host),
         }
       : undefined;
-  const setup = new GooseSetup(desktop, () => runtime.defaultsChanged());
+  // Its pickers follow the launch's model policy where goose's gateway
+  // route applies; the review picker below offers what reviews can run.
+  const setup = new GooseSetup(desktop, () => runtime.defaultsChanged(), true, {
+    read: (key) => agents.modelPolicyFor?.(HARNESS, key),
+    subscribe: (listener) => agents.subscribe(listener),
+  });
   // Failed turns' reports link to where goose's provider keys are set up.
   runtime.explain = (error) =>
     explainTurn(
@@ -290,7 +295,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
         component: ActivityTab,
       },
     ],
-    models: (agent) => setup.picks(config(agent.config)),
+    models: (agent) => setup.picks(config(agent.config), agent.key),
     recommends: offered,
     ...gooseRun(runtime),
   });

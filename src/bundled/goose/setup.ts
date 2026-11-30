@@ -11,8 +11,10 @@ import type {
 } from "../../features/agent-protection/models";
 import type {
   AgentProviderSnapshot,
+  HarnessPolicy,
   Models,
 } from "../../features/agents/service";
+import type { AgentKey } from "../../features/agents/membership";
 import {
   type Inherited,
   parseInherited,
@@ -56,7 +58,39 @@ export type Providers = Readonly<{
   providers: readonly Provider[];
   /** What goose's config picks when an agent names no provider or model. */
   defaults: Readonly<{ provider?: string; model?: string }>;
+  /** The model policy `providers` follow, when one applies: only its
+   * providers are listed, by its labels. `defaults` are goose's own, which
+   * it may not allow (`policyAllows`). */
+  policy?: HarnessPolicy;
 }>;
+
+/** Where a GooseSetup reads the model policy its pickers follow: for the
+ * agent with membership `key`, or, without one, for an agent created in the
+ * selected community (`Agents.modelPolicyFor`). */
+export type PolicyReader = Readonly<{
+  read(key?: AgentKey): HarnessPolicy | undefined;
+  subscribe(listener: () => void): () => void;
+}>;
+
+/** The notice on a saved model its model policy doesn't allow. */
+export const NOT_ALLOWED =
+  "This community's model policy doesn't allow this model. Choose another in the agent's settings.";
+
+/** Whether `policy` allows `model` on `provider`; no policy allows all. A
+ * provider it names no patterns for allows each of its models. */
+export function policyAllows(
+  policy: HarnessPolicy | undefined,
+  provider: string,
+  model: string,
+) {
+  if (!policy) return true;
+  if (!policy.providers.includes(provider)) return false;
+  const patterns =
+    policy.models && Object.hasOwn(policy.models, provider)
+      ? policy.models[provider]
+      : undefined;
+  return !patterns || modelFilter(patterns.join(","))(model);
+}
 
 export type Tested = Readonly<{ ok: boolean; message: string }>;
 
@@ -160,7 +194,16 @@ export class GooseSetup {
      * protection picker's does not, as the review worker it offers for
      * never gets them. */
     private readonly deviceEnv = true,
+    /** The model policy its pickers follow; without one, none. */
+    private readonly policy?: PolicyReader,
   ) {}
+
+  /** The model policy for the agent with membership `key`, or, without
+   * one, for an agent created in the selected community. */
+  policyFor = (key?: AgentKey) => this.policy?.read(key);
+  /** Hears when where the model policy applies may have changed. */
+  subscribePolicy = (listener: () => void) =>
+    this.policy?.subscribe(listener) ?? (() => {});
 
   snapshot = () => this.state;
   subscribe = (listener: () => void) => {
@@ -183,7 +226,7 @@ export class GooseSetup {
     this.live.clear();
     this.thinking.clear();
     this.update({ readiness: "checking" });
-    this.checking = this.providers()
+    this.checking = this.catalog()
       .then(
         ({ defaults, providers }) => {
           const key = JSON.stringify(defaults);
@@ -227,7 +270,7 @@ export class GooseSetup {
     try {
       if (Object.keys(fields).length) await this.save(choice.provider, fields);
       const providerId = choice.provider.trim();
-      const { defaults, providers } = await this.providers();
+      const { defaults, providers } = await this.catalog();
       await this.with(async (goose) => {
         let modelId =
           choice.model.trim() ||
@@ -272,9 +315,9 @@ export class GooseSetup {
    * its provider, or goose's config's, and the one it runs on without. Each
    * has the thinking levels goose offers on it, resting on the agent's own
    * level, or else goose's. */
-  async picks(choice: Choice): Promise<Models> {
+  async picks(choice: Choice, key?: AgentKey): Promise<Models> {
     const provider = choice.provider.trim();
-    const { providers, defaults } = await this.providers();
+    const { providers, defaults } = await this.catalog();
     const id = provider || defaults.provider;
     const listed = providers.find((item) => item.id === id);
     const current =
@@ -283,15 +326,24 @@ export class GooseSetup {
       "";
     // A provider not set up offers only the model the agent names.
     const ready = Boolean(id && !listed?.needs);
-    const offered = ready ? await this.models(id ?? "") : [];
+    const offered = ready ? await this.models(id ?? "", key) : [];
     // A model its provider does not list is still the one it runs on; a
     // saved route is the current choice, and the agents service lists it.
-    const named =
+    // One its model policy doesn't allow is listed, but can't be picked.
+    const allowed = policyAllows(this.policyFor(key), id ?? "", current);
+    const named: readonly (ModelChoice & { unavailable?: string })[] =
       !current ||
       routeOf(current) ||
       offered.some((model) => model.id === current)
         ? offered
-        : [{ id: current, label: current }, ...offered];
+        : [
+            {
+              id: current,
+              label: current,
+              ...(!allowed && { unavailable: NOT_ALLOWED }),
+            },
+            ...offered,
+          ];
     // Without levels a model offers no slider, so a failed read costs only it.
     const levels = ready
       ? await Promise.all(
@@ -301,7 +353,7 @@ export class GooseSetup {
           ).map((read) => read.catch(() => undefined)),
         )
       : [];
-    const models = named.map(({ id, label }, index) => {
+    const models = named.map(({ id, label, unavailable }, index) => {
       const offers = levels[index] ?? { current: "", levels: [] };
       const resting = [choice.effort ?? "", offers.current].find(
         (level) => level && offers.levels.includes(level),
@@ -314,6 +366,7 @@ export class GooseSetup {
           label: level.charAt(0).toUpperCase() + level.slice(1),
         })),
         ...(resting ? { effort: resting } : {}),
+        ...(unavailable ? { unavailable } : {}),
       };
     });
     return { current, models };
@@ -335,8 +388,32 @@ export class GooseSetup {
     return current;
   }
 
+  /** goose's providers for the agent with membership `key`, or, without
+   * one, for an agent created in the selected community: only those its
+   * model policy allows, if one applies, by the policy's labels. */
+  async providers(key?: AgentKey): Promise<Providers> {
+    const policy = this.policyFor(key);
+    const listing = await this.catalog();
+    if (!policy) return listing;
+    return {
+      ...listing,
+      providers: listing.providers
+        .filter((item) => policy.providers.includes(item.id))
+        .map((item) => {
+          const name =
+            policy.labels && Object.hasOwn(policy.labels, item.id)
+              ? (policy.labels[item.id] ?? item.name)
+              : item.name;
+          const named = { ...item, name };
+          return { ...named, needs: needs(named) };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      policy,
+    };
+  }
+
   /** goose's providers, read once until something is saved. */
-  providers(): Promise<Providers> {
+  private catalog(): Promise<Providers> {
     this.listing ??= this.with(async (goose) => {
       const [{ entries }, defaults] = await Promise.all([
         goose.request(
@@ -427,8 +504,9 @@ export class GooseSetup {
   }
 
   /** Whether `provider` is set up here, lists `model` in its live list, as
-   * the model picker reads it, and offers `effort` on it, which goose would
-   * otherwise refuse each turn. */
+   * the model picker reads it for an agent created in the selected
+   * community (so within its model policy), and offers `effort` on it,
+   * which goose would otherwise refuse each turn. */
   async offers({
     provider = "",
     model,
@@ -447,8 +525,11 @@ export class GooseSetup {
   /** Databricks catalogs can lag its endpoints and AI Gateway services;
    * configured providers use live discovery for both Databricks versions.
    * A provider not set up offers none: its catalog's would not run. */
-  async models(id: string): Promise<readonly ModelChoice[]> {
-    const listed = (await this.providers()).providers.find(
+  async models(id: string, key?: AgentKey): Promise<readonly ModelChoice[]> {
+    const policy = this.policyFor(key);
+    // A provider its model policy doesn't allow offers none.
+    if (policy && !policy.providers.includes(id)) return [];
+    const listed = (await this.catalog()).providers.find(
       (item) => item.id === id,
     );
     if (listed?.needs) throw new Error(listed.needs);
@@ -458,11 +539,11 @@ export class GooseSetup {
       (prefixes || id === "databricks_v2" || !listed.models.length)
         ? await this.supported(id)
         : (listed?.models ?? []);
-    return prefixes
-      ? models.filter((model) =>
-          prefixes.some((prefix) => model.id.startsWith(prefix)),
-        )
-      : models;
+    return models.filter(
+      (model) =>
+        (!prefixes || prefixes.some((prefix) => model.id.startsWith(prefix))) &&
+        policyAllows(policy, id, model.id),
+    );
   }
 
   private supported(id: string): Promise<readonly ModelChoice[]> {

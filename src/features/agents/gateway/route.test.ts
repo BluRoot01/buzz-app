@@ -538,6 +538,53 @@ describe("GatewayRoutes", () => {
     expect(routes.routeFor(key("other"))).toMatchObject({ reason: "auth" });
   });
 
+  it("says which memberships, and which owner's communities, route a harness, and tells every listener when that changes", async () => {
+    const { routes, answer } = setup();
+    const heard = vi.fn();
+    routes.subscribeRoutes(heard);
+    routes.setMembership(
+      member("ext", {}, { origin: "https://external.example" }),
+    );
+    routes.setMembership(member("goose", {}));
+    routes.setMembership(member("pi", {}));
+    routes.setMembership(
+      member(
+        "refused",
+        {},
+        { origin: OTHER.origin, community: { id: OTHER.id, session: {} } },
+      ),
+    );
+    expect(heard).toHaveBeenCalled();
+    // Pending: no.
+    expect(routes.routesHarness(key("goose"), "goose")).toBe(false);
+    expect(routes.harnessIn(LISTED.origin, OWNER, "goose")).toBe(false);
+    heard.mockClear();
+    await answer('{"harnesses":["goose","pi"]}');
+    await answer('{"harnesses":["pi"]}');
+    await answer("", 403);
+    expect(heard).toHaveBeenCalledTimes(3);
+    expect(routes.routesHarness(key("goose"), "goose")).toBe(true);
+    // Eligible without the harness, external or blocked: no.
+    expect(routes.routesHarness(key("pi"), "goose")).toBe(false);
+    expect(routes.routesHarness(key("ext"), "goose")).toBe(false);
+    expect(routes.routesHarness(key("refused"), "goose")).toBe(false);
+    expect(routes.routesHarness(key("unknown"), "goose")).toBe(false);
+    // A community routes it for an owner when one of their memberships there
+    // does; none there, or another owner's, is no.
+    expect(routes.harnessIn(LISTED.origin, OWNER, "goose")).toBe(true);
+    expect(routes.harnessIn(LISTED.origin, "b".repeat(64), "goose")).toBe(
+      false,
+    );
+    expect(routes.harnessIn(OTHER.origin, OWNER, "pi")).toBe(false);
+    expect(routes.harnessIn("https://external.example", OWNER, "goose")).toBe(
+      false,
+    );
+    // Refused later: no longer.
+    routes.invalidate(key("goose"));
+    expect(routes.routesHarness(key("goose"), "goose")).toBe(false);
+    expect(routes.harnessIn(LISTED.origin, OWNER, "goose")).toBe(false);
+  });
+
   it("a socket reconnect on the same session changes nothing; a replaced session goes pending even with the same ID", async () => {
     const { routes, answer, request } = setup();
     const session = {};

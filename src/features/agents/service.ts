@@ -1117,6 +1117,9 @@ export type Model = Readonly<{
   efforts: readonly Effort[];
   /** The effort a run on it uses without a pick, when known. */
   effort?: string;
+  /** Why it can't be picked, such as a model policy that doesn't allow it,
+   * when it is listed only as the one the agent runs on. */
+  unavailable?: string;
 }>;
 /** The models an owner can pick from, and the id of the one used without a pick. */
 export type Models = Readonly<{
@@ -4423,7 +4426,8 @@ export class AgentsService extends Service implements Agents {
         pick,
         current: offered.current,
         automatic,
-        models: offered.models,
+        // A model listed only as what it runs on is no router's to choose.
+        models: offered.models.filter((model) => !model.unavailable),
         request: {
           agent: { pubkey: agent.pubkey, name: agent.name },
           prompt: promptOf(trigger),

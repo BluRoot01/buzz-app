@@ -2283,3 +2283,98 @@ it("blocks an unsupported proposal effort and lets the owner clear it", async ()
     expect.objectContaining({ model: "", effort: "" }),
   );
 });
+
+it("offers Settings only what the agent's model policy allows, keeps a saved choice it doesn't, and follows the policy as it changes", async () => {
+  const fake = fakeSpawn({
+    providers: PROVIDERS,
+    defaults: { providerId: "databricks", modelId: "goose-claude" },
+  });
+  const key = "c".repeat(64);
+  let applies = true;
+  const listeners = new Set<() => void>();
+  const setup = new GooseSetup(fake, undefined, true, {
+    read: (asked) =>
+      applies && asked === key
+        ? { providers: ["openrouter"], labels: { openrouter: "AI Gateway" } }
+        : undefined,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  const { SettingsTab } = createTabs({ setup, ...unused });
+  const save = vi.fn(async (_config: Config) => undefined);
+  render(
+    <SettingsTab
+      agent={
+        {
+          key,
+          pubkey: key,
+          name: "Gander",
+          type: "buzz.goose/goose",
+          owner: "a".repeat(64),
+          config: {
+            ...DEFAULT_CONFIG,
+            provider: "databricks",
+            model: "goose-claude",
+          },
+        } as Agent<Config>
+      }
+      save={save}
+    />,
+  );
+  const user = userEvent.setup();
+  expect(
+    await screen.findByText(/model policy doesn't allow this choice/),
+  ).toBeVisible();
+  await user.click(screen.getByRole("combobox", { name: "Provider" }));
+  expect(
+    await screen.findByRole("option", { name: "databricks (not allowed)" }),
+  ).toHaveAttribute("aria-disabled", "true");
+  // goose's config runs on a provider it doesn't allow either.
+  expect(
+    screen.getByRole("option", { name: /^From goose config/ }),
+  ).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("option", { name: "AI Gateway" })).toBeVisible();
+  expect(
+    screen.queryByRole("option", { name: "Databricks" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("option", { name: "Anthropic" }),
+  ).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+
+  // Kept as it is, the rest of its settings still save.
+  const workspace = screen.getByLabelText("Workspace");
+  await user.clear(workspace);
+  await user.type(workspace, "~/projects/goose");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        provider: "databricks",
+        model: "goose-claude",
+        workspace: "~/projects/goose",
+      }),
+    ),
+  );
+  // A provider it allows saves.
+  await choose("Provider", "AI Gateway");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ provider: "openrouter" }),
+    ),
+  );
+
+  // Once it no longer applies, every provider is offered again.
+  applies = false;
+  act(() => {
+    for (const listener of listeners) listener();
+  });
+  await user.click(screen.getByRole("combobox", { name: "Provider" }));
+  expect(
+    await screen.findByRole("option", { name: "Databricks" }),
+  ).toBeVisible();
+  expect(screen.getByRole("option", { name: "OpenRouter" })).toBeVisible();
+});
