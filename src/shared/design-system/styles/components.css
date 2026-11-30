@@ -1304,6 +1304,13 @@
   .buzz-tabs-tab[data-icon-only] {
     min-width: var(--space-8);
   }
+  /* An adaptive segment's label stays on one line, so it can tell when it no
+     longer fits and fall back to its icon. */
+  .buzz-tabs[data-variant="segmented-adaptive"]
+  .buzz-tabs-tab:not([data-icon-only]) {
+    overflow: hidden;
+    white-space: nowrap;
+  }
   :where(.buzz-tabs-tab[data-icon-only] .buzz-tabs-icon) > * {
     width: 100%;
     height: 100%;
@@ -1460,18 +1467,30 @@
   }
 
   /* Segmented filters on opaque surfaces, as used by sidebar scope. */
-  .buzz-tabs:is([data-variant="segmented"], [data-variant="segmented-icons"]) {
+  .buzz-tabs:is(
+    [data-variant="segmented"],
+    [data-variant="segmented-icons"],
+    [data-variant="segmented-adaptive"]
+  ) {
     display: flex;
     padding: var(--space-1);
     border-radius: var(--radius-pill);
     background: var(--surface-inset);
   }
-  .buzz-tabs:is([data-variant="segmented"], [data-variant="segmented-icons"])
+  .buzz-tabs:is(
+      [data-variant="segmented"],
+      [data-variant="segmented-icons"],
+      [data-variant="segmented-adaptive"]
+    )
     .buzz-tabs-list {
     width: 100%;
     gap: var(--space-1);
   }
-  .buzz-tabs:is([data-variant="segmented"], [data-variant="segmented-icons"])
+  .buzz-tabs:is(
+      [data-variant="segmented"],
+      [data-variant="segmented-icons"],
+      [data-variant="segmented-adaptive"]
+    )
     .buzz-tabs-tab {
     flex: 1 1 0;
     min-width: 0;
@@ -1482,22 +1501,35 @@
   }
   .buzz-tabs:is(
       [data-variant="segmented"],
-      [data-variant="segmented-icons"]
+      [data-variant="segmented-icons"],
+      [data-variant="segmented-adaptive"]
     ):where([data-size="sm"])
     .buzz-tabs-tab {
     min-height: calc(var(--size-control-sm) - 2 * var(--space-1));
     padding-block: 0;
   }
-  .buzz-tabs:is([data-variant="segmented"], [data-variant="segmented-icons"])
+  .buzz-tabs:is(
+      [data-variant="segmented"],
+      [data-variant="segmented-icons"],
+      [data-variant="segmented-adaptive"]
+    )
     .buzz-tabs-tab:hover:not([data-selected], [data-disabled]) {
     background: var(--affordance-subtle-hover);
     color: var(--text-standard);
   }
-  .buzz-tabs:is([data-variant="segmented"], [data-variant="segmented-icons"])
+  .buzz-tabs:is(
+      [data-variant="segmented"],
+      [data-variant="segmented-icons"],
+      [data-variant="segmented-adaptive"]
+    )
     .buzz-tabs-tab[data-selected] {
     color: var(--text-control-selected);
   }
-  .buzz-tabs:is([data-variant="segmented"], [data-variant="segmented-icons"])
+  .buzz-tabs:is(
+      [data-variant="segmented"],
+      [data-variant="segmented-icons"],
+      [data-variant="segmented-adaptive"]
+    )
     .buzz-tabs-indicator {
     inset-block: 0;
     border-radius: var(--radius-pill);
@@ -1505,8 +1537,11 @@
     box-shadow: var(--shadow-xs);
   }
   /* Only a new selection travels; resizing the selected tab follows layout. */
-  .buzz-tabs:is([data-variant="segmented"], [data-variant="segmented-icons"])
-  .buzz-tabs-indicator:not([data-selection-change]) {
+  .buzz-tabs:is(
+    [data-variant="segmented"],
+    [data-variant="segmented-icons"],
+    [data-variant="segmented-adaptive"]
+  ) .buzz-tabs-indicator:not([data-selection-change]) {
     transition: none;
   }
 

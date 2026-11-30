@@ -26,9 +26,9 @@ const senders: readonly {
   icon: ReactElement;
 }[] = [
   { value: "all", label: "All", icon: <ChatsCircleIcon size={16} /> },
-  { value: "humans", label: "People", icon: <UsersIcon size={16} /> },
+  { value: "humans", label: "Humans", icon: <UsersIcon size={16} /> },
   { value: "agents", label: "Agents", icon: <RobotIcon size={16} /> },
-  { value: "you", label: "Sent by you", icon: <SendIcon size={16} /> },
+  { value: "you", label: "You", icon: <SendIcon size={16} /> },
 ];
 
 /** Activity in a sidebar card: one list, unread first, then newest first,
@@ -58,7 +58,7 @@ export function ActivityCard({
     <>
       <div className={styles.senders}>
         <Tabs
-          variant="segmented-icons"
+          variant="segmented-adaptive"
           size="sm"
           label="Whose activity"
           value={sender}

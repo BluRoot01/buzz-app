@@ -55,6 +55,10 @@ export type TabItem<Value extends string> = {
  * underline for a plain light or dark surface. `segmented` groups filters
  * on an opaque surface with an inset track and a raised selection.
  *
+ * `segmented-icons` is the same track with icons, named in the shared tooltip;
+ * `segmented-adaptive` shows the labels while they fit and the icons, with the
+ * tooltip, once they don't.
+ *
  * `capsule` uses outlined pills without a filled track, alongside a wrapping action.
  *
  * **A variant rather than a second component**, because behaviour, keyboard
@@ -72,7 +76,8 @@ export type TabsVariant =
   | "workspace"
   | "navigation"
   | "segmented"
-  | "segmented-icons";
+  | "segmented-icons"
+  | "segmented-adaptive";
 
 export function Tabs<Value extends string>({
   value,
@@ -119,11 +124,44 @@ export function Tabs<Value extends string>({
   /** Brief visual confirmation of a tab arriving after a completed move. */
   arrivalValue?: Value | undefined;
 }) {
-  const iconOnly = variant === "segmented-icons" || variant === "dock";
+  // An adaptive strip shows its labels while they fit and its icons once they
+  // don't; it widens back to labels only past the width that collapsed it.
+  const [collapsedAt, setCollapsedAt] = useState<number>();
+  const adaptive = variant === "segmented-adaptive";
+  const iconOnly =
+    variant === "segmented-icons" ||
+    variant === "dock" ||
+    (adaptive && collapsedAt !== undefined);
+  const scrollEdges = useScrollEdges("inline");
+  const measured = useRef<HTMLDivElement | null>(null);
+  // New labels may fit, or not, at the same width.
+  const labels = items.map((item) => item.label).join("\n");
+  useLayoutEffect(() => {
+    const strip = measured.current;
+    if (!adaptive || !strip) return;
+    void labels;
+    const measure = () => {
+      const width = strip.clientWidth;
+      if (collapsedAt !== undefined) {
+        if (width > collapsedAt) setCollapsedAt(undefined);
+        return;
+      }
+      const tabs = strip.querySelectorAll<HTMLElement>(".buzz-tabs-tab");
+      if ([...tabs].some((tab) => tab.scrollWidth > tab.clientWidth))
+        setCollapsedAt(width);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [adaptive, collapsedAt, labels]);
   const [renaming, setRenaming] = useState<Value>();
   if (renaming !== undefined && !items.some((item) => item.value === renaming))
     setRenaming(undefined);
-  const list = useScrollEdges("inline");
+  const list = (element: HTMLDivElement | null) => {
+    measured.current = element;
+    scrollEdges(element);
+  };
   const strip = (
     <>
       <BaseTabs.List ref={list} className="buzz-tabs-list" aria-label={label}>
@@ -131,7 +169,7 @@ export function Tabs<Value extends string>({
           <BaseTabs.Indicator
             className="buzz-tabs-indicator"
             render={
-              variant === "segmented" || iconOnly
+              variant === "segmented" || adaptive || iconOnly
                 ? (props, state) => (
                     <SegmentedIndicator
                       {...props}
@@ -148,7 +186,8 @@ export function Tabs<Value extends string>({
           const tab = (
             <BaseTabs.Tab
               value={item.value}
-              title={variant === "dock" ? undefined : item.label}
+              // An icon-only segment names itself in the shared tooltip.
+              title={iconOnly ? undefined : item.label}
               disabled={item.disabled}
               data-icon-only={iconOnly || undefined}
               render={
@@ -225,7 +264,7 @@ export function Tabs<Value extends string>({
                     <span className="buzz-tabs-icon" aria-hidden="true">
                       {item.icon}
                     </span>
-                  ) : (
+                  ) : adaptive ? null : (
                     item.icon
                   )}
                   <span className={iconOnly ? "sr-only" : undefined}>
@@ -255,10 +294,10 @@ export function Tabs<Value extends string>({
             >
               {item.renderTab ? (
                 item.renderTab(tab)
-              ) : variant === "dock" ? (
+              ) : iconOnly ? (
                 <Tooltip
                   content={item.label}
-                  hint="dock"
+                  hint={variant === "dock" ? "dock" : "helpful"}
                   side={orientation === "vertical" ? "right" : "bottom"}
                 >
                   {tab}
