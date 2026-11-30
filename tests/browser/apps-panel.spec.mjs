@@ -32,6 +32,8 @@ test("Apps keeps its last native URL after Cordis rerenders and pool eviction", 
       .getByRole("region", { name: "App 1 pane" })
       .getByRole("textbox", { name: "Address" });
   const current = "https://app1--bpsites.apps.builderlabstaging.xyz/second";
+  // Once focus leaves the address bar, it drops the https:// scheme.
+  const shown = "app1--bpsites.apps.builderlabstaging.xyz/second";
   await expect
     .poll(() => page.evaluate(() => window.appsPanelCalls.attached.length))
     .toBe(1);
@@ -70,7 +72,7 @@ test("Apps keeps its last native URL after Cordis rerenders and pool eviction", 
   await expect
     .poll(() => page.evaluate(() => window.appsPanelCalls.attached.at(-1)?.url))
     .toBe(current);
-  await expect(address()).toHaveValue(current);
+  await expect(address()).toHaveValue(shown);
 });
 
 // Real tooltip placement must fit the conversation pane; DOM emulators cannot
