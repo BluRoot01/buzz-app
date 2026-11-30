@@ -1025,7 +1025,7 @@ function InboxList({
                 <IconButton
                   ref={retryButton}
                   size="xs"
-                  variant="destructive-quiet"
+                  variant="destructive"
                   aria-label="Retry activity"
                   title={failure}
                   loading={pending}

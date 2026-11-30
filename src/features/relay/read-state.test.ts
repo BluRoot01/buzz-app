@@ -301,19 +301,35 @@ describe("durable read-state owner", () => {
     const owner = f.make();
     await owner.ready;
     await owner.read("room", 12, () => true);
-    f.host.publish.mockRejectedValueOnce(
-      new PublishNotSent("Relay request failed (503)"),
-    );
+    const refused = () => new PublishNotSent("Relay request failed (503)");
+    f.host.publish
+      .mockRejectedValueOnce(refused())
+      .mockRejectedValueOnce(refused())
+      .mockRejectedValueOnce(refused());
     await owner.flush();
     expect(owner.snapshot()).toMatchObject({
       status: "error",
       error: "Relay request failed (503)",
     });
     const pending = f.journal()?.pending?.event.id;
+    // The resend keeps the refusal showing; it does not flash pending.
+    const statuses: string[] = [];
+    owner.subscribe(() => statuses.push(owner.snapshot().status));
     await vi.advanceTimersByTimeAsync(1000);
-    await vi.waitFor(() => expect(owner.snapshot().status).toBe("reconciled"));
     expect(f.host.publish).toHaveBeenCalledTimes(2);
-    expect(f.host.publish.mock.calls[1]?.[0].id).toBe(pending);
+    expect(statuses).not.toContain("pending");
+    // A stream drop cancels the armed resend.
+    owner.stale();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(f.host.publish).toHaveBeenCalledTimes(2);
+    // Not sent while unobserved: no resend is armed until the stream is back.
+    await owner.flush();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(f.host.publish).toHaveBeenCalledTimes(3);
+    await owner.flush();
+    await vi.waitFor(() => expect(owner.snapshot().status).toBe("reconciled"));
+    expect(f.host.publish).toHaveBeenCalledTimes(4);
+    expect(f.host.publish.mock.calls[3]?.[0].id).toBe(pending);
   });
   it("does not sign/publish after a durability failure", async () => {
     const f = fixture();

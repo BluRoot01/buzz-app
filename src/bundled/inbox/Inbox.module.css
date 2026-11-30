@@ -41,6 +41,13 @@
   margin-inline: calc(var(--space-1) * -1);
 }
 
+/* A button cannot shrink away like text, so it takes its width and wraps
+   to the next line instead of clipping past the panel edge. */
+.refreshSlot:has(.refreshIndicator) {
+  flex: 0 0 auto;
+  width: auto;
+}
+
 .refreshIndicator {
   display: flex;
   padding-inline-start: var(--space-3);
