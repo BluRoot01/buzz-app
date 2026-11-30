@@ -3170,7 +3170,7 @@ function ChannelWorkspace({
                           session={queries}
                           channelId={current.id}
                           name={current.name}
-                          private={current.private}
+                          private={CurrentChannelIcon === LockIcon}
                           access={memberAccess(current)}
                           ref={membersHeaderTrigger}
                           aria-expanded={membersOpen}
