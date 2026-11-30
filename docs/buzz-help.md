@@ -126,6 +126,11 @@ if that desktop app is up and running.
   Markdown formats as you type; **Settings → Appearance → Disable formatting
   while typing** leaves it as plain characters until you send, and hides the
   formatting toolbar.
+- **Queued follow-ups.** With **Settings → Appearance → Follow-up behavior**
+  set to **Queue**, a message you send while your agent is working waits in
+  line, in Solo chats and in DMs with your own agents. **Stop** also pauses the
+  chat's queue. **Send now** sends one queued message, and **Resume queue**
+  sends the rest in order.
 - **Drafts.** Every message box open on a conversation shares its draft. A box
   you aren't working in follows a draft edited, sent or cleared elsewhere. If
   that could lose your work, **This draft changed elsewhere** offers **Keep my
