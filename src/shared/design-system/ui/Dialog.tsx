@@ -219,8 +219,8 @@ export function Dialog({
             edge="bottom"
             className="buzz-dialog-bar-material"
           />
-          {hasError && <DialogError>{error}</DialogError>}
           <div className="buzz-dialog-action-row">
+            {hasError && <DialogError>{error}</DialogError>}
             {leadingActions && (
               <div className="buzz-dialog-leading-actions">
                 {leadingActions}
