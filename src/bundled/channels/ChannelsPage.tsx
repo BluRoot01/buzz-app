@@ -1826,15 +1826,14 @@ function ChannelWorkspace({
     // reads inline over this conversation as one opened from its row does,
     // unless a tab already shows it or the visit began in a side-pane tab,
     // which opens the thread's tab; Open in channel reads it inline too. The
-    // visit becomes that conversation with the thread inline; the message it
-    // named, if a reply, is not singled out in the thread. Only a known root
-    // goes inline: the timeline's, or the address's hint. A bare link to a
-    // message outside the timeline still opens its tab, which reads it or
-    // says it's gone.
+    // visit becomes that conversation with the thread inline, opened at the
+    // reply it named. The address needn't know the root: a bare link names
+    // its message as the thread until the sheet reads it and finds the root
+    // (`resolveInlineRoot`), or says it's gone. So every link follows the
+    // setting, whatever its sender knew.
     const routedTarget = navigation.target;
     if (
       routedThread &&
-      (exact?.rootId || requestedThread) &&
       routedTarget.kind === "conversation" &&
       // A visit that names an inline thread already is not asking for another.
       !routedTarget.inline &&
@@ -2027,8 +2026,6 @@ function ChannelWorkspace({
     handoff?.activityThread,
     exact?.request,
     exact?.inTimeline,
-    exact?.rootId,
-    requestedThread,
     routedThread,
     detailReply,
     detailSource,
@@ -2191,13 +2188,19 @@ function ChannelWorkspace({
     );
     if (dismissal) dismissInline(dismissal);
   };
+  // The sheet stays mounted while its address moves from the link's message
+  // to the root it read, so the thread isn't read or drawn again.
+  const resolvedInline = useRef<{ root: string; key: string }>(undefined);
   const resolveInlineRoot = (from: string, root: string) => {
     const dismissal = canonicalInline(
       navigator?.snapshot().entry.target,
       from,
       root,
+      !!currentId && hasThreadTab(currentId, root),
     );
-    if (dismissal) navigator.dismiss(dismissal.visits, dismissal.fallback);
+    if (!dismissal) return;
+    resolvedInline.current = { root, key: from };
+    navigator.dismiss(dismissal.visits, dismissal.fallback);
   };
   // Move to side panel hands the thread over: its tab opens in place of its
   // inline visits. The draft is keyed by thread, so it follows, and the reply
@@ -3086,7 +3089,11 @@ function ChannelWorkspace({
         )}
       {inlineThread && current && (
         <InlineThreadSheet
-          key={inlineThread}
+          key={
+            resolvedInline.current?.root === inlineThread
+              ? resolvedInline.current.key
+              : inlineThread
+          }
           session={queries}
           channel={current}
           rootId={inlineThread}

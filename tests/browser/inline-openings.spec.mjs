@@ -144,27 +144,26 @@ test.describe("Inline", () => {
     await expect(side(page).getByRole("tab")).toHaveCount(0);
   });
 
-  test("a link here to a reply opens its thread inline at that reply", async ({
+  test("a bare link here to a reply opens its thread inline at that reply, from a click or Open link", async ({
     page,
     app,
   }) => {
     await open(page, app);
-    const [root, other] = roots(app);
+    const [root] = roots(app);
     const [linked] = Array.from({ length: 30 }, () =>
       app.reply(root.id, false, false),
     );
-    // The link's thread hint names another thread. The reply's own thread
-    // opens, and the address names the root read from the reply.
+    // The link names only the reply, as a forwarded message's does. Its
+    // thread opens inline, and the address names the root read from it.
     const message = app.append(
       "primary",
       "alpha",
-      `See <buzz://message?channel=alpha&id=${linked.id}&thread=${other.id}>`,
+      `See <buzz://message?channel=alpha&id=${linked.id}>`,
     );
-    await activate(
-      page
-        .locator(`[data-channel-timeline] [data-message-id="${message.id}"]`)
-        .getByRole("link", { name: /Alpha$/ }),
-    );
+    const link = page
+      .locator(`[data-channel-timeline] [data-message-id="${message.id}"]`)
+      .getByRole("link", { name: /Alpha$/ });
+    await activate(link);
     await expect
       .poll(() => address(page))
       .toMatchObject({ inline: root.id, inlineMessage: linked.id });
@@ -178,6 +177,49 @@ test.describe("Inline", () => {
     await expect(thread(page)).toHaveCount(0);
     expect(await address(page)).not.toHaveProperty("inline");
     expect(await address(page)).not.toHaveProperty("inlineMessage");
+    // Open link from the link's menu follows the setting as a click does.
+    await link.focus();
+    await link.press("Shift+F10");
+    await page
+      .getByRole("menuitem", { name: "Open link", exact: true })
+      .click();
+    await expect(row).toBeInViewport();
+    await expect(side(page).getByRole("tab")).toHaveCount(0);
+    // Once the thread has a tab, the link selects that tab instead.
+    await thread(page)
+      .getByRole("button", { name: "Move to side panel", exact: true })
+      .click();
+    const tab = side(page).locator(
+      `[role="tab"][data-tab-value="thread:alpha:${root.id}"]`,
+    );
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await activate(link);
+    await expect
+      .poll(() => address(page))
+      .toMatchObject({ messageId: linked.id, threadRootId: root.id });
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(side(page).getByRole("tab")).toHaveCount(1);
+    await expect(thread(page)).toHaveCount(0);
+    // The tab reveals the reply a moment after it shows; the next link is
+    // chosen only once that focus has landed.
+    await expect(
+      side(page).locator(`[data-message-id="${linked.id}"]`),
+    ).toBeFocused();
+    // A link to a message that's gone says so inline, too.
+    const gone = app.append(
+      "primary",
+      "alpha",
+      `See <buzz://message?channel=alpha&id=${"f".repeat(64)}>`,
+    );
+    await activate(
+      page
+        .locator(`[data-channel-timeline] [data-message-id="${gone.id}"]`)
+        .getByRole("link", { name: /Alpha$/ }),
+    );
+    await expect(
+      thread(page).getByText("This message isn’t available."),
+    ).toBeVisible();
+    await expect(side(page).getByRole("tab")).toHaveCount(1);
   });
 
   test("a thread link in a side-pane thread opens beside it; the same link in the conversation opens inline", async ({

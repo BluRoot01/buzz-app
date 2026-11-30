@@ -43,7 +43,7 @@ import { readView, writeView } from "../../shared/view-state";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { rememberFirstAgent } from "./FirstAgentWelcome";
 import { PinnedBestie } from "./PinnedBestie";
-import { bestieRoute } from "./routes";
+import { bestieInlineTarget, bestieRoute, bestieThreadTarget } from "./routes";
 import { BestieNavigationProvider } from "../../app/shell/BestieNavigation";
 import { useBestieConversation } from "../../app/shell/bestie-context";
 import type { RegisteredPage } from "../../features/pages/service";
@@ -813,6 +813,33 @@ it("restores Bestie threads with Back and Forward and retires every explicitly c
   expect(navigator.snapshot().entry.target).toEqual(other);
   act(() => navigator.forward());
   expect(navigator.snapshot().entry.target).toEqual(bestie);
+});
+
+it("reads a Bestie thread's address inline under Inline after the page settled its visit", async () => {
+  const f = await threadHistoryFixture();
+  const { navigator, rerender, bestie } = f;
+  // The address names a reply; the thread opens inline at it.
+  const reply = "c".repeat(64);
+  void navigator.open(
+    bestieThreadTarget(bestie, {
+      channelId: pollenDM,
+      messageId: reply,
+      threadRootId: f.rootId,
+    }),
+  );
+  rerender();
+  await waitFor(() =>
+    expect(navigator.snapshot().entry.target).toEqual(
+      bestieInlineTarget(bestie, {
+        channelId: pollenDM,
+        inline: f.rootId,
+        inlineMessage: reply,
+      }),
+    ),
+  );
+  expect(
+    screen.queryByRole("tab", { name: "Are you there?" }),
+  ).not.toBeInTheDocument();
 });
 
 it("retires an old Bestie's thread visits instead of reading them in the replacement DM", async () => {
