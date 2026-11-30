@@ -161,10 +161,22 @@ test("continues indexed pages and raw ID pages through their final cursors", asy
   await open(page, storageUrl);
   const result = await page.evaluate(async () => {
     const c = window.artifactTest.open("viewer", "relay", "test", {
-      project: () => [{ index: "all", value: "", order: "same" }],
+      project: ({ record }) => [
+        { index: "all", value: "", order: record.local.order },
+      ],
     });
     await c.importBatch({
-      records: ["a", "b", "c"].map((id) => ({ id, local: {} })),
+      records: [
+        { id: "d", local: { order: "first" } },
+        { id: "c", local: { order: "same" } },
+        { id: "a", local: { order: "same" } },
+        { id: "b", local: { order: "same" } },
+      ],
+      preferences: [
+        { id: "d", value: false },
+        { id: "a", value: null },
+        { id: "c", value: { pinned: true } },
+      ],
     });
     const first = await c.page({ index: "all", value: "", limit: 2 });
     const last = await c.page({
@@ -180,14 +192,20 @@ test("continues indexed pages and raw ID pages through their final cursors", asy
     });
     const ids = await c.knownIds({ limit: 2 });
     const lastIds = await c.knownIds({ limit: 2, after: ids.next });
-    const emptyIds = await c.knownIds({ after: "c" });
+    const emptyIds = await c.knownIds({ after: "d" });
     return {
       first: {
-        ids: first.entries.map((entry) => entry.record.id),
+        rows: first.entries.map(({ record, preference }) => [
+          record.id,
+          preference,
+        ]),
         next: first.next,
       },
       last: {
-        ids: last.entries.map((entry) => entry.record.id),
+        rows: last.entries.map(({ record, preference }) => [
+          record.id,
+          preference,
+        ]),
         next: last.next,
       },
       empty,
@@ -197,13 +215,70 @@ test("continues indexed pages and raw ID pages through their final cursors", asy
     };
   });
   expect(result).toEqual({
-    first: { ids: ["a", "b"], next: { order: "same", id: "b" } },
-    last: { ids: ["c"], next: undefined },
+    first: {
+      rows: [
+        ["d", false],
+        ["a", null],
+      ],
+      next: { order: "same", id: "a" },
+    },
+    last: {
+      rows: [
+        ["b", undefined],
+        ["c", { pinned: true }],
+      ],
+      next: undefined,
+    },
     empty: { entries: [] },
     ids: { ids: ["a", "b"], next: "b" },
-    lastIds: { ids: ["c"] },
+    lastIds: { ids: ["c", "d"] },
     emptyIds: { ids: [] },
   });
+});
+
+test("rejects an indexed page with a missing record when that record is due", async ({
+  page,
+  storageUrl,
+}) => {
+  await open(page, storageUrl);
+  const result = await page.evaluate(async () => {
+    const c = window.artifactTest.open();
+    await c.importBatch({
+      records: [
+        { id: "a", local: {} },
+        { id: "b", local: {} },
+      ],
+    });
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("buzz-artifacts-v1");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("records", "readwrite");
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+        tx.objectStore("records").delete([
+          c.scope.partition,
+          JSON.stringify(["test", "tasks"]),
+          "b",
+        ]);
+      });
+    } finally {
+      db.close();
+    }
+    const query = { index: "archive", value: "false", limit: 1 };
+    const first = await c.page(query);
+    const failed = await c.page({ ...query, after: first.next }).then(
+      () => "unexpected",
+      (error) => error.message,
+    );
+    return { first, failed };
+  });
+  expect(result.first.entries.map(({ record }) => record.id)).toEqual(["a"]);
+  expect(result.first.next).toEqual({ order: "a", id: "a" });
+  expect(result.failed).toBe("Artifact index has no record");
 });
 
 test("rolls back received batches and migration failures without publishing changes", async ({
