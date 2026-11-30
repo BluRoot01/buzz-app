@@ -2052,6 +2052,7 @@ export function createChannelStore(
     const events = discovery.savedEvents();
     const key = [transport.relayAuthor, ...events.map(({ id }) => id)].join();
     const age = now() - (savedDiscovery?.at ?? 0);
+    const mergePeerUpdates = guardedRepeat && discoveryDirty;
     discoveryDirty = false;
     // Catch-up repeats lookups that change nothing: skip rewriting the same roster.
     if (
@@ -2076,7 +2077,7 @@ export function createChannelStore(
         },
         urgent,
         guardedRepeat || !!changes?.removalFor,
-        changes,
+        mergePeerUpdates ? { ...changes, mergePeerUpdates } : changes,
       )
       .then(() => {
         changes?.settle();
@@ -2104,7 +2105,10 @@ export function createChannelStore(
         error.observePeer?.();
         discoveryRevocationPending = false;
         discoverySuperseded = error.observePeer ? "replaced" : "cleared";
-        if (discoverySave?.ifUnchanged) {
+        if (
+          discoverySave?.ifUnchanged &&
+          (!error.observePeer || !discoveryDirty)
+        ) {
           clearTimeout(discoverySave.timer);
           discoverySave = undefined;
         }
@@ -2579,7 +2583,7 @@ export function createChannelStore(
             age < 0 ||
             (age >= DISCOVERY_SAVE_INTERVAL_MS &&
               (discoveryDirty || age >= DISCOVERY_RESAVE_MS));
-          const ifUnchanged = !first && !cacheChanged && !freshChange;
+          const ifUnchanged = !first && !freshChange;
           // A replacement lets newer pending changes retry against that row.
           // An absent row cannot identify which peer clear a repeat observed.
           const canRetry =

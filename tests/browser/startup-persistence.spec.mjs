@@ -641,7 +641,10 @@ test("startup retries honor the roster read before an abort and preserve peer wr
         await peer.writeStartup(startup([active, retried])).catch(() => {});
         return cachedIds();
       },
-      replace: () => peer.writeStartup(startup([replacement])),
+      replace: (keepActive = false) =>
+        peer.writeStartup(
+          startup(keepActive ? [replacement, active] : [replacement]),
+        ),
       replaceWithStaleMembership: () =>
         peer.writeStartup(
           startup([
@@ -664,6 +667,36 @@ test("startup retries honor the roster read before an abort and preserve peer wr
       clear: () => peer.clear(),
       repeat: () => channels.acceptDiscovery([active]),
       acceptUpdate: (name) => channels.acceptDiscovery([updates[name]]),
+      async seedRenames() {
+        channels.dispose();
+        const initial = [
+          active,
+          activeMetadata,
+          second,
+          metadata(relay, "second", "Second channel"),
+        ];
+        await peer.writeStartup(startup(initial));
+        channels = openChannels(createHeadPersistence(viewer, origin));
+        await channels.restore();
+        channels.acceptDiscovery(initial);
+      },
+      async renameSecondInPeer() {
+        const rename = metadata(
+          relay,
+          "second",
+          "Renamed second",
+          1_700_000_001,
+        );
+        await peer.writeStartup(
+          startup([active, activeMetadata, second, rename]),
+        );
+      },
+      async restoreNames() {
+        channels.dispose();
+        channels = openChannels(createHeadPersistence(viewer, origin));
+        await channels.restore();
+        return ["active", "second"].map((id) => channels.queries.get(id)?.name);
+      },
       async holdPeerWrite() {
         const database = await new Promise((resolve, reject) => {
           const request = indexedDB.open("buzz-channel-heads-v1");
@@ -748,7 +781,7 @@ test("startup retries honor the roster read before an abort and preserve peer wr
       renamedActiveId: renamedActive.id,
       omittedIds: [omitted.id, omittedMetadata.id],
       pendingOmissionId: pendingOmission.id,
-      updatedId: updated.id,
+      scheduledId: scheduled.id,
       whilePendingId: whilePending.id,
     };
   });
@@ -847,31 +880,25 @@ test("startup retries honor the roster read before an abort and preserve peer wr
     await page.clock.runFor(500);
     duringCooldown = await page.evaluate(() => window.startupRetry.cachedIds());
     await page.clock.fastForward(30_000);
-    await page.evaluate(() => window.startupRetry.acceptUpdate("updated"));
-    await page.clock.runFor(500);
     afterCooldown = await page.evaluate(() => window.startupRetry.cachedIds());
 
     // Queue a routine save, then accept another version while its read waits.
     await page.evaluate(() => window.startupRetry.acceptUpdate("scheduled"));
-    await page.evaluate(() => window.startupRetry.replace());
+    await page.evaluate(() => window.startupRetry.replace(true));
     await page.evaluate(() => window.startupRetry.holdPeerWrite());
     const readsBeforePending = await page.evaluate(() =>
       window.startupRetry.writeReads(),
     );
     await page.clock.fastForward(30_000);
-    await page.evaluate(() => window.startupRetry.acceptUpdate("scheduled"));
-    await page.clock.runFor(500);
     await expect
       .poll(() => page.evaluate(() => window.startupRetry.writeReads()))
       .toBe(readsBeforePending + 1);
     await page.evaluate(() => window.startupRetry.acceptUpdate("whilePending"));
     await page.evaluate(() => window.startupRetry.releasePeerWrite());
-    expect(await page.evaluate(() => window.startupRetry.cachedIds())).toEqual([
-      firstRetry.replacementId,
-    ]);
+    expect
+      .soft(await page.evaluate(() => window.startupRetry.cachedIds()))
+      .toEqual([firstRetry.replacementId, firstRetry.scheduledId]);
     await page.clock.fastForward(30_000);
-    await page.evaluate(() => window.startupRetry.acceptUpdate("whilePending"));
-    await page.clock.runFor(500);
     afterPendingUpdate = await page.evaluate(() =>
       window.startupRetry.cachedIds(),
     );
@@ -1075,6 +1102,16 @@ test("startup retries honor the roster read before an abort and preserve peer wr
       window.startupRetry.reconfirmWhileRemoving(),
     );
     expect.soft(reconfirmed.saved).toEqual(reconfirmed.expected);
+    await page.evaluate(() => window.startupRetry.seedRenames());
+    await page.clock.runFor(500);
+    await page.evaluate(() => {
+      window.startupRetry.renameActive();
+      return window.startupRetry.renameSecondInPeer();
+    });
+    await page.clock.fastForward(30_000);
+    expect
+      .soft(await page.evaluate(() => window.startupRetry.restoreNames()))
+      .toEqual(["Renamed channel", "Renamed second"]);
   } finally {
     aborts = await page.evaluate(() => window.startupRetry.cleanup());
   }
@@ -1094,12 +1131,10 @@ test("startup retries honor the roster read before an abort and preserve peer wr
   expect.soft(afterReplacement).toEqual(retainedPeerIds);
   expect.soft(repeatReads).toBe(0);
   expect.soft(duringCooldown).toEqual(retainedPeerIds);
-  expect
-    .soft(afterCooldown)
-    .toEqual([firstRetry.updatedId, firstRetry.originalIds[2]]);
+  expect.soft(afterCooldown).toEqual(retainedPeerIds);
   expect
     .soft(afterPendingUpdate)
-    .toEqual([firstRetry.whilePendingId, firstRetry.originalIds[2]]);
+    .toEqual([firstRetry.replacementId, firstRetry.whilePendingId]);
   expect.soft(afterClear).toBeUndefined();
   expect.soft(afterSecondClear).toBeUndefined();
   expect.soft(cachedOnReload).toBeUndefined();

@@ -43,9 +43,10 @@ export class StartupCacheOverBudget extends Error {
 }
 
 type RosterChanges = {
-  removalFor: ((channel: string) => RosterRemoval | undefined) | undefined;
-  signedRemovals: (() => Iterable<SignedRemovalVersion>) | undefined;
-  includesGrant: ((channel: string) => boolean) | undefined;
+  removalFor?: (channel: string) => RosterRemoval | undefined;
+  signedRemovals?: () => Iterable<SignedRemovalVersion>;
+  includesGrant?: (channel: string) => boolean;
+  mergePeerUpdates?: boolean;
 };
 
 export interface HeadPersistence {
@@ -501,7 +502,8 @@ export function createHeadPersistence(
               // discovery. Later removals still have to patch the peer row.
               const conflict =
                 ifUnchanged &&
-                (current !== observedDiscovery || (removalFor && observedPeer));
+                (current !== observedDiscovery ||
+                  (observedPeer && (removalFor || changes?.mergePeerUpdates)));
               if (preservePeer || conflict) {
                 version = current;
                 if (!peer || !sameRelay || !Array.isArray(peer.events))
@@ -511,9 +513,9 @@ export function createHeadPersistence(
                   pruneRevokedRosters(peer, removalFor, peerChanged);
                 const peerEvents = prunedPeer?.events ?? peer.events;
                 const peerChannels = new Set<string>();
-                // The rejected channel is already absent from local.events.
-                // Other signed updates can still advance memberships on disk.
-                if (preservePeer)
+                // A pending change can advance a channel still confirmed by
+                // the peer. An absent channel needs a fresh membership grant.
+                if (preservePeer || changes?.mergePeerUpdates)
                   for (const value of peerEvents) {
                     const event = value as Partial<EventData> | null;
                     const channel = channelOf(event);
