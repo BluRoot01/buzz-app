@@ -12,9 +12,15 @@ mod federated_identity {
     pub struct Config {
         pub identity_origin: String,
         pub api_base_path: String,
+        pub adapter_base: String,
     }
+    #[derive(Clone)]
     pub struct FederatedIdentity;
     impl FederatedIdentity {
+        pub fn config(&self) -> Option<&Config> {
+            None
+        }
+        pub async fn recheck(&self, _: &str) {}
         pub fn with_session<T>(
             &self,
             _: impl FnOnce(&zeroize::Zeroizing<String>, &str, &Config) -> T,
@@ -312,7 +318,8 @@ addEventListener('scroll', show);
                 None,
                 self.app.state(),
             )
-            .await?;
+            .await
+            .map_err(|error| error.message)?;
             browser_set_bounds(self.app.clone(), id.clone(), BOUNDS, true).await?;
             self.loaded(&id, path).await?;
             let token = browser_control_grant(self.app.clone(), id.clone())
