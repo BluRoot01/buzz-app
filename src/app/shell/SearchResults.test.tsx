@@ -8956,6 +8956,16 @@ it("lists people and your DMs with them as one People list, closest and most rec
         /Name starts with it/,
       ),
     ).toBeInTheDocument();
+    // The words of a shown name in any order grade as words in the name.
+    mounted.rerender(<SearchResults {...props} query="jordan robin" />);
+    await waitFor(() =>
+      expect(rows()[0]).toMatch(/Robin Jordan.*Last message 10 minutes ago$/),
+    );
+    expect(
+      within(screen.getByRole("group", { name: "People" })).getByText(
+        /Words in the name/,
+      ),
+    ).toBeInTheDocument();
     // A DM chosen before for the text still leads, through its person's row.
     mounted.unmount();
     localStorage.clear();

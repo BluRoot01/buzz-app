@@ -130,7 +130,11 @@ import {
   searchDebounce,
   searchable,
 } from "../../shared/search-debounce";
-import { matchPerson, normalizeName } from "../../features/search/person-match";
+import {
+  matchPerson,
+  normalizeName,
+  peopleSearch,
+} from "../../features/search/person-match";
 import {
   personKey,
   rankPeople,
@@ -1796,7 +1800,11 @@ export function SearchResults({
   }: (typeof rankedPeople)[number]): SearchDestination & {
     score: number;
   } => {
-    const matches = matchPerson(person.label, peopleNeedle)?.positions;
+    const matches = matchPerson(
+      person.label,
+      peopleNeedle,
+      peopleSearch,
+    )?.positions;
     const key = personKey(person.pubkey);
     const newSession = !!openAgentSession && sessionAgents.has(person.pubkey);
     const dm = liveDms.get(person.pubkey);
@@ -1878,8 +1886,8 @@ export function SearchResults({
   // People and the conversations you have with them are one list, in the
   // People order: a one-to-one DM is the closest relationship (band 0) and a
   // group DM the next (band 1), as the exact name and the earlier pick lead
-  // either way. A DM found only by a looser match than any person can have
-  // (inside a word, initials, words in any order) follows every person.
+  // either way. A DM found only by a looser match than a later word (inside a
+  // word, initials, words in any order) follows every person.
   // Equal places put the most recent conversation first.
   const recency = (channel: ChannelSummary | undefined) =>
     channel ? (channel.lastActivityAt ?? channel.updatedAt ?? 0) : 0;
@@ -1898,11 +1906,11 @@ export function SearchResults({
   // People match by username and verified full name too, so the group grades
   // by the best match among its shown rows, not the label of its first row: a
   // person's own match, or a DM's match on its name. A name that starts with
-  // the text, a later word, or else part of a name.
+  // the text, a later word or the words in any order, or else part of a name.
   const personTier = (rank: number) =>
     rank <= MatchRank.prefix
       ? rank
-      : rank <= 3
+      : rank <= 4
         ? MatchRank.wordStart
         : MatchRank.substring;
   const shownPeople = [
