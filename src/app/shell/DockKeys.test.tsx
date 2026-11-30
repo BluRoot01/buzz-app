@@ -927,23 +927,39 @@ it("the window losing focus ends dock mode", () => {
   expect(numbers()).toEqual([]);
 });
 
-it("⌘D while a guest holds the keys re-enters the dock even when a dock tab still looks focused, and Escape returns to that guest", () => {
-  const { tab, draft, onSelect } = setup(mac);
-  const host = guestHost();
-  draft.focus();
-  menuRequest(null);
-  expect(tab("Bestie")).toHaveFocus();
-  tab("Messages").focus();
-  // A click into the guest moved the keyboard natively; no blur reached here.
-  menuRequest("guest-1");
-  expect(onSelect).not.toHaveBeenCalled();
-  expect(tab("Bestie")).toHaveFocus();
-  expect(numbers()).toHaveLength(3);
-  expect(invoke).toHaveBeenCalledWith("focus_main_view");
-  invoke.mockClear();
-  press("Escape", { code: "Escape" });
-  expect(invoke).toHaveBeenCalledWith("browser_focus", {
-    sessionId: "guest-1",
-  });
-  host.remove();
-});
+it.each([
+  ["another tab", "Messages"],
+  ["the entry tab", "Bestie"],
+])(
+  "⌘D while a guest holds the keys re-enters the dock even when %s still looks focused, and Escape returns to that guest",
+  (_, focused) => {
+    const { tab, draft, onSelect } = setup(mac);
+    const host = guestHost();
+    draft.focus();
+    menuRequest(null);
+    expect(tab("Bestie")).toHaveFocus();
+    tab(focused).focus();
+    // Older WebKit ignores focusVisible, so refocusing blurs the tab first.
+    const matches = Element.prototype.matches;
+    vi.spyOn(tab(focused), "matches").mockImplementation(function (
+      this: Element,
+      selector: string,
+    ) {
+      return selector === ":focus-visible"
+        ? false
+        : matches.call(this, selector);
+    });
+    // A click into the guest moved the keyboard natively; no blur reached here.
+    menuRequest("guest-1");
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(tab("Bestie")).toHaveFocus();
+    expect(numbers()).toHaveLength(3);
+    expect(invoke).toHaveBeenCalledWith("focus_main_view");
+    invoke.mockClear();
+    press("Escape", { code: "Escape" });
+    expect(invoke).toHaveBeenCalledWith("browser_focus", {
+      sessionId: "guest-1",
+    });
+    host.remove();
+  },
+);

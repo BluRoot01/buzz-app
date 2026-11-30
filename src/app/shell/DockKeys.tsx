@@ -176,16 +176,17 @@ export function useDockKeys({
       const bestie = document.getElementById(`${panelId(BESTIE_PAGE)}-tab`);
       const target = bestie && list?.contains(bestie) ? bestie : tabs[0];
       if (!target) return;
+      const returnTo: ReturnTo = guest
+        ? { kind: "guest", id: guest }
+        : { kind: "element", element: document.activeElement };
+      const inScope = pressScope(communities);
+      // Refocusing an already-focused tab can blur it first. Start the mode
+      // only after, so a previous mode's focusout cannot end this one.
+      focusWithKeyboard(target);
       exits.current += 1;
       const entered = exits.current;
-      mode.current = {
-        returnTo: guest
-          ? { kind: "guest", id: guest }
-          : { kind: "element", element: document.activeElement },
-        inScope: pressScope(communities),
-      };
+      mode.current = { returnTo, inScope };
       setActive(true);
-      focusWithKeyboard(target);
       // A guest page holds native keyboard focus; only then does the main
       // view need it back, and only after the tab has DOM focus. If it stays
       // with the guest, the dock's keys would never arrive, so the mode ends.
