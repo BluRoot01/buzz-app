@@ -14,7 +14,8 @@ export const MatchRank = {
    * "team-launch-planning"). With spaces, each typed word is one run, in
    * order, that starts a word or continues the previous typed word ("lat res"
    * in "latest-results", "git hub" in "github"), or the initials of the words
-   * that come next ("team lp", "tlp notes" in "team-launch-planning-notes"). */
+   * that come next ("team lp", "tlp notes" in "team-launch-planning-notes").
+   * The first typed word's initials may start at any word ("lp notes"). */
   wordRuns: 4,
   /** Each typed word starts a word in the name, in any order ("team buzz" in
    * "buzz-hive-team"), or continues straight on from the previous typed word
@@ -115,9 +116,9 @@ export function matchName(
   };
   // A typed word may instead be the initials of the words that come next
   // ("lp" after "team" in "team-launch-planning"): letters[i..] to the end of
-  // their typed word lead the words from chars[j] on. Initials elsewhere in
-  // the name do not count, so "lat ts" cannot take "ts" from "the shared" in
-  // "pick the latest message with the shared ordering".
+  // their typed word lead the words from chars[j] on. A later typed word's
+  // initials elsewhere in the name do not count, so "lat ts" cannot take "ts"
+  // from "the shared" in "pick the latest message with the shared ordering".
   const initials = (i: number, j: number): number[] | undefined =>
     chars[j] === letters[i]
       ? taking(
@@ -131,12 +132,18 @@ export function matchName(
   const after = (i: number, j: number): number[] | undefined =>
     wordRuns(i, j + 1, true) ??
     (typedStarts.has(i) ? initials(i, nextWord(j)) : undefined);
-  // The first typed word may be the initials of the name's first words
-  // ("ny city" in "new york city").
+  // The first typed word may be the initials of any run of name words ("ny
+  // city" in "new york city", "lp notes" in "team-launch-planning-notes").
+  const firstInitials = () => {
+    for (let j = nextWord(-1); j < chars.length; j = nextWord(j)) {
+      const found = initials(0, j);
+      if (found) return found;
+    }
+    return undefined;
+  };
   const runs =
     inOrder === letters.length
-      ? (wordRuns(0, 0, false) ??
-        (several ? initials(0, nextWord(-1)) : undefined))
+      ? (wordRuns(0, 0, false) ?? (several ? firstInitials() : undefined))
       : undefined;
   if (runs) return found(MatchRank.wordRuns, runs.reverse());
   // Last, each typed word must start a word in the name, in any order, or

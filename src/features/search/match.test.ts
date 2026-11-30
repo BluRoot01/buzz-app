@@ -46,6 +46,12 @@ describe("matchName", () => {
     ],
     ["new york city", "ny city", MatchRank.wordRuns, "[n]ew [y]ork [city]"],
     [
+      "team-launch-planning-notes",
+      "lp notes",
+      MatchRank.wordRuns,
+      "team-[l]aunch-[p]lanning-[notes]",
+    ],
+    [
       "on-call-handoff",
       "oncall handoff",
       MatchRank.wordRuns,
