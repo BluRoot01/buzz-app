@@ -171,6 +171,7 @@ export function AppearanceSettings({
                 <IconButton
                   type="button"
                   aria-label="Decrease interface size"
+                  variant="subtle"
                   disabled={fontScale <= 0.8}
                   focusableWhenDisabled
                   onClick={() => appearance.setFontScale(fontScale - 0.1)}
@@ -186,6 +187,7 @@ export function AppearanceSettings({
                   type="button"
                   ref={increaseButton}
                   aria-label="Increase interface size"
+                  variant="subtle"
                   disabled={fontScale >= 2}
                   focusableWhenDisabled
                   onClick={() => appearance.setFontScale(fontScale + 0.1)}
@@ -385,6 +387,7 @@ export function AppearanceSettings({
                 <IconButton
                   type="button"
                   aria-label="Decrease emoji size"
+                  variant="subtle"
                   disabled={emojiSize <= MIN_EMOJI_SIZE}
                   focusableWhenDisabled
                   onClick={() => appearance.setEmojiSize(emojiSize - 10)}
@@ -396,6 +399,7 @@ export function AppearanceSettings({
                 <IconButton
                   type="button"
                   aria-label="Increase emoji size"
+                  variant="subtle"
                   disabled={emojiSize >= MAX_EMOJI_SIZE}
                   focusableWhenDisabled
                   onClick={() => appearance.setEmojiSize(emojiSize + 10)}

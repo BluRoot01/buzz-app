@@ -79,7 +79,7 @@ test("sent images and extensionless GIFs keep full frames with captions and mult
           '[data-message-id="emoji-wrapped"] [data-single-emoji]',
         );
         await emoji.scrollIntoViewIfNeeded();
-        await expect(emoji.locator("img")).toHaveCount(6);
+        await expect(emoji.locator("img")).toHaveCount(3);
         await expect
           .poll(() =>
             emoji

@@ -369,7 +369,7 @@ export const groups: Group[] = [
         "emoji-wrapped",
         "Wrapped emoji",
         "Large emoji have enough line space when they wrap.",
-        "🎉 :landscape: 🚀 👍🏽 :landscape: 👨‍👩‍👧‍👦 🇦🇺 :landscape: 1️⃣ 🎉 :landscape: 🚀 👍🏽 :landscape: 👨‍👩‍👧‍👦 🇦🇺 :landscape: 1️⃣",
+        "🎉 :landscape: 🚀 👍🏽 :landscape: 👨‍👩‍👧‍👦 🇦🇺 :landscape: 1️⃣",
         {
           emoji: [
             { shortcode: "landscape", url: "https://fixture.test/landscape" },

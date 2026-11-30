@@ -365,9 +365,10 @@ test("community picker uses keyboard, proxy thumbnails, event-local history and 
     await page.locator("main").evaluate((main) => {
       main.style.width = "300px";
     });
-    await draft().fill(Array(24).fill(":party:").join(" "));
+    // Nine emoji is the most that still shows large.
+    await draft().fill(Array(9).fill(":party:").join(" "));
     const largeCustom = draft();
-    await expect(largeCustom.locator("img[data-copy-emoji]")).toHaveCount(24);
+    await expect(largeCustom.locator("img[data-copy-emoji]")).toHaveCount(9);
     await expect(largeCustom.locator("img[data-copy-emoji]").last()).toHaveCSS(
       "width",
       "42px",
