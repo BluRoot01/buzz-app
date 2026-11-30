@@ -1,3 +1,4 @@
+import { MatchRank } from "./match";
 import { matchTier, normalizeName, peopleSearch } from "./person-match";
 import { searchOrder, type SearchUsage } from "./usage";
 import { typedPublicKey } from "../../shared/identity/public-key";
@@ -51,16 +52,30 @@ function personMatch(
   return hidden.length ? 5 + Math.min(...hidden) : undefined;
 }
 
+/** A `personMatch` tier on the `MatchRank` scale. The person rule never
+ * matches inside a word, so its later-word and any-order tiers are words in
+ * the name, and a hidden name is only part of a name. */
+const asMatchRank = (tier: number): MatchRank =>
+  tier === 0
+    ? MatchRank.exact
+    : tier === 1
+      ? MatchRank.prefix
+      : tier <= 4
+        ? MatchRank.wordStart
+        : MatchRank.substring;
+
 /**
  * Command-K order for people and agents, as New message orders recipients:
  * the shared search order (an exact name, then the earlier choice for this
  * text, then relationship bands lifted by usage). Ties keep the given order,
  * so callers list the directory's rows first, in the order the relay ranked
- * them. `score` is the same order without the band, on the scale channel and
- * page rows use, so a caller can place the whole group among other groups.
- * `rank` is the match alone: 0 equal, 1 a shown name starts with the text,
- * 2–3 a later word, 4 the words of a shown name in any order, 5 and up a
- * hidden name only.
+ * them. `rank` is the match alone as a `MatchRank`, the scale every search
+ * row uses: exact, a shown name starts with the text, words in a shown name
+ * (a later word, or the words in any order), or part of a name (a hidden name
+ * only). `score` is the search order of that rank without the band, so a
+ * caller can place the whole group among other groups. `place` is `order`
+ * without the band, for rows a caller lists beside a person, such as an
+ * agent's DM and chats.
  */
 export function rankPeople<T extends PersonCandidate>(
   people: readonly T[],
@@ -74,22 +89,25 @@ export function rankPeople<T extends PersonCandidate>(
   const folded = needle.trim() ? [...normalizeName(needle)] : undefined;
   return people
     .flatMap((person) => {
-      const rank = person.pubkey === key ? 0 : personMatch(person, folded);
-      if (rank === undefined) return [];
+      const tier = person.pubkey === key ? 0 : personMatch(person, folded);
+      if (tier === undefined) return [];
+      const rank = asMatchRank(tier);
       const row = {
         key: personKey(person.pubkey),
-        rank,
         usageKeys: person.usageKeys,
       };
       return [
         {
           person,
           rank,
+          // People among people keep the finer tiers, as New message does.
           order: searchOrder(usage, picked, {
             ...row,
+            rank: tier,
             band: person.relationship,
           }),
-          score: searchOrder(usage, picked, row),
+          place: searchOrder(usage, picked, { ...row, rank: tier }),
+          score: searchOrder(usage, picked, { ...row, rank }),
         },
       ];
     })

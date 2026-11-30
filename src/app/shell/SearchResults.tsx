@@ -1394,6 +1394,18 @@ export function SearchResults({
     const rank = rankName(label) ?? MatchRank.words + 1;
     return searchOrder(usage, picked, { key, rank }) + (archived ? 0.5 : 0);
   };
+  /** A conversation's match on its own name. */
+  const channelMatch = (channel: ChannelSummary) =>
+    rankName(names.get(channel.id) ?? channel.name);
+  /** The best of some rows' matches, which grades their group. */
+  const bestMatch = (matches: readonly (MatchRank | undefined)[]) =>
+    matches.reduce<MatchRank | undefined>(
+      (best, match) =>
+        match !== undefined && (best === undefined || match < best)
+          ? match
+          : best,
+      undefined,
+    );
   /** Whether a search order is an exact name, live (-2) or archived (-1.5). */
   const exact = (rank: number) => rank < -1;
   const byMatch = <T,>(rows: readonly T[], rank: (row: T) => number) =>
@@ -1429,26 +1441,25 @@ export function SearchResults({
     )
       .slice(0, PERSON_ROWS)
       .filter(({ person }) => sessionAgents.has(person.pubkey))
-      .map(({ person, score }) => [
+      .map(({ person, score, place, rank }) => [
         person.pubkey,
-        { score, label: person.label },
+        { score, place, rank, label: person.label },
       ]),
   );
   /** The best-placed shown agent among these members, if any. */
   const newChatAmong = (members: readonly string[] | undefined) =>
     (members ?? [])
       .flatMap((pubkey) => newChats.get(pubkey) ?? [])
-      .sort((a, b) => a.score - b.score)[0];
+      .sort((a, b) => a.place - b.place)[0];
   const dmAgent = (channel: ChannelSummary) =>
     channel.participants?.length === 1
       ? newChats.get(channel.participants[0] ?? "")
       : undefined;
-  const dmRank = (channel: ChannelSummary) => {
+  // An agent's DM follows the agent: by its score among groups, and by its
+  // place among people (`dmOrder`).
+  const dmRank = (channel: ChannelSummary, by: "score" | "place" = "score") => {
     const agent = dmAgent(channel);
-    return Math.max(
-      channelRank(channel),
-      agent ? agent.score + 0.5 : -Infinity,
-    );
+    return Math.max(channelRank(channel), agent ? agent[by] + 0.5 : -Infinity);
   };
   // A DM chosen before for this text is now reached through its person's
   // row, which keeps the choice. An agent's DM keeps its own row and choice.
@@ -1490,7 +1501,7 @@ export function SearchResults({
           channel.participants?.length !== 1 ||
           !listedPeople.has(channel.participants[0] ?? "")),
     ),
-    dmRank,
+    (channel) => dmRank(channel, "place"),
   );
   // Solo chats, by name or by a shown agent among their members. A chat whose
   // name is the exact text comes first. Chats with that agent come next, in
@@ -1499,33 +1510,34 @@ export function SearchResults({
   // before older.
   // A chat's exactness comes from its own name only. A chat found through an
   // exactly named agent inherits the agent's score but is not an exact name.
-  const chatRank = (channel: ChannelSummary) => {
-    const named = matchingAll.includes(channel)
-      ? channelRank(channel)
-      : Infinity;
-    return exact(named)
-      ? { rank: named, exactName: true }
-      : {
-          rank: newChatAmong(channel.members)?.score ?? named,
-          exactName: false,
-        };
-  };
   const chatResults = channels
-    .filter(
-      (channel) =>
-        channel.channelType === "solo" &&
-        (!!newChatAmong(channel.members) || matchingAll.includes(channel)),
-    )
-    .map((channel) => ({
-      channel,
-      agent: !!newChatAmong(channel.members),
-      ...chatRank(channel),
-    }))
+    .filter((channel) => channel.channelType === "solo")
+    .flatMap((channel) => {
+      const agent = newChatAmong(channel.members);
+      const byName = matchingAll.includes(channel);
+      if (!agent && !byName) return [];
+      const named = byName ? channelRank(channel) : Infinity;
+      return [
+        {
+          channel,
+          agent: !!agent,
+          exactName: exact(named),
+          // A chat found through an agent leads with it, so only its place
+          // among the agent's chats matters.
+          place: exact(named) ? named : (agent?.place ?? named),
+          // Found by its name or through its agent, whichever matches better.
+          match: bestMatch([
+            byName ? channelMatch(channel) : undefined,
+            agent?.rank,
+          ]),
+        },
+      ];
+    })
     .sort(
       (a, b) =>
         Number(b.exactName) - Number(a.exactName) ||
         Number(b.agent) - Number(a.agent) ||
-        a.rank - b.rank ||
+        a.place - b.place ||
         Number(!!a.channel.archived) - Number(!!b.channel.archived) ||
         (b.channel.lastActivityAt ?? b.channel.updatedAt ?? 0) -
           (a.channel.lastActivityAt ?? a.channel.updatedAt ?? 0),
@@ -1797,8 +1809,10 @@ export function SearchResults({
   const personDestination = ({
     person,
     score,
+    rank,
   }: (typeof rankedPeople)[number]): SearchDestination & {
     score: number;
+    match: MatchRank;
   } => {
     const matches = matchPerson(
       person.label,
@@ -1831,6 +1845,7 @@ export function SearchResults({
         shape: person.agent ? "squircle" : "circle",
       },
       score,
+      match: rank,
       ...(!newSession && unreadBadge(dm)),
       // A row that opens your DM previews that conversation.
       peek:
@@ -1875,6 +1890,7 @@ export function SearchResults({
           {
             ...conversationDestination(bestieDm),
             score: row.score,
+            match: row.match,
             attached: true,
           },
         ]
@@ -1901,44 +1917,29 @@ export function SearchResults({
           : (channel.participants?.length ?? 0) > 1
             ? 1
             : 0;
-    return band * 10 + dmRank(channel);
+    return band * 10 + dmRank(channel, "place");
   };
-  // People match by username and verified full name too, so the group grades
-  // by the best match among its shown rows, not the label of its first row: a
-  // person's own match, or a DM's match on its name. A name that starts with
-  // the text, a later word or the words in any order, or else part of a name.
-  const personTier = (rank: number) =>
-    rank <= MatchRank.prefix
-      ? rank
-      : rank <= 4
-        ? MatchRank.wordStart
-        : MatchRank.substring;
-  const shownPeople = [
+  const personResults = [
     ...rankedPeople
       .filter(({ person }) => !person.agent)
       .map((row) => ({
         order: row.order,
         recent: recency(liveDms.get(row.person.pubkey)),
-        tier: personTier(row.rank),
         row: () => personDestination(row),
       })),
     ...dmResults.map((channel) => ({
       order: dmOrder(channel),
       recent: recency(channel),
-      tier:
-        rankName(names.get(channel.id) ?? channel.name) ?? MatchRank.substring,
       row: () => ({
         ...conversationDestination(channel),
         score: dmRank(channel),
+        match: channelMatch(channel),
       }),
     })),
   ]
     .sort((a, b) => a.order - b.order || b.recent - a.recent)
-    .slice(0, PERSON_ROWS);
-  const personResults = shownPeople.map(({ row }) => row());
-  const peopleTier = shownPeople.length
-    ? Math.min(...shownPeople.map(({ tier }) => tier))
-    : undefined;
+    .slice(0, PERSON_ROWS)
+    .map(({ row }) => row());
   const suggestions = channels
     .filter(
       (channel) =>
@@ -2422,6 +2423,7 @@ export function SearchResults({
       icon: RobotIcon,
       destinations: agentResults,
       best: Math.min(...agentResults.map(({ score }) => score)),
+      match: bestMatch(agentResults.map(({ match }) => match)),
     },
     {
       label: "Chats",
@@ -2430,7 +2432,8 @@ export function SearchResults({
       destinations: chatResults.map(({ channel }) =>
         conversationDestination(channel),
       ),
-      best: Math.min(...chatResults.map(({ rank }) => rank)),
+      best: Math.min(...chatResults.map(({ place }) => place)),
+      match: bestMatch(chatResults.map(({ match }) => match)),
       exactName: chatResults.some(({ exactName }) => exactName),
     },
     {
@@ -2439,6 +2442,7 @@ export function SearchResults({
       icon: HashIcon,
       destinations: channelResults.map(channelDestination),
       best: Math.min(...channelResults.map(channelRank)),
+      match: bestMatch(channelResults.map(channelMatch)),
       headingStatus: slowChannels ? "Searching…" : undefined,
     },
     {
@@ -2448,7 +2452,9 @@ export function SearchResults({
       destinations: personResults,
       headingStatus: slowPeople ? "Searching…" : undefined,
       best: Math.min(...personResults.map(({ score }) => score)),
-      nameTier: peopleTier,
+      // People match by username and verified full name too, so the group
+      // grades by its best row's own match, not its first row's label.
+      match: bestMatch(personResults.map(({ match }) => match)),
     },
     {
       label: "Pages",
@@ -2464,6 +2470,7 @@ export function SearchResults({
         }),
       ),
       best: Math.min(...pages.map((page) => rankOf(page.label, page.key))),
+      match: bestMatch(pages.map((page) => rankName(page.label))),
     },
   ]
     .map(({ exactName, ...group }) => {
@@ -2483,9 +2490,8 @@ export function SearchResults({
         Number(b.lead) - Number(a.lead) ||
         (a.lead ? 0 : a.best - b.best),
     )
-    .map(({ best, lead, named, nameTier, ...group }) => {
+    .map(({ best, lead, named, match, ...group }) => {
       const top = group.destinations[0];
-      const tier = nameTier ?? (top ? rankName(top.label) : undefined);
       const remembered =
         !!top && (top.key === picked || top.key === pickedPerson);
       const why = named
@@ -2494,17 +2500,17 @@ export function SearchResults({
           ? "Your agent"
           : remembered
             ? "You picked this before"
-            : tier === MatchRank.prefix
+            : match === MatchRank.prefix
               ? "Name starts with it"
-              : tier === MatchRank.wordStart
+              : match === MatchRank.wordStart
                 ? "Words in the name"
                 : "Part of a name";
       const strength =
         named || lead || remembered
           ? 100
-          : tier === MatchRank.prefix
+          : match === MatchRank.prefix
             ? 85
-            : tier === MatchRank.wordStart
+            : match === MatchRank.wordStart
               ? 60
               : 40;
       // Inline settings slot in by rank, so they follow too.

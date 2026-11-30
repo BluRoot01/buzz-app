@@ -8857,7 +8857,7 @@ it("lists people and your DMs with them as one People list, closest and most rec
   const profiles = [
     profile(busam, { name: "Busam Kay" }),
     profile(quinn, { name: "Quinn Lake", is_agent: true }),
-    profile(zed, { name: "Zed Moss", is_agent: true }),
+    profile(zed, { name: "Zoé Moss", is_agent: true }),
     profile(robin, { name: "Robin Jordan" }),
     profile(older, { name: "Sam Older" }),
   ];
@@ -8869,15 +8869,27 @@ it("lists people and your DMs with them as one People list, closest and most rec
       );
     },
   });
-  const t = peopleSession(owner.session, [
-    { pubkey: other.pubkey, name: "Sam Other" },
-    { pubkey: older.pubkey, name: "Sam Older", username: "samo" },
-    { pubkey: newer.pubkey, name: "Sam Newer" },
-    { pubkey: jordan.pubkey, name: "Jordan Other" },
-    { pubkey: robin.pubkey, name: "Robin Jordan" },
-    { pubkey: busam.pubkey, name: "Busam Kay" },
-    { pubkey: ann.pubkey, name: "Ann Quinn" },
-  ]);
+  const t = peopleSession(
+    owner.session,
+    [
+      { pubkey: other.pubkey, name: "Sam Other" },
+      { pubkey: older.pubkey, name: "Sam Older", username: "samo" },
+      { pubkey: newer.pubkey, name: "Sam Newer" },
+      { pubkey: jordan.pubkey, name: "Jordan Other" },
+      { pubkey: robin.pubkey, name: "Robin Jordan" },
+      { pubkey: busam.pubkey, name: "Busam Kay" },
+      { pubkey: ann.pubkey, name: "Ann Quinn" },
+      { pubkey: zed.pubkey, name: "Zoé Moss", isAgent: true },
+    ],
+    [
+      {
+        pubkey: zed.pubkey,
+        name: "Zoé Moss",
+        managed: false,
+        messageable: true,
+      },
+    ],
+  );
   const now = Math.floor(Date.now() / 1000);
   const dm = (pubkey: string, lastActivityAt: number) => ({
     id: `dm-${pubkey.slice(0, 8)}`,
@@ -8906,6 +8918,7 @@ it("lists people and your DMs with them as one People list, closest and most rec
         id: "group-quinn",
         participants: [quinn.pubkey, zed.pubkey],
       },
+      { id: "unfolded", name: "unfolded", channelType: "stream" as const },
     ],
   };
   const session = {
@@ -8968,7 +8981,7 @@ it("lists people and your DMs with them as one People list, closest and most rec
     await waitFor(() =>
       expect(rows()).toEqual([
         expect.stringMatching(/Ann Quinn.*Last message 1 minute ago$/),
-        expect.stringMatching(/Quinn Lake, Zed Moss/),
+        expect.stringMatching(/Quinn Lake, Zoé Moss/),
       ]),
     );
     expect(
@@ -8986,6 +8999,26 @@ it("lists people and your DMs with them as one People list, closest and most rec
         /Words in the name/,
       ),
     ).toBeInTheDocument();
+    // A person found by the start of a later word ranks with other words in
+    // a name, ahead of a channel that only contains the text.
+    mounted.rerender(<SearchResults {...props} query="olde" />);
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("listbox"))
+          .getAllByRole("group")
+          .map((group) => group.getAttribute("aria-label"))
+          .filter((label) => label === "People" || label === "Channels"),
+      ).toEqual(["People", "Channels"]),
+    );
+    // Agents grade by their own match too, accents folded as in mentions.
+    mounted.rerender(<SearchResults {...props} query="zoe" />);
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("group", { name: "Agents" })).getByText(
+          /Name starts with it/,
+        ),
+      ).toBeInTheDocument(),
+    );
     // A DM chosen before for the text still leads, through its person's row.
     mounted.unmount();
     localStorage.clear();
