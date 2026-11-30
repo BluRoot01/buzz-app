@@ -588,13 +588,23 @@ export function createUnread({
   }
 
   let bytes = 0;
-  const allowed = (id: string) =>
-    channels
-      .list()
-      .channels.some(
-        (channel) =>
-          channel.id === id && !channel.cached && viewerMember(channel, viewer),
+  type ListedChannel = ReturnType<ChannelQueries["list"]>["channels"][number];
+  let cachedChannelsList: readonly ListedChannel[] | undefined;
+  let cachedChannelsById = new Map<string, ListedChannel>();
+  const channelById = (id: string) => {
+    const list = channels.list().channels;
+    if (list !== cachedChannelsList) {
+      cachedChannelsList = list;
+      cachedChannelsById = new Map(
+        list.map((channel) => [channel.id, channel]),
       );
+    }
+    return cachedChannelsById.get(id);
+  };
+  const allowed = (id: string) => {
+    const channel = channelById(id);
+    return !!channel && !channel.cached && viewerMember(channel, viewer);
+  };
   const keyFor = (target: ReadTarget) =>
     `${target.channelId}:${targetKey(target)}`;
   /** Counted evidence, or a fetched parent/root kept only for structure. */
@@ -844,8 +854,7 @@ export function createUnread({
     );
   }
   const isDm = (channelId: string) =>
-    channels.list().channels.find((channel) => channel.id === channelId)
-      ?.channelType === "dm";
+    channelById(channelId)?.channelType === "dm";
   // Read on first use: constructing a session touches no storage.
   let saved: ThreadFollows | undefined;
   const choices = () => (saved ??= follows.read());
