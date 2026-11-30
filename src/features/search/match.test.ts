@@ -39,6 +39,13 @@ describe("matchName", () => {
     ],
     ["ios17-release", "ios 17", MatchRank.wordRuns, "[ios17]-release"],
     [
+      "team-launch-planning",
+      "team lp",
+      MatchRank.wordRuns,
+      "[team]-[l]aunch-[p]lanning",
+    ],
+    ["new york city", "ny city", MatchRank.wordRuns, "[n]ew [y]ork [city]"],
+    [
       "on-call-handoff",
       "oncall handoff",
       MatchRank.wordRuns,
@@ -65,6 +72,7 @@ describe("matchName", () => {
     ["https://github.com/example-org/buzz-app/pulls", "buzz-team"],
     ["general", "gnrl"],
     ["Add a local task log and Attention source", "lat ts"],
+    ["pick the latest message with the shared ordering", "lat ts"],
     ["Latest aspen ab results", "lat ts"],
     ["general", "-"],
     ["quality", "q&a"],

@@ -13,7 +13,8 @@ export const MatchRank = {
   /** Each letter continues a run that began at a word start ("tlp" in
    * "team-launch-planning"). With spaces, each typed word is one run, in
    * order, that starts a word or continues the previous typed word ("lat res"
-   * in "latest-results", "git hub" in "github"). */
+   * in "latest-results", "git hub" in "github"), or the initials of the words
+   * that come next ("team lp", "tlp notes" in "team-launch-planning-notes"). */
   wordRuns: 4,
   /** Each typed word starts a word in the name or continues the previous
    * typed word, in any order ("team buzz" in "buzz-hive-team",
@@ -60,7 +61,8 @@ export function matchName(
   // hub" in "github"). One typed word alone may also skip ahead to later
   // words ("tlp"); with several, each is a single run, so "lat ts" cannot
   // take "l" and "at" from different words. A run may step over spaces and
-  // punctuation ("oncall handoff" in "on-call-handoff").
+  // punctuation ("oncall handoff" in "on-call-handoff"). A typed word may
+  // also be the initials of the words that come next (see `initials`).
   const letters: string[] = [];
   const typedStarts = new Set<number>();
   for (const word of needle.split(/\s+/).filter(Boolean)) {
@@ -68,44 +70,72 @@ export function matchName(
     letters.push(...word);
   }
   if (!letters.length) return undefined;
-  const skipsAhead = typedStarts.size === 1;
+  const several = typedStarts.size > 1;
+  const skipsAhead = !several;
+  /** The next word start after chars[j]. */
+  const nextWord = (j: number) => {
+    do j += 1;
+    while (
+      j < chars.length &&
+      !(isWordChar(chars[j]) && !isWordChar(chars[j - 1]))
+    );
+    return j;
+  };
   // Word runs need the letters in order, so a name without them skips the
   // word-run search.
   let inOrder = 0;
   for (const char of chars) if (char === letters[inOrder]) inOrder += 1;
-  // Can letters[i..] match chars[j..] with every run starting at a word start?
-  // `inRun` means the previous letter matched just before chars[j], with only
-  // spaces or punctuation since.
-  const memo = new Map<number, boolean>();
+  // Where letters[i..] match from chars[j] on, with every run starting at a
+  // word start, or undefined. `inRun` means the previous letter matched just
+  // before chars[j], with only spaces or punctuation since.
+  const failed = new Set<number>();
+  const taking = (j: number, rest: number[] | undefined) =>
+    rest && [j, ...rest];
   const takes = (i: number, j: number, inRun: boolean) =>
     chars[j] === letters[i] &&
-    (inRun ||
-      ((skipsAhead || typedStarts.has(i)) && !isWordChar(chars[j - 1]))) &&
-    wordRuns(i + 1, j + 1, true);
-  const wordRuns = (i: number, j: number, inRun: boolean): boolean => {
-    if (i === letters.length) return true;
-    if (j === chars.length) return false;
+    (inRun || ((skipsAhead || typedStarts.has(i)) && !isWordChar(chars[j - 1])))
+      ? taking(j, after(i + 1, j))
+      : undefined;
+  const wordRuns = (
+    i: number,
+    j: number,
+    inRun: boolean,
+  ): number[] | undefined => {
+    if (i === letters.length) return [];
+    if (j >= chars.length) return undefined;
     const key = (i * (chars.length + 1) + j) * 2 + (inRun ? 1 : 0);
-    const known = memo.get(key);
-    if (known !== undefined) return known;
+    if (failed.has(key)) return undefined;
     const result =
-      takes(i, j, inRun) || wordRuns(i, j + 1, inRun && !isWordChar(chars[j]));
-    memo.set(key, result);
+      takes(i, j, inRun) ?? wordRuns(i, j + 1, inRun && !isWordChar(chars[j]));
+    if (!result) failed.add(key);
     return result;
   };
-  if (inOrder === letters.length && wordRuns(0, 0, false)) {
-    // Replay the same choices the search made: take a letter when it leads
-    // to a full match, otherwise skip the character.
-    const positions: number[] = [];
-    for (let i = 0, j = 0, inRun = false; i < letters.length; j += 1) {
-      if (takes(i, j, inRun)) {
-        positions.push(j);
-        i += 1;
-        inRun = true;
-      } else inRun &&= !isWordChar(chars[j]);
-    }
-    return found(MatchRank.wordRuns, positions);
-  }
+  // A typed word may instead be the initials of the words that come next
+  // ("lp" after "team" in "team-launch-planning"): letters[i..] to the end of
+  // their typed word lead the words from chars[j] on. Initials elsewhere in
+  // the name do not count, so "lat ts" cannot take "ts" from "the shared" in
+  // "pick the latest message with the shared ordering".
+  const initials = (i: number, j: number): number[] | undefined =>
+    chars[j] === letters[i]
+      ? taking(
+          j,
+          i + 1 === letters.length || typedStarts.has(i + 1)
+            ? after(i + 1, j)
+            : initials(i + 1, nextWord(j)),
+        )
+      : undefined;
+  /** The rest of the match once letters[i - 1] matched chars[j]. */
+  const after = (i: number, j: number): number[] | undefined =>
+    wordRuns(i, j + 1, true) ??
+    (typedStarts.has(i) ? initials(i, nextWord(j)) : undefined);
+  // The first typed word may be the initials of the name's first words
+  // ("ny city" in "new york city").
+  const runs =
+    inOrder === letters.length
+      ? (wordRuns(0, 0, false) ??
+        (several ? initials(0, nextWord(-1)) : undefined))
+      : undefined;
+  if (runs) return found(MatchRank.wordRuns, runs);
   // Last, each typed word must start a word in the name, in any order, or
   // continue the previous typed word ("react-native" in "reactnative").
   // Scattered letters and fragments inside words ("ts" in "payments") never
