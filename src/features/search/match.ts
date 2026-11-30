@@ -16,9 +16,9 @@ export const MatchRank = {
    * in "latest-results", "git hub" in "github"), or the initials of the words
    * that come next ("team lp", "tlp notes" in "team-launch-planning-notes"). */
   wordRuns: 4,
-  /** Each typed word starts a word in the name or continues the previous
-   * typed word, in any order ("team buzz" in "buzz-hive-team",
-   * "react-native" in "reactnative"). Words split on spaces and punctuation. */
+  /** Each typed word starts a word in the name, in any order ("team buzz" in
+   * "buzz-hive-team"), or continues straight on from the previous typed word
+   * ("react-native" in "reactnative"). Words split on spaces and punctuation. */
   words: 5,
 } as const;
 export type MatchRank = (typeof MatchRank)[keyof typeof MatchRank];
@@ -67,7 +67,7 @@ export function matchName(
   const typedStarts = new Set<number>();
   for (const word of needle.split(/\s+/).filter(Boolean)) {
     typedStarts.add(letters.length);
-    letters.push(...word);
+    for (const char of word) letters.push(char);
   }
   if (!letters.length) return undefined;
   const several = typedStarts.size > 1;
@@ -89,8 +89,11 @@ export function matchName(
   // word start, or undefined. `inRun` means the previous letter matched just
   // before chars[j], with only spaces or punctuation since.
   const failed = new Set<number>();
-  const taking = (j: number, rest: number[] | undefined) =>
-    rest && [j, ...rest];
+  // Positions come back last first, so each step appends instead of copying.
+  const taking = (j: number, rest: number[] | undefined) => {
+    rest?.push(j);
+    return rest;
+  };
   const takes = (i: number, j: number, inRun: boolean) =>
     chars[j] === letters[i] &&
     (inRun || ((skipsAhead || typedStarts.has(i)) && !isWordChar(chars[j - 1])))
@@ -135,7 +138,7 @@ export function matchName(
       ? (wordRuns(0, 0, false) ??
         (several ? initials(0, nextWord(-1)) : undefined))
       : undefined;
-  if (runs) return found(MatchRank.wordRuns, runs);
+  if (runs) return found(MatchRank.wordRuns, runs.reverse());
   // Last, each typed word must start a word in the name, in any order, or
   // continue the previous typed word ("react-native" in "reactnative").
   // Scattered letters and fragments inside words ("ts" in "payments") never
@@ -146,8 +149,8 @@ export function matchName(
   // of the previous typed word.
   const matches: { word: string; places: number[]; first: number }[] = [];
   for (const word of words) {
-    // A one-letter word ("q" in "q&a", or "की" with its vowel sign) matches
-    // only a one-letter word, so it cannot land inside a longer one.
+    // A one-letter word ("q" in "q&a", or "की" with its vowel sign) must end
+    // where a name word ends, so "q" cannot match the start of "quality".
     const single = [...word.replace(/\p{M}/gu, "")].length === 1;
     const before = matches.at(-1);
     const previousEnds = new Set(

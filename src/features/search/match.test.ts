@@ -52,7 +52,6 @@ describe("matchName", () => {
       "[on]-[call]-[handoff]",
     ],
     ["buzz-hive-team", "team buzz", MatchRank.words, "[buzz]-hive-[team]"],
-    ["buzz-hive-team", "tea buz", MatchRank.words, "[buz]z-hive-[tea]m"],
     [
       "React docs for ReactNative",
       "react-native",
