@@ -7,7 +7,7 @@ import {
   threadBounds,
   type ThreadCursor,
 } from "./thread-window";
-import { threadReference } from "./thread-reference";
+import { isThreadContent, threadReference } from "./thread-reference";
 export { threadReference } from "./thread-reference";
 import type { ChannelMessage } from "./contracts";
 import type { EventData, ReadFilter, RelayEvent } from "./events";
@@ -24,13 +24,11 @@ import { RESUME_READ_AGE } from "./live";
 const AUX = new Set([5, 7, 9005, 40003, 39005, 39006]);
 const PAGE_SIZE = 50;
 const INITIAL_WINDOW_SIZE = 10;
-const MAX_PAGES = 10;
-const MAX_EVENTS = 2000;
-const MAX_BYTES = 4 * 1024 * 1024;
+const MAX_PAGES = 50;
+const MAX_EVENTS = 25_000;
+const MAX_BYTES = 32 * 1024 * 1024;
 /** The relay's `thread_window` row allowlist excludes legacy diffs (kind 40008). */
 const STRICT_WINDOW_KINDS = [9, 40002];
-const contentKind = (event: EventData) =>
-  [9, 40002, 40008].includes(event.kind);
 const inChannel = (event: EventData, channelId: string) =>
   event.tags.some(([name, value]) => name === "h" && value === channelId);
 /** Relay thread-cursor order (seconds, id); rendered order is `compareMessages`. */
@@ -151,6 +149,7 @@ export function createThreadView({
   dropped: openedDropped = false,
   now = Date.now,
   recover,
+  maxEvents = MAX_EVENTS,
 }: {
   channelId: string;
   messageId: string;
@@ -193,6 +192,7 @@ export function createThreadView({
    * retry, and older pages are read for a loaded reply's missing parent.
    * Called when `recovery()` may have changed. */
   recover?: (() => void) | undefined;
+  maxEvents?: number | undefined;
 }) {
   // Only a view with `recover` is a session recovery source. The existing
   // selection/page controllers still own cancellation and stale-result fencing.
@@ -393,7 +393,7 @@ export function createThreadView({
     const operations = (canAccess() ? (local?.snapshot() ?? []) : []).filter(
       // Failed reply intent stays visible for same-event retry, just like channel
       // messages; failed edits/reactions must not change the rendered content.
-      (item) => item.delivery !== "failed" || contentKind(item.event),
+      (item) => item.delivery !== "failed" || isThreadContent(item.event),
     );
     const events = new Set(related(operations.map((item) => item.event)));
     return operations.filter((item) => events.has(item.event));
@@ -517,7 +517,7 @@ export function createThreadView({
     });
   }
   function retain(events: readonly RelayEvent[], commit = true) {
-    if (events.length > MAX_EVENTS || listByteSize(events) > MAX_BYTES) {
+    if (events.length > maxEvents || listByteSize(events) > MAX_BYTES) {
       // Never silently evict a deletion/ancestor then display resurrected content.
       controller?.abort();
       selectionController?.abort();
@@ -582,7 +582,7 @@ export function createThreadView({
     !subthreadId &&
     seed &&
     canAccess() &&
-    contentKind(seed) &&
+    isThreadContent(seed) &&
     inChannel(seed, channelId)
   ) {
     rootId = threadReference(seed)?.rootId ?? seed.id;
@@ -681,7 +681,9 @@ export function createThreadView({
     // Only the complete target/overlay fold enters shared admission below.
     const event = visible(response).find(
       (event) =>
-        event.id === id && contentKind(event) && inChannel(event, channelId),
+        event.id === id &&
+        isThreadContent(event) &&
+        inChannel(event, channelId),
     );
     if (!active()) return "cancelled";
     if (!event) return "unavailable";
@@ -917,7 +919,7 @@ export function createThreadView({
         const event = selected.find(
           (event) =>
             event.id === messageId &&
-            contentKind(event) &&
+            isThreadContent(event) &&
             inChannel(event, channelId),
         );
         if (!event) throw new Error("The selected message is unavailable.");
@@ -976,7 +978,7 @@ export function createThreadView({
           !root.some(
             (event) =>
               event.id === rootId &&
-              contentKind(event) &&
+              isThreadContent(event) &&
               inChannel(event, channelId) &&
               !threadReference(event),
           )
@@ -1063,7 +1065,7 @@ export function createThreadView({
           !events.some(
             (event) =>
               event.id === rootId &&
-              contentKind(event) &&
+              isThreadContent(event) &&
               inChannel(event, channelId) &&
               !threadReference(event),
           )
@@ -1093,7 +1095,7 @@ export function createThreadView({
           : (replies.at(-1) ?? nextCursor);
         nextPages++;
         fetched = union(fetched, related(events));
-        if (fetched.length > MAX_EVENTS || listByteSize(fetched) > MAX_BYTES) {
+        if (fetched.length > maxEvents || listByteSize(fetched) > MAX_BYTES) {
           retain(fetched);
           return;
         }

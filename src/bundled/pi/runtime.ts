@@ -23,6 +23,7 @@ import {
 // turn that fails; what Pi writes without `send` stays in local activity.
 import { isFinalMessage } from "../../buzz-mcp/session-tools";
 import { appClient, readFile, relayKeyOf } from "../../buzz-mcp/app-client";
+import { contextSize } from "../../features/agent-harness/context-meter";
 import type { BuzzClient, Context } from "../../buzz-mcp/client";
 import { content, errorText } from "../../buzz-mcp/rpc";
 import {
@@ -32,10 +33,7 @@ import {
   sessionTools,
   turnNote,
 } from "../../buzz-mcp/session-tools";
-import {
-  wakeAnchor,
-  wakeLands,
-} from "../../features/agent-harness/plugin-wake";
+import { turnChannel, turnOf } from "../../features/agent-harness/plugin-wake";
 import { SessionControls } from "../../features/agent-harness/session-control";
 import {
   coreMemorySection,
@@ -47,6 +45,7 @@ import {
   readProject,
   worksElsewhere,
 } from "../../features/agent-harness/project";
+import { referencedSkills } from "../../features/agent-harness/referenced-folders";
 import {
   placeOf,
   sectionsOf,
@@ -65,8 +64,14 @@ import {
 } from "../../features/agents/conversation-folders";
 import { sessionPrompts } from "../../features/agents/session-prompts";
 import { standaloneSessions } from "../../features/agents/standalone-sessions";
+import { withWakes } from "../../features/agents/session-usage";
 import { localStore, type AgentStore } from "../../features/agents/store";
 import { type AgentReads, workflowMarked } from "../../features/agents/reads";
+import {
+  ownerLabel,
+  ownerRows,
+  ownerTurns,
+} from "../../features/agents/owner-view";
 import type {
   Agent,
   AgentHandle,
@@ -259,6 +264,9 @@ export class PiRuntime {
   private readonly listeners = new Set<() => void>();
   /** Each agent's working conversations, as last read, for a stable view. */
   private readonly views = new Map<AgentKey, readonly number[]>();
+  /** Whether the Usage plugin is on, asked as each one-off turn starts: only
+   * then is the turn's key kept with its conversation, for Usage. */
+  usageOn: () => boolean = () => false;
   /** The agents of this type that run here now. */
   private running = new Set<AgentKey>();
   /** Agents with a protection binding, which never use the shared host. */
@@ -473,7 +481,14 @@ export class PiRuntime {
    * when shown, not with `places`, so a channel going private shows so at
    * once. */
   channelLabel(agent: AgentKey, channelId: string) {
-    return this.reads(agent)?.channelLabel(channelId);
+    return ownerLabel(this.reads(agent), channelId);
+  }
+  /** The places among `rows` whose conversation its owner can read. */
+  readablePlaces<T extends Readonly<{ channelId: string; community?: true }>>(
+    agent: AgentKey,
+    rows: readonly T[],
+  ) {
+    return ownerRows(rows, this.reads(agent));
   }
   /** Tells `listener` when `channelLabel` may answer differently: the
    * community's channel list changed, or the connection it is read through
@@ -549,15 +564,17 @@ export class PiRuntime {
     if (!this.running.has(agent)) return [];
     // A standalone turn's conversation is in no place: `runOnce` recorded
     // it, and it is read whenever it last answered.
-    const standalone = standaloneSessions(this.storage, "pi", agent)
-      .list()
-      .map(({ id }) => ({ conversation: Number(id) }));
-    return readUsage(
-      this.pi,
-      agent,
-      [...(await this.places(agent)), ...standalone],
-      since,
-      signal,
+    const starts = standaloneSessions(this.storage, "pi", agent).list();
+    const standalone = starts.map(({ id }) => ({ conversation: Number(id) }));
+    return withWakes(
+      await readUsage(
+        this.pi,
+        agent,
+        [...(await this.places(agent)), ...standalone],
+        since,
+        signal,
+      ),
+      starts,
     );
   }
   /** The conversations a Buzz request of the agent's is working in. */
@@ -579,7 +596,9 @@ export class PiRuntime {
       this.reads(agent)?.name(pubkey),
     ).then((transcript) => ({
       ...transcript,
-      turns: this.prompts(agent).shown(transcript.turns),
+      turns: this.prompts(agent).shown(
+        ownerTurns(transcript.turns, this.reads(agent), place),
+      ),
     }));
   }
   /** What each of the agent's sessions started with, by
@@ -757,9 +776,7 @@ export class PiRuntime {
       entry.handle = agent;
       entry.team = team ?? "";
     }
-    const event =
-      trigger.type !== "mention" ? wakeAnchor(trigger) : trigger.event;
-    const channel = channelId ?? event.tags.find((tag) => tag[0] === "h")?.[1];
+    const channel = turnChannel(trigger, delivery);
     if (!channel) return;
     // Where it answers needs the channel's kind, which a reconnecting
     // community, or one still listing its channels, does not know yet: it
@@ -773,8 +790,10 @@ export class PiRuntime {
     const solo =
       (await this.reads(agent.key)?.soloChat(agent.owner, channel, signal)) ??
       false;
-    const topLevel = solo || wake?.topLevel === true;
-    if (wake && !wakeLands(wake, topLevel)) return ignored?.();
+    // Where the host placed it; this harness has no rules of its own.
+    const turn = turnOf(trigger, delivery, channel, solo);
+    if (!turn) return ignored?.();
+    const { event, topLevel } = turn;
     // Frozen with the policy: a scope change while this waits must not move
     // its prompt to another conversation than the one it is delivered to.
     const { key, dm } = await this.key(
@@ -1247,9 +1266,11 @@ export class PiRuntime {
         );
         this.notify();
       } else {
-        // Outside any conversation, so no place lists it for its usage.
+        // Outside any conversation, so no place lists it for its usage. Its
+        // key is kept only while Usage is on.
         void standaloneSessions(this.storage, "pi", agent.key).add(
           String(conversation),
+          this.usageOn() ? key : undefined,
         );
       }
       // A removed agent's storage is closed, and stays so.
@@ -1289,6 +1310,8 @@ export class PiRuntime {
     const client = () =>
       entry?.handle &&
       appClient(entry.handle, {
+        // Each message it posts carries its conversation's context size.
+        contextTokens: () => contextSize(call.contextTokens),
         protectionContext: () =>
           this.pi.request("protectionContext", {
             agent: call.agent,
@@ -1381,7 +1404,7 @@ export class PiRuntime {
       this.notify();
     } else
       for (const receipt of active?.values() ?? [])
-        receipt.step?.(event.tool, event.target);
+        receipt.step?.(event.tool, event.target, event.origin);
   }
 
   /** Notes a conversation's newest message, `seen` in seconds, once the
@@ -1899,6 +1922,12 @@ export class PiRuntime {
       scope === "community" && entry && current()
         ? entry.project.preview(channelId, solo ? loadedProject : NO_PROJECT)
         : loadedProject;
+    const projectContext = [
+      project?.section,
+      referencedSkills(event, owner, agent.pubkey),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     return {
       event,
       scope,
@@ -1913,7 +1942,7 @@ export class PiRuntime {
       total: earlier.length + 1,
       names,
       ...(signingAuthority ? { signingAuthority } : {}),
-      ...(project ? { project: project.section } : {}),
+      ...(projectContext ? { project: projectContext } : {}),
       ...(scope === "community" && project && entry
         ? { acceptProject: () => entry.project.resolve(channelId, project) }
         : {}),

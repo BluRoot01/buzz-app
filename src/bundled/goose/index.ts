@@ -1,4 +1,5 @@
 import { repositoriesContext } from "../../features/communities/repositories";
+import { usageOn } from "../../features/agents/standalone-sessions";
 // goose agents: an agent type whose agents are goose on this computer, all in
 // one `goose-acp` process. Each conversation an agent is in is one ACP session
 // in it; goose answers with the in-process Buzz tools, served to it over
@@ -17,9 +18,11 @@ import {
 } from "./runtime";
 import {
   type RecommendedCandidate,
+  onAutomatic,
   onRecommended,
   recommendedRun,
 } from "../../features/agents/recommended";
+import { activeRoute, routeLabel } from "../../features/agents/model-routes";
 import { REQUEST_TIMEOUT_MS } from "./goose";
 import { gooseRun } from "./run";
 import { readModelSettings } from "../../features/agents/model-settings";
@@ -31,7 +34,7 @@ import { readUsage } from "./usage";
 export const TYPE_ID = "goose";
 /** The harness goose declares to the gateway, its descriptor upstream key. */
 export const HARNESS = "goose";
-export const inject = ["agents", "host", "agentProtection"];
+export const inject = ["agents", "host", "agentProtection", "settingsCards"];
 export const apply: PluginModule["apply"] = (ctx) => {
   // Only the desktop app can start `goose-acp`; no unusable type elsewhere.
   if (!isTauri()) return;
@@ -65,8 +68,10 @@ export const apply: PluginModule["apply"] = (ctx) => {
         )
       : undefined,
     // Read at a forwarded turn, after `setup` exists.
-    async () => (await setup.providers()).defaults.provider,
+    () => setup.defaultProvider(),
+    agents.conversationReads,
   );
+  runtime.usageOn = usageOn(ctx.settingsCards);
   const desktop =
     host.spawn && host.resolveDirectory
       ? {
@@ -84,7 +89,10 @@ export const apply: PluginModule["apply"] = (ctx) => {
   ctx.agentProtection.registerModels({
     label: "Goose",
     models: async () => {
-      const { providers } = await setup.providers();
+      // Read afresh, and as the review worker sees goose: without the
+      // device's variables, which it never gets.
+      const review = new GooseSetup(desktop, undefined, false);
+      const { providers } = await review.providers();
       const listed = await Promise.allSettled(
         providers
           .filter(
@@ -92,7 +100,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
               provider.configured && !REVIEW_REFUSED.has(provider.id),
           )
           .map(async (provider) =>
-            (await setup.models(provider.id)).map((model) => ({
+            (await review.models(provider.id)).map((model) => ({
               provider: provider.id,
               id: model.id,
               label: `${provider.name} · ${model.label}`,
@@ -140,10 +148,22 @@ export const apply: PluginModule["apply"] = (ctx) => {
     // Declares its harness to the gateway, which forwards its agents' turns
     // where their membership routes through it.
     gateway: { harness: HARNESS },
+    voice: async (seat) => {
+      if (typeof RTCPeerConnection !== "function")
+        throw new Error("Voice is unsupported on this device");
+      if (seat.agent.protection)
+        throw new Error("Voice is unavailable for protected agents");
+      const handle = agents.handle(seat.agent.key);
+      if (!handle) throw new Error("The Goose agent is not running");
+      return runtime.voice(seat, handle);
+    },
+    // Voice is off until the owner turns it on for this device.
+    voiceReady: () => runtime.voiceSettings.enabled,
     retire: (pubkey) => runtime.retire(pubkey),
     protection: true,
     conversationFolders: true,
     conversationSections: true,
+    skillFolders: ["~/.agents/skills"],
     notes: true,
     title: "Goose",
     icon: GooseLogoIcon,
@@ -195,7 +215,10 @@ export const apply: PluginModule["apply"] = (ctx) => {
     },
     summary: (agent) => {
       const { model, provider } = running(agent.config, recommended.current());
-      return [provider, model].filter(Boolean).join(" · ") || "Goose";
+      const route =
+        activeRoute(TYPE_ID, model, onAutomatic(agent.config, TYPE_ID))
+          ?.label ?? routeLabel(TYPE_ID, model);
+      return [provider, route ?? model].filter(Boolean).join(" · ") || "Goose";
     },
     sessions: {
       ready: (agentKey) => runtime.listed(agentKey),
@@ -239,14 +262,17 @@ export const apply: PluginModule["apply"] = (ctx) => {
       subscribe: (listener) => runtime.subscribe(listener),
     },
     ...(desktop && {
-      usage: (agent, { since, signal }) =>
-        readUsage(
-          history,
+      usage: async (agent, { since, signal }) =>
+        runtime.withWakes(
           agent.key,
-          config(agent.config).workspace,
-          since,
-          signal,
-          [...new Set(runtime.folders(agent.key).values())],
+          await readUsage(
+            history,
+            agent.key,
+            config(agent.config).workspace,
+            since,
+            signal,
+            [...new Set(runtime.folders(agent.key).values())],
+          ),
         ),
     }),
     tabs: [

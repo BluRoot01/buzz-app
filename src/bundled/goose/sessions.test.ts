@@ -227,6 +227,8 @@ describe("AgentSessions", () => {
       "chan/root",
       { id: expect.anything(), method: "tools/list", params: {} },
       expect.objectContaining({ aborted: true }),
+      // It has made no model call yet.
+      undefined,
     );
     await goose?.mcp("session-1", "tools/list");
     expect(ada).toHaveBeenCalledOnce();
@@ -870,6 +872,18 @@ describe("AgentSessions", () => {
     ]);
   });
 
+  it("says which turn a one-off session was started for, and none for a conversation", async () => {
+    vi.useFakeTimers();
+    const started = vi.fn();
+    const { sessions } = setup({}, false, { started });
+    await sessions.deliver("chan/root", "one", 1);
+    await sessions.runOnce("watch/x", () => "look");
+    expect(started.mock.calls.map((call) => call[4])).toEqual([
+      undefined,
+      "watch/x",
+    ]);
+  });
+
   it("opens each session with the tags for its conversation, and a one-off turn's with none", async () => {
     vi.useFakeTimers();
     const { sessions, fake } = setup({}, false, {
@@ -1274,6 +1288,51 @@ describe("AgentSessions", () => {
     release();
     await expect(second).resolves.toEqual({ ok: true });
     expect(sessions.snapshot().map((live) => live.key)).toEqual(["b"]);
+  });
+
+  describe("a voice seat opening a session at capacity", () => {
+    // It closes nothing to make room: an unanswered close would stop goose,
+    // and the turn running in it.
+    const atCapacity = async (options: Parameters<typeof setup>[2]) => {
+      const { fake, sessions } = setup({}, false, options);
+      await sessions.deliver("b", "idle", 1);
+      const [goose] = fake.geese;
+      if (goose) goose.hold = true;
+      const working = sessions.deliver("a", "busy", 2);
+      await vi.waitFor(() => expect(goose?.turns).toHaveLength(2));
+      const seat = sessions.retain("c", new AbortController().signal);
+      return { goose, sessions, working, seat };
+    };
+
+    it("goes over the pool's limit rather than close an idle session", async () => {
+      const pool = new ServerPool(2);
+      const { goose, sessions, working, seat } = await atCapacity({ pool });
+      const held = await seat;
+      expect(held.sessionId).toBe("session-3");
+      expect(pool.size).toBe(3);
+      expect(goose?.closed).toEqual([]);
+      goose?.turns[1]?.finish();
+      await expect(working).resolves.toEqual({ ok: true });
+      expect(goose?.killed).toBe(false);
+      held.release();
+      expect(sessions.snapshot().map((live) => live.key)).toEqual([
+        "b",
+        "a",
+        "c",
+      ]);
+    });
+
+    it("fails when the host has no server free, closing no idle session", async () => {
+      const { goose, sessions, working, seat } = await atCapacity({
+        serve: host(2).serve,
+      });
+      await expect(seat).rejects.toThrow("Too many MCP servers");
+      expect(goose?.closed).toEqual([]);
+      goose?.turns[1]?.finish();
+      await expect(working).resolves.toEqual({ ok: true });
+      expect(goose?.killed).toBe(false);
+      expect(sessions.snapshot().map((live) => live.key)).toEqual(["b", "a"]);
+    });
   });
 
   it("closes only its own sessions when disposed, ending their turns", async () => {
@@ -1798,6 +1857,67 @@ it.each(["startup", "provider"] as const)(
   },
 );
 
+it("refuses admission after a failed process refresh until it is retried", async () => {
+  const fake = fakeSpawn();
+  let kills = 0;
+  const process = new AgentProcess(
+    {
+      ...fake,
+      spawn: async (id, options) => {
+        const child = await fake.spawn(id, options);
+        return {
+          ...child,
+          kill: async () => {
+            if (++kills === 1) throw new Error("kill failed");
+            await child.kill();
+          },
+        };
+      },
+    },
+    fake.serve,
+  );
+  await process.get();
+  process.refresh();
+  await expect(process.get()).rejects.toThrow("kill failed");
+  await expect(process.get()).rejects.toThrow("kill failed");
+  expect(fake.geese).toHaveLength(1);
+  process.refresh();
+  await process.get();
+  expect(fake.geese).toHaveLength(2);
+  await process.shutdown();
+});
+
+it.each([false, true])(
+  "passes an explicit disabled voice environment (protected=%s)",
+  async (protectedWorker) => {
+    const fake = fakeSpawn();
+    const process = new AgentProcess(
+      fake,
+      fake.serve,
+      protectedWorker
+        ? {
+            key: "policy",
+            stateKey: "revision",
+            processProtection: { readOnlyPaths: [], hiddenPaths: [] },
+            spawn: (options) => fake.spawn("goose", options),
+            assertAvailable() {},
+            check: async () => {},
+            checkEvidence: async () => {},
+          }
+        : undefined,
+      () => undefined,
+      () => undefined,
+      () => false,
+    );
+    try {
+      await process.get();
+      expect(fake.geese[0]?.env.GOOSE_LIVE_VOICE_ENABLED).toBe("false");
+    } finally {
+      await process.shutdown();
+    }
+  },
+);
+
 it("stops a goose replaced by a compaction change when retired", async () => {
   const fake = fakeSpawn();
   let limit: number | undefined;
@@ -1888,4 +2008,20 @@ describe("AgentSessions held work", () => {
     ).rejects.toThrow("Too many");
     expect(pool.size).toBe(0);
   });
+});
+
+it("asks for the variables of the local agent it runs, and none for no agent", async () => {
+  const agent = { pubkey: "a".repeat(64), relay: "wss://relay.test" };
+  const fake = fakeSpawn();
+  const own = new AgentProcess(fake, fake.serve, undefined, () => agent);
+  const none = new AgentProcess(fake, fake.serve);
+  await own.get();
+  await none.get();
+  expect(fake.geese.map((goose) => goose.options.secrets)).toEqual([
+    ["agent-env"],
+    undefined,
+  ]);
+  expect(fake.geese[0]?.options.envAgent).toBe(agent.pubkey);
+  await own.shutdown();
+  await none.shutdown();
 });
