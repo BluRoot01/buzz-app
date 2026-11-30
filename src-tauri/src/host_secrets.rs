@@ -712,17 +712,25 @@ impl HostSecrets {
         identity: &IdentityHost,
         plugin: &str,
     ) -> Result<(Live, Waiter), String> {
-        let (viewer, _) = self.admit(identity)?;
+        let (viewer, page) = self.admit(identity)?;
+        self.register(viewer, page, plugin)
+    }
+    /// Registers a request admitted on `page`, which retirement since then
+    /// refuses: the ticket must never adopt a newer page.
+    fn register(&self, viewer: String, page: u64, plugin: &str) -> Result<(Live, Waiter), String> {
         let (vault, namespace) = self.vault()?;
         let permit = self.permit()?;
         let mut state = self.0.state();
         if state.stopped || state.paused > 0 {
             return Err(STOPPED.into());
         }
+        if state.page != page {
+            return Err(RETIRED.into());
+        }
         let ticket = Arc::new(Ticket {
             plugin: plugin.to_owned(),
             viewer,
-            page: state.page,
+            page,
             retired: AtomicBool::new(false),
             issued: AtomicBool::new(false),
         });
@@ -971,8 +979,12 @@ impl Drop for Live {
 /// The caller's hold on a request: stopping waiting retires it.
 pub(crate) struct Waiter(HostSecrets, Arc<Ticket>);
 impl Waiter {
-    /// Whether the request was handed to the network.
-    pub(crate) fn issued(&self) -> bool {
+    /// Stops waiting: retires the request and says whether it was already
+    /// handed to the network. Taken under the issuance gate, so a handoff
+    /// either happened before this or never will.
+    pub(crate) fn settle(&self) -> bool {
+        let _state = self.0 .0.state();
+        self.1.retired.store(true, Ordering::SeqCst);
         self.1.issued.load(Ordering::SeqCst)
     }
 }

@@ -262,8 +262,7 @@ export interface Host {
     signal: AbortSignal,
   ) => Promise<readonly HostRepositoryFolder[]>;
   request(input: HostRequest): Promise<HostResponse>;
-  /** Saved credentials for the slots in `host.secrets`. Desktop only. Buzz
-   * doesn't add them to requests yet. */
+  /** Saved credentials for the slots in `host.secrets`. Desktop only. */
   secrets?: HostSecrets;
   /** POST-only, desktop and compatible native host required. A repeated call
    * authority rejects with unknown outcome, never resubmits or caches success.
@@ -1131,7 +1130,6 @@ function decodeByteFrame(frame: unknown, maxBytes: number): HostByteResponse {
   };
 }
 
-/** A native command's failure, which arrives as its message, as an Error. */
 /** The calling plugin, if it is running and declares credential `slot`. */
 function declaredCredential(ctx: Context, slot: string) {
   const owner = ctx.pluginOwner;
@@ -1152,6 +1150,7 @@ function credentialRequest(ctx: Context, input: HostRequest): HostRequest {
     : { ...input };
 }
 
+/** A native command's failure, which arrives as its message, as an Error. */
 function rethrow(error: unknown): never {
   throw typeof error === "string" ? new Error(error) : error;
 }

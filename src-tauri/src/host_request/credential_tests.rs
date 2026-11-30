@@ -563,6 +563,39 @@ async fn a_caller_that_stops_waiting_leaves_the_work_owned_until_it_ends() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_timeout_during_the_handoff_reports_an_unknown_outcome() {
+    let server = server().await;
+    let f = plugin(&server.origin);
+    let url = format!("{}/v1/items", server.origin);
+    // The once envelope is spent inside the handoff gate; hold it there.
+    let (reached, at_gate) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let gated: Consume = Box::new(move |_| {
+        reached.send(()).unwrap();
+        released.recv().unwrap();
+        Ok(())
+    });
+    let mut request = input(url, "POST", "api");
+    request.timeout_ms = Some(500);
+    let started = tokio::time::Instant::now();
+    let running = start(&f, "main", request, Some(gated));
+    tokio::task::spawn_blocking(move || at_gate.recv().unwrap())
+        .await
+        .unwrap();
+    // Let the caller's deadline pass while the handoff still holds the gate.
+    // The release comes from its own thread: a caller settling its answer
+    // waits on that gate, so the release can't depend on the runtime.
+    let after = (started + Duration::from_millis(700)).into_std();
+    std::thread::spawn(move || {
+        std::thread::sleep(after.saturating_duration_since(std::time::Instant::now()));
+        release.send(()).unwrap();
+    });
+    let error = running.await.unwrap().unwrap_err();
+    assert!(error.ends_with("outcome unknown"), "{error}");
+    f.idle().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn four_running_requests_make_a_fifth_busy() {
     let mut server = server().await;
     let f = plugin(&server.origin);

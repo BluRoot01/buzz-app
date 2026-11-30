@@ -199,7 +199,7 @@ pub(crate) async fn send(
     match tokio::time::timeout_at(deadline, task).await {
         Ok(Ok(result)) => result,
         Ok(Err(_)) => Err(WORKER.into()),
-        Err(_) if waiter.issued() => Err(TIMED_OUT.into()),
+        Err(_) if waiter.settle() => Err(TIMED_OUT.into()),
         Err(_) => Err(LATE_REQUEST.into()),
     }
 }

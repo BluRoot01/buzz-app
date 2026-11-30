@@ -248,6 +248,24 @@ impl Fixture {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_admitted_before_a_reload_never_joins_the_new_page() {
+    let f = fixture();
+    let (viewer, page) = f.secrets.admit(&f.identity).unwrap();
+    // The reload lands after admission read the page, before registration.
+    f.secrets.page_load();
+    assert_eq!(
+        f.secrets
+            .register(viewer.clone(), page, PLUGIN)
+            .err()
+            .as_deref(),
+        Some(RETIRED)
+    );
+    assert_eq!(f.running(), 0);
+    let (_, now) = f.secrets.admit(&f.identity).unwrap();
+    assert!(f.secrets.register(viewer, now, PLUGIN).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_the_current_forms_own_document_can_save_and_only_once() {
     let f = fixture();
     assert_eq!(f.status().await, Ok(SlotState::Missing));
