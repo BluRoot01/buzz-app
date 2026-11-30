@@ -2378,3 +2378,96 @@ it("offers Settings only what the agent's model policy allows, keeps a saved cho
   ).toBeVisible();
   expect(screen.getByRole("option", { name: "OpenRouter" })).toBeVisible();
 });
+
+it("checks an owner-reviewed save against the agent's own model policy, and keeps its unchanged saved model", async () => {
+  const model = "claude-opus-5-5";
+  const key = "c".repeat(64);
+  // The policy applies to the selected community, or to the agent.
+  let agentPolicy = false;
+  const setup = new GooseSetup(
+    fakeSpawn({
+      providers: PROVIDERS,
+      defaults: { providerId: "anthropic", modelId: model },
+      saved: new Map([["anthropic", new Set(["ANTHROPIC_API_KEY"])]]),
+    }),
+    undefined,
+    true,
+    {
+      read: (asked) =>
+        (asked === undefined ? !agentPolicy : asked === key && agentPolicy)
+          ? { providers: ["openrouter"] }
+          : undefined,
+      subscribe: () => () => {},
+    },
+  );
+  const { SettingsTab } = createTabs({ setup, ...unused });
+  const save = vi.fn(async () => {});
+  const user = userEvent.setup();
+  const view = (saved: string) => (
+    <SettingsTab
+      agent={
+        {
+          key,
+          pubkey: key,
+          name: "Gander",
+          type: "buzz.goose/goose",
+          owner: "a".repeat(64),
+          config: { ...DEFAULT_CONFIG, provider: "anthropic", model: saved },
+        } as Agent<Config>
+      }
+      save={save}
+      settingsHost={{ proposedModelOrEffort: true, pendingSave: save }}
+    />
+  );
+  // The selected community's policy doesn't apply to a model chosen for
+  // this agent.
+  const { unmount } = render(view(""));
+  await user.click(await screen.findByRole("button", { name: /^Model:/ }));
+  (await screen.findByRole("menuitem", { name: "Claude" })).focus();
+  await user.keyboard("{ArrowRight}");
+  await user.click(await screen.findByRole("menuitemradio", { name: model }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ model })),
+  );
+  unmount();
+  // Its own policy doesn't allow it, but unchanged it still saves.
+  agentPolicy = true;
+  save.mockClear();
+  render(view(model));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ model })),
+  );
+});
+
+it("says when a model policy leaves nothing on this computer to choose", async () => {
+  const setup = new GooseSetup(
+    fakeSpawn({
+      providers: PROVIDERS,
+      defaults: { providerId: "databricks", modelId: "goose-claude" },
+    }),
+    undefined,
+    true,
+    { read: () => ({ providers: ["missing"] }), subscribe: () => () => {} },
+  );
+  const { SettingsTab } = createTabs({ setup, ...unused });
+  render(
+    <SettingsTab
+      agent={
+        {
+          key: "c".repeat(64),
+          pubkey: "c".repeat(64),
+          name: "Gander",
+          type: "buzz.goose/goose",
+          owner: "a".repeat(64),
+          config: DEFAULT_CONFIG,
+        } as Agent<Config>
+      }
+      save={vi.fn(async () => {})}
+    />,
+  );
+  expect(
+    await screen.findByText(/No provider or model your community allows/),
+  ).toBeVisible();
+});

@@ -72,9 +72,13 @@ export type PolicyReader = Readonly<{
   subscribe(listener: () => void): () => void;
 }>;
 
-/** The notice on a saved model its model policy doesn't allow. */
+/** The notice on a saved provider or model its model policy doesn't allow;
+ * the agent keeps it until another is chosen. */
 export const NOT_ALLOWED =
-  "This community's model policy doesn't allow this model. Choose another in the agent's settings.";
+  "This community's model policy doesn't allow this choice. Choose an allowed provider and model.";
+/** The notice when a model policy leaves nothing here to choose. */
+export const NONE_ALLOWED =
+  "No provider or model your community allows is available on this computer.";
 
 /** Whether `policy` allows `model` on `provider`; no policy allows all. A
  * provider it names no patterns for allows each of its models. */

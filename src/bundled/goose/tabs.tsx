@@ -76,6 +76,8 @@ import {
 import {
   type GooseSetup,
   keyLabel,
+  NONE_ALLOWED,
+  NOT_ALLOWED as POLICY_NOTICE,
   policyAllows,
   type Provider,
   type Providers,
@@ -83,10 +85,6 @@ import {
 } from "./setup";
 import type { AgentKey } from "../../features/agents/membership";
 
-/** A picker's notice on a saved provider or model its model policy doesn't
- * allow; the agent keeps it until another is chosen. */
-const POLICY_NOTICE =
-  "This community's model policy doesn't allow this choice. Choose an allowed provider and model.";
 import {
   type GooseHistory,
   type Place,
@@ -528,6 +526,10 @@ export function createTabs({
             },
           ]
         : []),
+      // A saved provider its model policy doesn't allow, named as such.
+      ...(savedOffList
+        ? [{ id: value.provider, name: `${value.provider} (not allowed)` }]
+        : []),
       ...(providers?.providers ?? []).map(({ id, name }) => ({ id, name })),
     ];
     return (
@@ -545,13 +547,15 @@ export function createTabs({
               ? { error: listing.error }
               : listing.status === "loading" && !providers
                 ? { description: "Loading goose's providers…" }
-                : offPolicy && !provider
-                  ? { description: POLICY_NOTICE }
-                  : rows && provider && !provider.configured
-                    ? {
-                        description: `Set up ${provider.name} on the Settings tab.`,
-                      }
-                    : {})}
+                : policy && !providers?.providers.length
+                  ? { description: NONE_ALLOWED }
+                  : offPolicy && !provider
+                    ? { description: POLICY_NOTICE }
+                    : rows && provider && !provider.configured
+                      ? {
+                          description: `Set up ${provider.name} on the Settings tab.`,
+                        }
+                      : {})}
             groups={[
               {
                 label: "",
@@ -605,9 +609,11 @@ export function createTabs({
               disabled={disabled || !providers}
               {...(listing.status === "error"
                 ? { error: listing.error }
-                : offPolicy && !provider
-                  ? { description: POLICY_NOTICE }
-                  : {})}
+                : policy && !providers?.providers.length
+                  ? { description: NONE_ALLOWED }
+                  : offPolicy && !provider
+                    ? { description: POLICY_NOTICE }
+                    : {})}
             >
               {providerChoices.find((item) => item.id === value.provider)
                 ?.name ?? "Choose a provider"}
@@ -665,7 +671,9 @@ export function createTabs({
                 ? { description: `Could not list models: ${models.error}` }
                 : offPolicy
                   ? { description: POLICY_NOTICE }
-                  : {})}
+                  : policy && models.status === "ready" && !models.value.length
+                    ? { description: NONE_ALLOWED }
+                    : {})}
             disabled={disabled || !provider.configured}
             onChange={(model) => onChange({ ...value, model })}
           />
@@ -678,8 +686,18 @@ export function createTabs({
   function ProviderSetup({
     choice,
     onSaved,
-  }: Readonly<{ choice: Choice; onSaved(): void }>) {
-    const [listing, reload] = useRead(() => setup.providers(), "providers");
+    agentKey,
+  }: Readonly<{
+    choice: Choice;
+    onSaved(): void;
+    /** The agent's membership, whose model policy it follows. */
+    agentKey: AgentKey;
+  }>) {
+    const policyKey = usePolicy(agentKey);
+    const [listing, reload] = useRead(
+      () => setup.providers(agentKey),
+      `providers:${policyKey}`,
+    );
     const id = choice.provider || listing.value?.defaults.provider;
     const provider = listing.value?.providers.find((item) => item.id === id);
     return (
@@ -1406,8 +1424,14 @@ export function createTabs({
             includeDefault={false}
             resetLabel="Use Goose default"
             allowCustomModel={!policy}
-            {...(!allowed &&
-              listing.status === "ready" && { description: POLICY_NOTICE })}
+            {...(listing.status === "ready" &&
+              policy &&
+              (!listing.value.providers.length ||
+              (models.status === "ready" && !models.value.length)
+                ? { description: NONE_ALLOWED }
+                : !allowed
+                  ? { description: POLICY_NOTICE }
+                  : {}))}
             label="Goose model"
             appearance={modelAppearance ?? "outlined"}
             // A card names its harness before the model, as Pi's does.
@@ -1589,12 +1613,17 @@ export function createTabs({
             throw new Error(
               "Clear the model and thinking overrides to use the target’s defaults.",
             );
-          if (next.model && !routeOf(next.model)) {
+          // An unchanged saved model stays, even one its model policy
+          // doesn't allow, so the rest of its settings still save.
+          const unchanged =
+            next.provider === saved.provider && next.model === saved.model;
+          if (next.model && !routeOf(next.model) && !unchanged) {
             const provider =
-              next.provider || (await setup.providers()).defaults.provider;
+              next.provider ||
+              (await setup.providers(agent.key)).defaults.provider;
             if (
               !provider ||
-              !(await setup.models(provider)).some(
+              !(await setup.models(provider, agent.key)).some(
                 (model) => model.id === next.model,
               )
             )
@@ -1689,6 +1718,7 @@ export function createTabs({
         {settingsSection !== "identity" && (
           <>
             <ProviderSetup
+              agentKey={agent.key}
               choice={running(draft, resolved)}
               onSaved={() => setProviderRevision((value) => value + 1)}
             />

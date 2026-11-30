@@ -5030,6 +5030,50 @@ it("limits harnesses' pickers by the first bundled plugin's model policy, only w
   }
 });
 
+it("limits nothing when a model policy's answer comes too late, and aborts its signal", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const routesHarness = vi
+    .spyOn(gatewayRoutes, "routesHarness")
+    .mockReturnValue(true);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const ctx = new Context();
+    ctx.provide("pluginStatus", {
+      isActive: () => true,
+      subscribe: () => () => {},
+      settled: () => false,
+    });
+    const service = new AgentsService(
+      ctx,
+      fakeCommunities(fakeRelay()).communities,
+      fakeNative(),
+      memoryStorage(),
+    );
+    let signal!: AbortSignal;
+    ctx
+      .extend({
+        pluginOwner: bundledOwner(
+          Object.freeze({ id: "org.example", revision: "bundled" }),
+        ),
+      })
+      .agents.modelPolicy((given) => {
+        signal = given;
+        return new Promise(() => {});
+      });
+    await vi.advanceTimersByTimeAsync(SOURCE_MS);
+    expect(signal.aborted).toBe(true);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("model policy was not used"),
+      "it came too late",
+    );
+    expect(service.modelPolicyFor("goose", "agent")).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+    routesHarness.mockRestore();
+    warn.mockRestore();
+  }
+});
+
 describe("an agent on Automatic and the recommended harness", () => {
   // A synthetic recommendation: codex first, then goose.
   const recommendation = {

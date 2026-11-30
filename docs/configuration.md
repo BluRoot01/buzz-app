@@ -156,6 +156,16 @@ Goose's own defaults, follow the selected community: the policy applies when
 one of the viewer's agents there routes that harness. Pickers that are open
 update when a route settles.
 
+**Known limits.**
+- An access check is made for each agent, so Buzz can't know whether a new
+  agent will route before it exists. The first agent someone creates for a
+  harness in a community gets unrestricted pickers. Once its route is
+  eligible, a saved choice the policy doesn't allow is shown as not allowed.
+- Automatic checks candidates once per launch, when the setup is final. If
+  routes haven't settled by then, it can keep a candidate the policy doesn't
+  allow until the next launch.
+- Pickers aren't restricted until the plugin's answer arrives.
+
 **What it limits.**
 - The create form, agent settings, the Model menu and Goose's defaults list
   only what the policy allows. With a policy, custom model IDs can't be
@@ -171,7 +181,9 @@ update when a route settles.
 call and the answer the same way it waits for `gatewayHarnesses`. Only the
 first bundled plugin to call it is asked, and later calls are ignored. A call
 from an installed plugin throws. A failure, a late answer or an invalid policy
-limits nothing and logs a console warning.
+limits nothing and logs a console warning: the policy fails open. A single
+invalid entry discards the whole policy. For example, `models: { p: [] }` is
+invalid; it does not mean every model.
 
 ## Recommended agent
 
