@@ -61,6 +61,17 @@ export function shellSnapshot(navigation: Navigation) {
     return shown;
   };
 }
+/** Whether the shown visit is `link`, as a page's projection or as itself. */
+function sameLink({ entry, attempt }: NavigationSnapshot, link: OpenTarget) {
+  const shown = attempt.address ?? entry.target;
+  return (
+    shown.kind === "conversation" &&
+    link.kind === "conversation" &&
+    shown.channelId === link.channelId &&
+    shown.messageId === link.messageId
+  );
+}
+
 export function useAppNavigation(
   services: AppServices,
   departure?: PendingSettingsDeparture | null,
@@ -763,6 +774,7 @@ export function useAppNavigation(
         destination = returned || own;
         if (returned) {
           const focus = options?.focus ? { focus: options.focus } : {};
+          const leaving = navigation.snapshot().attempt;
           const opening = navigation.open(returned, {
             ...focus,
             ...(options?.replace ? { replace: true } : {}),
@@ -782,13 +794,18 @@ export function useAppNavigation(
           };
           void opening.then((result) => {
             if (result.status === "opened") {
-              // A link whose page no longer claims it opened in Channels, at
-              // its reading place; this app's place is no longer that link.
+              if (!last.claimed) return;
+              // The attempt this open started, which a departure guard can
+              // hold until the person approves leaving: then it starts later.
               const now = navigation.snapshot();
+              if (now.attempt.id === leaving.id || !sameLink(now, last.target))
+                return;
+              // A link this app's page no longer claims opened in Channels,
+              // at its reading place, or on another app's page that claimed
+              // it instead; either way this app's place is no longer that link.
               if (
-                last.claimed &&
-                now.entry.id === visit &&
-                !now.attempt.address
+                !now.attempt.address ||
+                dockOwner(pages, now.entry.target) !== key
               )
                 forget();
               return;

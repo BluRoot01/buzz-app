@@ -20,10 +20,33 @@ const claim = vi.hoisted(() => ({
   mode: "match" as "match" | "decline" | "hold",
   seen: [] as unknown[],
   release: () => {},
+  // A second app, offered a link after the first declines it.
+  other: "decline" as "match" | "decline",
 }));
 
 vi.mock("../bundled", async () => ({
   bundledPlugins: [
+    {
+      manifest: { id: "test.other", name: "Other", apiVersion: 1 },
+      module: {
+        inject: ["pages"],
+        apply: (ctx: { pages: { register(page: unknown): void } }) =>
+          ctx.pages.register({
+            id: "other",
+            title: "Other",
+            primary: true,
+            placement: "dock",
+            component: () => <p>Other destination</p>,
+            route: {
+              version: 1,
+              validate: (params: unknown) => typeof params === "string",
+              async resolveMessageLink(link: { messageId: string }) {
+                return claim.other === "match" ? link.messageId : undefined;
+              },
+            },
+          }),
+      },
+    },
     {
       manifest: { id: "test.claim", name: "Claim", apiVersion: 1 },
       module: {
@@ -114,6 +137,7 @@ afterEach(async () => {
   holdQueries = false;
   claim.mode = "match";
   claim.seen = [];
+  claim.other = "decline";
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
@@ -131,7 +155,12 @@ function dockFixture({ channel = false } = {}) {
     "buzzodz.plugins.v1",
     JSON.stringify({
       version: 3,
-      enabled: { "buzz.bestie": true, "buzz.inbox": true, "test.claim": true },
+      enabled: {
+        "buzz.bestie": true,
+        "buzz.inbox": true,
+        "test.claim": true,
+        "test.other": true,
+      },
     }),
   );
   localStorage.setItem(
@@ -551,6 +580,53 @@ it("opens a claimed link in Channels when its page declines it on return", async
     pageId: "claim",
     scope: scope(),
   });
+});
+
+const claimPage: OpenTarget = {
+  version: 1,
+  kind: "page",
+  pluginId: "test.claim",
+  pageId: "claim",
+  scope: scope(),
+};
+
+it("forgets a claimed link that another app's page claims on return", async () => {
+  const app = await claimedVisit();
+  claim.mode = "decline";
+  claim.other = "match";
+  await userEvent.click(claimTab());
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { target: { kind: "page", pluginId: "test.other" } },
+      attempt: { address: claimedLink },
+    }),
+  );
+  // That link is now the other app's place, not this one's.
+  await bestie();
+  await userEvent.click(claimTab());
+  await opened(app, claimPage);
+});
+
+it("forgets a declined claimed link once a departure guard lets the return start", async () => {
+  const app = await claimedVisit();
+  claim.mode = "decline";
+  let approve: ((proceed: boolean) => void) | undefined;
+  const held: OpenTarget[] = [];
+  const unguard = app.navigationHost.guardDeparture((next, decide) => {
+    held.push(next);
+    approve = decide;
+    return true;
+  });
+  await userEvent.click(claimTab());
+  await waitFor(() => expect(approve).toBeDefined());
+  expect(held).toEqual([claimedLink]);
+  act(() => approve?.(true));
+  unguard();
+  await opened(app, claimedLink);
+  await bestie();
+  await userEvent.click(claimTab());
+  await opened(app, claimPage);
 });
 
 it("doesn't settle a reopened claimed link while the page's offer is pending", async () => {
