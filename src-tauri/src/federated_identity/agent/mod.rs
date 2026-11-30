@@ -25,8 +25,12 @@ const GRANT_PATH: &str = "/v1/nip-fi/agent-grant";
 const ASSERTION_PATH: &str = "/v1/nip-fi/agent-assertion";
 const GRANT_TOKEN_TYPE: &str = "urn:nostr:params:oauth:token-type:nip-fi-agent-grant";
 const SIGN_IN: &str = "Sign in to your organization to enroll this agent";
-const STOPPED: &str =
-    "Your organization no longer accepts this agent; sign in again to re-enroll it";
+const STOPPED: &str = "Your organization no longer accepts this agent. Buzz tries again \
+    10 minutes after the refusal; sign in again to re-enroll it now";
+/// How long a stopped agent waits before enrolling once more on its own. A
+/// stop stays a circuit breaker, at most one enrollment per window, but a
+/// refusal that was transient (or a request cut off mid-way) heals itself.
+const RETRY_STOPPED: u64 = 10 * 60;
 const CHANGED: &str = "Your organization sign-in changed; try again";
 const SHORT_LIVED: &str =
     "The community's sign-in does not last long enough for Git. Ask its administrator to lengthen it.";
@@ -860,7 +864,7 @@ impl AgentTokens {
         if grant.replacement {
             let mut reserved = grant.clone();
             reserved.token.zeroize();
-            reserved.stopped = Some(self.session_revision().unwrap_or_default());
+            reserved.stop(self.session_revision().unwrap_or_default());
             self.commit(agent, reserved, retirements)
                 .await
                 .map_err(|_| Failure::from("storage-unavailable"))?;
@@ -1028,15 +1032,21 @@ impl AgentTokens {
             .await?
         {
             if let Some(stopped) = &grant.stopped {
-                if self
-                    .session_revision()
-                    .as_ref()
-                    .is_none_or(|revision| revision == stopped)
-                {
-                    return Err(Error {
-                        message: STOPPED.into(),
-                        refused: true,
-                    });
+                let stop = || Error {
+                    message: STOPPED.into(),
+                    refused: true,
+                };
+                let Some(revision) = self.session_revision() else {
+                    return Err(stop());
+                };
+                if revision == *stopped {
+                    let now = super::protocol::now().map_err(|_| stop())? as u64;
+                    if !grant.retry_due(now, RETRY_STOPPED) {
+                        return Err(stop());
+                    }
+                    // The stop's window passed: one more enrollment, stored as
+                    // the replacement, so its refusal stops the agent again.
+                    return self.enrolled(agent, key, retirements, true).await;
                 }
                 self.retire(agent).await?;
             } else if grant.token.is_empty() {
@@ -1066,7 +1076,7 @@ impl AgentTokens {
             String::new(),
         );
         reserved.replacement = replacement;
-        reserved.stopped = Some(self.session_revision().ok_or(SIGN_IN)?);
+        reserved.stop(self.session_revision().ok_or(SIGN_IN)?);
         let mut reserved = self.commit(agent, reserved, retirements).await?;
         match self.enroll(agent, key).await {
             Ok(mut grant) => {
@@ -1077,7 +1087,7 @@ impl AgentTokens {
             Err(error) => {
                 // A known transient/local failure releases the reservation but
                 // preserves whether the one replacement is still pending.
-                reserved.stopped = None;
+                reserved.release();
                 self.commit(agent, reserved, retirements).await?;
                 Err(error)
             }

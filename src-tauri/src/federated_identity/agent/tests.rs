@@ -510,34 +510,39 @@ async fn a_refused_grant_is_replaced_once_then_the_agent_stops() {
         refused_grant(),
         (200, enrolled(&owner)),
         refused_grant(),
+        (200, enrolled(&owner)),
+        refused_grant(),
+        (200, enrolled(&owner)),
+        refused_grant(),
     ])
     .await;
     let f = fixture(base);
-    assert_eq!(
+    let stopped = || async {
         f.tokens
             .evidence(&f.agent, &f.key, 0)
             .await
             .err()
-            .as_deref(),
-        Some(STOPPED)
-    );
+            .filter(|error| error == STOPPED)
+            .is_some()
+    };
+    assert!(stopped().await);
     // Stopped: no further enrollment or mint is attempted.
-    assert_eq!(
-        f.tokens
-            .evidence(&f.agent, &f.key, 0)
-            .await
-            .err()
-            .as_deref(),
-        Some(STOPPED)
-    );
-    assert_eq!(settled(served).await.len(), 4);
-    let stopped = f
-        .grants
-        .read(&f.tokens.grant_key(&f.agent))
-        .unwrap()
-        .unwrap();
-    assert!(stopped.token.is_empty(), "no refused token is kept");
-    assert!(stopped.stopped.is_some(), "terminal stop survives restart");
+    assert!(stopped().await);
+    let at = f.tokens.grant_key(&f.agent);
+    let stop = f.grants.read(&at).unwrap().unwrap();
+    assert!(stop.token.is_empty(), "no refused token is kept");
+    assert!(stop.stopped.is_some(), "the stop survives restart");
+    // Once its window passes, the agent tries one replacement on its own, and
+    // that refusal stops it for a new window. A stop kept before stops had a
+    // time is retried at once.
+    for since in [Some(stop.stopped_at.unwrap() - RETRY_STOPPED), None] {
+        let mut stop = f.grants.read(&at).unwrap().unwrap();
+        stop.stopped_at = since;
+        f.grants.write(&at, &stop).unwrap();
+        assert!(stopped().await);
+        assert!(stopped().await, "stopped again, without a third exchange");
+    }
+    assert_eq!(settled(served).await.len(), 8);
 }
 
 #[tokio::test]

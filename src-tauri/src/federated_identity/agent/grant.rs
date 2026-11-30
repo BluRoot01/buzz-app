@@ -24,9 +24,14 @@ pub(crate) struct Grant {
     /// mint: if it is refused too, the agent stops instead of enrolling again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) replacement: bool,
-    /// A token-free stop/reservation, reset only by a new persisted sign-in.
+    /// A token-free stop/reservation for this sign-in revision. A new
+    /// persisted sign-in lifts it, and so does `RETRY_STOPPED` passing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) stopped: Option<String>,
+    /// When the stop was recorded, in Unix seconds. A stop stored before this
+    /// was kept has none, so it is retried at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stopped_at: Option<u64>,
 }
 impl Drop for Grant {
     fn drop(&mut self) {
@@ -50,7 +55,23 @@ impl Grant {
             token,
             replacement: false,
             stopped: None,
+            stopped_at: None,
         }
+    }
+    /// Stops the grant for the sign-in `revision`, from now.
+    pub(crate) fn stop(&mut self, revision: String) {
+        self.stopped = Some(revision);
+        self.stopped_at = super::super::protocol::now().ok().map(|now| now as u64);
+    }
+    pub(crate) fn release(&mut self) {
+        self.stopped = None;
+        self.stopped_at = None;
+    }
+    /// Whether a stop is old enough to try enrolling once more. A clock that
+    /// moved back counts as due, so a stop never outlasts its window.
+    pub(crate) fn retry_due(&self, now: u64, after: u64) -> bool {
+        self.stopped_at
+            .is_none_or(|at| now < at || now - at >= after)
     }
     /// Whether this grant may be used. Without a session (expired or not yet
     /// restored) the grant is used as it is, so agents keep working.
