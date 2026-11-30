@@ -624,6 +624,38 @@ fn a_running_save_holds_its_locks_until_it_returns() {
 }
 
 #[test]
+fn a_retained_read_holds_its_locks_until_it_drops() {
+    let f = fixture();
+    f.vault.save(A, &ns("p"), PLUGIN, &api(), VALUE).unwrap();
+    f.keys.calls();
+    let read = f.vault.read_retained(A, &ns("p"), PLUGIN, &api()).unwrap();
+    assert_eq!(read.value(), VALUE);
+    // Clear, management and a sign-out's fence all wait for it.
+    assert_eq!(f.vault.clear(A, &ns("p"), PLUGIN, "api"), Err(Error::Busy));
+    assert_eq!(f.root.manage().err(), Some(Error::Busy));
+    let fence = f.root.native().unwrap();
+    assert_eq!(try_lock(&fence, true), Err(Error::Busy));
+    // Other readers share it.
+    assert_eq!(
+        f.vault
+            .read(A, &ns("p"), PLUGIN, &api())
+            .unwrap()
+            .as_slice(),
+        VALUE
+    );
+    drop(read);
+    try_lock(&fence, true).unwrap();
+    fence.unlock().unwrap();
+    f.vault.clear(A, &ns("p"), PLUGIN, "api").unwrap();
+    assert_eq!(
+        f.vault.read_retained(A, &ns("p"), PLUGIN, &api()).err(),
+        Some(Error::Missing)
+    );
+    // Reading never creates a key.
+    assert!(f.keys.calls().iter().all(|call| call.starts_with("read ")));
+}
+
+#[test]
 fn a_signed_out_or_signing_out_process_creates_nothing() {
     let f = fixture();
     let intent = Intent {

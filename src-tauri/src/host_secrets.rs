@@ -7,13 +7,19 @@
 //! the check runs under the session's gate around the vault file's actual
 //! rename, so anything that retires the form first wins, and once the rename
 //! has happened nothing pretends to undo it.
+//!
+//! A plugin's credential request is one more piece of that work: it keeps its
+//! worker's place and the vault's read locks until its request has really
+//! ended, and it is handed to the network and answered only while nothing has
+//! retired it. Retirement after the handoff discards the answer; it can't
+//! recall the request.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use buzzodz_plugins::secret_slots::SecretSlot;
-use buzzodz_plugins::secret_vault::{self, Fingerprint, SlotState, Vault};
+use buzzodz_plugins::secret_vault::{self, Fingerprint, Retained, SlotState, Vault};
 use buzzodz_plugins::{CredentialTarget, Manager, Retire};
 use serde::Serialize;
 use zeroize::Zeroizing;
@@ -23,7 +29,7 @@ use crate::PluginManager;
 use tauri::{Manager as _, Runtime, Webview, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Every entry webview's label starts with this; each opening adds a fresh UUID.
 pub(crate) const LABEL_PREFIX: &str = "secret-entry-";
@@ -55,6 +61,12 @@ const UNREADABLE: &str = "The saved credential can't be read; reset saved plugin
 const RESET_UNFINISHED: &str =
     "Reset may not have finished; check the status of saved plugin credentials";
 const VALUE: &str = "A credential must be 1–512 visible ASCII characters, with no spaces";
+const UNUSABLE: &str = "This plugin can't use that credential now; nothing was sent";
+const MISSING: &str = "No credential is saved for this request; nothing was sent";
+const UNREADABLE_REQUEST: &str =
+    "The saved credential can't be read; check its status in Settings. Nothing was sent";
+pub(crate) const RETIRED: &str = "Plugins or Buzz changed while the request ran";
+pub(crate) const LATE_REQUEST: &str = "Host request timed out";
 
 /// Why native entry can't run in this build, if it can't.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -148,6 +160,18 @@ struct State {
     /// A form being opened, before it has a session.
     opening: Option<Arc<Reservation>>,
     current: Option<Arc<Session>>,
+    /// Credential requests still running; each holds a worker permit.
+    requests: Vec<Arc<Ticket>>,
+}
+
+/// One credential request, from admission until its work really returns.
+/// Its flags change only under the state lock.
+struct Ticket {
+    plugin: String,
+    viewer: String,
+    page: u64,
+    retired: AtomicBool,
+    issued: AtomicBool,
 }
 
 /// What a form being opened is for, so retirement can cancel it.
@@ -175,6 +199,9 @@ struct Owner {
     deadline: Duration,
     state: Mutex<State>,
     workers: Mutex<usize>,
+    /// Taken around each identity peek, which never waits, so concurrent
+    /// credential work can't see its own peeks as a busy identity.
+    peek: Mutex<()>,
 }
 
 /// Holds a custody worker's place until the worker itself returns.
@@ -217,8 +244,10 @@ impl HostSecrets {
                 page: 0,
                 opening: None,
                 current: None,
+                requests: Vec::new(),
             }),
             workers: Mutex::new(0),
+            peek: Mutex::new(()),
         }))
     }
     /// Opens this process's vault: no key is read until a credential is used.
@@ -232,10 +261,15 @@ impl HostSecrets {
         Ok((Arc::new(vault), namespace))
     }
 
-    /// Management is about to change `what`: retire its form at once.
+    /// Management is about to change `what`: retire its form and requests at once.
     pub(crate) fn retire(&self, what: Retire<'_>) {
         let session = {
             let mut state = self.0.state();
+            for ticket in &state.requests {
+                if !matches!(what, Retire::Plugin(id) if ticket.plugin != id) {
+                    ticket.retired.store(true, Ordering::SeqCst);
+                }
+            }
             if state
                 .opening
                 .as_ref()
@@ -671,6 +705,39 @@ impl HostSecrets {
         .await?
     }
 
+    /// Admit a credential request for `plugin`: a worker permit and a ticket
+    /// that retirement can reach, both taken before anything waits.
+    pub(crate) fn admit_request(
+        &self,
+        identity: &IdentityHost,
+        plugin: &str,
+    ) -> Result<(Live, Waiter), String> {
+        let (viewer, _) = self.admit(identity)?;
+        let (vault, namespace) = self.vault()?;
+        let permit = self.permit()?;
+        let mut state = self.0.state();
+        if state.stopped || state.paused > 0 {
+            return Err(STOPPED.into());
+        }
+        let ticket = Arc::new(Ticket {
+            plugin: plugin.to_owned(),
+            viewer,
+            page: state.page,
+            retired: AtomicBool::new(false),
+            issued: AtomicBool::new(false),
+        });
+        state.requests.push(ticket.clone());
+        drop(state);
+        let live = Live {
+            owner: self.clone(),
+            ticket: ticket.clone(),
+            vault,
+            namespace,
+            _permit: permit,
+        };
+        Ok((live, Waiter(self.clone(), ticket)))
+    }
+
     fn admit(&self, identity: &IdentityHost) -> Result<(String, u64), String> {
         let page = {
             let state = self.0.state();
@@ -682,7 +749,7 @@ impl HostSecrets {
         Ok((self.viewer(identity)?, page))
     }
     fn viewer(&self, identity: &IdentityHost) -> Result<String, String> {
-        identity.current_viewer()?.ok_or_else(|| NO_IDENTITY.into())
+        self.peek(identity)?.ok_or_else(|| NO_IDENTITY.into())
     }
     /// Admission is open, `page` is the main document and `viewer` the
     /// identity; holding the result orders work against retirement.
@@ -717,11 +784,15 @@ impl HostSecrets {
                 .is_some_and(|c| Arc::ptr_eq(c, session))
     }
     /// The identity that opened the form is still the current one.
+    fn peek(&self, identity: &IdentityHost) -> Result<Option<String>, String> {
+        let _peek = self.0.peek.lock().unwrap_or_else(|e| e.into_inner());
+        identity.current_viewer()
+    }
     fn owns(&self, session: &Session, identity: &IdentityHost) -> Result<(), String> {
         self.owns_viewer(&session.viewer, identity)
     }
     fn owns_viewer(&self, viewer: &str, identity: &IdentityHost) -> Result<(), String> {
-        match identity.current_viewer() {
+        match self.peek(identity) {
             Ok(Some(current)) if current == viewer => Ok(()),
             _ => Err(GONE.into()),
         }
@@ -783,6 +854,144 @@ impl HostSecrets {
         }
     }
 }
+/// A running credential request's ticket, worker permit and vault. Whoever
+/// holds it is the request's work; dropping it ends the request.
+pub(crate) struct Live {
+    owner: HostSecrets,
+    ticket: Arc<Ticket>,
+    vault: Arc<Vault>,
+    namespace: String,
+    _permit: Permit,
+}
+/// A saved credential with the read locks it holds while in use, and the
+/// release it was read for.
+pub(crate) struct Credential {
+    pub(crate) target: CredentialTarget,
+    pub(crate) lease: Retained,
+}
+impl Live {
+    pub(crate) fn viewer(&self) -> &str {
+        &self.ticket.viewer
+    }
+    /// Run `work` on a blocking thread that takes this request along and
+    /// gives it back; a caller that stops waiting leaves both running.
+    pub(crate) async fn on_worker<T: Send + 'static>(
+        self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<(Live, T), String> {
+        tauri::async_runtime::spawn_blocking(move || {
+            let result = work();
+            (self, result)
+        })
+        .await
+        .map_err(|_| FAILED.to_owned())
+    }
+    /// Read `slot` of plugin `id` at `revision` for this request's identity,
+    /// checking `allowed` against the declared slot before any key is read,
+    /// and checking that the release still stands after.
+    pub(crate) async fn read(
+        self,
+        manager: Manager,
+        id: String,
+        revision: String,
+        slot: String,
+        allowed: impl FnOnce(&SecretSlot) -> Result<(), String> + Send + 'static,
+    ) -> Result<(Live, Result<Credential, String>), String> {
+        let (vault, namespace, viewer) = (
+            self.vault.clone(),
+            self.namespace.clone(),
+            self.ticket.viewer.clone(),
+        );
+        self.on_worker(move || {
+            let target = manager
+                .credential_target(&id, &revision, &slot, &viewer)
+                .map_err(|_| UNUSABLE.to_owned())?;
+            allowed(&target.slot)?;
+            let lease = vault
+                .read_retained(&viewer, &namespace, &target.id, &target.slot)
+                .map_err(read_error)?;
+            manager
+                .credential_current(&target, &viewer)
+                .map_err(|_| UNUSABLE.to_owned())?;
+            Ok(Credential { target, lease })
+        })
+        .await
+    }
+    /// The request's handoff: `send` runs under the state gate, only while
+    /// this request is unretired, its page and identity current and its
+    /// deadline not past. Retirement first means nothing is sent.
+    pub(crate) fn issue<T>(
+        &self,
+        identity: &IdentityHost,
+        deadline: tokio::time::Instant,
+        send: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _state = self.current(identity, deadline)?;
+        let sent = send()?;
+        self.ticket.issued.store(true, Ordering::SeqCst);
+        Ok(sent)
+    }
+    /// Whether the answer may still be delivered, decided under the gate.
+    pub(crate) fn deliver(
+        &self,
+        identity: &IdentityHost,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), String> {
+        self.current(identity, deadline).map(drop)
+    }
+    fn current(
+        &self,
+        identity: &IdentityHost,
+        deadline: tokio::time::Instant,
+    ) -> Result<MutexGuard<'_, State>, String> {
+        let state = self.owner.0.state();
+        if state.stopped
+            || state.paused > 0
+            || state.page != self.ticket.page
+            || self.ticket.retired.load(Ordering::SeqCst)
+            || self
+                .owner
+                .owns_viewer(&self.ticket.viewer, identity)
+                .is_err()
+        {
+            return Err(RETIRED.into());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(LATE_REQUEST.into());
+        }
+        Ok(state)
+    }
+}
+impl Drop for Live {
+    fn drop(&mut self) {
+        let mut state = self.owner.0.state();
+        state.requests.retain(|t| !Arc::ptr_eq(t, &self.ticket));
+    }
+}
+/// The caller's hold on a request: stopping waiting retires it.
+pub(crate) struct Waiter(HostSecrets, Arc<Ticket>);
+impl Waiter {
+    /// Whether the request was handed to the network.
+    pub(crate) fn issued(&self) -> bool {
+        self.1.issued.load(Ordering::SeqCst)
+    }
+}
+impl Drop for Waiter {
+    fn drop(&mut self) {
+        let _state = self.0 .0.state();
+        self.1.retired.store(true, Ordering::SeqCst);
+    }
+}
+fn read_error(error: secret_vault::Error) -> String {
+    match error {
+        secret_vault::Error::Missing => MISSING.into(),
+        error @ (secret_vault::Error::Busy
+        | secret_vault::Error::SigningOut
+        | secret_vault::Error::Stale) => error.to_string(),
+        _ => UNREADABLE_REQUEST.into(),
+    }
+}
+
 impl Owner {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())

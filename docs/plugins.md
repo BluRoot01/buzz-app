@@ -74,9 +74,10 @@ publishers. Manage the file with `buzzodz plugin trust`.
 ### Saved credentials
 
 A plugin can declare credential slots in `host.secrets`. Each enabled plugin's
-details in Settings list them with **Set**, **Replace** and **Clear**. Buzz stores
-the values but doesn't add them to requests yet, so "Saved" means stored under the
-slot's current policy, not that the credential works.
+details in Settings list them with **Set**, **Replace** and **Clear**. Buzz adds a
+value only to the plugin's requests that name its slot and match its origin,
+method and directory, then removes echoes of it from the text response. "Saved"
+means stored under the slot's current policy, not that the provider accepts it.
 
 The value is typed into a separate private window that Buzz opens itself. It
 loads only its own built page, with no plugins, app code or network access, and
@@ -104,8 +105,12 @@ any key; that metadata is only checked for shape until a row is decrypted.
   absent. Only an explicit reset clears it. Reading never creates a key.
 - Changing a slot's request policy, disabling, uninstalling or recovering a
   plugin removes its saved values before the change applies. Changing only a
-  label keeps them. While any credential is in use, plugin management may
-  briefly report it's busy, even for an unrelated plugin.
+  label keeps them. While a credential is in use, including during its whole
+  request, plugin management, Clear and Reset report that it's busy, even for an
+  unrelated plugin. A few requests at once can make other credential work busy.
+- A plugin change, page reload, sign-out or Reset before a request is handed to
+  the network stops it, and nothing is sent. After that, its response is
+  discarded and its outcome is unknown; nothing is undone.
 - Sign out removes the departing identity's key and vault on the next launch
   from the same app storage, before the rest of sign-out; other identities are
   left alone. Sign out and erase removes every identity's vault in that build.

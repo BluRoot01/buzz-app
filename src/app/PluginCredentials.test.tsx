@@ -61,7 +61,6 @@ it("shows each declared credential's state and never reports a failure as not se
       onRevealed={() => {}}
     />,
   );
-  expect(screen.getByText("Not used by requests yet.")).toBeVisible();
   expect(await within(row("API key")).findByText("Saved")).toBeVisible();
   expect(await within(row("Backup key")).findByText(BUSY)).toBeVisible();
   expect(await within(row("Old key")).findByText("Not set")).toBeVisible();

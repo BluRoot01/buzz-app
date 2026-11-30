@@ -119,9 +119,6 @@ export function PluginCredentials({
       aria-labelledby="plugin-credentials-title"
     >
       <h3 id="plugin-credentials-title">Credentials</h3>
-      <p className="m-0 text-body-sm text-secondary">
-        Not used by requests yet.
-      </p>
       <SettingsGroup>
         {slots.map((slot) => {
           const row = rows[slot.id];

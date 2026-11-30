@@ -852,8 +852,21 @@ impl Vault {
         plugin: &str,
         slot: &SecretSlot,
     ) -> Result<Zeroizing<Vec<u8>>> {
-        let _admitted = self.admit()?;
-        let Some(_owner) = self.owner(viewer, false, false)? else {
+        self.read_retained(viewer, namespace, plugin, slot)
+            .map(Retained::into_value)
+    }
+    /// As [`Self::read`], keeping the locks it was read under until the result
+    /// drops, so no management, Clear, Reset or sign-out can commit while the
+    /// value is in use.
+    pub fn read_retained(
+        &self,
+        viewer: &str,
+        namespace: &str,
+        plugin: &str,
+        slot: &SecretSlot,
+    ) -> Result<Retained> {
+        let (native, catalog) = self.admit()?;
+        let Some((owner_lock, _)) = self.owner(viewer, false, false)? else {
             return Err(Error::Missing);
         };
         let owner = self.root.read_owner(viewer)?.ok_or(Error::Missing)?;
@@ -865,7 +878,13 @@ impl Vault {
             .ok_or(Error::Missing)?;
         let kek = self.read_key(viewer)?;
         owner.verify(&kek)?;
-        kek.open(&owner.entry_aad(entry), &entry.nonce, &entry.ciphertext)
+        let value = kek.open(&owner.entry_aad(entry), &entry.nonce, &entry.ciphertext)?;
+        Ok(Retained {
+            _native: native,
+            _catalog: catalog,
+            _owner: owner_lock,
+            value,
+        })
     }
 
     /// What `slot` holds under its current policy, and the owner's vault file
@@ -1246,6 +1265,23 @@ impl Kek {
             )
             .map(Zeroizing::new)
             .map_err(|_| Error::Unreadable)
+    }
+}
+
+/// A saved credential and the shared locks it was read under: the lifetime
+/// fence, the catalog and its owner's lock. Native-only; never printed.
+pub struct Retained {
+    _native: Lock,
+    _catalog: Lock,
+    _owner: Lock,
+    value: Zeroizing<Vec<u8>>,
+}
+impl Retained {
+    pub fn value(&self) -> &[u8] {
+        &self.value
+    }
+    fn into_value(self) -> Zeroizing<Vec<u8>> {
+        self.value
     }
 }
 

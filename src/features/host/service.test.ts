@@ -1921,6 +1921,75 @@ it("renderer disposal suppresses an opted-in acknowledgement without claiming na
   );
 });
 
+it("sends credential requests only for the calling plugin's declared slot, pinned and never retried without it", async () => {
+  const root = new Context();
+  new HostService(root);
+  const start = async (id: string, secretSlots?: readonly string[]) => {
+    let host!: Host;
+    const fiber = root
+      .extend({ pluginOwner: { id, revision: `${id}-rev`, secretSlots } })
+      .plugin({
+        inject: ["host"],
+        apply: (ctx: Context) => {
+          host = ctx.host;
+        },
+      });
+    await fiber;
+    return { host, fiber };
+  };
+  const first = await start("example.one", ["api"]);
+  const undeclared = await start("example.none");
+  const response = { status: 200, headers: {}, body: "{}" };
+  const headers: Record<string, string> = { Accept: "application/json" };
+  const input = {
+    url: "https://api.example.com/v1/items",
+    headers,
+    secretSlot: "api",
+  };
+  vi.mocked(invoke).mockResolvedValueOnce(response);
+  const pending = first.host.request(input);
+  headers.Accept = "text/plain";
+  await expect(pending).resolves.toEqual(response);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("plugin_host_request", {
+    id: "example.one",
+    revision: "example.one-rev",
+    request: { ...input, headers: { Accept: "application/json" } },
+  });
+
+  // A native host that predates credentials refuses the field; no fallback.
+  vi.mocked(invoke).mockRejectedValueOnce("unknown field `secretSlot`");
+  await expect(first.host.request(input)).rejects.toThrow("secretSlot");
+  expect(invoke).toHaveBeenCalledTimes(2);
+
+  await expect(
+    first.host.request({ ...input, secretSlot: "other" }),
+  ).rejects.toThrow("declare");
+  await expect(
+    first.host.request({ ...input, secretSlot: "" }),
+  ).rejects.toThrow("declare");
+  await expect(undeclared.host.request(input)).rejects.toThrow("declare");
+  await expect(
+    undeclared.host.requestOnce?.(
+      { ...input, method: "POST" },
+      { callId: crypto.randomUUID() },
+    ),
+  ).rejects.toThrow("declare");
+  expect(invoke).toHaveBeenCalledTimes(2);
+
+  let finish!: (value: unknown) => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const running = first.host.request(input);
+  await first.fiber.dispose();
+  finish(response);
+  await expect(running).rejects.toThrow("outcome unknown");
+  await expect(first.host.request(input)).rejects.toThrow("running");
+  expect(invoke).toHaveBeenCalledTimes(3);
+});
+
 it("answers credential status and opens Settings only for the calling plugin's declared slot", async () => {
   const root = new Context();
   new HostService(root);

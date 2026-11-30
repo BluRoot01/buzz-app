@@ -15,6 +15,9 @@ export type HostRequest = Readonly<{
   body?: string;
   /** Native deadline in milliseconds, 1–180000. Defaults to 30000. */
   timeoutMs?: number;
+  /** A credential slot this plugin declares. Buzz adds the saved value to the
+   * request natively and removes its echoes from the response. */
+  secretSlot?: string;
 }>;
 /** A multipart POST of one local `.tar.gz` file in the home directory, with
  * text fields beside it, to an origin the plugin declares. */
@@ -721,17 +724,7 @@ export class HostService extends Service implements Host {
   // A getter, not a field: `this.ctx` is then the calling plugin's scope.
   get secrets(): HostSecrets {
     const ctx = this.ctx;
-    const declared = (slot: string) => {
-      const owner = ctx.pluginOwner;
-      if (!owner || !isTauri())
-        throw new Error(
-          "Saved credentials require an installed desktop plugin",
-        );
-      if (ctx.fiber.uid === null) throw new Error("This plugin isn’t running");
-      if (!owner.secretSlots?.includes(slot))
-        throw new Error("This plugin doesn’t declare that credential");
-      return owner;
-    };
+    const declared = (slot: string) => declaredCredential(ctx, slot);
     return Object.freeze({
       async status(slot: string) {
         const { id, revision } = declared(slot);
@@ -756,11 +749,22 @@ export class HostService extends Service implements Host {
     const owner = this.ctx.pluginOwner;
     if (!owner || !isTauri())
       throw new Error("Host requests require an installed desktop plugin");
-    return invoke<HostResponse>("plugin_host_request", {
+    if (input.secretSlot === undefined)
+      return invoke<HostResponse>("plugin_host_request", {
+        id: owner.id,
+        revision: owner.revision,
+        request: input,
+      }).catch(rethrow);
+    const ctx = this.ctx;
+    const request = credentialRequest(ctx, input);
+    const response = await invoke<HostResponse>("plugin_host_request", {
       id: owner.id,
       revision: owner.revision,
-      request: input,
+      request,
     }).catch(rethrow);
+    if (ctx.fiber.uid === null)
+      throw new Error("This plugin isn’t running; outcome unknown");
+    return response;
   }
 
   async requestOnce(
@@ -774,11 +778,15 @@ export class HostService extends Service implements Host {
       throw new Error(
         "Protected requests require POST and a canonical UUID callId",
       );
+    const request =
+      input.secretSlot === undefined
+        ? input
+        : credentialRequest(this.ctx, input);
     return protectedCall(this.ctx, callId, isEligible, (once) =>
       invoke<HostResponse>("plugin_host_request", {
         id: owner.id,
         revision: owner.revision,
-        request: input,
+        request,
         once,
       }),
     );
@@ -1124,6 +1132,26 @@ function decodeByteFrame(frame: unknown, maxBytes: number): HostByteResponse {
 }
 
 /** A native command's failure, which arrives as its message, as an Error. */
+/** The calling plugin, if it is running and declares credential `slot`. */
+function declaredCredential(ctx: Context, slot: string) {
+  const owner = ctx.pluginOwner;
+  if (!owner || !isTauri())
+    throw new Error("Saved credentials require an installed desktop plugin");
+  if (ctx.fiber.uid === null) throw new Error("This plugin isn’t running");
+  if (!owner.secretSlots?.includes(slot))
+    throw new Error("This plugin doesn’t declare that credential");
+  return owner;
+}
+
+/** A copy of a credential request, pinned before anything is awaited. The
+ * native host checks it again; it is never retried without its credential. */
+function credentialRequest(ctx: Context, input: HostRequest): HostRequest {
+  declaredCredential(ctx, input.secretSlot ?? "");
+  return input.headers
+    ? { ...input, headers: { ...input.headers } }
+    : { ...input };
+}
+
 function rethrow(error: unknown): never {
   throw typeof error === "string" ? new Error(error) : error;
 }

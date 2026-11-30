@@ -3,22 +3,22 @@ use buzz_credential_store::Error as StoreError;
 use std::collections::HashMap;
 use std::sync::Condvar;
 
-const PLUGIN: &str = "example.keys";
+pub(crate) const PLUGIN: &str = "example.keys";
 
 /// An in-memory key store whose reads can be held open, as an OS prompt would.
 #[derive(Default)]
-struct FakeKeys {
+pub(crate) struct FakeKeys {
     items: Mutex<HashMap<String, Vec<u8>>>,
     held: Mutex<bool>,
     released: Condvar,
     waiting: Mutex<usize>,
 }
 impl FakeKeys {
-    fn hold(&self, held: bool) {
+    pub(crate) fn hold(&self, held: bool) {
         *self.held.lock().unwrap() = held;
         self.released.notify_all();
     }
-    fn waiting(&self) -> usize {
+    pub(crate) fn waiting(&self) -> usize {
         *self.waiting.lock().unwrap()
     }
 }
@@ -53,22 +53,33 @@ impl secret_vault::Keys for FakeKeys {
     }
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _temp: tempfile::TempDir,
-    manager: Manager,
-    revision: String,
-    identity: IdentityHost,
-    viewer: String,
-    keys: Arc<FakeKeys>,
-    vault: Arc<Vault>,
-    namespace: String,
-    slot: SecretSlot,
-    secrets: HostSecrets,
+    pub(crate) manager: Manager,
+    pub(crate) revision: String,
+    pub(crate) identity: IdentityHost,
+    pub(crate) viewer: String,
+    pub(crate) keys: Arc<FakeKeys>,
+    pub(crate) vault: Arc<Vault>,
+    pub(crate) namespace: String,
+    pub(crate) slot: SecretSlot,
+    pub(crate) secrets: HostSecrets,
 }
 fn fixture() -> Fixture {
     fixture_with(Mode::Packaged, DEADLINE)
 }
 fn fixture_with(mode: Mode, deadline: Duration) -> Fixture {
+    fixture_for(
+        mode,
+        deadline,
+        serde_json::json!({"networkOrigins": ["https://api.example.test"], "secrets": [{
+            "id": "api", "label": "API key", "origins": ["https://api.example.test"],
+            "header": "authorization", "scheme": "Bearer"}]}),
+    )
+}
+/// A temporary profile with plugin [`PLUGIN`] enabled under `host`, its
+/// vault on fake keys; the first slot is `api`.
+pub(crate) fn fixture_for(mode: Mode, deadline: Duration, host: serde_json::Value) -> Fixture {
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();
     let mut manager = Manager::open_test(base.join("plugins"), "test").unwrap();
@@ -83,10 +94,7 @@ fn fixture_with(mode: Mode, deadline: Duration) -> Fixture {
     std::fs::create_dir(&source).unwrap();
     std::fs::write(source.join("plugin.js"), "export function apply() {}").unwrap();
     let manifest = serde_json::json!({
-        "id": PLUGIN, "name": "Example keys", "apiVersion": 1,
-        "host": {"networkOrigins": ["https://api.example.test"], "secrets": [{
-            "id": "api", "label": "API key", "origins": ["https://api.example.test"],
-            "header": "authorization", "scheme": "Bearer"}]}
+        "id": PLUGIN, "name": "Example keys", "apiVersion": 1, "host": host
     });
     std::fs::write(source.join("manifest.json"), manifest.to_string()).unwrap();
     buzzodz_plugins::sign_release(&source, &nostr::key::SecretKey::generate().to_secret_hex())
@@ -201,8 +209,13 @@ impl Fixture {
                 .await
         })
     }
-    async fn key_waits(&self, readers: usize) {
+    pub(crate) async fn key_waits(&self, readers: usize) {
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
         while self.keys.waiting() < readers {
+            assert!(
+                tokio::time::Instant::now() < until,
+                "a key read never started"
+            );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
@@ -213,7 +226,16 @@ impl Fixture {
             .unwrap()
             .contains_key(&secret_vault::account(&self.viewer))
     }
-    async fn idle(&self) {
+    pub(crate) fn running(&self) -> usize {
+        self.secrets.running()
+    }
+    /// The plugin registry's file.
+    pub(crate) fn registry(&self) -> std::path::PathBuf {
+        dunce::canonicalize(self._temp.path())
+            .unwrap()
+            .join("plugins/profiles/test/registry.json")
+    }
+    pub(crate) async fn idle(&self) {
         let until = tokio::time::Instant::now() + Duration::from_secs(10);
         while self.secrets.running() > 0 {
             assert!(

@@ -229,7 +229,29 @@ Declare in `manifest.json` the commands, processes, network origins and files yo
 - `ctx.host.spawn?.(id, { args?, onStdout? })` starts a declared process (desktop only).
 - `files: true` enables `ctx.host.readFile` and `ctx.host.resolveDirectory`.
 
-`host.secrets` declares credential slots, each with an `id`, a `label` and the request policy it's for. Users save values in your plugin's details in Settings; your plugin never receives or sets one, and Buzz doesn't add them to requests yet. On desktop, `ctx.host.secrets` offers:
+`host.secrets` declares credential slots, each with an `id`, a `label` and the request policy it's for. Users save values in your plugin's details in Settings; your plugin never receives or sets one. Buzz adds a saved value to the requests that name its slot:
+
+```json
+"host": {
+  "networkOrigins": ["https://api.example.com"],
+  "secrets": [{
+    "id": "api", "label": "API key", "origins": ["https://api.example.com"],
+    "header": "Authorization", "scheme": "Bearer",
+    "methods": ["GET", "POST"], "pathPrefixes": ["/v1/"]
+  }]
+}
+```
+
+```ts
+const items = await ctx.host.request({ url: "https://api.example.com/v1/items", secretSlot: "api" });
+```
+
+- The request must match the slot exactly: origin, method and directory, written plainly. Dot segments, doubled slashes, encoded separators and fragments are refused, and so is a header the slot sets, `Host` or `Cookie`. Buzz checks the URL as written; it can't know how a server rewrites paths.
+- Buzz sends it once: no redirects, retries or request without the credential. `requestOnce` works the same way, with its usual POST and `callId`.
+- Only uncompressed text responses up to 16 MiB come back (`text/*`, JSON, XML or form data). Buzz removes `Set-Cookie` and credential headers and replaces plain, percent-encoded and base64 echoes of the value with `[REDACTED]`. Other answers are discarded. This is a finite check for a server you trust, not a way to hide the value from it.
+- An error ending in "outcome unknown" means the request may have reached the server. Don't send it again unless repeating it is safe. "Nothing was sent" means it wasn't.
+
+On desktop, `ctx.host.secrets` offers:
 
 - `await ctx.host.secrets.status(slot)` returns `"saved"`, `"missing"` or `"unreadable"` for one of your declared slots. `"saved"` means stored, not that it works. A failure rejects; it never reports `"missing"`.
 - `await ctx.host.secrets.openSettings(slot)` opens your plugin's details at that slot. The user chooses whether to set it.
