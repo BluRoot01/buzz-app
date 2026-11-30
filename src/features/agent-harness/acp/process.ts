@@ -103,10 +103,24 @@ type AcpLaunch = Readonly<{
   /** Given the session as soon as the harness has opened it, before it
    * is set up, so a caller can close one whose open then fails. */
   onSession?: (session: AcpSession) => void;
+  /** Opens without the harness deadline, for a caller that bounds the
+   * wait itself: one that runs late would stop the process. */
+  untimed?: boolean;
 }>;
 
 export class AcpProcess {
   readonly exited: Promise<number | null>;
+  private readonly notifications = new Set<
+    (method: string, params: Record<string, unknown>) => void
+  >();
+  onNotification(
+    listener: (method: string, params: Record<string, unknown>) => void,
+  ) {
+    this.notifications.add(listener);
+    return () => {
+      this.notifications.delete(listener);
+    };
+  }
   private readonly sessions = new Map<string, AcpSession>();
   /** Sessions whose close is in flight or failed. Keyed by the session
    * itself, so one resumed under the same id is torn down afresh. */
@@ -234,7 +248,7 @@ export class AcpProcess {
         "initialize",
         {
           protocolVersion: 1,
-          clientCapabilities: {},
+          clientCapabilities: hooks.clientCapabilities ?? {},
           clientInfo: { name: "buzz", version: "1" },
         },
         REQUEST_TIMEOUT_MS,
@@ -410,6 +424,7 @@ export class AcpProcess {
     }
     let sessionId: string;
     let opened: ConfigOptions;
+    const timeout = launch.untimed ? undefined : REQUEST_TIMEOUT_MS;
     try {
       // Replayed history arrives before the answer, while the session is
       // not yet in `sessions`, so none of it reaches the session.
@@ -419,7 +434,7 @@ export class AcpProcess {
         opened = ((await this.request(
           "session/load",
           { sessionId, cwd: launch.cwd, mcpServers: buzz ? [buzz] : [] },
-          REQUEST_TIMEOUT_MS,
+          timeout,
         )) ?? {}) as ConfigOptions;
       } else
         ({ sessionId, ...opened } = (await this.request(
@@ -442,7 +457,7 @@ export class AcpProcess {
               }),
             }),
           },
-          REQUEST_TIMEOUT_MS,
+          timeout,
         )) as ConfigOptions & { sessionId: string });
     } catch (error) {
       void server?.close();
@@ -465,6 +480,7 @@ export class AcpProcess {
     session.offer(opened);
     session.named = named;
     session.state = optionState(opened.configOptions);
+    session.untimed = !!launch.untimed;
     this.sessions.set(sessionId, session);
     launch.onSession?.(session);
     if (stopped) {
@@ -478,6 +494,7 @@ export class AcpProcess {
           sessionId,
           systemPrompt,
           launch.replacePrompt,
+          launch.untimed,
         );
     } catch (error) {
       void this.close(session);
@@ -492,8 +509,14 @@ export class AcpProcess {
   }
   /** Gives an open session `systemPrompt` in place of the one it was opened
    * with, keeping its conversation. */
-  async reprompt(session: AcpSession, systemPrompt: string) {
-    await this.hooks.systemPrompt?.(this, session.id, systemPrompt);
+  async reprompt(session: AcpSession, systemPrompt: string, untimed = false) {
+    await this.hooks.systemPrompt?.(
+      this,
+      session.id,
+      systemPrompt,
+      undefined,
+      untimed,
+    );
   }
 
   private names() {
@@ -506,7 +529,8 @@ export class AcpProcess {
    * asked to close it only when it says it can. A close already started is
    * shared, and one that failed stays failed while the harness runs: `strict`
    * rejects with it, as with a harness that cannot acknowledge one. Once the
-   * harness has exited the session counts as closed. */
+   * harness has exited the session counts as closed. An `untimed` session's
+   * close waits for its answer without the harness deadline. */
   async close(session: AcpSession, strict = false) {
     let ending = this.closing.get(session);
     if (!ending) {
@@ -538,7 +562,7 @@ export class AcpProcess {
       await this.request(
         "session/close",
         { sessionId: session.id },
-        REQUEST_TIMEOUT_MS,
+        session.untimed ? undefined : REQUEST_TIMEOUT_MS,
       );
     } catch (error) {
       console.warn(`${this.hooks.label} did not close a session`, error);
@@ -649,6 +673,7 @@ export class AcpProcess {
         call?.reject(
           Object.assign(new Error(errorMessage(message.error)), {
             code: message.error.code,
+            data: message.error.data,
           }),
         );
       else call?.resolve(message.result);
@@ -656,6 +681,8 @@ export class AcpProcess {
     }
     if (id === undefined || id === null) {
       if (method === "session/update") this.update(message.params ?? {});
+      for (const listener of this.notifications)
+        listener(method, message.params ?? {});
       return;
     }
     void this.answer(id, method, message.params ?? {});
@@ -664,7 +691,8 @@ export class AcpProcess {
     const id = String(params.sessionId);
     const update = params.update as Record<string, unknown> | undefined;
     if (!update) return;
-    this.sessions.get(id)?.update(update);
+    if (this.hooks.acceptSessionUpdate?.(update) !== false)
+      this.sessions.get(id)?.update(update);
     this.listeners.get(id)?.(update);
   }
   /** Answers what the harness asks its client: since tools run without

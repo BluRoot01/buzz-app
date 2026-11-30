@@ -1,7 +1,10 @@
 import { snapshotAttachments } from "../relay/forwarded-message";
 import { ForwardedMessage } from "./ForwardedMessage";
 import { requestWork, isSettledWork } from "../agents/request-work";
-import { ActivityDisclosure } from "./ActivityDisclosure";
+import {
+  ActivityDisclosure,
+  ExpandedActivityGroupContext,
+} from "./ActivityDisclosure";
 import { ActivityOutcome } from "./ActivityOutcome";
 import { AgentResponsePreview } from "./AgentResponsePreview";
 import { useChannelActivitySubscription } from "../agents/use-channel-agent-activity";
@@ -65,6 +68,7 @@ import {
   useLayoutEffect,
   useCallback,
   useSyncExternalStore,
+  useContext,
   type ReactNode,
   type ReactElement,
   type RefObject,
@@ -1985,6 +1989,10 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
   const references = props.references ?? session;
   const [open, setOpen] = useState(false);
   const activity = failure ? undefined : props.recordedActivity;
+  const showTime = useMessageTimeVisible(references?.channels, row.channelId);
+  const inExpandedGroup = useContext(ExpandedActivityGroupContext);
+  // An opened row keeps its time even when it repeats the minute above.
+  const timeShown = showTime && (open || inExpandedGroup !== "repeat");
   const bubble =
     failure ||
     activity?.container === "bubble" ||
@@ -2210,6 +2218,17 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
                 )}
                 {!open && row.edited && <EditedMarker />}
               </Collapsible.Trigger>
+              {/* Expanded, each line keeps its send time, so the gaps between
+                  agents' messages stay readable. Outside the trigger: a
+                  tooltip can't nest in a button. */}
+              {(inExpandedGroup || open) && (
+                <span className={timeShown ? styles.audienceTime : "sr-only"}>
+                  <MessageTimestamp
+                    createdAt={row.createdAt}
+                    visible={timeShown}
+                  />
+                </span>
+              )}
               <Collapsible.Panel
                 className={`${styles.audiencePanel} ${styles.audienceBody}`}
                 inert={!open || undefined}

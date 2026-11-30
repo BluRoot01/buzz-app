@@ -191,11 +191,12 @@ export class ServerPool {
     return this.slots.size;
   }
   /** Holds a server for `slot`, first closing idle sessions to keep below the
-   * limit. Busy ones are never closed, so it can go over. Resolves once the
-   * closed sessions' servers have stopped: the host counts them until then. */
-  take(slot: Slot) {
+   * limit unless `evict` is false. Busy ones are never closed, so it can go
+   * over. Resolves once the closed sessions' servers have stopped: the host
+   * counts them until then. */
+  take(slot: Slot, evict = true) {
     const evicted: Promise<unknown>[] = [];
-    while (this.slots.size >= this.limit) {
+    while (evict && this.slots.size >= this.limit) {
       const stopped = this.evict();
       if (!stopped) break;
       evicted.push(stopped);
@@ -351,6 +352,7 @@ type Live = {
   /** When it last took in a message or ended a turn. */
   at: number;
   timer?: ReturnType<typeof setTimeout>;
+  retained?: boolean;
 };
 type Opened = Promise<{ live: Live; settled?: Promise<Settled> }>;
 
@@ -442,6 +444,17 @@ export class AgentSessions<S = unknown> {
       !!this.live.get(key)?.session.working
     );
   }
+  /** Includes admission in progress and retained voice sessions, not only turns. */
+  get quiescent() {
+    return (
+      !this.opens.size &&
+      !this.opening.size &&
+      !this.once.size &&
+      ![...this.live.values()].some(
+        (live) => live.retained || live.session.working,
+      )
+    );
+  }
   /** Whether the work conversation or one-off turn `key`'s session runs now
    * still runs, unstopped and in that session, when asked later. */
   current(key: string): () => boolean {
@@ -455,6 +468,105 @@ export class AgentSessions<S = unknown> {
   serving(key: string) {
     const live = this.live.get(key) ?? this.once.get(key);
     return live && { sessionId: live.session.id, process: live.process };
+  }
+  /** Retains the room's ordinary session while a harness voice interaction owns it. */
+  async retain(key: string, signal: AbortSignal, title?: string) {
+    for (;;) {
+      signal.throwIfAborted();
+      if (this.disposed) throw new Error(`${this.options.label} was stopped`);
+      const pending = this.opening.get(key);
+      if (pending) {
+        await pending;
+        continue;
+      }
+      let live = this.live.get(key);
+      if (
+        live &&
+        (!live.session.open || (!live.session.busy && this.stale(live, key)))
+      ) {
+        this.drop(key, live);
+        live = undefined;
+      }
+      if (!live) {
+        // Untimed, as one that ran late would stop the process and every
+        // conversation in it: `signal` bounds this caller's wait instead.
+        // Once it gives up, messages stop waiting for it and open their own;
+        // one that opens after all is the conversation's only if none has.
+        let reserved!: Opened;
+        const opening = this.open(
+          key,
+          title,
+          (opened) => {
+            if (this.disposed) return;
+            const other = this.opening.get(key);
+            if (this.live.has(key) || (other && other !== reserved))
+              void this.close(opened);
+            else this.adopt(key, opened);
+          },
+          undefined,
+          undefined,
+          true,
+        );
+        reserved = opening.then((live) => ({ live }));
+        // Its failure is this caller's; one waiting behind it only retries.
+        reserved.catch(noop);
+        this.opening.set(key, reserved);
+        try {
+          await abortable(opening, signal);
+        } catch (error) {
+          // Given up on, it is still opening: say so once it is not.
+          const settled = () => this.options.onChange?.();
+          opening.then(settled, settled);
+          throw error;
+        } finally {
+          if (this.opening.get(key) === reserved) {
+            this.opening.delete(key);
+            // A failed opening leaves no session to say it is quiescent.
+            this.options.onChange?.();
+          }
+        }
+        continue;
+      }
+      if (live.retained)
+        throw new Error("This conversation already has a voice seat");
+      live.retained = true;
+      live.session.observeExternalRuns(true);
+      this.touch(key, live);
+      const held = live;
+      let released = false;
+      return {
+        sessionId: live.session.id,
+        process: live.process,
+        idle: () => held.session.idle(),
+        reserve: () => held.session.reserveExternal(),
+        select: () => held.session.select(),
+        /** Puts the session on the agent's current instructions, as a
+         * typed turn does, for the work voice delegates. Untimed: voice
+         * bounds it, and owes the wait if it runs late. */
+        prepare: async () => {
+          await held.session.beforeTurn?.(true);
+        },
+        externalIdle: () => held.session.externalIdle(),
+        interrupt: () => held.session.interruptExternalRun(),
+        /** With `owed`, cleanup voice could not finish: the session's next
+         * turn runs it first, and fails undelivered while it fails. */
+        release: (owed?: () => Promise<void>) => {
+          if (released) return;
+          released = true;
+          held.retained = false;
+          if (owed) {
+            const before = held.session.beforeTurn;
+            held.session.beforeTurn = async (untimed) => {
+              await owed();
+              held.session.beforeTurn = before;
+              await before?.(untimed);
+            };
+          }
+          held.session.observeExternalRuns(false);
+          if (this.live.get(key) === held) this.touch(key, held);
+        },
+      };
+    }
   }
   /** Conversations with a session, whether each is working, and when each
    * last took in a message or ended a turn. */
@@ -604,7 +716,8 @@ export class AgentSessions<S = unknown> {
         }
         if (
           !live.session.open ||
-          (!live.session.busy &&
+          (!live.retained &&
+            !live.session.busy &&
             (this.stale(live, key) ||
               this.leveled(live, effort) ||
               !this.fits(live.session, turn)))
@@ -738,7 +851,10 @@ export class AgentSessions<S = unknown> {
     })();
     this.opening.set(key, starting);
     const opened = () => {
-      if (this.opening.get(key) === starting) this.opening.delete(key);
+      if (this.opening.get(key) !== starting) return;
+      this.opening.delete(key);
+      // A failed opening leaves no turn to say it is quiescent.
+      this.options.onChange?.();
     };
     starting.then(opened, opened);
     // Every failure here comes before a turn takes the message in.
@@ -1171,16 +1287,23 @@ export class AgentSessions<S = unknown> {
 
   /** Closes idle sessions opened with old settings; busy ones close when they
    * next fall idle. With `pin`, every session pinned before a local save is
-   * retired at once, opening and busy ones included. */
-  reconfigure() {
+   * retired at once, opening and busy ones included. A process environment
+   * refresh also retires every idle session, even with an unchanged
+   * fingerprint. */
+  reconfigure(all = false) {
     const { pin } = this.options;
     if (pin) {
       for (const [key, claim] of [...this.claims])
         if (claim.pinned.localKey !== pin(key).localKey) this.retire(key);
-      return;
+      if (!all) return;
     }
     for (const [key, live] of this.live)
-      if (!live.session.busy && this.stale(live, key)) this.drop(key, live);
+      if (
+        !live.retained &&
+        !live.session.working &&
+        (all || this.stale(live, key))
+      )
+        this.drop(key, live);
   }
 
   /** Like `dispose()`, then resolves once every session it opened, or was
@@ -1438,8 +1561,9 @@ export class AgentSessions<S = unknown> {
       claim: Claim<S>;
       fits(session: AcpSession): boolean;
     }>,
+    untimed?: boolean,
   ) {
-    const opening = this.start(key, title, use, named, pinned);
+    const opening = this.start(key, title, use, named, pinned, untimed);
     this.opens.add(opening);
     const done = () => {
       this.opens.delete(opening);
@@ -1457,6 +1581,7 @@ export class AgentSessions<S = unknown> {
       claim: Claim<S>;
       fits(session: AcpSession): boolean;
     }>,
+    untimed?: boolean,
   ): Promise<Live> {
     const { resolveDirectory } = this.options;
     const { pool } = this;
@@ -1483,10 +1608,12 @@ export class AgentSessions<S = unknown> {
     else this.promote(process, asked);
     // Busy until it is adopted as a conversation's.
     const slot: Slot = { idle: () => false, evict: async () => undefined };
-    const room = pool.take(slot);
+    // Untimed, it closes no session to make room, going over the limit if it
+    // must: that close, timed, could stop the process and every turn in it.
+    const room = pool.take(slot, !untimed);
     let opened: AcpSession | undefined;
     const tags = this.options.tags?.(conversation);
-    const start = (resume?: string) =>
+    const open = (resume?: string) =>
       process.open({
         ...(tags ? { tags } : {}),
         onSession: (session) => (opened = session),
@@ -1497,6 +1624,7 @@ export class AgentSessions<S = unknown> {
         tools: this.options.tools,
         choice: this.options.choice,
         ...(resume ? { resume } : {}),
+        ...(untimed ? { untimed } : {}),
       });
     // A resumed session not kept: its close is retired like any other.
     const discard = () => {
@@ -1511,15 +1639,28 @@ export class AgentSessions<S = unknown> {
         });
       opened = undefined;
     };
+    // Untimed, it may never answer, and `shutdown` waits for it: stopping
+    // gives up on it instead, as the process stopping next ends it.
+    const start = (resume?: string) => {
+      const opening = open(resume);
+      if (!untimed) return opening;
+      return Promise.race([
+        opening,
+        this.stopping.then(() => {
+          throw new Error(`${this.options.label} was stopped`);
+        }),
+      ]);
+    };
     let session: AcpSession | undefined;
     try {
       await room;
       if (pinned) session = await this.resume(key, pinned, start, discard);
       session ??= await start().catch(async (error: unknown) => {
         // Other plugins hold servers too: make room once, and try again.
-        const room = /too many mcp servers/i.test(message(error))
-          ? pool.evict()
-          : undefined;
+        const room =
+          !untimed && /too many mcp servers/i.test(message(error))
+            ? pool.evict()
+            : undefined;
         if (!room) throw error;
         await room;
         return start();
@@ -1554,11 +1695,11 @@ export class AgentSessions<S = unknown> {
     // that turn undelivered, as a rule it no longer has would not hold for it,
     // and keeps the session to try again at the next turn.
     if (process.repromptable)
-      session.beforeTurn = async () => {
+      session.beforeTurn = async (untimed) => {
         const { systemPrompt } = await this.launchOf(claim, conversation);
         if (systemPrompt === live.systemPrompt) return;
         try {
-          await process.reprompt(session, systemPrompt);
+          await process.reprompt(session, systemPrompt, untimed);
         } catch (error) {
           throw new Error(
             `${this.options.label} could not update its instructions: ${errorMessage(error)}`,
@@ -1578,7 +1719,7 @@ export class AgentSessions<S = unknown> {
     } else if (fingerprint !== this.options.fingerprint() && !this.disposed) {
       // Settings saved while it opened: it would work with the old ones.
       void this.close(live);
-      return this.open(key, title, use, named);
+      return this.open(key, title, use, named, pinned, untimed);
     }
     this.options.started?.(
       session.id,
@@ -1658,10 +1799,13 @@ export class AgentSessions<S = unknown> {
   private adopt(key: string, live: Live) {
     // Retired while it opened: it serves its message unadopted.
     if (live.claim && this.claims.get(key) !== live.claim) return;
+    // The conversation's now: its close is waited for, as any other's.
+    live.session.untimed = false;
     this.had.add(key);
     this.live.set(key, live);
     // Not idle while the message it opened for is still on its way to it.
     live.slot.idle = () =>
+      !live.retained &&
       !live.session.busy &&
       this.live.get(key) === live &&
       !this.opening.has(key);
@@ -1707,7 +1851,8 @@ export class AgentSessions<S = unknown> {
     const settled = await sent;
     if (this.live.get(key) === live) {
       this.touch(key, live);
-      if (!live.session.busy && this.stale(live, key)) this.drop(key, live);
+      if (!live.retained && !live.session.busy && this.stale(live, key))
+        this.drop(key, live);
     }
     return settled;
   }
@@ -1747,7 +1892,7 @@ export class AgentSessions<S = unknown> {
     this.pool.touch(live.slot);
     clearTimeout(live.timer);
     live.timer = setTimeout(() => {
-      if (live.session.busy) this.countdown(key, live);
+      if (live.retained || live.session.busy) this.countdown(key, live);
       else if (this.live.get(key) === live) this.drop(key, live);
     }, IDLE_MS);
   }
@@ -1837,13 +1982,23 @@ export class AgentSessions<S = unknown> {
         void process.kill().catch(() => undefined);
       }
   }
-  private close(live: Live) {
-    const closing = this.strict(live).catch(() => undefined);
-    // Its process may stop once no session holds it; released once.
+  /** Closes the session, then releases its process lease once: the process
+   * may stop once no session holds it. One opened untimed that no
+   * conversation had is closed untimed, and nothing waits for its answer:
+   * until it comes the harness cannot load it, and the process stopping ends
+   * it. */
+  private async close(live: Live) {
     const { lease } = live;
     delete live.lease;
-    void closing.finally(() => lease?.release());
-    return closing;
+    if (live.session.untimed)
+      void live.process
+        .close(live.session)
+        .catch(() => undefined)
+        .finally(() => lease?.release());
+    else
+      await this.strict(live)
+        .catch(() => undefined)
+        .finally(() => lease?.release());
   }
 }
 

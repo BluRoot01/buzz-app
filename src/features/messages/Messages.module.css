@@ -4217,7 +4217,7 @@ html[data-keyboard-navigation] .activityExpansion {
   .messageBubble:has(> :is(.activityBubbleTrigger, .activityBubbleControls)) {
   @apply text-caption;
   border-radius: var(--radius-capsule);
-  background: var(--reaction-surface, var(--affordance-reaction));
+  background: var(--affordance-agent-preview);
   box-shadow: none;
 }
 .messageBubble > .activityBubbleTrigger,
@@ -4688,4 +4688,58 @@ html[data-keyboard-navigation]
     opacity: 0;
     transform: translateY(-3px);
   }
+}
+
+/* An agents line's send time, last so it overrides the line layouts above. */
+.audienceTime {
+  @apply text-caption;
+  flex: none;
+  white-space: nowrap;
+  color: var(--text-subtle);
+}
+/* Closed, the time follows its line on the same row. */
+.audienceRow .audienceEntry:has(> .audienceTime):not(:has(.audienceBody)) {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
+  justify-content: start;
+  justify-items: start;
+  align-items: start;
+  column-gap: var(--space-2);
+}
+/* Beside its line, the time centres on the line's first text line. */
+.audienceRow
+  .audienceEntry:has(> .audienceTime):not(:has(.audienceBody))
+  > .audienceTime {
+  line-height: calc(var(--text-message) * var(--text-message--line-height));
+}
+/* A narrow row stacks the time under its line. */
+@container (max-width: 30rem) {
+  .audienceRow .audienceEntry:has(> .audienceTime):not(:has(.audienceBody)) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-1);
+  }
+  .audienceRow
+    .audienceEntry:has(> .audienceTime):not(:has(.audienceBody))
+    > .audienceTime {
+    line-height: var(--text-caption--line-height);
+  }
+  .audienceTime {
+    white-space: normal;
+  }
+}
+/* Open, the time heads its body, like a byline. */
+.audienceRow:has(.audienceBody)
+  .audienceEntry:has(> .audienceTime)
+  > .audienceLine {
+  grid-row: 1 / span 2;
+}
+.audienceRow:has(.audienceBody)
+  .audienceEntry:has(> .audienceTime)
+  > .audienceTime {
+  grid-area: 1 / 2;
+}
+.audienceRow:has(.audienceBody)
+  .audienceEntry:has(> .audienceTime)
+  > .audiencePanel {
+  grid-row: 2;
 }
