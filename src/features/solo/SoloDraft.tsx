@@ -8,7 +8,11 @@ import {
 import { startingChatTitle } from "./chat-title";
 import { ChatNotStarted } from "../relay/channel-writes";
 import { DraftSettings } from "./DraftSettings";
-import { SoloDraftView } from "./SoloPresentation";
+import {
+  readSoloDraftHeader,
+  SoloDraftHeader,
+  SoloDraftView,
+} from "./SoloPresentation";
 import type { SoloDraftStart } from "../channel-navigation/solo-navigation-contract";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
@@ -967,26 +971,39 @@ export function SoloDraft({
       {error && <p role="alert">{error}</p>}
     </div>
   );
+  const header = readSoloDraftHeader(owner, {
+    ...(selectedProject ? { workspace: selectedProject } : {}),
+    ...(regionDraft ? { draft: regionDraft } : {}),
+  });
+  const settingsLabel = header.location
+    ? "Chat settings and draft location"
+    : "Chat settings";
   return (
     <SoloDraftView
-      actions={
-        <IconButton
-          ref={settingsTrigger}
-          size="toolbar"
-          aria-label="Chat settings"
-          title="Chat settings"
-          icon={<GearIcon size="1rem" aria-hidden="true" />}
-          disabled={busy}
-          onClick={() => {
-            setSettingsLifetime(draftLifetime(scope, draftSettings));
-            setSettingsOpen(true);
-          }}
+      header={
+        <SoloDraftHeader
+          header={header}
+          actions={
+            <IconButton
+              ref={settingsTrigger}
+              size="toolbar"
+              aria-label={settingsLabel}
+              title={settingsLabel}
+              icon={<GearIcon size="1rem" aria-hidden="true" />}
+              disabled={busy}
+              onClick={() => {
+                setSettingsLifetime(draftLifetime(scope, draftSettings));
+                setSettingsOpen(true);
+              }}
+            />
+          }
         />
       }
     >
       {composer}
       {settingsOpen && (
         <DraftSettings
+          location={header.location}
           finalFocus={settingsTrigger}
           session={session}
           projectId={selectedProject || undefined}
