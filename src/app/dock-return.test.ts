@@ -122,3 +122,24 @@ it("reopens the visit beneath a join dialog, without the dialog", () => {
     dockReturn(pages, "buzz.channels/channels", root, scope),
   ).not.toHaveProperty("join");
 });
+
+it("reopens a message link a page claimed as the link, for that page's app", () => {
+  const link: OpenTarget = {
+    version: 1,
+    kind: "conversation",
+    scope,
+    channelId: "alpha",
+    messageId: "b".repeat(64),
+    messageLink: true,
+  };
+  const claiming = [...pages, page("test.claim/claim")];
+  // The link belongs to Messages by itself, not to the app that claimed it.
+  expect(dockReturn(claiming, "test.claim/claim", link, scope)).toBeUndefined();
+  expect(dockReturn(claiming, "test.claim/claim", link, scope, true)).toEqual(
+    link,
+  );
+  const other = { ...scope, communityOrigin: "https://two.example" };
+  expect(
+    dockReturn(claiming, "test.claim/claim", link, other, true),
+  ).toBeUndefined();
+});

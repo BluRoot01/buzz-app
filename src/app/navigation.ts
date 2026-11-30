@@ -669,8 +669,10 @@ export function useAppNavigation(
   // first; the dock returns to the newest. A dismissal retires its visits at
   // once, whether or not its fallback opens. A new branch or history's
   // capacity drops visits too, and the app's older visits stay its place.
+  // A message link a page claimed is kept as its address, not the page's
+  // params, so that the dock reopens it through admission and its offer.
   const dockVisits = useRef(
-    new Map<string, { id: string; target: OpenTarget }[]>(),
+    new Map<string, { id: string; target: OpenTarget; claimed?: true }[]>(),
   );
   const dockPages = useRef(pages);
   dockPages.current = pages;
@@ -679,7 +681,7 @@ export function useAppNavigation(
   dockOffline.current = offline;
   useEffect(() => {
     const remember = () => {
-      const { status, entry, retainedVisits } = navigation.snapshot();
+      const { status, entry, attempt, retainedVisits } = navigation.snapshot();
       if (retainedVisits) {
         const retained = new Set(retainedVisits);
         for (const [owner, visits] of dockVisits.current) {
@@ -698,8 +700,12 @@ export function useAppNavigation(
       // account and community selected when it opened, not on a later update.
       const visits = dockVisits.current.get(owner) ?? [];
       const known = visits.find((visit) => visit.id === entry.id);
+      // A page that claimed a message link keeps the link: its entry is the
+      // page's projection of it.
+      const address = attempt.address && withoutJoin(attempt.address);
       const target =
-        entry.target.kind === "page" && entry.target.scope === undefined
+        address ||
+        (entry.target.kind === "page" && entry.target.scope === undefined
           ? {
               ...entry.target,
               scope:
@@ -708,12 +714,12 @@ export function useAppNavigation(
                   ? known.target.scope
                   : dockScope(services),
             }
-          : entry.target;
+          : entry.target);
       dockVisits.current.set(owner, [
         ...visits
           .filter((visit) => visit.id !== entry.id)
           .slice(1 - HISTORY_CAPACITY),
-        { id: entry.id, target },
+        { id: entry.id, target, ...(address && { claimed: true as const }) },
       ]);
     };
     remember();
@@ -752,7 +758,8 @@ export function useAppNavigation(
         const last = options?.resume
           ? dockVisits.current.get(key)?.at(-1)
           : undefined;
-        const returned = last && dockReturn(pages, key, last.target, scope);
+        const returned =
+          last && dockReturn(pages, key, last.target, scope, last.claimed);
         destination = returned || own;
         if (returned) {
           const focus = options?.focus ? { focus: options.focus } : {};
@@ -765,7 +772,27 @@ export function useAppNavigation(
           // lost access to) is forgotten, and the app's own page takes its
           // visit. A failure its page shows in place, beside its own Retry, or
           // one that may pass (a timeout, a sign-in, no connection) keeps it.
+          const forget = () => {
+            const failed = targetKey(last.target);
+            const kept = dockVisits.current
+              .get(key)
+              ?.filter((visit) => targetKey(visit.target) !== failed);
+            if (kept?.length) dockVisits.current.set(key, kept);
+            else dockVisits.current.delete(key);
+          };
           void opening.then((result) => {
+            if (result.status === "opened") {
+              // A link whose page no longer claims it opened in Channels, at
+              // its reading place; this app's place is no longer that link.
+              const now = navigation.snapshot();
+              if (
+                last.claimed &&
+                now.entry.id === visit &&
+                !now.attempt.address
+              )
+                forget();
+              return;
+            }
             if (
               result.status !== "failed" ||
               result.presented ||
@@ -774,12 +801,7 @@ export function useAppNavigation(
               dockOffline.current
             )
               return;
-            const failed = targetKey(last.target);
-            const kept = dockVisits.current
-              .get(key)
-              ?.filter((visit) => targetKey(visit.target) !== failed);
-            if (kept?.length) dockVisits.current.set(key, kept);
-            else dockVisits.current.delete(key);
+            forget();
             // Only while that failure is still what shows: a newer visit, or a
             // retry of this one, is the person's.
             const now = navigation.snapshot();

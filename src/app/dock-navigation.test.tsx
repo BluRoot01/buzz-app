@@ -14,8 +14,45 @@ import { bounds, message, metadata, roster } from "../features/relay/testing";
 import type { ReadFilter } from "../features/relay/events";
 import { inboxTarget } from "../bundled/inbox/route";
 
+// A dock app that claims verified message links. "hold" keeps its offer open
+// until `release` runs.
+const claim = vi.hoisted(() => ({
+  mode: "match" as "match" | "decline" | "hold",
+  seen: [] as unknown[],
+  release: () => {},
+}));
+
 vi.mock("../bundled", async () => ({
   bundledPlugins: [
+    {
+      manifest: { id: "test.claim", name: "Claim", apiVersion: 1 },
+      module: {
+        inject: ["pages"],
+        apply: (ctx: { pages: { register(page: unknown): void } }) =>
+          ctx.pages.register({
+            id: "claim",
+            title: "Claim",
+            primary: true,
+            placement: "dock",
+            component: () => <p>Claimed destination</p>,
+            route: {
+              version: 1,
+              validate: (params: unknown) => typeof params === "string",
+              async resolveMessageLink(link: { messageId: string }) {
+                claim.seen.push(link);
+                if (claim.mode === "hold")
+                  await new Promise<void>((done) => {
+                    claim.release = done;
+                  });
+                // The number of offers made tells one answer from another.
+                return claim.mode === "decline"
+                  ? undefined
+                  : `${link.messageId}:${claim.seen.length}`;
+              },
+            },
+          }),
+      },
+    },
     {
       manifest: { id: "buzz.channels", name: "Channels", apiVersion: 1 },
       module: await import("../bundled/channels"),
@@ -75,6 +112,8 @@ afterEach(async () => {
   await services?.dispose();
   services = undefined;
   holdQueries = false;
+  claim.mode = "match";
+  claim.seen = [];
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
@@ -92,7 +131,7 @@ function dockFixture({ channel = false } = {}) {
     "buzzodz.plugins.v1",
     JSON.stringify({
       version: 3,
-      enabled: { "buzz.bestie": true, "buzz.inbox": true },
+      enabled: { "buzz.bestie": true, "buzz.inbox": true, "test.claim": true },
     }),
   );
   localStorage.setItem(
@@ -120,6 +159,9 @@ function dockFixture({ channel = false } = {}) {
         if (holdQueries) return new Promise<Response>(() => {});
         if (!channel) return Response.json([]);
         const filters = JSON.parse(String(options?.body)) as ReadFilter[];
+        // A channel's history window comes with its bounds.
+        if (filters.some((filter) => filter.kinds?.includes(9)))
+          return Response.json(events);
         return Response.json(
           events.filter((event) =>
             filters.some((filter) => matchesEvent(event, filter)),
@@ -448,4 +490,81 @@ it("returns to the older visit when the newer one is closed", async () => {
   await bestie();
   await userEvent.click(messagesTab());
   await opened(app, activity);
+});
+
+// A message link a dock app's page claims is the app's place as the link
+// itself: returning asks the page again, as following the link does.
+const claimedLink: OpenTarget = {
+  version: 1,
+  kind: "conversation",
+  scope: scope(),
+  channelId: "alpha",
+  messageId: root.id,
+  messageLink: true,
+};
+const claimTab = () => screen.getByRole("tab", { name: "Claim" });
+async function claimedVisit() {
+  const app = dockFixture({ channel: true });
+  act(() => {
+    void app.navigation.open(claimedLink);
+  });
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { target: { kind: "page", pluginId: "test.claim" } },
+    }),
+  );
+  expect(claim.seen).toHaveLength(1);
+  await bestie();
+  return app;
+}
+
+it("returns to a claimed message link through admission and the page's offer", async () => {
+  const app = await claimedVisit();
+  await userEvent.click(claimTab());
+  await waitFor(() => expect(claim.seen).toHaveLength(2));
+  // The page's answer is fresh, not the params it gave the first time.
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: {
+        target: { kind: "page", route: { params: `${root.id}:2` } },
+      },
+      attempt: { address: claimedLink },
+    }),
+  );
+});
+
+it("opens a claimed link in Channels when its page declines it on return", async () => {
+  const app = await claimedVisit();
+  claim.mode = "decline";
+  await userEvent.click(claimTab());
+  await opened(app, claimedLink);
+  expect(screen.queryByText("Claimed destination")).toBeNull();
+  // The declined link is no longer the app's place: its own page opens.
+  await bestie();
+  await userEvent.click(claimTab());
+  await opened(app, {
+    version: 1,
+    kind: "page",
+    pluginId: "test.claim",
+    pageId: "claim",
+    scope: scope(),
+  });
+});
+
+it("doesn't settle a reopened claimed link while the page's offer is pending", async () => {
+  const app = await claimedVisit();
+  claim.mode = "hold";
+  await userEvent.click(claimTab());
+  await waitFor(() => expect(claim.seen).toHaveLength(2));
+  // The channel's rows are ready, yet the visit stays open for the offer.
+  expect(app.navigation.snapshot().status).toBe("opening");
+  act(() => claim.release());
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { target: { kind: "page", pluginId: "test.claim" } },
+    }),
+  );
 });

@@ -33,14 +33,25 @@ export function dockOwner(
  * its thread hint and is placed by the reader alone. Nothing when that visit
  * was in another account or community, or now belongs to another app; the dock
  * then opens the app's own page.
+ *
+ * A `claimed` visit is a message link a page of `owner` claimed: `last` is the
+ * link itself, which reopens through admission and the page's offer again.
  */
 export function dockReturn(
   pages: readonly RegisteredPage[],
   owner: string,
   last: OpenTarget | undefined,
   scope: NavigationScope | null,
+  claimed = false,
 ): OpenTarget | undefined {
-  if (!last || dockOwner(pages, last) !== owner || !("scope" in last)) return;
+  if (
+    !last ||
+    (claimed
+      ? last.kind !== "conversation"
+      : dockOwner(pages, last) !== owner) ||
+    !("scope" in last)
+  )
+    return;
   const was = last.scope;
   if (
     was === undefined ||

@@ -1430,11 +1430,13 @@ function Timeline({
     offeringLink,
   ]);
   // A link's visit the dock reopened shows the channel at its own reading
-  // place, so the channel's rows are its presentation.
+  // place, so the channel's rows are its presentation. Not while a page's
+  // offer is pending: its answer replaces this visit.
   useLayoutEffect(() => {
     if (
       !navigation ||
       navigation.signal.aborted ||
+      offeringLink ||
       !passive.current.preserve ||
       returning ||
       navigation.target.kind !== "conversation" ||
@@ -1445,7 +1447,7 @@ function Timeline({
       return;
     present(navigation);
     navigation.complete({ status: "opened" });
-  }, [navigation, returning, rows, present]);
+  }, [navigation, returning, rows, present, offeringLink]);
   // Leaving a link's visit once it was presented, revealed or returned to, by
   // navigating on or unmounting, records where the reader was for Back/Forward.
   useLayoutEffect(() => {
