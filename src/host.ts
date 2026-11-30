@@ -1,11 +1,16 @@
 // The parts of the host this plugin uses, as it sees them. The host's own
 // types are the reference: `src/plugins/author.ts` in block/buzz-app.
-import type { ComponentType } from "react";
+import type { ComponentType, Ref } from "react";
 import type { SceneEvent, SceneTemplate } from "./store";
 
 export type Browser = {
   readonly available: boolean;
-  View: ComponentType<{ url: string; storage?: string }>;
+  View: ComponentType<{
+    url: string;
+    storage?: string;
+    /** Newer hosts hand back a way to picture the page; older ones ignore it. */
+    ref?: Ref<{ capture?(): Promise<{ data: string; type: string }> }>;
+  }>;
 };
 
 /** An agent's own connection to the relay, handed to each tool call. */
@@ -23,7 +28,7 @@ export type AddedTool = {
     client: BuzzClient,
     context: { channel?: string; root?: string },
     args: Record<string, unknown>,
-  ): Promise<string>;
+  ): Promise<string | { data: string; type: string; text?: string }>;
 };
 
 export type Session = {

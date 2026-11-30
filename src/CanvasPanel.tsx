@@ -25,6 +25,7 @@ import {
   type CanvasScene,
 } from "./scene";
 import type { CanvasChannel } from "./store";
+import type { ChannelLooks } from "./looks";
 import type { CanvasViews, CanvasViewType } from "./view";
 import { styles } from "./styles";
 
@@ -67,6 +68,9 @@ export type Roaming = ReturnType<typeof createRoaming>;
  * in the canvas's own tab (no `id`); the host opens a tab for each other one.
  * Who drives and what each view shows is the shared scene; following is this
  * viewer's own choice. */
+/** How long the canvas says an agent looked at it. */
+const LOOKED = 8000;
+
 export function CanvasPanel({
   channel,
   roaming,
@@ -77,6 +81,7 @@ export function CanvasPanel({
   open,
   close,
   TabTitle,
+  looks,
 }: {
   channel: CanvasChannel;
   roaming: Roaming;
@@ -91,7 +96,25 @@ export function CanvasPanel({
   close(): void;
   /** Names this tab, where the host can. */
   TabTitle?: ComponentType<{ label: string }> | undefined;
+  /** Lets agents asked to look see this viewer's views, and says so here. */
+  looks?: ChannelLooks | undefined;
 }) {
+  // Who just looked at this tab's view, shown for a while.
+  const [looked, setLooked] = useState<string>();
+  const lookedAt = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = looks?.watch((seen, by) => {
+      if (seen !== lookedAt.current) return;
+      setLooked(by);
+      clearTimeout(timer);
+      timer = setTimeout(() => setLooked(undefined), LOOKED);
+    });
+    return () => {
+      stop?.();
+      clearTimeout(timer);
+    };
+  }, [looks]);
   const shared = useSyncExternalStore(channel.subscribe, channel.snapshot);
   const types = useSyncExternalStore(views.subscribe, views.list);
   const own = useSyncExternalStore(roaming.subscribe, roaming.snapshot);
@@ -298,6 +321,7 @@ export function CanvasPanel({
             : []),
         ]),
   ];
+  lookedAt.current = item?.id;
   const type = item && views.get(item.type);
   const View = type?.component;
   return (
@@ -363,7 +387,13 @@ export function CanvasPanel({
                 updateItem(current, views, item.id, next),
               )
             }
+            offerPicture={looks && ((take) => looks.offer(item.id, take))}
           />
+          {looked && (
+            <p className={styles.looked} role="status">
+              {name(looked)} looked at this view.
+            </p>
+          )}
         </div>
       ) : (
         <div className={styles.empty}>

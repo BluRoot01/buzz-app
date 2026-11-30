@@ -15,6 +15,7 @@ import { CanvasIcon, IconButton, useHostUi } from "./kit";
 import { useHost } from "./react";
 import { createCanvasChannel, type CanvasChannel } from "./store";
 import { css } from "./styles";
+import { createCanvasLooks } from "./looks";
 import { canvasTools } from "./tools";
 import { createCanvasViews } from "./view";
 import { mapView } from "./views/map";
@@ -51,6 +52,7 @@ export function apply(ctx: PluginContext) {
   // Each view is a tab of its own, so one canvas is shared by several panels.
   type Room = { channel: CanvasChannel; roaming: Roaming; users: number };
   const rooms = new Map<string, Room>();
+  const looks = createCanvasLooks();
   // Named by the view the tab shows, where the host lets a panel name its tab.
   const useTabTitle = ctx.panels.useTabTitle;
   const TabTitle =
@@ -123,8 +125,10 @@ export function apply(ctx: PluginContext) {
       session.names?.subscribe ?? still,
       () => session.names?.snapshot() ?? 0,
     );
+    const channelLooks = useMemo(() => looks.in(channelId), [channelId]);
     return (
       <CanvasPanel
+        looks={channelLooks}
         channel={room.channel}
         roaming={room.roaming}
         views={views}
@@ -241,10 +245,11 @@ export function apply(ctx: PluginContext) {
       channelId,
       ...(rootId ? { rootId } : {}),
     }),
+    looks,
   ))
     ctx.agents.addTool(tool);
   ctx.agents.addInstructions({
     id: "canvas",
-    text: "To show people a web page, map or video beside the conversation, open it on the canvas with canvas_open; call canvas_read first for the view types and their state.",
+    text: "To show people a web page, map or video beside the conversation, open it on the canvas with canvas_open; call canvas_read first for the view types and their state. canvas_look shows you a view as a picture: use it only when someone here asks what a view shows.",
   });
 }

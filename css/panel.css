@@ -60,3 +60,10 @@
   padding: var(--space-2) var(--space-3);
   color: var(--text-danger);
 }
+.looked {
+  flex: none;
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  color: var(--text-metadata);
+  font-size: 0.75rem;
+}

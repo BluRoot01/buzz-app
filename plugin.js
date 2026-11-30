@@ -26,6 +26,7 @@ var styles = {
 	frame: "buzz-canvas-frame",
 	hint: "buzz-canvas-hint",
 	iconButton: "buzz-canvas-iconButton",
+	looked: "buzz-canvas-looked",
 	map: "buzz-canvas-map",
 	mapControls: "buzz-canvas-mapControls",
 	pin: "buzz-canvas-pin",
@@ -37,7 +38,7 @@ var styles = {
 	video: "buzz-canvas-video",
 	view: "buzz-canvas-view"
 };
-var css = "/* Fills its panel whether the host lays that out as a flex column or a grid. */ .buzz-canvas-canvas { display: flex; flex: 1; flex-direction: column; height: 100%; min-height: 0; min-width: 0; position: relative; } /* The buttons sit at the end of the view's top row, which leaves them room. */ .buzz-canvas-buttons { position: absolute; top: var(--space-1); right: var(--space-2); z-index: 1; display: flex; align-items: center; gap: var(--space-1); border-radius: var(--radius-control); background: var(--surface-panel); } .buzz-canvas-plus { display: flex; flex: none; align-items: center; align-self: flex-start; } .buzz-canvas-quiet { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } .buzz-canvas-view { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; overflow: auto; } .buzz-canvas-empty { flex: 1; display: grid; place-items: center; padding: var(--space-4); } .buzz-canvas-actions { display: flex; justify-content: center; gap: var(--space-2); flex-wrap: wrap; } .buzz-canvas-error { padding: var(--space-2) var(--space-3); color: var(--text-danger); } .buzz-canvas-fill { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; } .buzz-canvas-address { display: flex; gap: var(--space-2); padding: var(--space-1) var(--space-2); padding-right: calc(var(--buzz-canvas-room, 0px) + var(--space-3)); border-bottom: 1px solid var(--border-standard); } /* The host's browser view brings its own top row: the canvas's buttons go at its end, in place of the page title the tab already shows. */ .buzz-canvas-fill [role=\"toolbar\"][aria-label=\"Browser controls\"] { padding-right: calc(var(--buzz-canvas-room, 0px) + var(--space-3)); } .buzz-canvas-fill [role=\"toolbar\"][aria-label=\"Browser controls\"] > span { display: none; } .buzz-canvas-address > :first-child { flex: 1; min-width: 0; } .buzz-canvas-hint { margin: auto; padding: var(--space-4); color: var(--text-subtle); text-align: center; } .buzz-canvas-frame, .buzz-canvas-video { flex: 1; min-height: 0; width: 100%; border: 0; } .buzz-canvas-video { background: var(--bg-media-canvas); } .buzz-canvas-map { position: relative; flex: 1; min-height: 12rem; overflow: hidden; touch-action: none; user-select: none; cursor: grab; } .buzz-canvas-map[data-dragging] { cursor: grabbing; } .buzz-canvas-tile { position: absolute; width: 256px; height: 256px; max-width: none; pointer-events: none; } .buzz-canvas-pin { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: var(--space-1); pointer-events: none; } .buzz-canvas-pinLabel { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 var(--space-1); border: 1px solid var(--border-standard); border-radius: var(--radius-control); background: var(--surface-popover); color: var(--text-standard); font-size: var(--type-xsmall-size); } .buzz-canvas-pinDot { width: 0.75rem; height: 0.75rem; border: 2px solid var(--surface-popover); border-radius: 50%; background: var(--text-danger); } .buzz-canvas-mapControls { position: absolute; top: var(--space-2); left: var(--space-2); display: flex; flex-direction: column; gap: var(--space-1); } .buzz-canvas-credit { position: absolute; right: 0; bottom: 0; padding: 0 var(--space-1); background: var(--surface-popover); color: var(--text-subtle); font-size: var(--type-xsmall-size); } .buzz-canvas-emptyState { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); max-width: 28rem; text-align: center; } .buzz-canvas-iconButton { display: contents; } /* Without the host's controls: a plain square button, the size of theirs. */ .buzz-canvas-iconButton > button:not([class]) { display: inline-grid; place-items: center; width: var(--size-control-sm, 1.75rem); height: var(--size-control-sm, 1.75rem); padding: 0; border: 0; border-radius: var(--radius-icon-button, 0.375rem); background: none; color: var(--text-metadata, inherit); cursor: pointer; } .buzz-canvas-iconButton > button:not([class])[data-selected] { background: var(--surface-navigation-selected, #0001); color: var(--text-navigation-selected, inherit); }";
+var css = "/* Fills its panel whether the host lays that out as a flex column or a grid. */ .buzz-canvas-canvas { display: flex; flex: 1; flex-direction: column; height: 100%; min-height: 0; min-width: 0; position: relative; } /* The buttons sit at the end of the view's top row, which leaves them room. */ .buzz-canvas-buttons { position: absolute; top: var(--space-1); right: var(--space-2); z-index: 1; display: flex; align-items: center; gap: var(--space-1); border-radius: var(--radius-control); background: var(--surface-panel); } .buzz-canvas-plus { display: flex; flex: none; align-items: center; align-self: flex-start; } .buzz-canvas-quiet { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } .buzz-canvas-view { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; overflow: auto; } .buzz-canvas-empty { flex: 1; display: grid; place-items: center; padding: var(--space-4); } .buzz-canvas-actions { display: flex; justify-content: center; gap: var(--space-2); flex-wrap: wrap; } .buzz-canvas-error { padding: var(--space-2) var(--space-3); color: var(--text-danger); } .buzz-canvas-looked { flex: none; margin: 0; padding: var(--space-1) var(--space-3); color: var(--text-metadata); font-size: 0.75rem; } .buzz-canvas-fill { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; } .buzz-canvas-address { display: flex; gap: var(--space-2); padding: var(--space-1) var(--space-2); padding-right: calc(var(--buzz-canvas-room, 0px) + var(--space-3)); border-bottom: 1px solid var(--border-standard); } /* The host's browser view brings its own top row: the canvas's buttons go at its end, in place of the page title the tab already shows. */ .buzz-canvas-fill [role=\"toolbar\"][aria-label=\"Browser controls\"] { padding-right: calc(var(--buzz-canvas-room, 0px) + var(--space-3)); } .buzz-canvas-fill [role=\"toolbar\"][aria-label=\"Browser controls\"] > span { display: none; } .buzz-canvas-address > :first-child { flex: 1; min-width: 0; } .buzz-canvas-hint { margin: auto; padding: var(--space-4); color: var(--text-subtle); text-align: center; } .buzz-canvas-frame, .buzz-canvas-video { flex: 1; min-height: 0; width: 100%; border: 0; } .buzz-canvas-video { background: var(--bg-media-canvas); } .buzz-canvas-map { position: relative; flex: 1; min-height: 12rem; overflow: hidden; touch-action: none; user-select: none; cursor: grab; } .buzz-canvas-map[data-dragging] { cursor: grabbing; } .buzz-canvas-tile { position: absolute; width: 256px; height: 256px; max-width: none; pointer-events: none; } .buzz-canvas-pin { position: absolute; transform: translate(-50%, -100%); display: flex; flex-direction: column; align-items: center; gap: var(--space-1); pointer-events: none; } .buzz-canvas-pinLabel { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 var(--space-1); border: 1px solid var(--border-standard); border-radius: var(--radius-control); background: var(--surface-popover); color: var(--text-standard); font-size: var(--type-xsmall-size); } .buzz-canvas-pinDot { width: 0.75rem; height: 0.75rem; border: 2px solid var(--surface-popover); border-radius: 50%; background: var(--text-danger); } .buzz-canvas-mapControls { position: absolute; top: var(--space-2); left: var(--space-2); display: flex; flex-direction: column; gap: var(--space-1); } .buzz-canvas-credit { position: absolute; right: 0; bottom: 0; padding: 0 var(--space-1); background: var(--surface-popover); color: var(--text-subtle); font-size: var(--type-xsmall-size); } .buzz-canvas-emptyState { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); max-width: 28rem; text-align: center; } .buzz-canvas-iconButton { display: contents; } /* Without the host's controls: a plain square button, the size of theirs. */ .buzz-canvas-iconButton > button:not([class]) { display: inline-grid; place-items: center; width: var(--size-control-sm, 1.75rem); height: var(--size-control-sm, 1.75rem); padding: 0; border: 0; border-radius: var(--radius-icon-button, 0.375rem); background: none; color: var(--text-metadata, inherit); cursor: pointer; } .buzz-canvas-iconButton > button:not([class])[data-selected] { background: var(--surface-navigation-selected, #0001); color: var(--text-navigation-selected, inherit); }";
 //#endregion
 //#region src/kit.tsx
 var ui;
@@ -333,7 +334,24 @@ function createRoaming() {
 * in the canvas's own tab (no `id`); the host opens a tab for each other one.
 * Who drives and what each view shows is the shared scene; following is this
 * viewer's own choice. */
-function CanvasPanel({ channel, roaming, views, viewer, name, id, open, close, TabTitle }) {
+/** How long the canvas says an agent looked at it. */
+var LOOKED = 8e3;
+function CanvasPanel({ channel, roaming, views, viewer, name, id, open, close, TabTitle, looks }) {
+	const [looked, setLooked] = useState();
+	const lookedAt = useRef(void 0);
+	useEffect(() => {
+		let timer;
+		const stop = looks?.watch((seen, by) => {
+			if (seen !== lookedAt.current) return;
+			setLooked(by);
+			clearTimeout(timer);
+			timer = setTimeout(() => setLooked(void 0), LOOKED);
+		});
+		return () => {
+			stop?.();
+			clearTimeout(timer);
+		};
+	}, [looks]);
 	const shared = useSyncExternalStore(channel.subscribe, channel.snapshot);
 	const types = useSyncExternalStore(views.subscribe, views.list);
 	const own = useSyncExternalStore(roaming.subscribe, roaming.snapshot);
@@ -487,6 +505,7 @@ function CanvasPanel({ channel, roaming, views, viewer, name, id, open, close, T
 		label: "Remove this view for everyone",
 		onSelect: () => void change((current) => closeItem(current, item.id))
 	}] : []]];
+	lookedAt.current = item?.id;
 	const View = (item && views.get(item.type))?.component;
 	return /* @__PURE__ */ createElement("section", {
 		ref: root,
@@ -528,8 +547,12 @@ function CanvasPanel({ channel, roaming, views, viewer, name, id, open, close, T
 	}, /* @__PURE__ */ createElement(View, {
 		state: item.state,
 		interactive: !following,
-		update: (next) => void change((current) => updateItem(current, views, item.id, next))
-	})) : /* @__PURE__ */ createElement("div", { className: styles.empty }, item ? /* @__PURE__ */ createElement(EmptyState, {
+		update: (next) => void change((current) => updateItem(current, views, item.id, next)),
+		offerPicture: looks && ((take) => looks.offer(item.id, take))
+	}), looked && /* @__PURE__ */ createElement("p", {
+		className: styles.looked,
+		role: "status"
+	}, name(looked), " looked at this view.")) : /* @__PURE__ */ createElement("div", { className: styles.empty }, item ? /* @__PURE__ */ createElement(EmptyState, {
 		title: "This view needs a plugin",
 		description: `Nothing on this device can show a "${item.type}" view.`
 	}) : /* @__PURE__ */ createElement(EmptyState, {
@@ -674,6 +697,42 @@ function createCanvasChannel(options) {
 	};
 }
 //#endregion
+//#region src/looks.ts
+/** The pictures the views showing on this device can give an agent. A view
+* nobody is showing here has none: an agent sees only what its owner does. */
+function createCanvasLooks() {
+	const offers = /* @__PURE__ */ new Map();
+	const watchers = /* @__PURE__ */ new Map();
+	const key = (channelId, itemId) => `${channelId}\n${itemId}`;
+	return {
+		in: (channelId) => ({
+			offer(itemId, take) {
+				const at = key(channelId, itemId);
+				offers.set(at, take);
+				return () => {
+					if (offers.get(at) === take) offers.delete(at);
+				};
+			},
+			watch(listener) {
+				const heard = watchers.get(channelId) ?? /* @__PURE__ */ new Set();
+				watchers.set(channelId, heard);
+				heard.add(listener);
+				return () => {
+					heard.delete(listener);
+				};
+			}
+		}),
+		/** Undefined when no view showing here offers that picture. The viewer
+		* is told before it is taken. */
+		take(channelId, itemId, by) {
+			const take = offers.get(key(channelId, itemId));
+			if (!take) return;
+			for (const listener of watchers.get(channelId) ?? []) listener(itemId, by);
+			return take();
+		}
+	};
+}
+//#endregion
 //#region src/tools.ts
 var string = (args, key) => {
 	const value = args[key];
@@ -682,7 +741,7 @@ var string = (args, key) => {
 };
 /** The agent reads and saves the scene as itself, on its own connection, so
 * the relay applies the agent's access to the channel, not its owner's. */
-function canvasTools(views, show) {
+function canvasTools(views, show, looks) {
 	const read = (client) => (filters) => client.query(filters);
 	const publish = (client) => (template) => client.publish(template);
 	const channel = (context) => {
@@ -720,7 +779,24 @@ function canvasTools(views, show) {
 	});
 	const str = { type: "string" };
 	return [
-		tool("canvas_read", "Read this conversation's canvas: the views on it, what each shows, which is in front, who is driving and the view types you can open. You never see pixels, only this description.", {}, [], async (client, context) => report((await readScene(read(client), channel(context), views)).scene)),
+		tool("canvas_read", "Read this conversation's canvas: the views on it, what each shows, which is in front, who is driving and the view types you can open. This is a description, not a picture.", {}, [], async (client, context) => report((await readScene(read(client), channel(context), views)).scene)),
+		tool("canvas_look", "See one view on this conversation's canvas as a picture of what your owner sees now, their signed-in pages included. The canvas tells them you looked. Works only while your owner has the view showing in the desktop app.", { id: {
+			...str,
+			description: "Omit for the view in front."
+		} }, [], async (client, context, args) => {
+			const id = channel(context);
+			const { scene } = await readScene(read(client), id, views);
+			const item = scene.items.find((item) => item.id === (typeof args.id === "string" ? args.id : scene.active));
+			if (!item) throw new Error("There is no such view on this canvas.");
+			client.signal?.throwIfAborted();
+			const picture = await looks.take(id, item.id, client.pubkey);
+			if (!picture) throw new Error("There is no picture of that view: only a browser view your owner has showing in the desktop app can be seen. canvas_read describes it instead.");
+			const shows = views.get(item.type)?.describe(item.state);
+			return {
+				...picture,
+				...shows && { text: shows }
+			};
+		}),
 		tool("canvas_open", "Open a view on this conversation's canvas and bring it to the front, for everyone following. Reusing an id replaces that view. Shows the canvas beside the conversation when your owner is viewing it.", {
 			type: {
 				...str,
@@ -997,8 +1073,15 @@ var SETTLE = 4e3;
 * where the viewer goes inside the page is then shared like any other change.
 * That reaches into the host's markup and can break with it; the page still
 * shows if it does, but only the address it was opened at is shared. */
-function HostPage({ View, state, interactive, update }) {
+function HostPage({ View, state, interactive, update, offerPicture }) {
 	const frame = useRef(null);
+	const page = useRef(null);
+	const offer = useRef(offerPicture);
+	offer.current = offerPicture;
+	useEffect(() => offer.current?.(async () => {
+		if (!page.current?.capture) throw new Error("This page is not showing now, or this version of Buzz cannot picture pages.");
+		return page.current.capture();
+	}), []);
 	const [guest, setGuest] = useState({
 		url: state.url,
 		opened: 0
@@ -1057,17 +1140,19 @@ function HostPage({ View, state, interactive, update }) {
 		className: styles.fill
 	}, /* @__PURE__ */ createElement(View, {
 		key: guest.opened,
+		ref: page,
 		url: guest.url,
 		storage: "canvas"
 	}));
 }
-function Page({ state, interactive, update, browser, addressable }) {
+function Page({ state, interactive, update, offerPicture, browser, addressable }) {
 	const [Native] = useState(() => browser?.available ? browser.View : void 0);
 	if (Native && state.url) return /* @__PURE__ */ createElement(HostPage, {
 		View: Native,
 		state,
 		interactive,
-		update
+		update,
+		offerPicture
 	});
 	return /* @__PURE__ */ createElement("div", { className: styles.fill }, addressable && interactive && /* @__PURE__ */ createElement(AddressBar, {
 		url: state.url,
@@ -1227,6 +1312,7 @@ function apply(ctx) {
 	views.register(mapView());
 	views.register(videoView);
 	const rooms = /* @__PURE__ */ new Map();
+	const looks = createCanvasLooks();
 	const useTabTitle = ctx.panels.useTabTitle;
 	const TabTitle = useTabTitle && (({ label }) => {
 		useTabTitle(label);
@@ -1279,6 +1365,7 @@ function apply(ctx) {
 		}, [room, key]);
 		useSyncExternalStore(session.names?.subscribe ?? still, () => session.names?.snapshot() ?? 0);
 		return /* @__PURE__ */ createElement(CanvasPanel, {
+			looks: useMemo(() => looks.in(channelId), [channelId]),
 			channel: room.channel,
 			roaming: room.roaming,
 			views,
@@ -1337,10 +1424,10 @@ function apply(ctx) {
 		target: CANVAS_TARGET + (view ?? ""),
 		channelId,
 		...rootId ? { rootId } : {}
-	}))) ctx.agents.addTool(tool);
+	}), looks)) ctx.agents.addTool(tool);
 	ctx.agents.addInstructions({
 		id: "canvas",
-		text: "To show people a web page, map or video beside the conversation, open it on the canvas with canvas_open; call canvas_read first for the view types and their state."
+		text: "To show people a web page, map or video beside the conversation, open it on the canvas with canvas_open; call canvas_read first for the view types and their state. canvas_look shows you a view as a picture: use it only when someone here asks what a view shows."
 	});
 }
 //#endregion
