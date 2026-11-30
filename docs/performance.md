@@ -16,7 +16,7 @@ bin/pnpm perf --scenario channel-open --repeat 5 --cpu 4 --out results.json
 
 - `--scenario`: a case name, or a group that runs every case starting with it
   (`channel-open`, `scroll-paging`, `thread`, `thread-scroll`,
-  `background-traffic`). Default `all`.
+  `background-traffic`, `agent`). Default `all`.
 - `--repeat`: samples per case, default 5. Each sample starts from fresh
   storage and server state.
 - `--cpu`: Chromium's CPU slowdown factor (1 is unthrottled). It doesn't
@@ -47,6 +47,8 @@ errors before trusting a number.
 | `thread-scroll-open`, `-fling`, `-reverse` | The [long-thread workload](#thread-scrolling) |
 | `background-traffic` | Reading one channel while 30 others get a message every 200ms for 30 seconds |
 | `background-traffic-large-sidebar` | The same, with 128 DMs and 1,001 participants |
+| `agent-stream` | Reading a channel while 8 agents stream turn telemetry on its recent messages, one frame every 25ms for 20 seconds |
+| `agent-soak` | 8 agents working across 7 channels plus a background message every 250ms, for 6 minutes (`PERF_SOAK_MS`); reports cost per tick and post-GC heap per minute |
 
 A case that can't finish its work (paging stalls, or the expected messages
 never arrive) fails instead of reporting a fast time.
