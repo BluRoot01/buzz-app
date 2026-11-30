@@ -1,7 +1,10 @@
 import { snapshotAttachments } from "../relay/forwarded-message";
 import { ForwardedMessage } from "./ForwardedMessage";
 import { requestWork, isSettledWork } from "../agents/request-work";
-import { ActivityDisclosure } from "./ActivityDisclosure";
+import {
+  ActivityDisclosure,
+  ExpandedActivityGroupContext,
+} from "./ActivityDisclosure";
 import { ActivityOutcome } from "./ActivityOutcome";
 import { AgentResponsePreview } from "./AgentResponsePreview";
 import { useChannelActivitySubscription } from "../agents/use-channel-agent-activity";
@@ -65,6 +68,7 @@ import {
   useLayoutEffect,
   useCallback,
   useSyncExternalStore,
+  useContext,
   type ReactNode,
   type ReactElement,
   type RefObject,
@@ -317,6 +321,15 @@ function MessageRowContent({
   const resolveName = useChannelIdentityNames(references, row.channelId);
   const directory = useReferenceDirectory(references, participantProfiles);
   const reactions = row.reactions;
+  const interactiveReactionContext =
+    session && scope && extensions ? { session, scope, extensions } : undefined;
+  const fallbackReactions = interactiveReactionContext
+    ? undefined
+    : reactions.flatMap((reaction) => {
+        const count = new Set(reaction.events.map((event) => event.authorId))
+          .size;
+        return count > 0 ? [{ reaction, count }] : [];
+      });
   const threadUnread = useThreadUnread(
     row.replyCount > 0 && onOpenThread ? unread : undefined,
     row.channelId,
@@ -566,6 +579,16 @@ function MessageRowContent({
   );
   const rowRef = useRef<HTMLDivElement>(null);
   const menuTrigger = useRef<HTMLButtonElement>(null);
+  // The summary leaves when its thread's last work ends with no reply; a
+  // focused one hands focus to the row's menu, as its activity bubble did.
+  const handBackSummaryFocus = useCallback((node: HTMLButtonElement) => {
+    const document = node.ownerDocument;
+    if (!node.contains(document.activeElement)) return;
+    queueMicrotask(() => {
+      if (!document.activeElement || document.activeElement === document.body)
+        menuTrigger.current?.focus({ preventScroll: true });
+    });
+  }, []);
   const active = useConversationPresentation();
   const forward = useForwardMessage();
   const [reporting, setReporting] = useState<"open" | "sent">();
@@ -1393,7 +1416,16 @@ function MessageRowContent({
         activity) &&
         onOpenThread && (
           <Button
-            ref={activity?.ref}
+            ref={(node: HTMLButtonElement | null) => {
+              const forwarded = activity?.ref;
+              if (typeof forwarded === "function") forwarded(node);
+              else if (forwarded) forwarded.current = node;
+              return () => {
+                if (typeof forwarded === "function") forwarded(null);
+                else if (forwarded) forwarded.current = null;
+                if (node) handBackSummaryFocus(node);
+              };
+            }}
             variant="ghost"
             size="sm"
             data-thread-summary=""
@@ -1484,59 +1516,70 @@ function MessageRowContent({
     !attachmentOnly && !row.huddle && !shownRow && !emojiOnly && !row.diff;
   // A plugin card keeps reactions in its bubble, so its mark goes above them.
   const editedInBubble = !editedInBody && reactionsInBubble;
-  const reactionContent =
-    session && scope && extensions ? (
-      <MessageReactions
-        onFocusedRemoval={() =>
-          menuTrigger.current?.focus({ preventScroll: true })
-        }
-        row={row}
-        session={session}
-        scope={scope}
-        tools={extensions.tools}
-        inline={extensions.inline}
-        profiles={directory.profiles}
-        disabled={
-          !canReact ||
-          (!!row.delivery && !["accepted", "seen"].includes(row.delivery))
-        }
-      />
-    ) : (
-      reactions.length > 0 && (
-        <div
-          className={`${styles.reactions} ${styles.reactionFallback}`}
-          data-message-reactions
-        >
-          {reactions.flatMap((reaction) =>
-            [...new Set(reaction.events.map((event) => event.authorId))].map(
-              (authorId) => (
-                <span
-                  key={JSON.stringify([
-                    reaction.content,
-                    reaction.emoji?.url,
-                    authorId,
-                  ])}
-                >
-                  {extensions ? (
-                    <InlineText
-                      registry={extensions.inline}
-                      content={{
-                        text: reaction.content,
-                        message: row,
-                        reaction,
-                      }}
-                      media={media}
-                    />
-                  ) : (
-                    reaction.content
-                  )}
-                </span>
-              ),
-            ),
-          )}
-        </div>
-      )
-    );
+  const reactionContent = interactiveReactionContext ? (
+    <MessageReactions
+      onFocusedRemoval={() =>
+        menuTrigger.current?.focus({ preventScroll: true })
+      }
+      row={row}
+      session={interactiveReactionContext.session}
+      scope={interactiveReactionContext.scope}
+      tools={interactiveReactionContext.extensions.tools}
+      inline={interactiveReactionContext.extensions.inline}
+      profiles={directory.profiles}
+      disabled={
+        !canReact ||
+        (!!row.delivery && !["accepted", "seen"].includes(row.delivery))
+      }
+    />
+  ) : (
+    fallbackReactions &&
+    fallbackReactions.length > 0 && (
+      // biome-ignore lint/a11y/useSemanticElements: This groups reactions, not form fields.
+      <div
+        className={`${styles.reactions} ${styles.reactionFallback}`}
+        data-message-reactions
+        role="group"
+        aria-label="Reactions"
+        data-copy-text={fallbackReactions
+          .map(({ reaction, count }) => `${reaction.content} ${count}`)
+          .join(", ")}
+      >
+        {fallbackReactions.map(({ reaction, count }) => (
+          <span
+            key={JSON.stringify([reaction.content, reaction.emoji?.url])}
+            aria-label={`${reaction.content}: ${count} ${count === 1 ? "person" : "people"}`}
+            data-reaction={reaction.content}
+            data-reaction-url={reaction.emoji?.url}
+            role="img"
+          >
+            <span
+              className={styles.reactionGlyph}
+              data-grouped=""
+              aria-hidden="true"
+            >
+              <span className={styles.reactionFallbackLabel}>
+                {extensions ? (
+                  <InlineText
+                    registry={extensions.inline}
+                    content={{
+                      text: reaction.content,
+                      message: row,
+                      reaction,
+                    }}
+                    media={media}
+                  />
+                ) : (
+                  reaction.content
+                )}
+              </span>
+              <span className={styles.reactionCount}>{count}</span>
+            </span>
+          </span>
+        ))}
+      </div>
+    )
+  );
   const message = (
     <div
       data-message-id={renderMessage ? undefined : row.id}
@@ -1946,6 +1989,10 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
   const references = props.references ?? session;
   const [open, setOpen] = useState(false);
   const activity = failure ? undefined : props.recordedActivity;
+  const showTime = useMessageTimeVisible(references?.channels, row.channelId);
+  const inExpandedGroup = useContext(ExpandedActivityGroupContext);
+  // An opened row keeps its time even when it repeats the minute above.
+  const timeShown = showTime && (open || inExpandedGroup !== "repeat");
   const bubble =
     failure ||
     activity?.container === "bubble" ||
@@ -2171,6 +2218,17 @@ function AgentsMessageRow(props: MessageRowProps & { failure?: boolean }) {
                 )}
                 {!open && row.edited && <EditedMarker />}
               </Collapsible.Trigger>
+              {/* Expanded, each line keeps its send time, so the gaps between
+                  agents' messages stay readable. Outside the trigger: a
+                  tooltip can't nest in a button. */}
+              {(inExpandedGroup || open) && (
+                <span className={timeShown ? styles.audienceTime : "sr-only"}>
+                  <MessageTimestamp
+                    createdAt={row.createdAt}
+                    visible={timeShown}
+                  />
+                </span>
+              )}
               <Collapsible.Panel
                 className={`${styles.audiencePanel} ${styles.audienceBody}`}
                 inert={!open || undefined}

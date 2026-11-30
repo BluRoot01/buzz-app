@@ -1,12 +1,15 @@
 import { steerPrompt } from "../../../bundled/claude-code/prompt";
 import { unsupportedSynced } from "../../agents/agent-config";
 import type { HostMcpServer } from "../../host/service";
+import { ContextMeter } from "../context-meter";
 import type { AcpProcess } from "./process";
 import { codeOf, errorMessage, stepLabel } from "./steps";
 import type { ActivityReceipt, Choice, Settled } from "./types";
 
 /** The most of a turn's text kept, to post when it answers nowhere in Buzz. */
 const WRITTEN_LIMIT = 20_000;
+/** How long a prompt the harness refused as `heldByOther` is sent again. */
+export const HELD_RETRY_MS = 20_000;
 
 type Waiter = (settled: Settled) => void;
 
@@ -44,6 +47,10 @@ export class AcpSession {
   /** Takes the first name the harness generates for it; a titled session gets
    * none. */
   named: ((title: string) => void) | undefined;
+  /** Opened for a caller that bounds its own wait, and no conversation's
+   * yet: its close goes without the harness deadline, as one that ran late
+   * would stop the process and every session in it. */
+  untimed = false;
   /** Sees each update first, and whether a `session/prompt` is in flight.
    * A `session/load` replay never reaches it. One that throws is logged,
    * and the update is handled anyway. */
@@ -51,8 +58,9 @@ export class AcpSession {
     | ((update: Record<string, unknown>, prompting: boolean) => void)
     | undefined;
   /** Run before each new turn is sent, one at a time: brings the session's
-   * system prompt up to date. */
-  beforeTurn: (() => Promise<void>) | undefined;
+   * system prompt up to date. `untimed` sends without the harness deadline,
+   * for a caller that bounds the wait itself. */
+  beforeTurn: ((untimed?: boolean) => Promise<void>) | undefined;
   /** The harness's id for the running turn, which a steer must name. */
   private runId: string | undefined;
   /** Steers waiting for the running turn's id, which the harness sends just
@@ -91,6 +99,8 @@ export class AcpSession {
   private owner: Waiter | undefined;
   private readonly active = new Map<string, ActivityReceipt>();
   private lastStep = "";
+  private actionReceipt: ActivityReceipt | undefined;
+  private readonly actions = new Set<string>();
   /** The receipt each queued request displaced in its scope, superseded only
    * once that request is sent, so a request refused before then gives the
    * scope back, Stop included. */
@@ -108,6 +118,8 @@ export class AcpSession {
    * provider failure comes back as text, and text is never posted. */
   private acted = false;
   private written = "";
+  /** The session's context size, from the harness's `usage_update`. */
+  private readonly context = new ContextMeter();
   private closed = false;
   /** A final message ended the work: the id of its tool call, whose result
    * cancels the running turn once the harness reports it, then `true` until
@@ -139,8 +151,42 @@ export class AcpSession {
     private preamble = "",
   ) {}
 
+  /** A retained voice session can run work initiated by the harness. */
+  private externalRuns = false;
+  private externalReserved = false;
+  private externalIdlers: (() => void)[] = [];
+  /** Goose reserves the whole live interaction, including gaps between runs. */
+  reserveExternal() {
+    if (!this.externalRuns || !this.quiet() || this.closed)
+      throw new Error("The session is not idle for voice");
+    this.externalReserved = true;
+  }
+  /** Teardown waits for delegated work, not text waiting behind the reservation. */
+  externalIdle(): Promise<void> {
+    if (this.closed || !this.externalRun) return Promise.resolve();
+    return new Promise((resolve) => this.externalIdlers.push(resolve));
+  }
+  observeExternalRuns(enabled: boolean) {
+    if (!enabled) {
+      // A canceled opening can release its lease while pre-existing typed
+      // work still runs. That work keeps its tool authority.
+      if (this.externalReserved || this.externalRun) this.generation++;
+      this.externalReserved = false;
+    }
+    this.externalRuns = enabled;
+    this.wake();
+    void this.pump();
+  }
+  private get externalRun() {
+    return this.externalRuns && !!this.runId && !this.prompting;
+  }
   get busy() {
-    return this.pending > 0;
+    return this.pending > 0 || this.externalRun;
+  }
+  /** The session's context size now: the tokens of its last model call, as
+   * the harness last reported them; undefined when unknown. */
+  get contextTokens() {
+    return this.context.tokens;
   }
   get working() {
     return !this.quiet();
@@ -215,9 +261,12 @@ export class AcpSession {
   /** Whether the work running now, if any, still runs unstopped and
    * unfinished when asked later; work after it is not that work. */
   current(): () => boolean {
-    const generation = this.stopped || this.quiet() ? -1 : this.generation;
-    return () =>
-      this.generation === generation && !this.stopped && !this.quiet();
+    const active = () =>
+      !this.stopped &&
+      !this.quiet() &&
+      (!this.externalReserved || this.externalRun);
+    const generation = active() ? this.generation : -1;
+    return () => this.generation === generation && active();
   }
 
   /** The exact work's cancellation, already aborted before any work starts. */
@@ -257,6 +306,16 @@ export class AcpSession {
     this.acp.notify("session/cancel", { sessionId: this.id });
   }
 
+  /** Leaving voice cancels only its delegated work. Typed work, including
+   * messages queued behind that delegation, keeps its turn. */
+  interruptExternalRun() {
+    if (!this.externalRun || this.closed || this.stopped) return;
+    this.generation++;
+    this.abortWork();
+    this.stopped = { waiters: [], receipts: new Set() };
+    this.acp.notify("session/cancel", { sessionId: this.id });
+  }
+
   /** A Buzz tool that answers, such as `send`, succeeded. */
   answered() {
     this.acted = true;
@@ -285,6 +344,8 @@ export class AcpSession {
       this.ending = true;
       this.acp.notify("session/cancel", { sessionId: this.id });
     }
+    // ACP's `used` is the tokens of the session's last model call.
+    if (kind === "usage_update") this.context.report(update.used);
     if (kind === "agent_message_chunk" && !this.acted) {
       const content = update.content as { text?: unknown } | undefined;
       if (typeof content?.text === "string")
@@ -302,20 +363,47 @@ export class AcpSession {
     const { steering } = this.acp.hooks;
     const runId = steering ? steering.runId(update) : null;
     if (runId !== null) {
+      if (this.externalRuns && !this.prompting && runId !== this.runId) {
+        // A queued tool from an earlier delegated run has no authority in
+        // its successor, even when the harness skips the idle notification.
+        this.generation++;
+        // Each delegated run's tools get their own cancellation, which ends
+        // with that run; typed work after it starts a fresh one.
+        this.abortWork();
+        if (runId) this.work = new AbortController();
+        // Delegated results belong to voice, not the next queued text turn.
+        this.acted = false;
+        this.written = "";
+        this.lastStep = "";
+        if (!runId) this.stopped = undefined;
+      }
       this.runId = runId;
       if (runId) {
         this.confirmPrompt?.();
         this.ranAs(runId);
       }
+      if (this.externalRuns && !runId) {
+        this.wake();
+        void this.pump();
+      }
     }
     if (kind === "session_info_update" || runId !== null) return;
+    const actionId =
+      kind === "tool_call" && typeof update.toolCallId === "string"
+        ? update.toolCallId
+        : undefined;
+    if (actionId && !this.actions.has(actionId)) {
+      this.actions.add(actionId);
+      if (this.prompting && !this.stopped)
+        this.actionReceipt?.action?.(actionId);
+    }
     const step = stepLabel(update);
     if (!step) return;
-    const label = `${step.tool}\u0000${step.target ?? ""}`;
+    const label = `${step.tool}\u0000${step.target ?? ""}\u0000${step.origin ?? ""}`;
     if (label === this.lastStep) return;
     this.lastStep = label;
     for (const receipt of this.active.values())
-      receipt.step?.(step.tool, step.target);
+      receipt.step?.(step.tool, step.target, step.origin);
   }
 
   /** Ends the session's work with `error`; nothing more is sent to it. */
@@ -365,6 +453,9 @@ export class AcpSession {
       if (runId && steering) {
         try {
           activity.accepted?.();
+          // A steer reply acknowledges queueing, not model consumption. Until
+          // the next native prompt, either request may own a fresh action.
+          this.actionReceipt = undefined;
           await steering.steer(this.acp, this.id, runId, said);
           if (live()) {
             activity.delivered?.();
@@ -431,7 +522,13 @@ export class AcpSession {
   }
 
   private async pump() {
-    if (this.prompting || this.handingOff) return;
+    if (
+      this.prompting ||
+      this.handingOff ||
+      this.externalReserved ||
+      this.externalRun
+    )
+      return;
     this.prompting = true;
     try {
       while (this.queue.length && !this.handingOff && !this.closed) {
@@ -499,12 +596,9 @@ export class AcpSession {
           sent = true;
           if (waiter) this.sent(waiter);
           const lead = this.preamble;
-          const { stopReason } = (await this.acp.request("session/prompt", {
-            sessionId: this.id,
-            prompt: [
-              { type: "text", text: lead ? `${lead}\n\n${prompt}` : prompt },
-            ],
-          })) as { stopReason?: string };
+          const { stopReason } = (await this.prompt(
+            lead ? `${lead}\n\n${prompt}` : prompt,
+          )) as { stopReason?: string };
           this.confirmPrompt?.();
           // A rejected prompt never reached the model: the next one leads.
           this.preamble = "";
@@ -526,6 +620,7 @@ export class AcpSession {
           };
         } finally {
           this.confirmPrompt = undefined;
+          this.actionReceipt = undefined;
         }
       }
     } finally {
@@ -538,10 +633,47 @@ export class AcpSession {
     this.wake();
   }
 
+  /** Sends a turn's prompt. One the harness refused as `heldByOther` goes again
+   * until it is taken, the work stops, or `HELD_RETRY_MS` has passed. */
+  private async prompt(text: string): Promise<unknown> {
+    const signal = this.work?.signal;
+    const deadline = Date.now() + HELD_RETRY_MS;
+    for (let wait = 100; ; wait = Math.min(wait * 2, 1_000)) {
+      try {
+        return await this.acp.request("session/prompt", {
+          sessionId: this.id,
+          prompt: [{ type: "text", text }],
+        });
+      } catch (error) {
+        if (
+          !this.acp.hooks.heldByOther?.(error) ||
+          Date.now() + wait > deadline
+        )
+          throw error;
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, wait);
+        signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+      // Stopped or closed while it waited: the harness never took it.
+      if (signal?.aborted || this.closed) {
+        this.confirmPrompt = undefined;
+        return { stopReason: "cancelled" };
+      }
+    }
+  }
+
   /** Puts the session on the provider, model and thinking level chosen now,
    * or `model` of that provider and level `effort`. A steer joins the running
    * turn, so a change waits for the next. */
-  private async select(model?: string, effort?: string) {
+  async select(model?: string, effort?: string) {
     const chosen = this.choice?.();
     if (!chosen) return;
     const want = {
@@ -585,6 +717,7 @@ export class AcpSession {
   /** A queued request reached the harness: the receipt it displaced is
    * superseded. */
   private sent(waiter: Waiter) {
+    this.actionReceipt = this.displaced.get(waiter)?.activity;
     this.displaced.get(waiter)?.prior?.superseded?.();
     this.displaced.delete(waiter);
   }
@@ -653,6 +786,7 @@ export class AcpSession {
     this.abortWork();
     this.pending = 0;
     this.active.clear();
+    this.actionReceipt = undefined;
     this.displaced.clear();
     this.lastFailure = undefined;
     this.acted = false;
@@ -671,13 +805,16 @@ export class AcpSession {
   private quiet() {
     return (
       this.closed ||
-      (!this.prompting &&
+      (!this.externalRun &&
+        !this.prompting &&
         !this.steering.size &&
         !this.pending &&
         !this.queue.length)
     );
   }
   private wake() {
+    if (this.closed || !this.externalRun)
+      for (const resolve of this.externalIdlers.splice(0)) resolve();
     if (!this.quiet()) return;
     this.abortWork();
     this.generation++;

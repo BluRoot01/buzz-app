@@ -3598,9 +3598,10 @@ it("reveals an unavailable saved sort when configuration settles and stays settl
 });
 
 it("restores focus to the row when its menu closes", async () => {
+  const user = userEvent.setup();
   const h = fixture();
   render(h.view("alpha"));
-  await screen.findByRole("button", { name: "gamma" });
+  const gamma = await screen.findByRole("button", { name: "gamma" });
   const beta = screen.getByRole("button", { name: "beta" });
   beta.focus();
   fireEvent.keyDown(beta, { key: "ContextMenu" });
@@ -3612,6 +3613,49 @@ it("restores focus to the row when its menu closes", async () => {
     expect(screen.queryByRole("menu", { name: "Actions for beta" })).toBeNull(),
   );
   await waitFor(() => expect(beta).toHaveFocus());
+
+  const actionsButton = screen.getByRole("button", {
+    name: "Actions for beta",
+  });
+  expect(actionsButton).toHaveAttribute("aria-expanded", "false");
+
+  const enabledItems = (menu: HTMLElement) =>
+    within(menu)
+      .getAllByRole("menuitem")
+      .filter((item) => item.getAttribute("aria-disabled") !== "true");
+
+  // Enter, Space, and ArrowDown focus the first enabled item; Escape returns to the row.
+  for (const key of ["{Enter}", " ", "{ArrowDown}"]) {
+    actionsButton.focus();
+    await user.keyboard(key);
+    const menu = await screen.findByRole("menu", { name: "Actions for beta" });
+    expect(actionsButton).toHaveAttribute("aria-expanded", "true");
+    const first = enabledItems(menu)[0];
+    expect(first).toBeDefined();
+    await waitFor(() => expect(first).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("menu", { name: "Actions for beta" }),
+      ).toBeNull(),
+    );
+    expect(actionsButton).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(beta).toHaveFocus());
+  }
+
+  // ArrowUp focuses the last enabled item; Tab closes the menu and hands focus to the next row.
+  actionsButton.focus();
+  await user.keyboard("{ArrowUp}");
+  const menu = await screen.findByRole("menu", { name: "Actions for beta" });
+  const last = enabledItems(menu).at(-1);
+  expect(last).toBeDefined();
+  await waitFor(() => expect(last).toHaveFocus());
+  await user.tab();
+  await waitFor(() =>
+    expect(screen.queryByRole("menu", { name: "Actions for beta" })).toBeNull(),
+  );
+  expect(actionsButton).toHaveAttribute("aria-expanded", "false");
+  await waitFor(() => expect(gamma).toHaveFocus());
 });
 
 it("decorates live host rows and closes menus only when their row is hidden", async () => {

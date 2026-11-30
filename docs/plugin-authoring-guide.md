@@ -55,6 +55,22 @@ export function apply(ctx) {
 - **State:** React state resets on reload. The module is evaluated once per revision per app session. Use the `seen` service to remember a one-time experience.
 - **Errors:** an invalid `register` call fails activation, and the error shows in Settings and `plugin_status`. Pages and panels render in error boundaries, but loops and global side effects aren't contained.
 
+## Local agent action evidence
+
+`session.agentActivity.snapshot(channelId).local` may include
+`lastAction: { turnId: string, sequence: number, occurredAt: number }` on a work
+row. `occurredAt` is the host's first observation time in Unix milliseconds;
+`turnId` identifies that local attempt and `sequence` increases for distinct
+identified harness actions. Match the row's agent, channel, thread and request,
+not just its agent. The field is optional and is retained after completion.
+
+This is local evidence, not a heartbeat or a promise of ongoing progress. Replays,
+typing, human input and snapshot reads do not refresh it. Unidentified stream
+chunks and activity ambiguous between several thread scopes have no action time.
+After uncorrelated steering, action evidence is omitted until the next native turn;
+acknowledging queued input does not establish which request produced an action.
+Use the work row's separate state for queued, running and terminal outcomes.
+
 ## Services
 
 Each line is the main call. Read the types for every field.
@@ -62,6 +78,7 @@ Each line is the main call. Read the types for every field.
 | Inject | For | Main call |
 | --- | --- | --- |
 | `pages` | A page, optionally in navigation | `ctx.pages.register({ id, title, component, primary? })` |
+| `pages` | A quick view: a body in the host's search-style palette | `ctx.pages.registerQuickView({ id, title, component })`, then `ctx.pages.openQuickView(id)`, for example from a shortcut. The component gets `close()`; call it after opening something. Check that `registerQuickView` exists first; older hosts lack it. |
 | `panels` | A side panel for a link or target | `ctx.panels.register({ id, title, matches(target), component })` |
 | `settingsCards` | A Settings destination | `ctx.settingsCards.register({ id, title, component })`. The host supplies navigation and the column, not a heading. |
 | `accountActions` | An account menu entry | `ctx.accountActions.register({ id, title, component })` |
@@ -74,6 +91,7 @@ Each line is the main call. Read the types for every field.
 | `decisions` | Typed judgments about text | `await ctx.decisions.decide({ state, questions, community })`. It never rejects. |
 | `speech` | Speech to text | `ctx.speech.listen({ community, onText, onPause?, onEnd, onError? })` returns `{ stop, cancel }`; failures arrive on `onError`. To be a provider, `ctx.speech.registerProvider(...)`, below. |
 | `browser` | An embedded website (macOS) | `ctx.browser.View` inside a panel |
+| `pluginInstaller` (optional) | Inspect one installed plugin package digest | `ctx.reflect.get("pluginInstaller")?.getInstallationArtifactHash?.(id)` |
 | `notices` (optional) | A notice on any page, with up to three buttons | `await ctx.reflect.get("notices")?.show({ title, description?, actions? }, { signal? })` resolves with the picked action's `id`, or `undefined` if dismissed or aborted. Proceed only on an allow `id`. Pass a tool call's `client.signal` to ask the owner before it runs. |
 | `ui` (optional) | The host's own controls | `Button`, `Input`, `Field`, `Switch`, `Dialog`, and `Menu` (newer hosts: check `ui.Menu`). `Menu` takes `items` (`label`, `onSelect`, `tone: "destructive"`, `disabled`), a `label` or `aria-label`, `icon` and `align`. Fall back to plain elements when missing. |
 | `host` | Commands, HTTPS, processes, files | Needs `manifest.host`, below |
@@ -105,21 +123,22 @@ props its component renders.
 
 Check `ctx.conversation.workspaceSlots?.trailing === true` in the same way
 before passing `trailing` to `ui.Workspace`. The Channels workspace shows that
-content as a card over the
-bottom of the channel timeline, in its own scroll layer: scrolling over the
-card grows it, then slides it up. Render the whole card at rest too, since
-growing scrolls it into view: let `expanded` change labels, not what the card
-holds. Keep its controls in view with `position: sticky; bottom: 0` and an
+content as a card over the bottom of the main tab's history, in its own scroll
+layer: scrolling over the card grows it, then slides it up. When your `target`
+names a thread, the card sits over that thread's replies, so build it from the
+same `channelId` and `threadId` you passed. Render the whole card at rest too,
+since growing scrolls it into view: let `expanded` change labels, not what the
+card holds. Keep its controls in view with `position: sticky; bottom: 0` and an
 opaque background, and draw its outline with a box shadow rather than a bottom
 border.
 
 Check `ctx.conversation.workspaceSlots?.aside === true` before passing `aside`
 to `ui.Workspace`. The host places it in a box of `asideWidth` (default 320)
-over the history's end edge, left of its scrollbar. Docked, it runs from the
-history's top to the reader's bottom, and the history's rows and the composer
-keep to the width beside it; when the reader would get too narrow, it floats
-over the history instead, above the composer. The box
-draws nothing in either mode: draw your own card, let it size to its content,
+over the history's end edge, left of its scrollbar, from the history's top to
+the reader's bottom. Docked, the history's rows and the composer keep to the
+width beside it; when the reader would get too narrow, it floats over the
+history instead, and over the composer's end while open. The box draws nothing
+in either mode: draw your own card, let it size to its content,
 and scroll inside it when it is taller than the box. Only your content takes
 pointer input, so the wheel beside or below it scrolls the history. A popover
 escapes over the history only from a portal, as `ui.Menu`'s does.
@@ -132,6 +151,41 @@ closed. `onAsideFloatingChange` tells you whether it floats, for example to
 close it after a pick. Messages under the overlay are not marked read.
 
 For `ctx.agents.ui.Transcript`, give each turn a unique `turnId` that stays the same across reads. Return a new turn when it changes. Leave previously returned turns and their items untouched.
+
+### Installed plugin artifact hash
+
+The optional `pluginInstaller` service has an optional `getInstallationArtifactHash(id)` capability on newer hosts. It returns only the native SHA-256 recorded for that plugin's catalogued revision. The lookup and subscription read catalog state; neither rehashes the current package file, so an `available` result is not a fresh integrity check. The `PluginInstallationArtifactHash` result type is exported from `@buzz/author`:
+
+```js
+const installer = ctx.reflect.get("pluginInstaller");
+const result = installer?.getInstallationArtifactHash?.("example.helper");
+if (result?.status === "available") {
+  console.log(result.sha256);
+}
+```
+
+`available` includes a 64-character lowercase hexadecimal SHA-256 in `sha256`. `absent` means a ready catalog has no matching ID. `unavailable` means the catalog is not ready, the ID is ambiguous, or Buzz cannot confirm a supported stored artifact digest (for example, an errored entry, a bundled plugin, or invalid digest metadata). A disabled external plugin can still have an available digest. Subscribe with `subscribeInstallationStatus(id, listener)` before reading; its callback is an invalidation signal, so re-read the hash when it fires.
+
+Equal recorded digests mean the catalogued revisions have the same package digest. They do not verify current file bytes or prove a common source, publisher, trust level, or version order.
+
+### Route a message link to your page
+
+A versioned page route can define `route.resolveMessageLink(link, signal)`.
+Buzz offers an activated message link after it confirms live channel access and
+verifies the message and its thread root. `link` contains `scope`, `channelId`,
+`messageId`, and `threadRootId`. Both message IDs match for a top-level message.
+
+Return JSON params for your own page, or `undefined` to decline. Buzz keeps the
+link's scope and checks the params with `route.validate`. Active pages get offers
+in contribution-key order, with a shared budget of up to one second. Honor the
+`AbortSignal` when the visit, reader, session, or page registration changes, or
+when the budget ends. Your page still checks access to its own data.
+
+If no resolver supplies a valid route in time, Channels opens the message. The
+original link address and history visit stay the same. Back and Forward recheck
+access and resolve the link again. Settings resumes an ordinary Channels visit.
+If Settings covered a contributed page, Buzz rechecks the link and preserves the
+page's local state when the same page and route return.
 
 ## Speech providers
 
