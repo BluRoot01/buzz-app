@@ -8,6 +8,7 @@ export const newChatFixture: BundledPlugin = {
   module: {
     inject: ["pages", "conversation", "relay"],
     apply(ctx) {
+      if (!new URL(location.href).searchParams.has("new-chat-fixture")) return;
       function Page({ navigation }: PageProps) {
         const connection = useSyncExternalStore(
           ctx.relay.subscribe,

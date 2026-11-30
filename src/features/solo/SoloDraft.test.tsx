@@ -4928,3 +4928,167 @@ it("does not deliver a covered confirmation into a different relay session", asy
   });
   expect(created).not.toHaveBeenCalled();
 });
+
+function embeddedVisits(t: ReturnType<typeof setup>) {
+  const connection = {
+    session: t.session,
+    scope: "test",
+    viewer: t.session.viewer,
+    generation: 1,
+    status: "ready",
+  } as const;
+  const relay = {
+    snapshot: () => connection,
+    subscribe: () => () => {},
+  } as unknown as import("../relay/service").RelayData;
+  let state = {
+    entry: { id: "one" },
+  } as import("../navigation/controller").NavigationSnapshot;
+  const listeners = new Set<() => void>();
+  const navigation = {
+    snapshot: () => state,
+    subscribe: (f: () => void) => {
+      listeners.add(f);
+      return () => listeners.delete(f);
+    },
+  } as unknown as import("../navigation/controller").Navigation;
+  const makeVisit = (entryId: string) => {
+    const controller = new AbortController();
+    const visit = {
+      entryId,
+      signal: controller.signal,
+      focus: "preserve",
+      passThrough: () => () => {},
+      forSession: () => visit,
+    } as unknown as import("../navigation/service").PageNavigation;
+    return { visit, controller };
+  };
+  return {
+    relay,
+    navigation,
+    makeVisit,
+    show(id: string) {
+      state = {
+        entry: { id },
+      } as import("../navigation/controller").NavigationSnapshot;
+      for (const f of listeners) f();
+    },
+  };
+}
+
+it("opens a fresh editor on a new visit while the previous create is pending", async () => {
+  const t = setup(),
+    user = userEvent.setup(),
+    h = embeddedVisits(t),
+    first = h.makeVisit("one"),
+    second = h.makeVisit("two"),
+    created = vi.fn();
+  let confirm!: () => void;
+  t.channelWrites.ready = new Promise<void>((resolve) => {
+    confirm = resolve;
+  });
+  writeView("test", "solo:new-draft", taggedDraft("First"));
+  const { EmbeddedNewChat } = await import("./EmbeddedNewChat");
+  const view = (visit: typeof first.visit) => (
+    <EmbeddedNewChat
+      visit={visit}
+      relay={h.relay}
+      navigation={h.navigation}
+      extensions={withPill}
+      onCreated={created}
+    />
+  );
+  const rendered = render(view(first.visit));
+  await user.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() =>
+    expect(screen.getByText("Starting chat…")).toBeInTheDocument(),
+  );
+  await act(async () => {
+    first.controller.abort();
+    h.show("two");
+    rendered.rerender(view(second.visit));
+  });
+  expect(screen.queryByText("Starting chat…")).toBeNull();
+  await user.type(screen.getByRole("textbox"), "Second draft");
+  await act(async () => confirm());
+  expect(screen.getByRole("textbox")).toHaveTextContent("Second draft");
+  expect(created).not.toHaveBeenCalled();
+  expect(t.channelWrites.start).toHaveBeenCalledOnce();
+});
+
+it("delivers a confirmation after Settings only to its originating visit", async () => {
+  const t = setup(),
+    user = userEvent.setup(),
+    h = embeddedVisits(t),
+    first = h.makeVisit("one"),
+    created = vi.fn();
+  let confirm!: () => void;
+  t.channelWrites.ready = new Promise<void>((resolve) => {
+    confirm = resolve;
+  });
+  writeView("test", "solo:new-draft", taggedDraft("First"));
+  const { EmbeddedNewChat } = await import("./EmbeddedNewChat");
+  render(
+    <EmbeddedNewChat
+      visit={first.visit}
+      relay={h.relay}
+      navigation={h.navigation}
+      extensions={withPill}
+      onCreated={created}
+    />,
+  );
+  await user.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() =>
+    expect(screen.getByText("Starting chat…")).toBeInTheDocument(),
+  );
+  await act(async () => {
+    h.show("settings");
+    confirm();
+  });
+  expect(created).not.toHaveBeenCalled();
+  await act(async () => h.show("one"));
+  await waitFor(() => expect(created).toHaveBeenCalledOnce());
+  expect(created).toHaveBeenCalledWith({
+    channelId: t.channelWrites.create.mock.calls[0]?.[0],
+  });
+});
+
+it("drops a confirmation held behind Settings when a different visit opens", async () => {
+  const t = setup(),
+    user = userEvent.setup(),
+    h = embeddedVisits(t),
+    first = h.makeVisit("one"),
+    second = h.makeVisit("two"),
+    created = vi.fn();
+  let confirm!: () => void;
+  t.channelWrites.ready = new Promise<void>((resolve) => {
+    confirm = resolve;
+  });
+  writeView("test", "solo:new-draft", taggedDraft("First"));
+  const { EmbeddedNewChat } = await import("./EmbeddedNewChat");
+  const view = (visit: typeof first.visit) => (
+    <EmbeddedNewChat
+      visit={visit}
+      relay={h.relay}
+      navigation={h.navigation}
+      extensions={withPill}
+      onCreated={created}
+    />
+  );
+  const rendered = render(view(first.visit));
+  await user.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() =>
+    expect(screen.getByText("Starting chat…")).toBeInTheDocument(),
+  );
+  await act(async () => {
+    h.show("settings");
+    confirm();
+  });
+  await act(async () => {
+    first.controller.abort();
+    h.show("two");
+    rendered.rerender(view(second.visit));
+  });
+  expect(created).not.toHaveBeenCalled();
+  expect(screen.queryByText("Starting chat…")).toBeNull();
+});

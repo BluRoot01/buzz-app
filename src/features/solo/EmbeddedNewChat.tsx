@@ -15,7 +15,17 @@ import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { SoloDraft } from "./SoloDraft";
 
 /** Binds the native editor to the caller's presentation and live connection. */
-export function EmbeddedNewChat({
+export function EmbeddedNewChat(
+  props: NewChatProps & {
+    relay: RelayData;
+    navigation: Navigation;
+    extensions: ConversationExtensions;
+  },
+) {
+  return <EmbeddedNewChatVisit key={props.visit.entryId} {...props} />;
+}
+
+function EmbeddedNewChatVisit({
   visit,
   initialWorkspaceId,
   initialAgentPubkey,
@@ -45,6 +55,7 @@ export function EmbeddedNewChat({
     channelId: string;
     requestedWorkspaceId?: string;
     owner: typeof connection;
+    visit: typeof bound;
   }>();
   const reported = useRef(new Set<string>());
   const notify = useToastNotification();
@@ -68,6 +79,8 @@ export function EmbeddedNewChat({
   useEffect(() => {
     if (!created) return;
     if (
+      created.visit.signal.aborted ||
+      created.visit.entryId !== visit.entryId ||
       created.owner.session !== connection.session ||
       created.owner.generation !== connection.generation ||
       created.owner.scope !== connection.scope ||
@@ -89,7 +102,7 @@ export function EmbeddedNewChat({
         ? { requestedWorkspaceId: created.requestedWorkspaceId }
         : {}),
     });
-  }, [created, connection, live, onCreated]);
+  }, [created, connection, visit.entryId, live, onCreated]);
   if (
     !connection.scope ||
     !connection.viewer ||
@@ -135,6 +148,7 @@ export function EmbeddedNewChat({
                 setCreated({
                   channelId,
                   owner: connection,
+                  visit: bound,
                   ...(project ? { requestedWorkspaceId: project } : {}),
                 });
             },

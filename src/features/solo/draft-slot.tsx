@@ -15,17 +15,23 @@ export function DraftSlot({
   children: ReactNode;
 }) {
   const [token] = useState(() => ({}));
-  const [owned, setOwned] = useState(false);
+  const [status, setStatus] = useState<"claiming" | "owned" | "waiting">(
+    "claiming",
+  );
   useEffect(() => {
     let live = true;
     const lease = { token };
     const entry = slots.get(slot) ?? { waiting: new Set<() => void>() };
     slots.set(slot, entry);
     const claim = () => {
-      if (!live || (entry.owner && entry.owner.token !== token)) return;
+      if (!live) return;
+      if (entry.owner && entry.owner.token !== token) {
+        setStatus("waiting");
+        return;
+      }
       entry.owner = lease;
       entry.waiting.delete(claim);
-      setOwned(true);
+      setStatus("owned");
     };
     entry.waiting.add(claim);
     claim();
@@ -42,9 +48,9 @@ export function DraftSlot({
       if (!entry.owner && !entry.waiting.size) slots.delete(slot);
     };
   }, [slot, token]);
-  return owned ? (
+  return status === "owned" ? (
     children
-  ) : (
+  ) : status === "waiting" ? (
     <p role="status">Waiting for the other New chat editor to close.</p>
-  );
+  ) : null;
 }

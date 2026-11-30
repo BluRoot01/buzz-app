@@ -15,7 +15,7 @@ test("a native draft resumes in a plugin and starts one chat", async ({
   page,
   app,
 }) => {
-  await page.goto(app.origin);
+  await page.goto(`${app.origin}/?new-chat-fixture`);
   await newChat(page);
   await page
     .getByRole("textbox", { name: "Message your agents" })
