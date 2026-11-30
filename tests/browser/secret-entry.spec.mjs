@@ -85,9 +85,13 @@ const test = base.extend({
 test.use({ video: "on" });
 
 // Stands in for native: context, then fixed answers to Save and Cancel.
-async function openForm(page, entry, { replace = false, refuse } = {}) {
+async function openForm(
+  page,
+  entry,
+  { replace = false, refuse, origins = ["https://api.example.test"] } = {},
+) {
   await page.addInitScript(
-    ({ replace, refuse }) => {
+    ({ replace, refuse, origins }) => {
       window.__calls = [];
       window.__violations = [];
       document.addEventListener("securitypolicyviolation", (event) =>
@@ -104,7 +108,7 @@ async function openForm(page, entry, { replace = false, refuse } = {}) {
               slot: {
                 id: "api",
                 label: "API key",
-                origins: ["https://api.example.test"],
+                origins,
                 header: "Authorization",
                 scheme: "Bearer",
                 methods: ["GET"],
@@ -116,7 +120,7 @@ async function openForm(page, entry, { replace = false, refuse } = {}) {
         },
       };
     },
-    { replace, refuse },
+    { replace, refuse, origins },
   );
   await page.goto(entry.url);
   await expect(
@@ -136,10 +140,8 @@ test("saves a value only through native and shows native's destination", async (
   const VALUE =
     "A credential must be 1–512 visible ASCII characters, with no spaces";
   await openForm(page, entry, { refuse: [VALUE] });
-  await expect(
-    page.getByText("Sent only to https://api.example.test"),
-  ).toBeVisible();
-  await expect(page.getByText("Paths starting with /v1/")).toBeVisible();
+  await expect(page.getByText("To https://api.example.test")).toBeVisible();
+  await expect(page.getByText("/v1/")).toHaveCount(0);
   const field = page.getByLabel("API key");
   await expect(field).toBeFocused();
   await expect(field).toHaveAttribute("type", "password");
@@ -186,6 +188,50 @@ test("Cancel and Escape hand the form back to native without a value", async ({
   ]);
   expect(await calls(page, "plugin_host_secret_submit")).toEqual([]);
 });
+
+// Synthetic preview: built components with fake native IPC, at native's size.
+const REFUSAL =
+  "A credential must be 1–512 visible ASCII characters, with no spaces";
+const STRESS = [
+  "https://an-unusually-long-regional-subdomain.api.example-provider.test",
+  "https://uploads.example-provider.test:8443",
+];
+for (const colorScheme of ["light", "dark"])
+  test(`keeps its actions in view in every state (${colorScheme})`, async ({
+    page,
+    entry,
+  }, info) => {
+    await page.setViewportSize({ width: 440, height: 300 });
+    await page.emulateMedia({ colorScheme });
+    const shot = async (name) => {
+      const save = page.getByRole("button", { name: /^(Save|Replace)$/ });
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole("button", { name: "Cancel" })).toBeInViewport(
+        { ratio: 1 },
+      );
+      await page.screenshot({
+        path: info.outputPath(`${name}-${colorScheme}.png`),
+        animations: "disabled",
+      });
+    };
+
+    await openForm(page, entry);
+    await shot("save");
+    await openForm(page, entry, { replace: true });
+    await shot("replace");
+    await openForm(page, entry, { refuse: [REFUSAL] });
+    await page.getByLabel("API key").fill("has space");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert")).toHaveText(REFUSAL);
+    await shot("refusal");
+    await openForm(page, entry, { origins: STRESS, refuse: [REFUSAL] });
+    await expect(page.getByText(STRESS[0], { exact: false })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert")).toHaveText(REFUSAL);
+    await page.getByRole("alert").scrollIntoViewIfNeeded();
+    await expect(page.getByRole("alert")).toBeInViewport();
+    await shot("stress");
+  });
 
 test("the built form loads its own bundle and can reach nothing else", async ({
   page,

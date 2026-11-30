@@ -47,13 +47,19 @@ export type HostByteUpload = Readonly<{
   /** At most 16 text fields, safe names, each value at most 8192 UTF-8 bytes. */
   fields?: Readonly<Record<string, string>>;
 }>;
-/** Whether the user saved a credential the manifest declares, and a way to
- * show it in Settings. A plugin never reads, sets or clears the value. */
+/** A credential the manifest declares: whether one is saved, and ways for
+ * the user to enter or remove it. A plugin never reads or sets the value. */
 export type HostSecrets = Readonly<{
   /** A failure to find out rejects; it never reports "missing". */
   status(slot: string): Promise<SecretStatus>;
   /** Shows the slot in this plugin's Settings, where the user can set it. */
   openSettings(slot: string): Promise<void>;
+  /** Asks the user to enter it in Buzz's own form. "saved" means it was
+   * stored, not that the provider accepts it; a failure rejects, and is
+   * never a cancellation. */
+  requestEntry(slot: string): Promise<"saved" | "cancelled">;
+  /** Removes the saved credential for this slot only. */
+  clear(slot: string): Promise<void>;
 }>;
 export type { SecretStatus };
 export type HostResponse = Readonly<{
@@ -741,6 +747,19 @@ export class HostService extends Service implements Host {
           secretSlot: slot,
         });
       },
+      async requestEntry(slot: string) {
+        const { id, revision } = declared(slot);
+        const outcome = await savedCredentials
+          .requestEntry({ id, revision, slot })
+          .catch(rethrow);
+        running(ctx);
+        return outcome;
+      },
+      async clear(slot: string) {
+        const { id, revision } = declared(slot);
+        await savedCredentials.clear({ id, revision, slot }).catch(rethrow);
+        running(ctx);
+      },
     });
   }
 
@@ -1148,6 +1167,11 @@ function credentialRequest(ctx: Context, input: HostRequest): HostRequest {
   return input.headers
     ? { ...input, headers: { ...input.headers } }
     : { ...input };
+}
+
+/** A plugin stopped while native worked for it gets no result to continue on. */
+function running(ctx: Context) {
+  if (ctx.fiber.uid === null) throw new Error("This plugin isn’t running");
 }
 
 /** A native command's failure, which arrives as its message, as an Error. */

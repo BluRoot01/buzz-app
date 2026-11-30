@@ -54,6 +54,11 @@ const BUSY: &str = "Saved plugin credentials are in use; try again in a moment";
 const GONE: &str = "This form is no longer open";
 const STOPPED: &str = "Buzz is closing or signing out";
 const RELOADED: &str = "Buzz reloaded; try again";
+const FORM_OPEN: &str = "Another credential form is open";
+/// The form was retired, or changed, before its answer: a save may or may not
+/// have happened.
+const CHANGED: &str =
+    "Plugins or Buzz changed while the credential form was open; check its status";
 const NO_IDENTITY: &str = "Set up your identity first";
 const LATE: &str = "Buzz couldn't confirm the result in time; check the credential's status";
 const FAILED: &str = "Credential work stopped unexpectedly; check the credential's status";
@@ -116,15 +121,39 @@ pub(crate) struct Session {
     seen: Fingerprint,
     replace: bool,
     /// The publication gate: held only around the vault file's rename.
-    phase: Mutex<Phase>,
+    phase: Mutex<Gate>,
     loaded: AtomicBool,
     close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Its view was closed; a committed save may still be finishing.
+    viewless: AtomicBool,
+}
+
+/// A form's phase and, for a plugin's request, the one answer it is owed.
+/// The answer is taken at most once, under this gate.
+struct Gate {
+    phase: Phase,
+    done: Option<Completion>,
+}
+
+/// What a plugin's entry request ends with when it doesn't fail.
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum EntryOutcome {
+    Saved,
+    Cancelled,
+}
+pub(crate) type Completion = tokio::sync::oneshot::Sender<Result<EntryOutcome, String>>;
+
+fn answer(done: Option<Completion>, result: Result<EntryOutcome, String>) {
+    if let Some(done) = done {
+        let _ = done.send(result);
+    }
 }
 impl Session {
     pub(crate) fn label(&self) -> &str {
         &self.label
     }
-    fn phase(&self) -> MutexGuard<'_, Phase> {
+    fn phase(&self) -> MutexGuard<'_, Gate> {
         self.phase.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn is(&self, id: &str, revision: &str, slot: &str, viewer: &str, page: u64) -> bool {
@@ -134,17 +163,20 @@ impl Session {
             && self.viewer == viewer
             && self.page == page
     }
-    /// Retire unless already committed; then close its view.
-    fn retire(&self) {
-        {
-            let mut phase = self.phase();
-            if *phase != Phase::Committed {
-                *phase = Phase::Retired;
+    /// Retire unless already committed, refuse its answer, then close its view.
+    fn retire(&self, error: &str) {
+        let done = {
+            let mut gate = self.phase();
+            if gate.phase != Phase::Committed {
+                gate.phase = Phase::Retired;
             }
-        }
+            gate.done.take()
+        };
         self.close_view();
+        answer(done, Err(error.into()));
     }
     fn close_view(&self) {
+        self.viewless.store(true, Ordering::SeqCst);
         let close = self.close.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(close) = close {
             close();
@@ -202,6 +234,9 @@ struct Owner {
     /// Taken around each identity peek, which never waits, so concurrent
     /// credential work can't see its own peeks as a busy identity.
     peek: Mutex<()>,
+    /// Runs on a save's worker right after its rename, so tests can hold it there.
+    #[cfg(test)]
+    after_commit: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// Holds a custody worker's place until the worker itself returns.
@@ -248,6 +283,8 @@ impl HostSecrets {
             }),
             workers: Mutex::new(0),
             peek: Mutex::new(()),
+            #[cfg(test)]
+            after_commit: Mutex::new(None),
         }))
     }
     /// Opens this process's vault: no key is read until a credential is used.
@@ -284,7 +321,7 @@ impl HostSecrets {
             }
         };
         if let Some(session) = session {
-            session.retire();
+            session.retire(CHANGED);
         }
     }
     /// A new main document: nothing the old one started may finish.
@@ -313,6 +350,13 @@ impl HostSecrets {
         let until = tokio::time::Instant::now() + DRAIN;
         while self.running() > 0 && tokio::time::Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    #[cfg(test)]
+    fn after_commit(&self) {
+        let hook = self.0.after_commit.lock().unwrap().clone();
+        if let Some(hook) = hook {
+            hook();
         }
     }
     fn running(&self) -> usize {
@@ -348,6 +392,7 @@ impl HostSecrets {
     }
 
     /// Reserve the form for this target, or name the one already open for it.
+    /// A new form owes `done` its one answer; an existing one never takes it.
     pub(crate) async fn open(
         &self,
         manager: Manager,
@@ -355,6 +400,7 @@ impl HostSecrets {
         id: String,
         revision: String,
         slot: String,
+        done: Option<Completion>,
     ) -> Result<Opened, String> {
         match self.0.mode {
             Mode::Packaged => {}
@@ -411,9 +457,13 @@ impl HostSecrets {
             target,
             seen,
             replace: state == SlotState::Saved,
-            phase: Mutex::new(Phase::Opening),
+            phase: Mutex::new(Gate {
+                phase: Phase::Opening,
+                done,
+            }),
             loaded: AtomicBool::new(false),
             close: Mutex::new(None),
+            viewless: AtomicBool::new(false),
         });
         current.current = Some(session.clone());
         Ok(Opened::New(session))
@@ -430,14 +480,18 @@ impl HostSecrets {
     ) -> Result<Result<Reserved<'_>, Opened>, String> {
         let mut state = self.0.state();
         match &state.current {
-            Some(session) if session.is(id, revision, slot, viewer, page) => {
+            // A closed view still finishing its save has nothing to show.
+            Some(session)
+                if session.is(id, revision, slot, viewer, page)
+                    && !session.viewless.load(Ordering::SeqCst) =>
+            {
                 return Ok(Err(Opened::Existing(session.label.clone())));
             }
-            Some(_) => return Err("Another credential form is open".into()),
+            Some(_) => return Err(FORM_OPEN.into()),
             None => {}
         }
         if state.opening.is_some() {
-            return Err("Another credential form is open".into());
+            return Err(FORM_OPEN.into());
         }
         let reservation = Arc::new(Reservation {
             plugin: id.to_owned(),
@@ -448,53 +502,98 @@ impl HostSecrets {
     /// How to close `session`'s view; runs at once if it's already retired.
     pub(crate) fn on_close(&self, session: &Session, close: impl FnOnce() + Send + 'static) {
         *session.close.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(close));
-        if matches!(*session.phase(), Phase::Retired | Phase::Committed) {
+        if matches!(session.phase().phase, Phase::Retired | Phase::Committed) {
             session.close_view();
         }
     }
     /// The form's webview was verified private, or couldn't be.
     pub(crate) fn ready(&self, session: &Arc<Session>, private: bool) -> Result<(), String> {
         if private {
-            let mut phase = session.phase();
-            if *phase == Phase::Opening && self.is_current(session) {
-                *phase = Phase::Editing;
+            let mut gate = session.phase();
+            if gate.phase == Phase::Opening && self.is_current(session) {
+                gate.phase = Phase::Editing;
                 return Ok(());
             }
-            drop(phase);
-            self.end(session);
+            drop(gate);
+            self.fail(session, GONE);
             return Err(GONE.into());
         }
-        self.end(session);
-        Err("This device's web view can't open a private credential form".into())
+        const PUBLIC: &str = "This device's web view can't open a private credential form";
+        self.fail(session, PUBLIC);
+        Err(PUBLIC.into())
     }
-    /// Retire `session` and forget it if it's still the current one.
-    pub(crate) fn end(&self, session: &Arc<Session>) {
+    /// Forget `session` if it's still the current one, retire it and refuse
+    /// its answer with `error`.
+    pub(crate) fn fail(&self, session: &Arc<Session>, error: &str) {
+        self.forget(session);
+        session.retire(error);
+    }
+    fn forget(&self, session: &Arc<Session>) {
+        let mut state = self.0.state();
+        if state
+            .current
+            .as_ref()
+            .is_some_and(|c| Arc::ptr_eq(c, session))
         {
-            let mut state = self.0.state();
-            if state
-                .current
-                .as_ref()
-                .is_some_and(|c| Arc::ptr_eq(c, session))
-            {
-                state.current = None;
-            }
+            state.current = None;
         }
-        session.retire();
+    }
+    /// The user closed the form. Before its save is committed that cancels
+    /// it; after, only its view goes, and it stays current until the save
+    /// really ends, so management can still refuse it.
+    fn close_by_user(&self, session: &Arc<Session>) {
+        let done = {
+            let mut gate = session.phase();
+            if gate.phase == Phase::Committed {
+                None
+            } else {
+                gate.phase = Phase::Retired;
+                Some(gate.done.take())
+            }
+        };
+        if let Some(done) = done {
+            self.forget(session);
+            session.close_view();
+            answer(done, Ok(EntryOutcome::Cancelled));
+        } else {
+            session.close_view();
+        }
     }
 
     /// The entry webview started loading a document: only its first may run.
     pub(crate) fn entry_load(&self, label: &str) {
         if let Some(session) = self.by_label(label) {
             if session.loaded.swap(true, Ordering::SeqCst) {
-                self.end(&session);
+                self.fail(&session, GONE);
             }
         }
     }
     /// The entry webview is closing or gone.
     pub(crate) fn entry_closed(&self, label: &str) {
         if let Some(session) = self.by_label(label) {
-            self.end(&session);
+            self.close_by_user(&session);
         }
+    }
+
+    /// Wait for the answer `session` owes a plugin's request. If this
+    /// future is dropped first, only that form is retired.
+    pub(crate) async fn answer(
+        &self,
+        session: &Arc<Session>,
+        done: tokio::sync::oneshot::Receiver<Result<EntryOutcome, String>>,
+    ) -> Result<EntryOutcome, String> {
+        struct Abandon<'a>(&'a HostSecrets, Option<&'a Arc<Session>>);
+        impl Drop for Abandon<'_> {
+            fn drop(&mut self) {
+                if let Some(session) = self.1 {
+                    self.0.fail(session, GONE);
+                }
+            }
+        }
+        let mut abandon = Abandon(self, Some(session));
+        let result = done.await.unwrap_or_else(|_| Err(FAILED.into()));
+        abandon.1 = None;
+        result
     }
 
     /// The form's context, once its webview is verified.
@@ -507,7 +606,7 @@ impl HostSecrets {
         let session = self.caller(label, document)?;
         let until = tokio::time::Instant::now() + READY_WAIT;
         loop {
-            match *session.phase() {
+            match session.phase().phase {
                 Phase::Editing => break,
                 Phase::Opening if tokio::time::Instant::now() < until => {}
                 _ => return Err(GONE.into()),
@@ -543,14 +642,14 @@ impl HostSecrets {
         let (vault, namespace) = self.vault()?;
         let permit = self.permit()?;
         {
-            let mut phase = session.phase();
-            if *phase != Phase::Editing {
+            let mut gate = session.phase();
+            if gate.phase != Phase::Editing {
                 return Err(GONE.into());
             }
             self.owns(&session, identity)?;
-            *phase = Phase::Submitting;
+            gate.phase = Phase::Submitting;
         }
-        let (owner, worker, identity) = (self.clone(), session.clone(), identity.clone());
+        let (owner, worker, worker_identity) = (self.clone(), session.clone(), identity.clone());
         let saved = self
             .spawn(permit, move || {
                 let mut changed = None;
@@ -569,40 +668,85 @@ impl HostSecrets {
                             changed = Some(error);
                             return Err(secret_vault::Error::Closed);
                         }
-                        owner.commit(&worker, &identity, publish)
+                        owner.commit(&worker, &worker_identity, publish)
                     },
                 );
                 drop(value);
-                saved.map_err(|error| Failure {
-                    // Nothing was written, and the form is still current.
-                    retry: changed.is_none()
-                        && matches!(
-                            error,
-                            secret_vault::Error::Busy | secret_vault::Error::Store(_)
-                        ),
-                    message: changed.unwrap_or_else(|| error.to_string()),
-                })
+                #[cfg(test)]
+                if saved.is_ok() {
+                    owner.after_commit();
+                }
+                saved
+                    .map_err(|error| Failure {
+                        // Nothing was written, and the form is still current.
+                        retry: changed.is_none()
+                            && matches!(
+                                error,
+                                secret_vault::Error::Busy | secret_vault::Error::Store(_)
+                            ),
+                        message: changed.unwrap_or_else(|| error.to_string()),
+                    })
+                    // Management may have changed the plugin since the rename.
+                    .map(|()| {
+                        manager
+                            .credential_current(&worker.target, &worker.viewer)
+                            .is_ok()
+                    })
             })
             .await;
         match saved {
-            Ok(Ok(())) => {
-                self.end(&session);
-                Ok(())
+            Ok(Ok(true)) => self.succeed(&session, identity),
+            Ok(Ok(false)) => {
+                self.fail(&session, CHANGED);
+                Err(CHANGED.into())
             }
             Ok(Err(Failure { message, retry })) => {
-                let mut phase = session.phase();
-                if retry && *phase == Phase::Submitting {
-                    *phase = Phase::Editing;
+                let mut gate = session.phase();
+                if retry && gate.phase == Phase::Submitting {
+                    gate.phase = Phase::Editing;
                 } else {
-                    drop(phase);
-                    self.end(&session);
+                    drop(gate);
+                    self.fail(&session, &message);
                 }
                 Err(message)
             }
             Err(error) => {
-                self.end(&session);
+                self.fail(&session, &error);
                 Err(error)
             }
+        }
+    }
+    /// The save really ended. Under the gates, either it is still the current
+    /// form and its answer is saved, or something changed and it is refused;
+    /// either way it stops being current at once.
+    fn succeed(&self, session: &Arc<Session>, identity: &IdentityHost) -> Result<(), String> {
+        let (done, saved) = {
+            let mut gate = session.phase();
+            if gate.phase != Phase::Committed {
+                return Err(GONE.into());
+            }
+            let mut state = self.0.state();
+            let current = state
+                .current
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(c, session));
+            let saved = current
+                && !state.stopped
+                && state.paused == 0
+                && state.page == session.page
+                && self.owns(session, identity).is_ok();
+            if current {
+                state.current = None;
+            }
+            (gate.done.take(), saved)
+        };
+        session.close_view();
+        if saved {
+            answer(done, Ok(EntryOutcome::Saved));
+            Ok(())
+        } else {
+            answer(done, Err(CHANGED.into()));
+            Err(CHANGED.into())
         }
     }
     /// Publish under the session's gate, only while it is still the current
@@ -613,15 +757,15 @@ impl HostSecrets {
         identity: &IdentityHost,
         publish: &mut dyn FnMut() -> secret_vault::Result<()>,
     ) -> secret_vault::Result<()> {
-        let mut phase = session.phase();
-        if *phase != Phase::Submitting
+        let mut gate = session.phase();
+        if gate.phase != Phase::Submitting
             || !self.is_current(session)
             || self.owns(session, identity).is_err()
         {
             return Err(secret_vault::Error::Closed);
         }
         publish()?;
-        *phase = Phase::Committed;
+        gate.phase = Phase::Committed;
         Ok(())
     }
 
@@ -631,7 +775,7 @@ impl HostSecrets {
         if session.token != token {
             return Err(GONE.into());
         }
-        self.end(&session);
+        self.close_by_user(&session);
         Ok(())
     }
 
@@ -1068,6 +1212,7 @@ pub(crate) async fn plugin_host_secret_status<R: Runtime>(
     secrets.status(manager, &identity, id, revision, slot).await
 }
 
+/// Shows the form for the target, as Settings asks; resolves once it shows.
 #[tauri::command]
 pub(crate) async fn plugin_host_secret_open_entry<R: Runtime>(
     webview: Webview<R>,
@@ -1080,20 +1225,57 @@ pub(crate) async fn plugin_host_secret_open_entry<R: Runtime>(
 ) -> Result<(), String> {
     require_main(&webview)?;
     let manager = manager.0.clone()?;
-    let app = webview.app_handle().clone();
-    let session = match secrets.open(manager, &identity, id, revision, slot).await? {
+    let opened = secrets
+        .open(manager, &identity, id, revision, slot, None)
+        .await?;
+    present(webview.app_handle(), &secrets, opened)
+        .await
+        .map(drop)
+}
+
+/// Shows the form for a plugin, then answers once it is saved or cancelled.
+#[tauri::command]
+pub(crate) async fn plugin_host_secret_request_entry<R: Runtime>(
+    webview: Webview<R>,
+    secrets: tauri::State<'_, HostSecrets>,
+    manager: tauri::State<'_, PluginManager>,
+    identity: tauri::State<'_, IdentityHost>,
+    id: String,
+    revision: String,
+    slot: String,
+) -> Result<EntryOutcome, String> {
+    require_main(&webview)?;
+    let manager = manager.0.clone()?;
+    let (done, answer) = tokio::sync::oneshot::channel();
+    let opened = secrets
+        .open(manager, &identity, id, revision, slot, Some(done))
+        .await?;
+    // A form already open for it answers whoever opened it, not this caller.
+    let Some(session) = present(webview.app_handle(), &secrets, opened).await? else {
+        return Err(FORM_OPEN.into());
+    };
+    secrets.answer(&session, answer).await
+}
+
+/// Focuses the form already open, or builds, verifies and shows a new one.
+/// A new form that can't be shown is retired, which refuses its answer.
+async fn present<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    secrets: &HostSecrets,
+    opened: Opened,
+) -> Result<Option<Arc<Session>>, String> {
+    let session = match opened {
         Opened::Existing(label) => {
-            if let Some(window) = app.get_webview_window(&label) {
-                let _ = window.set_focus();
-            }
-            return Ok(());
+            let window = app.get_webview_window(&label).ok_or(FORM_OPEN)?;
+            let _ = window.set_focus();
+            return Ok(None);
         }
         Opened::New(session) => session,
     };
-    let window = match build_window(&app, &session) {
+    let window = match build_window(app, &session) {
         Ok(window) => window,
         Err(error) => {
-            secrets.end(&session);
+            secrets.fail(&session, &error);
             return Err(error);
         }
     };
@@ -1106,9 +1288,12 @@ pub(crate) async fn plugin_host_secret_open_entry<R: Runtime>(
         }
     });
     secrets.ready(&session, private(&window).await)?;
-    window.show().map_err(|_| GONE.to_owned())?;
+    if window.show().is_err() {
+        secrets.fail(&session, GONE);
+        return Err(GONE.into());
+    }
     let _ = window.set_focus();
-    Ok(())
+    Ok(Some(session))
 }
 
 fn build_window<R: Runtime>(
@@ -1121,7 +1306,7 @@ fn build_window<R: Runtime>(
         WebviewUrl::App("secret-entry.html".into()),
     )
     .title("Save credential — Buzz")
-    .inner_size(440.0, 460.0)
+    .inner_size(440.0, 300.0)
     .resizable(false)
     .center()
     .visible(false)

@@ -27,8 +27,13 @@ export const savedCredentials = {
     invoke<SecretStatus>("plugin_host_secret_status", target),
   /** Opens the native credential form, or focuses the one already open. */
   open: (target: Slot) => invoke<void>("plugin_host_secret_open_entry", target),
+  /** Opens a new native credential form and settles once it is saved or
+   * cancelled; a form already open refuses. */
+  requestEntry: (target: Slot) =>
+    invoke<"saved" | "cancelled">("plugin_host_secret_request_entry", target),
   clear: (target: Slot) => invoke<void>("plugin_host_secret_clear", target),
   /** Deletes the current identity's saved plugin credentials. */
   reset: () => invoke<void>("plugin_host_secret_reset"),
 };
-export type SavedCredentials = typeof savedCredentials;
+/** What Settings uses: it opens the form and never waits on it. */
+export type SavedCredentials = Omit<typeof savedCredentials, "requestEntry">;

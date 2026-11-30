@@ -229,7 +229,7 @@ Declare in `manifest.json` the commands, processes, network origins and files yo
 - `ctx.host.spawn?.(id, { args?, onStdout? })` starts a declared process (desktop only).
 - `files: true` enables `ctx.host.readFile` and `ctx.host.resolveDirectory`.
 
-`host.secrets` declares credential slots, each with an `id`, a `label` and the request policy it's for. Users save values in your plugin's details in Settings; your plugin never receives or sets one. Buzz adds a saved value to the requests that name its slot:
+`host.secrets` declares credential slots, each with an `id`, a `label` and the request policy it's for. Your plugin asks the user to enter a value in Buzz's own form, and users can also save one in your plugin's details in Settings; your plugin never receives or sets one. Buzz adds a saved value to the requests that name its slot:
 
 ```json
 "host": {
@@ -254,9 +254,22 @@ const items = await ctx.host.request({ url: "https://api.example.com/v1/items", 
 On desktop, `ctx.host.secrets` offers:
 
 - `await ctx.host.secrets.status(slot)` returns `"saved"`, `"missing"` or `"unreadable"` for one of your declared slots. `"saved"` means stored, not that it works. A failure rejects; it never reports `"missing"`.
-- `await ctx.host.secrets.openSettings(slot)` opens your plugin's details at that slot. The user chooses whether to set it.
+- `await ctx.host.secrets.requestEntry(slot)` opens Buzz's form for that slot and resolves `"saved"` once the user saved a value, or `"cancelled"` if they closed it. `"saved"` means stored, not that the provider accepts it. A failure rejects and is never a cancellation; it may follow a save, so check `status` rather than assume either. Only one form is open at a time.
+- `await ctx.host.secrets.clear(slot)` deletes that slot's saved value, for an explicit Disconnect. It also retires your plugin's running credential requests, so it can be refused as busy, and a request already sent finishes with "outcome unknown". It doesn't revoke anything at the provider.
+- `await ctx.host.secrets.openSettings(slot)` opens your plugin's details at that slot. The user chooses whether to set it. Offer it for recovery, such as an unreadable credential.
 
-Both refuse an undeclared slot and work only while your plugin is running. Other plugins run in the same window, so this keeps honest plugins apart; it doesn't hide which slots exist.
+Older Buzz versions lack `requestEntry` and `clear`, so check for them:
+
+```ts
+const secrets = ctx.host.secrets;
+if (secrets?.requestEntry) {
+  if ((await secrets.requestEntry("api")) === "cancelled") return;
+} else {
+  await secrets?.openSettings("api");
+}
+```
+
+All of them refuse an undeclared slot and work only while your plugin is running. Other plugins run in the same window, so this keeps honest plugins apart; it doesn't hide which slots exist.
 
 Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`, `agentPromptSections`) are in the types. A host that doesn't know a `host` field refuses the whole manifest.
 

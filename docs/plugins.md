@@ -73,8 +73,10 @@ publishers. Manage the file with `buzzodz plugin trust`.
 
 ### Saved credentials
 
-A plugin can declare credential slots in `host.secrets`. Each enabled plugin's
-details in Settings list them with **Set**, **Replace** and **Clear**. Buzz adds a
+A plugin can declare credential slots in `host.secrets`. The plugin can ask the
+user to enter one, and can clear it for a Disconnect. Each enabled plugin's
+details in Settings also list them with **Set**, **Replace** and **Clear**, for
+recovery or a plugin that doesn't ask. Buzz adds a
 value only to the plugin's requests that name its slot and match its origin,
 method and directory, then removes echoes of it from the text response. "Saved"
 means stored under the slot's current policy, not that the provider accepts it.

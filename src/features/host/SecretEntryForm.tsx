@@ -7,6 +7,7 @@ import {
 } from "react";
 import { Button } from "../../shared/design-system/ui/Button";
 import { Field } from "../../shared/design-system/ui/Field";
+import { Header } from "../../shared/design-system/ui/Header";
 import { Input } from "../../shared/design-system/ui/Input";
 import type { CredentialEntry, EntryContext } from "./secret-entry";
 import { slotPolicy } from "./secrets";
@@ -69,40 +70,33 @@ export function SecretEntryForm({ entry }: { entry: CredentialEntry }) {
         {error}
       </p>
     ) : null;
-  const policy = slotPolicy(context.slot);
   return (
-    <form className="flex h-dvh flex-col gap-4 p-6" onSubmit={save}>
-      <div className="flex flex-col gap-1">
-        <h1 className="m-0 text-body-lg">{context.plugin}</h1>
-        <p className="m-0 text-body text-secondary">
-          Sent only to {policy.origins.join(", ")}
-        </p>
-        <p className="m-0 text-body text-secondary">
-          {policy.methods.length ? policy.methods.join(", ") : "Any method"}
-          {" · "}
-          {policy.pathPrefixes.length
-            ? `Paths starting with ${policy.pathPrefixes.join(", ")}`
-            : "Any path"}
-          {" · "}
-          <code>
-            {policy.header}: {policy.scheme ? `${policy.scheme} ` : ""}…
-          </code>
-        </p>
-      </div>
-      <Field label={context.slot.label} error={error}>
-        <Input
-          ref={input}
-          type="password"
-          name="credential"
-          autoComplete="off"
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          autoFocus
-          maxLength={512}
+    <form className="flex h-dvh flex-col" onSubmit={save}>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 pb-4">
+        <Header
+          level={1}
+          title={context.plugin}
+          subtitle={
+            <span className="break-all">
+              To {slotPolicy(context.slot).origins.join(", ")}
+            </span>
+          }
         />
-      </Field>
-      <div className="mt-auto flex justify-end gap-2">
+        <Field label={context.slot.label} error={error}>
+          <Input
+            ref={input}
+            type="password"
+            name="credential"
+            autoComplete="off"
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            autoFocus
+            maxLength={512}
+          />
+        </Field>
+      </div>
+      <div className="flex justify-end gap-2 px-6 pb-6">
         <Button onClick={cancel}>Cancel</Button>
         <Button type="submit" variant="prominent" loading={busy}>
           {context.replace ? "Replace" : "Save"}

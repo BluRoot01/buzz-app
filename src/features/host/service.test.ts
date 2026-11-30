@@ -2047,3 +2047,67 @@ it("answers credential status and opens Settings only for the calling plugin's d
   expect(invoke).toHaveBeenCalledTimes(2);
   expect(open).toHaveBeenCalledTimes(1);
 });
+
+it("asks for and clears only the calling plugin's declared credential, and a stopped plugin gets no answer", async () => {
+  const root = new Context();
+  new HostService(root);
+  const open = vi.fn(async () => {});
+  root.provide("navigation", { open } as never);
+  const start = async (id: string, secretSlots?: readonly string[]) => {
+    let host!: Host;
+    const fiber = root
+      .extend({ pluginOwner: { id, revision: `${id}-rev`, secretSlots } })
+      .plugin({
+        inject: ["host"],
+        apply: (ctx: Context) => {
+          host = ctx.host;
+        },
+      });
+    await fiber;
+    if (!host.secrets) throw new Error("No secrets API");
+    return { secrets: host.secrets, fiber };
+  };
+  const first = await start("example.one", ["api"]);
+  const undeclared = await start("example.none");
+  const target = {
+    id: "example.one",
+    revision: "example.one-rev",
+    slot: "api",
+  };
+  vi.mocked(invoke).mockResolvedValueOnce("saved");
+  vi.mocked(invoke).mockResolvedValueOnce("cancelled");
+  vi.mocked(invoke).mockRejectedValueOnce("Another credential form is open");
+  vi.mocked(invoke).mockResolvedValueOnce(undefined);
+
+  await expect(first.secrets.requestEntry("api")).resolves.toBe("saved");
+  await expect(first.secrets.requestEntry("api")).resolves.toBe("cancelled");
+  await expect(first.secrets.requestEntry("api")).rejects.toThrow(
+    "Another credential form is open",
+  );
+  await expect(first.secrets.clear("api")).resolves.toBeUndefined();
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ["plugin_host_secret_request_entry", target],
+    ["plugin_host_secret_request_entry", target],
+    ["plugin_host_secret_request_entry", target],
+    ["plugin_host_secret_clear", target],
+  ]);
+  await expect(first.secrets.requestEntry("other")).rejects.toThrow("declare");
+  await expect(undeclared.secrets.clear("api")).rejects.toThrow("declare");
+  expect(open).not.toHaveBeenCalled();
+
+  let finish!: (value: unknown) => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const waiting = first.secrets.requestEntry("api");
+  await first.fiber.dispose();
+  finish("saved");
+  await expect(waiting).rejects.toThrow("running");
+  await expect(first.secrets.clear("api")).rejects.toThrow("running");
+  vi.mocked(isTauri).mockReturnValue(false);
+  const other = await start("example.two", ["api"]);
+  await expect(other.secrets.requestEntry("api")).rejects.toThrow("desktop");
+  expect(invoke).toHaveBeenCalledTimes(5);
+});
