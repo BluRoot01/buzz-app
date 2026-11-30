@@ -2382,8 +2382,10 @@ it("offers Settings only what the agent's model policy allows, keeps a saved cho
 it("checks an owner-reviewed save against the agent's own model policy, and keeps its unchanged saved model", async () => {
   const model = "claude-opus-5-5";
   const key = "c".repeat(64);
-  // The policy applies to the selected community, or to the agent.
+  // The policy applies to the selected community, or to the agent, or to
+  // neither.
   let agentPolicy = false;
+  let noPolicy = false;
   const setup = new GooseSetup(
     fakeSpawn({
       providers: PROVIDERS,
@@ -2394,6 +2396,7 @@ it("checks an owner-reviewed save against the agent's own model policy, and keep
     true,
     {
       read: (asked) =>
+        !noPolicy &&
         (asked === undefined ? !agentPolicy : asked === key && agentPolicy)
           ? { providers: ["openrouter"] }
           : undefined,
@@ -2434,11 +2437,21 @@ it("checks an owner-reviewed save against the agent's own model policy, and keep
   // Its own policy doesn't allow it, but unchanged it still saves.
   agentPolicy = true;
   save.mockClear();
-  render(view(model));
+  const kept = render(view(model));
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ model })),
   );
+  kept.unmount();
+  // Without a policy, a saved model goose no longer lists is still refused.
+  noPolicy = true;
+  save.mockClear();
+  render(view("retired-model"));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(
+    await screen.findByText(/Choose an available Goose model/),
+  ).toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
 });
 
 it("says when a model policy leaves nothing on this computer to choose", async () => {

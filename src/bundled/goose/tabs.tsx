@@ -1613,10 +1613,12 @@ export function createTabs({
             throw new Error(
               "Clear the model and thinking overrides to use the target’s defaults.",
             );
-          // An unchanged saved model stays, even one its model policy
-          // doesn't allow, so the rest of its settings still save.
+          // Under a model policy, an unchanged saved model stays, even one
+          // the policy doesn't allow, so the rest of its settings still save.
           const unchanged =
-            next.provider === saved.provider && next.model === saved.model;
+            !!setup.policyFor(agent.key) &&
+            next.provider === saved.provider &&
+            next.model === saved.model;
           if (next.model && !routeOf(next.model) && !unchanged) {
             const provider =
               next.provider ||
