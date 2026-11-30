@@ -507,6 +507,50 @@ fn a_form_saves_only_through_its_gate_and_over_the_file_it_saw() {
 }
 
 #[test]
+fn an_owner_that_cant_take_a_save_is_unreadable_until_reset() {
+    let f = fixture();
+    let status = |slot: &SecretSlot| f.vault.status(A, &ns("p"), PLUGIN, slot).unwrap().0;
+    f.vault.save(A, &ns("p"), PLUGIN, &api(), VALUE).unwrap();
+    f.vault.clear(A, &ns("p"), PLUGIN, "api").unwrap();
+    // An empty vault with its key still saves.
+    assert_eq!(status(&api()), SlotState::Missing);
+    // Its key is lost: nothing can be saved, so no row is merely missing,
+    // whether the vault is empty or holds only other slots.
+    f.keys.delete(&account(A)).unwrap();
+    assert_eq!(status(&api()), SlotState::Unreadable);
+    assert_eq!(
+        f.vault.save(A, &ns("p"), PLUGIN, &api(), VALUE),
+        Err(Error::Unreadable)
+    );
+    let other = slot("other", "https://api.example.com");
+    f.vault.reset(A).unwrap();
+    f.vault.save(A, &ns("p"), PLUGIN, &other, VALUE).unwrap();
+    f.keys.put(A, b"not a key");
+    assert_eq!(status(&api()), SlotState::Unreadable);
+    // A store that only refuses for now is an error, not unreadable.
+    f.keys.refuse(A, StoreError::Denied);
+    assert_eq!(
+        f.vault.status(A, &ns("p"), PLUGIN, &api()).err(),
+        Some(Error::Store(StoreError::Denied))
+    );
+    f.keys.refuse.lock().unwrap().clear();
+
+    // Reset deletes nothing unless allowed at the moment it would start.
+    assert_eq!(
+        f.vault.reset_checked(A, &mut || {
+            assert_eq!(f.root.manage().err(), Some(Error::Busy));
+            assert!(f.keys.has(A));
+            Err(Error::Closed)
+        }),
+        Err(Error::Closed)
+    );
+    assert!(f.keys.has(A) && f.file(A).is_some());
+    f.vault.reset_checked(A, &mut || Ok(())).unwrap();
+    assert!(!f.keys.has(A) && f.file(A).is_none());
+    assert_eq!(status(&api()), SlotState::Missing);
+}
+
+#[test]
 fn a_form_closed_while_the_key_store_blocks_never_publishes() {
     let f = fixture();
     let (_, absent) = f.vault.status(A, &ns("p"), PLUGIN, &api()).unwrap();

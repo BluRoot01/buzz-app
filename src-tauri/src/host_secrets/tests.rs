@@ -174,6 +174,45 @@ impl Fixture {
             .ok()
             .map(|value| value.to_vec())
     }
+    /// Status, Open or Reset on its own task, as the main view would call it.
+    fn status_task(&self) -> tokio::task::JoinHandle<Result<SlotState, String>> {
+        let (secrets, manager, identity, revision) = (
+            self.secrets.clone(),
+            self.manager.clone(),
+            self.identity.clone(),
+            self.revision.clone(),
+        );
+        tokio::spawn(async move {
+            secrets
+                .status(manager, &identity, PLUGIN.into(), revision, "api".into())
+                .await
+        })
+    }
+    fn open_task(&self) -> tokio::task::JoinHandle<Result<Opened, String>> {
+        let (secrets, manager, identity, revision) = (
+            self.secrets.clone(),
+            self.manager.clone(),
+            self.identity.clone(),
+            self.revision.clone(),
+        );
+        tokio::spawn(async move {
+            secrets
+                .open(manager, &identity, PLUGIN.into(), revision, "api".into())
+                .await
+        })
+    }
+    async fn key_waits(&self, readers: usize) {
+        while self.keys.waiting() < readers {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    fn has_key(&self) -> bool {
+        self.keys
+            .items
+            .lock()
+            .unwrap()
+            .contains_key(&secret_vault::account(&self.viewer))
+    }
     async fn idle(&self) {
         let until = tokio::time::Instant::now() + Duration::from_secs(10);
         while self.secrets.running() > 0 {
@@ -394,7 +433,7 @@ async fn forms_open_only_where_their_webview_is_verified_private() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stuck_workers_are_bounded_and_every_one_is_reclaimed() {
-    let f = fixture_with(Mode::Packaged, Duration::from_millis(200));
+    let f = fixture();
     for round in 0..256 {
         let (session, context) = f.form().await;
         if round % 2 == 0 {
@@ -410,27 +449,16 @@ async fn stuck_workers_are_bounded_and_every_one_is_reclaimed() {
     assert_eq!(f.saved().as_deref(), Some(&b"value-255"[..]));
     f.keys.hold(true);
     let mut stuck = Vec::new();
-    for _ in 0..WORKERS {
-        stuck.push(tokio::spawn({
-            let (secrets, manager, identity, revision) = (
-                f.secrets.clone(),
-                f.manager.clone(),
-                f.identity.clone(),
-                f.revision.clone(),
-            );
-            async move {
-                secrets
-                    .status(manager, &identity, PLUGIN.into(), revision, "api".into())
-                    .await
-            }
-        }));
-    }
-    for status in stuck {
-        assert_eq!(status.await.unwrap(), Err(LATE.into()));
+    for worker in 0..WORKERS {
+        stuck.push(f.status_task());
+        f.key_waits(worker + 1).await;
     }
     assert_eq!(f.secrets.running(), WORKERS);
     assert_eq!(f.status().await, Err(BUSY.into()));
     f.keys.hold(false);
+    for status in stuck {
+        assert_eq!(status.await.unwrap(), Ok(SlotState::Saved));
+    }
     f.idle().await;
     assert_eq!(f.status().await, Ok(SlotState::Saved));
 }
@@ -463,12 +491,30 @@ async fn clear_and_reset_remove_only_what_they_name() {
     f.submit(&session, &context.token, "mine").await.unwrap();
     f.secrets.reset(&f.identity).await.unwrap();
     assert_eq!(f.status().await, Ok(SlotState::Missing));
-    assert!(!f
-        .keys
+    assert!(!f.has_key());
+    // Cleared to an empty vault, then its key is lost: Reset, not Set.
+    let (session, context) = f.form().await;
+    f.submit(&session, &context.token, "mine").await.unwrap();
+    f.secrets
+        .clear(
+            f.manager.clone(),
+            &f.identity,
+            PLUGIN.into(),
+            f.revision.clone(),
+            "api".into(),
+        )
+        .await
+        .unwrap();
+    f.keys
         .items
         .lock()
         .unwrap()
-        .contains_key(&secret_vault::account(&f.viewer)));
+        .remove(&secret_vault::account(&f.viewer));
+    assert_eq!(f.status().await, Ok(SlotState::Unreadable));
+    assert_eq!(f.open().await.err(), Some(UNREADABLE.into()));
+    f.secrets.reset(&f.identity).await.unwrap();
+    assert_eq!(f.status().await, Ok(SlotState::Missing));
+    f.form().await;
     assert_eq!(
         f.vault
             .read(&other, &f.namespace, PLUGIN, &slot)
@@ -476,6 +522,95 @@ async fn clear_and_reset_remove_only_what_they_name() {
             .as_slice(),
         b"theirs"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn closing_buzz_cancels_a_form_still_being_opened() {
+    let f = fixture();
+    f.vault
+        .save(&f.viewer, &f.namespace, PLUGIN, &f.slot, b"old")
+        .unwrap();
+    f.keys.hold(true);
+    let first = f.open_task();
+    f.key_waits(1).await;
+    // Main closes or hides while the form's status is still being read.
+    f.secrets.retire(Retire::All);
+    // A form opened after that one isn't erased when the old one gives up.
+    let second = f.open_task();
+    f.key_waits(2).await;
+    f.keys.hold(false);
+    assert_eq!(first.await.unwrap().err(), Some(GONE.into()));
+    let Ok(Opened::New(session)) = second.await.unwrap() else {
+        panic!("the newer form didn't open");
+    };
+    assert!(f.secrets.0.state().current.is_some());
+    f.secrets.ready(&session, true).unwrap();
+    let context = f.context(&session).await.unwrap();
+    f.submit(&session, &context.token, "new").await.unwrap();
+    assert_eq!(f.saved().as_deref(), Some(&b"new"[..]));
+    // A management change for the plugin cancels an opening the same way.
+    f.keys.hold(true);
+    let opening = f.open_task();
+    f.key_waits(1).await;
+    f.secrets.retire(Retire::Plugin(PLUGIN));
+    f.keys.hold(false);
+    assert_eq!(opening.await.unwrap().err(), Some(GONE.into()));
+    assert!(f.secrets.0.state().current.is_none());
+    assert!(f.secrets.0.state().opening.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn status_read_across_a_management_or_identity_change_isnt_current() {
+    let f = fixture();
+    f.vault
+        .save(&f.viewer, &f.namespace, PLUGIN, &f.slot, b"old")
+        .unwrap();
+    // Another copy of Buzz replaces the plugin registry, even with the same
+    // bytes, while the vault is being read.
+    f.keys.hold(true);
+    let status = f.status_task();
+    f.key_waits(1).await;
+    let registry = f.manager.storage_root().join("registry.json");
+    let copy = registry.with_extension("json.copy");
+    std::fs::copy(&registry, &copy).unwrap();
+    std::fs::rename(&copy, &registry).unwrap();
+    f.keys.hold(false);
+    assert!(status.await.unwrap().is_err());
+    assert_eq!(f.status().await, Ok(SlotState::Saved));
+    // The identity signs out while the vault is being read.
+    f.keys.hold(true);
+    let status = f.status_task();
+    f.key_waits(1).await;
+    f.identity.close();
+    f.keys.hold(false);
+    assert_eq!(status.await.unwrap(), Err(GONE.into()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reset_retired_before_it_deletes_deletes_nothing() {
+    let f = fixture();
+    f.vault
+        .save(&f.viewer, &f.namespace, PLUGIN, &f.slot, b"old")
+        .unwrap();
+    let (session, _) = f.form().await;
+    // Running credential work holds Reset back; the main document reloads
+    // before Reset reaches the key.
+    f.keys.hold(true);
+    let reading = f.status_task();
+    f.key_waits(1).await;
+    let reset = {
+        let (secrets, identity) = (f.secrets.clone(), f.identity.clone());
+        tokio::spawn(async move { secrets.reset(&identity).await })
+    };
+    while *session.phase() != Phase::Retired {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    f.secrets.page_load();
+    f.keys.hold(false);
+    assert_eq!(reset.await.unwrap(), Err(RELOADED.into()));
+    let _ = reading.await;
+    assert!(f.has_key());
+    assert_eq!(f.saved().as_deref(), Some(&b"old"[..]));
 }
 
 #[test]

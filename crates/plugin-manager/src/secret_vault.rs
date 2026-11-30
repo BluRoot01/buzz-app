@@ -870,8 +870,9 @@ impl Vault {
 
     /// What `slot` holds under its current policy, and the owner's vault file
     /// as it was. A saved row is authenticated with its key, which is then
-    /// dropped; nothing is created. Busy, signing out and the like are errors,
-    /// never missing.
+    /// dropped; nothing is created. An owner that has saved before is missing
+    /// a row only while a save could add it; otherwise it's unreadable, so
+    /// Reset is offered. Busy, signing out and the like are errors.
     pub fn status(
         &self,
         viewer: &str,
@@ -885,27 +886,45 @@ impl Vault {
         };
         let (seen, owner) = self.root.read_owner_seen(viewer)?;
         let owner = match owner {
-            Ok(Some(owner)) => owner,
-            Ok(None) => return Ok((SlotState::Missing, seen)),
+            Ok(owner) => owner,
             Err(Error::Invalid(_)) => return Ok((SlotState::Unreadable, seen)),
             Err(error) => return Err(error),
         };
-        let Some(entry) = owner.entries.iter().find(|e| {
-            e.namespace == namespace
-                && e.plugin == plugin
-                && e.slot == slot.id
-                && e.policy_hash == slot.policy_hash()
-        }) else {
-            return Ok((SlotState::Missing, seen));
-        };
-        let readable = self.read_key(viewer).and_then(|kek| {
-            owner.verify(&kek)?;
-            kek.open(&owner.entry_aad(entry), &entry.nonce, &entry.ciphertext)
+        let entry = owner.as_ref().and_then(|owner| {
+            owner.entries.iter().find(|e| {
+                e.namespace == namespace
+                    && e.plugin == plugin
+                    && e.slot == slot.id
+                    && e.policy_hash == slot.policy_hash()
+            })
         });
+        let readable = match (&owner, entry) {
+            (Some(owner), Some(entry)) => self.read_key(viewer).and_then(|kek| {
+                owner.verify(&kek)?;
+                kek.open(&owner.entry_aad(entry), &entry.nonce, &entry.ciphertext)
+                    .map(|_| SlotState::Saved)
+            }),
+            (owner, _) => self
+                .writable(viewer, owner.as_ref())
+                .map(|()| SlotState::Missing),
+        };
         match readable {
-            Ok(_) => Ok((SlotState::Saved, seen)),
+            Ok(state) => Ok((state, seen)),
             Err(Error::Unreadable) => Ok((SlotState::Unreadable, seen)),
             Err(error) => Err(error),
+        }
+    }
+    /// Whether a save could add a row for this registered owner, as
+    /// [`Self::save_checked`] decides it, without creating anything.
+    fn writable(&self, viewer: &str, owner: Option<&OwnerFile>) -> Result<()> {
+        match owner {
+            Some(owner) => owner.verify(&self.read_key(viewer)?),
+            None => match self.keys.read(&account(viewer)) {
+                Ok(bytes) => Kek::decode(&bytes).map(drop),
+                Err(StoreError::Absent) if self.root.temps(viewer)?.is_empty() => Ok(()),
+                Err(StoreError::Absent | StoreError::Corrupt) => Err(Error::Unreadable),
+                Err(error) => Err(Error::Store(error)),
+            },
         }
     }
 
@@ -1044,9 +1063,19 @@ impl Vault {
     /// Delete `viewer`'s key, then every credential it saved in this build,
     /// across profiles. No new key is made until the next save.
     pub fn reset(&self, viewer: &str) -> Result<()> {
+        self.reset_checked(viewer, &mut || Ok(()))
+    }
+    /// [`Self::reset`], deleting anything only once `proceed`, called with
+    /// every lock held and right before the key is deleted, allows it.
+    pub fn reset_checked(
+        &self,
+        viewer: &str,
+        proceed: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
         let _admitted = self.admit()?;
         let _owner = self.owner(viewer, true, true)?;
         let temps = self.root.temps(viewer)?;
+        proceed()?;
         self.root.retire(self.keys.as_ref(), viewer, &temps)
     }
 }

@@ -52,6 +52,8 @@ const NO_IDENTITY: &str = "Set up your identity first";
 const LATE: &str = "Buzz couldn't confirm the result in time; check the credential's status";
 const FAILED: &str = "Credential work stopped unexpectedly; check the credential's status";
 const UNREADABLE: &str = "The saved credential can't be read; reset saved plugin credentials first";
+const RESET_UNFINISHED: &str =
+    "Reset may not have finished; check the status of saved plugin credentials";
 const VALUE: &str = "A credential must be 1–512 visible ASCII characters, with no spaces";
 
 /// Why native entry can't run in this build, if it can't.
@@ -143,7 +145,28 @@ struct State {
     paused: usize,
     /// Main document generation; a new document invalidates every session.
     page: u64,
+    /// A form being opened, before it has a session.
+    opening: Option<Arc<Reservation>>,
     current: Option<Arc<Session>>,
+}
+
+/// What a form being opened is for, so retirement can cancel it.
+struct Reservation {
+    plugin: String,
+}
+/// Holds a reservation until the form has a session; leaves a newer one alone.
+struct Reserved<'a>(&'a HostSecrets, Arc<Reservation>);
+impl Drop for Reserved<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0 .0.state();
+        if state
+            .opening
+            .as_ref()
+            .is_some_and(|r| Arc::ptr_eq(r, &self.1))
+        {
+            state.opening = None;
+        }
+    }
 }
 
 struct Owner {
@@ -192,6 +215,7 @@ impl HostSecrets {
                 stopped: false,
                 paused: 0,
                 page: 0,
+                opening: None,
                 current: None,
             }),
             workers: Mutex::new(0),
@@ -212,6 +236,13 @@ impl HostSecrets {
     pub(crate) fn retire(&self, what: Retire<'_>) {
         let session = {
             let mut state = self.0.state();
+            if state
+                .opening
+                .as_ref()
+                .is_some_and(|r| !matches!(what, Retire::Plugin(id) if r.plugin != id))
+            {
+                state.opening = None;
+            }
             match (&state.current, what) {
                 (Some(session), Retire::Plugin(id)) if session.target.id != id => None,
                 (Some(_), _) => state.current.take(),
@@ -265,16 +296,20 @@ impl HostSecrets {
     ) -> Result<SlotState, String> {
         let (viewer, page) = self.admit(identity)?;
         let (vault, namespace) = self.vault()?;
-        let state = self
-            .run(move || {
+        let state = {
+            let viewer = viewer.clone();
+            self.run(move || {
                 let target = manager.credential_target(&id, &revision, &slot, &viewer)?;
-                vault
+                let (state, _) = vault
                     .status(&viewer, &namespace, &target.id, &target.slot)
-                    .map(|(state, _)| state)
-                    .map_err(String::from)
+                    .map_err(String::from)?;
+                // Management may have changed the plugin while the vault was read.
+                manager.credential_current(&target, &viewer)?;
+                Ok::<_, String>(state)
             })
-            .await??;
-        self.still(page)?;
+            .await??
+        };
+        self.current_for(page, &viewer, identity)?;
         Ok(state)
     }
 
@@ -295,9 +330,10 @@ impl HostSecrets {
             }
         }
         let (viewer, page) = self.admit(identity)?;
-        if let Some(opened) = self.existing(&id, &revision, &slot, &viewer, page)? {
-            return Ok(opened);
-        }
+        let reserved = match self.reserve(&id, &revision, &slot, &viewer, page)? {
+            Ok(reserved) => reserved,
+            Err(opened) => return Ok(opened),
+        };
         let (vault, namespace) = self.vault()?;
         let found = {
             let viewer = viewer.clone();
@@ -307,6 +343,7 @@ impl HostSecrets {
                 let (state, seen) = vault
                     .status(&viewer, &namespace, &target.id, &target.slot)
                     .map_err(String::from)?;
+                manager.credential_current(&target, &viewer)?;
                 Ok::<_, String>((target, state, seen))
             })
             .await??
@@ -315,6 +352,7 @@ impl HostSecrets {
         if state == SlotState::Unreadable {
             return Err(UNREADABLE.into());
         }
+        self.owns_viewer(&viewer, identity)?;
         let mut current = self.0.state();
         if current.stopped || current.paused > 0 {
             return Err(STOPPED.into());
@@ -322,13 +360,15 @@ impl HostSecrets {
         if current.page != page {
             return Err(RELOADED.into());
         }
-        if let Some(session) = &current.current {
-            return if session.is(&id, &revision, &slot, &viewer, page) {
-                Ok(Opened::Existing(session.label.clone()))
-            } else {
-                Err("Another credential form is open".into())
-            };
+        // Retired while its status was read: Close, a new document or management.
+        if !current
+            .opening
+            .as_ref()
+            .is_some_and(|r| Arc::ptr_eq(r, &reserved.1))
+        {
+            return Err(GONE.into());
         }
+        current.opening = None;
         let session = Arc::new(Session {
             label: format!("{LABEL_PREFIX}{}", uuid::Uuid::new_v4()),
             token: token()?,
@@ -344,21 +384,32 @@ impl HostSecrets {
         current.current = Some(session.clone());
         Ok(Opened::New(session))
     }
-    fn existing(
+    /// Reserve the one form before any wait, so retirement can cancel it;
+    /// or name the form already open for exactly this target.
+    fn reserve(
         &self,
         id: &str,
         revision: &str,
         slot: &str,
         viewer: &str,
         page: u64,
-    ) -> Result<Option<Opened>, String> {
-        match &self.0.state().current {
+    ) -> Result<Result<Reserved<'_>, Opened>, String> {
+        let mut state = self.0.state();
+        match &state.current {
             Some(session) if session.is(id, revision, slot, viewer, page) => {
-                Ok(Some(Opened::Existing(session.label.clone())))
+                return Ok(Err(Opened::Existing(session.label.clone())));
             }
-            Some(_) => Err("Another credential form is open".into()),
-            None => Ok(None),
+            Some(_) => return Err("Another credential form is open".into()),
+            None => {}
         }
+        if state.opening.is_some() {
+            return Err("Another credential form is open".into());
+        }
+        let reservation = Arc::new(Reservation {
+            plugin: id.to_owned(),
+        });
+        state.opening = Some(reservation.clone());
+        Ok(Ok(Reserved(self, reservation)))
     }
     /// How to close `session`'s view; runs at once if it's already retired.
     pub(crate) fn on_close(&self, session: &Session, close: impl FnOnce() + Send + 'static) {
@@ -578,14 +629,9 @@ impl HostSecrets {
                             return Err(secret_vault::Error::Closed);
                         }
                         // The state lock orders this against a new main document.
-                        let state = owner.0.state();
-                        if state.stopped
-                            || state.paused > 0
-                            || state.page != page
-                            || owner.viewer(&identity).ok() != Some(viewer.clone())
-                        {
-                            return Err(secret_vault::Error::Closed);
-                        }
+                        let _state = owner
+                            .current_locked(page, &viewer, &identity)
+                            .map_err(|_| secret_vault::Error::Closed)?;
                         publish()
                     },
                 )
@@ -601,9 +647,28 @@ impl HostSecrets {
         let (vault, _) = self.vault()?;
         self.retire(Retire::All);
         self.drain().await;
-        self.still(page)?;
-        self.run(move || vault.reset(&viewer).map_err(String::from))
-            .await?
+        let (owner, identity) = (self.clone(), identity.clone());
+        self.run(move || {
+            let mut refused = None;
+            let mut begun = false;
+            // Checked with every lock held, right before the key is deleted;
+            // nothing is held across the deletion itself.
+            let reset = vault.reset_checked(&viewer, &mut || {
+                if let Err(error) = owner.current_locked(page, &viewer, &identity) {
+                    refused = Some(error);
+                    return Err(secret_vault::Error::Closed);
+                }
+                begun = true;
+                Ok(())
+            });
+            match (reset, refused) {
+                (Ok(()), _) => Ok(()),
+                (Err(_), Some(refused)) => Err(refused),
+                (Err(_), None) if begun => Err(RESET_UNFINISHED.into()),
+                (Err(error), None) => Err(error.to_string()),
+            }
+        })
+        .await?
     }
 
     fn admit(&self, identity: &IdentityHost) -> Result<(String, u64), String> {
@@ -619,15 +684,26 @@ impl HostSecrets {
     fn viewer(&self, identity: &IdentityHost) -> Result<String, String> {
         identity.current_viewer()?.ok_or_else(|| NO_IDENTITY.into())
     }
-    fn still(&self, page: u64) -> Result<(), String> {
+    /// Admission is open, `page` is the main document and `viewer` the
+    /// identity; holding the result orders work against retirement.
+    fn current_locked(
+        &self,
+        page: u64,
+        viewer: &str,
+        identity: &IdentityHost,
+    ) -> Result<MutexGuard<'_, State>, String> {
         let state = self.0.state();
         if state.stopped || state.paused > 0 {
-            Err(STOPPED.into())
-        } else if state.page != page {
-            Err(RELOADED.into())
-        } else {
-            Ok(())
+            return Err(STOPPED.into());
         }
+        if state.page != page {
+            return Err(RELOADED.into());
+        }
+        self.owns_viewer(viewer, identity)?;
+        Ok(state)
+    }
+    fn current_for(&self, page: u64, viewer: &str, identity: &IdentityHost) -> Result<(), String> {
+        self.current_locked(page, viewer, identity).map(drop)
     }
     /// The session is current for this page and admission is open.
     fn is_current(&self, session: &Arc<Session>) -> bool {
@@ -642,8 +718,11 @@ impl HostSecrets {
     }
     /// The identity that opened the form is still the current one.
     fn owns(&self, session: &Session, identity: &IdentityHost) -> Result<(), String> {
+        self.owns_viewer(&session.viewer, identity)
+    }
+    fn owns_viewer(&self, viewer: &str, identity: &IdentityHost) -> Result<(), String> {
         match identity.current_viewer() {
-            Ok(Some(viewer)) if viewer == session.viewer => Ok(()),
+            Ok(Some(current)) if current == viewer => Ok(()),
             _ => Err(GONE.into()),
         }
     }

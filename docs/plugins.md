@@ -81,9 +81,9 @@ slot's current policy, not that the credential works.
 The value is typed into a separate private window that Buzz opens itself. It
 loads only its own built page, with no plugins, app code or network access, and
 only that window can save. The main window never sees the value. Cancel, closing
-the window, or a plugin change before the save finishes leaves the old value as
-it was. If Buzz can't confirm a save finished, it says so; check the status
-rather than saving again.
+the window, or a plugin change before the new value is written leaves the old
+value as it was; once it's written, it stays. If Buzz can't confirm a save or
+Reset finished, it says so; check the status rather than trying again.
 
 - The window opens only in a packaged build, debug or release, never from the
   development server, and not while automation is attached. On Windows it
