@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { useRef, useState, type ReactElement } from "react";
 import type { SidebarSectionBodyProps } from "../../features/channel-navigation/sidebar-sections-service";
 import type { Navigation } from "../../features/navigation/controller";
 import { useRelayConnection } from "../../features/relay/react";
@@ -41,6 +41,16 @@ export function ActivityCard({
   const connection = useRelayConnection(relay);
   const layout = useActivityLayout();
   const sender = useActivitySender();
+  // A filter with fewer rows would shrink the card, and the sidebar, scrolled
+  // past it, would jump up to its new end. The card keeps the height it had
+  // when you switched, so the filter stays under your pointer.
+  const rows = useRef<HTMLDivElement>(null);
+  const [floor, setFloor] = useState<number>();
+  const choose = (next: FeedSender) => {
+    const height = rows.current?.offsetHeight;
+    if (height) setFloor((kept) => Math.max(kept ?? 0, height));
+    selectActivitySender(next);
+  };
   const { viewer, scope } = connection;
   if (
     connection.status !== "ready" ||
@@ -62,28 +72,30 @@ export function ActivityCard({
           size="sm"
           label="Whose activity"
           value={sender}
-          onValueChange={selectActivitySender}
+          onValueChange={choose}
           items={senders}
         />
       </div>
-      <ActivityFeed
-        key={`${scope}:${connection.generation}`}
-        session={connection.session}
-        scope={{
-          viewer,
-          communityOrigin: scope.slice(0, -(viewer.length + 1)),
-        }}
-        navigator={navigator}
-        isOpen={isOpen}
-        sender={sender}
-        unreadFirst
-        compact={layout !== "default"}
-        previews={layout === "default2"}
-        showTime={false}
-        // Past the card's 50 rows, the rest are on the Activity page, which
-        // stays open to links even when its sidebar entry is hidden.
-        onSeeAll={() => void navigator.open(inboxRouteTarget({}))}
-      />
+      <div ref={rows} style={floor ? { minHeight: floor } : undefined}>
+        <ActivityFeed
+          key={`${scope}:${connection.generation}`}
+          session={connection.session}
+          scope={{
+            viewer,
+            communityOrigin: scope.slice(0, -(viewer.length + 1)),
+          }}
+          navigator={navigator}
+          isOpen={isOpen}
+          sender={sender}
+          unreadFirst
+          compact={layout !== "default"}
+          previews={layout === "default2"}
+          showTime={false}
+          // Past the card's 50 rows, the rest are on the Activity page, which
+          // stays open to links even when its sidebar entry is hidden.
+          onSeeAll={() => void navigator.open(inboxRouteTarget({}))}
+        />
+      </div>
     </>
   );
 }
