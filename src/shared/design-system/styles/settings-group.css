@@ -118,8 +118,13 @@
       content: none;
     }
   }
+  /* Full-width children draw their divider at the same inset as other rows. */
   .buzz-settings-group[data-layout="rows"] {
-    > * + .buzz-accordion[data-variant="popout"],
+    > *
+      + :is(
+        .buzz-preference-row-action,
+        .buzz-accordion[data-variant="popout"]
+      ),
     > .buzz-accordion[data-variant="popout"]
       + :is(.buzz-accordion[data-variant="settings"], .buzz-preference-row) {
       position: relative;

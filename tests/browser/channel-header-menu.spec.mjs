@@ -134,17 +134,6 @@ test("header actions use the full-size menu and retain pane/dialog focus owners"
     name: "Edit description",
     exact: true,
   });
-  const descriptionRegion = descriptionEdit.locator("xpath=..");
-  await descriptionEdit.scrollIntoViewIfNeeded();
-  const descriptionBox = await descriptionRegion.boundingBox();
-  // Clicking description prose never opens the editor.
-  await page.mouse.click(
-    descriptionBox.x + 12,
-    descriptionBox.y + descriptionBox.height / 2,
-  );
-  await expect(
-    page.getByRole("dialog", { name: "Edit channel details", exact: true }),
-  ).toHaveCount(0);
   await descriptionEdit.click();
   const descriptionDialog = page.getByRole("dialog", {
     name: "Edit channel details",

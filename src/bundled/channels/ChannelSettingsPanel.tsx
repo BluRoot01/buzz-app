@@ -28,14 +28,10 @@ import {
   GearIcon,
   CircleNotchIcon,
   CaretRightIcon,
-  ClockIcon,
   CopyIcon,
-  EyeIcon,
-  GlobeIcon,
   LockIcon,
   PencilSimpleIcon,
   SparklesIcon,
-  UsersIcon,
 } from "../../shared/design-system/icons/index";
 import { Button } from "../../shared/design-system/ui/Button";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
@@ -57,6 +53,9 @@ import { writeClipboardText } from "../../shared/clipboard";
 import { diagnosticsAvailable } from "../../features/developer/mode";
 
 const MAX_DATE_SECONDS = 8_640_000_000_000;
+const editPencil = (
+  <PencilSimpleIcon size={16} className="text-subtle" aria-hidden="true" />
+);
 
 function formatCreatedDate(unixSeconds: number): string | undefined {
   if (
@@ -129,6 +128,7 @@ export function ChannelSettingsPanel({
 }) {
   const tabbed = !!usePanelTabHost();
   const header = useRef<HTMLDivElement>(null);
+  const descriptionEditButton = useRef<HTMLButtonElement>(null);
   const panelId = useId();
   useEffect(() => {
     if (tabbed) return;
@@ -153,7 +153,9 @@ export function ChannelSettingsPanel({
     const showDescription =
       !!channel &&
       channel.channelType !== "solo" &&
-      channel.channelType !== "dm";
+      channel.channelType !== "dm" &&
+      !!(channel.description || edit);
+    const canEditDescription = !!edit && !edit.pending;
     const subtitle = channel ? channelSubtitle(channel) : undefined;
     const showAccess =
       !!channel?.visibility &&
@@ -231,57 +233,78 @@ export function ChannelSettingsPanel({
           >
             {channel && (
               <>
-                <div className={styles.settingsHeroCard}>
-                  <div className={styles.settingsIdentity}>
-                    <span className={styles.settingsIcon}>
-                      <ChannelIcon size={20} aria-hidden="true" />
-                    </span>
-                    <div className={styles.settingsHeroCopy}>
-                      <h3
-                        className={`text-heading text-primary ${styles.settingsTitle}`}
-                        aria-label={channel.name}
+                <div className={styles.settingsIdentity}>
+                  <span className={styles.settingsIcon}>
+                    <ChannelIcon size={32} aria-hidden="true" />
+                  </span>
+                  <h3
+                    className={`text-heading text-primary ${styles.settingsTitle}`}
+                    aria-label={channel.name}
+                  >
+                    {edit ? (
+                      <button
+                        type="button"
+                        className={styles.settingsTitleAction}
+                        aria-label="Edit channel name"
+                        disabled={edit.pending}
+                        aria-busy={edit.pending}
+                        aria-description={channel.name}
+                        aria-haspopup="dialog"
+                        onClick={(event) => edit.open(event.currentTarget)}
                       >
-                        {edit ? (
-                          <button
-                            type="button"
-                            className={styles.settingsTitleAction}
-                            aria-label="Edit channel name"
-                            disabled={edit.pending}
-                            aria-busy={edit.pending}
-                            aria-description={channel.name}
-                            aria-haspopup="dialog"
-                            onClick={(event) => edit.open(event.currentTarget)}
+                        <span>
+                          {channel.name}
+                          {"\u2060"}
+                          <span
+                            className={styles.settingsTitlePencil}
+                            aria-hidden="true"
                           >
-                            <span>
-                              {channel.name}
-                              {"\u2060"}
-                              <span
-                                className={styles.settingsTitlePencil}
-                                aria-hidden="true"
-                              >
-                                {edit.pending ? (
-                                  <CircleNotchIcon
-                                    size={16}
-                                    className="motion-safe:animate-spin"
-                                  />
-                                ) : (
-                                  <PencilSimpleIcon size={16} />
-                                )}
-                              </span>
-                            </span>
-                          </button>
-                        ) : (
-                          channel.name
-                        )}
-                      </h3>
-                      {subtitle && (
-                        <p className={styles.settingsHeroMeta}>{subtitle}</p>
-                      )}
-                    </div>
-                  </div>
+                            {edit.pending ? (
+                              <CircleNotchIcon
+                                size={16}
+                                className="motion-safe:animate-spin"
+                              />
+                            ) : (
+                              editPencil
+                            )}
+                          </span>
+                        </span>
+                      </button>
+                    ) : (
+                      channel.name
+                    )}
+                  </h3>
                   {showDescription && (
-                    <div className={styles.settingsHeroDescription}>
-                      <div className={styles.settingsDescription}>
+                    <div
+                      className={styles.settingsHeroDescription}
+                      data-editable={edit ? "" : undefined}
+                    >
+                      {/* biome-ignore lint/a11y/useKeyWithClickEvents: The adjacent edit button is the keyboard path for this pointer shortcut. */}
+                      {/* biome-ignore lint/a11y/noStaticElementInteractions: Keep the description and its Markdown controls outside the edit button. */}
+                      <div
+                        className={styles.settingsDescription}
+                        data-editable={canEditDescription || undefined}
+                        onClick={
+                          canEditDescription
+                            ? (event) => {
+                                const { currentTarget, target } = event;
+                                // Links, Markdown controls, and text selection keep their own behavior.
+                                if (
+                                  event.defaultPrevented ||
+                                  !(target instanceof Element) ||
+                                  !currentTarget.contains(target) ||
+                                  target.closest(
+                                    'a, button, input, [role="link"], [role="button"]',
+                                  ) ||
+                                  currentTarget.ownerDocument.getSelection()
+                                    ?.isCollapsed === false
+                                )
+                                  return;
+                                descriptionEditButton.current?.click();
+                              }
+                            : undefined
+                        }
+                      >
                         {channel.description && session && onOpenLink ? (
                           <ChannelDescription
                             channelId={channel.id}
@@ -303,6 +326,7 @@ export function ChannelSettingsPanel({
                       </div>
                       {edit && (
                         <IconButton
+                          ref={descriptionEditButton}
                           aria-label="Edit description"
                           title="Edit description"
                           variant="ghost"
@@ -311,13 +335,16 @@ export function ChannelSettingsPanel({
                           aria-haspopup="dialog"
                           loading={edit.pending}
                           disabled={edit.pending}
-                          icon={<PencilSimpleIcon size={14} />}
+                          icon={editPencil}
                           onClick={(event) =>
                             edit.open(event.currentTarget, "description")
                           }
                         />
                       )}
                     </div>
+                  )}
+                  {subtitle && (
+                    <p className={styles.settingsHeroMeta}>{subtitle}</p>
                   )}
                 </div>
                 {(channel.members ||
@@ -327,7 +354,6 @@ export function ChannelSettingsPanel({
                   <SettingsGroup>
                     {channel.members && (
                       <SettingsRow
-                        icon={<UsersIcon size={16} />}
                         label="Members"
                         value={String(channel.members.length)}
                         onOpen={openMembers}
@@ -345,7 +371,6 @@ export function ChannelSettingsPanel({
                     )}
                     {showDuration && (
                       <SettingsRow
-                        icon={<ClockIcon size={16} />}
                         label="Duration"
                         value={durationValue}
                         actionLabel="Edit"
@@ -527,12 +552,6 @@ function ChannelDescription({
   );
 }
 
-const accessIcons = {
-  public: GlobeIcon,
-  "view-only": EyeIcon,
-  private: LockIcon,
-} as const;
-
 /** Shows who can access the channel; Members changes it for people who can edit. */
 function AccessRow({
   access,
@@ -543,37 +562,41 @@ function AccessRow({
   canChange: boolean;
   onOpen(trigger: HTMLButtonElement): void;
 }) {
-  const Icon = accessIcons[access];
   const { label } = generalAccessOptions[access];
   return (
     <SettingsRow
-      icon={<Icon size={16} />}
       label="Access"
       value={label}
+      valueIcon={
+        access === "private" ? (
+          <LockIcon size={14} aria-hidden="true" />
+        ) : undefined
+      }
       actionLabel="Change"
       onOpen={canChange ? onOpen : undefined}
     />
   );
 }
 
-/** Shared icon-led row; becomes a whole-row action button when `onOpen` is supplied. */
+/** Displays a setting and makes the whole row actionable when it can open a dialog. */
 function SettingsRow({
-  icon,
   label,
   value,
+  valueIcon,
   actionLabel,
   loading = false,
   onOpen,
 }: {
-  icon: ReactNode;
   label: string;
   value: string;
+  valueIcon?: ReactNode;
   actionLabel?: string | undefined;
   loading?: boolean | undefined;
   onOpen?: ((trigger: HTMLButtonElement) => void) | undefined;
 }) {
   const trailing = (
     <span className={styles.settingsRowValue}>
+      {valueIcon}
       <span>{value}</span>
       {onOpen && (
         <span className={styles.settingsRowChevron} aria-hidden="true">
@@ -587,11 +610,10 @@ function SettingsRow({
     </span>
   );
   if (!onOpen) {
-    return <PreferenceRow icon={icon} title={label} trailing={trailing} />;
+    return <PreferenceRow title={label} trailing={trailing} />;
   }
   return (
     <PreferenceRow
-      icon={icon}
       title={label}
       loading={loading}
       aria-label={

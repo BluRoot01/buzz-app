@@ -1,8 +1,6 @@
 import type { ChannelSummary } from "../../features/relay/contracts";
 import type { ChannelLifecycleAction } from "../../features/relay/channel-lifecycle-protocol";
 import { Button } from "../../shared/design-system/ui/Button";
-import { PreferenceRow } from "../../shared/design-system/ui/PreferenceRow";
-import { SettingsGroup } from "../../shared/design-system/ui/SettingsGroup";
 import {
   ArchiveIcon,
   SignOutIcon,
@@ -63,34 +61,35 @@ export function ChannelLifecycleActions({
   if (!permissions?.canLeave && !canToggleArchive && !permissions?.canDelete)
     return null;
   return (
-    <SettingsGroup>
+    <div className={styles.settingsLifecycleActions}>
       {permissions.canLeave && (
-        <PreferenceRow
-          icon={<SignOutIcon size={16} />}
-          title={`Leave ${noun}`}
-          onClick={(event) => choose("leave", event.currentTarget)}
-        />
+        <Button onClick={(event) => choose("leave", event.currentTarget)}>
+          <SignOutIcon size={16} aria-hidden="true" />
+          Leave {noun}
+        </Button>
       )}
       {canToggleArchive && (
-        <PreferenceRow
-          icon={<ArchiveIcon size={16} />}
-          title={`${permissions.canUnarchive ? "Unarchive" : "Archive"} ${noun}`}
+        <Button
           onClick={(event) =>
             choose(
               permissions.canUnarchive ? "unarchive" : "archive",
               event.currentTarget,
             )
           }
-        />
+        >
+          <ArchiveIcon size={16} aria-hidden="true" />
+          {permissions.canUnarchive ? "Unarchive" : "Archive"} {noun}
+        </Button>
       )}
       {permissions.canDelete && (
-        <PreferenceRow
-          icon={<TrashIcon size={16} />}
-          title={`Delete ${noun}`}
-          tone="danger"
+        <Button
+          variant="destructive"
           onClick={(event) => choose("delete", event.currentTarget)}
-        />
+        >
+          <TrashIcon size={16} aria-hidden="true" />
+          Delete {noun}
+        </Button>
       )}
-    </SettingsGroup>
+    </div>
   );
 }

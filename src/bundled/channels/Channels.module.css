@@ -655,22 +655,14 @@ details:not([open]) > summary .sectionChevron {
   line-height: var(--text-body-sm--line-height);
   letter-spacing: var(--text-body-sm--letter-spacing);
 }
-.settingsHeroCard {
-  border: 1px solid var(--border-standard);
-  border-radius: var(--radius-card);
-  background: var(--surface-panel);
-  overflow: hidden;
-}
 .settingsIdentity {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-4);
+  gap: var(--space-1);
+  padding-block: var(--space-5);
+  text-align: center;
   overflow-wrap: anywhere;
-}
-.settingsHeroCopy {
-  min-width: 0;
-  flex: 1;
 }
 .settingsTitle {
   max-width: 100%;
@@ -678,12 +670,13 @@ details:not([open]) > summary .sectionChevron {
 .settingsTitleAction {
   display: inline-block;
   max-width: 100%;
-  padding: 0 calc(var(--space-4) + var(--space-2)) 0 0;
+  /* Reserve equal space so the name stays centered beside its pencil. */
+  padding: 0 calc(var(--space-4) + var(--space-2));
   border: 0;
   background: transparent;
   color: inherit;
   font: inherit;
-  text-align: start;
+  text-align: center;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
@@ -703,7 +696,6 @@ details:not([open]) > summary .sectionChevron {
   transform: translateY(-50%);
 }
 .settingsHeroMeta {
-  margin-top: var(--space-half);
   color: var(--text-subtle);
   font-size: var(--text-caption);
   line-height: var(--text-caption--line-height);
@@ -713,21 +705,40 @@ details:not([open]) > summary .sectionChevron {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 4.5rem;
+  height: 4.5rem;
+  margin-block-end: var(--space-3);
   border-radius: var(--radius-pill);
   background: var(--affordance-prominent);
   color: var(--text-on-prominent);
 }
 .settingsHeroDescription {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-block-start: 1px solid var(--border-standard);
-  background: var(--surface-inset);
+  display: grid;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
   color: var(--text-subtle);
+}
+.settingsDescription {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.settingsDescription[data-editable] {
+  cursor: pointer;
+}
+.settingsDescription > :first-child {
+  margin-top: 0;
+  line-height: inherit;
+}
+.settingsHeroDescription[data-editable] {
+  /* Mirror the edit button's width so short and wrapped text stay centered. */
+  grid-template-columns:
+    var(--size-control-sm) minmax(0, max-content)
+    var(--size-control-sm);
+}
+.settingsHeroDescription[data-editable] > .settingsDescription {
+  grid-column: 2;
 }
 .settingsEmptyDescription {
   color: var(--text-metadata);
@@ -754,6 +765,10 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
 }
 .settingsUnavailable {
   color: var(--text-subtle);
+}
+.settingsLifecycleActions {
+  display: grid;
+  gap: var(--space-2);
 }
 .settingsFooter {
   display: flex;
@@ -1006,17 +1021,6 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
   margin-block: calc(-1 * var(--space-1));
 }
 
-.settingsDescription {
-  flex: 1;
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-/* The dd spaces the value from its label and sets the values' line height. */
-.settingsDescription > :first-child {
-  margin-top: 0;
-  line-height: inherit;
-}
 .detailsEditor {
   display: grid;
   gap: var(--space-4);

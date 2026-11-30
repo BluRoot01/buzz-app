@@ -444,7 +444,7 @@ it.each([
   ["an editor", true],
   ["a member", false],
 ])(
-  "links the description for %s without the editor taking its clicks",
+  "links the description and honors write access for %s",
   async (_, canEdit) => {
     const h = harness();
     h.load.mockResolvedValue({ ...base, canEdit });
@@ -472,7 +472,7 @@ it.each([
       </ChannelSettingsPanel>
     );
     const { rerender } = render(
-      panel("R2 runbook: https://example.com/r2-runbook · see #ops"),
+      panel("**R2 runbook**: https://example.com/r2-runbook · see #ops"),
     );
     await waitFor(() =>
       expect(
@@ -493,23 +493,33 @@ it.each([
     await user.click(within(panelRegion).getByRole("link", { name: "#ops" }));
     expect(open).toHaveBeenLastCalledWith("buzz://channel/ops");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(within(panelRegion).getByText("R2 runbook"));
     if (edit) {
       // The rendered value follows; its Markdown source would read twice.
       expect(edit).not.toHaveAccessibleDescription();
-      await user.click(edit);
       await waitFor(() =>
         expect(
           screen.getByRole("textbox", { name: "Description" }),
         ).toHaveFocus(),
       );
       await user.keyboard("{Escape}");
+    } else {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     }
     for (const [value, shown] of [
       ["", "No description"],
       [undefined, "Not available"],
     ] as const) {
       rerender(panel(value));
-      expect(within(panelRegion).getByText(shown)).toBeVisible();
+      const placeholder = within(panelRegion).queryByText(shown);
+      if (canEdit) {
+        expect(placeholder).toBeVisible();
+        expect(
+          within(panelRegion).getByRole("button", { name: "Edit description" }),
+        ).toBeEnabled();
+      } else {
+        expect(placeholder).not.toBeInTheDocument();
+      }
       expect(screen.queryByRole("link")).not.toBeInTheDocument();
     }
   },
@@ -1405,10 +1415,6 @@ it.each(["description", "channel name"])(
     expect(row).toHaveAttribute("aria-haspopup", "dialog");
     expect(row).not.toHaveTextContent("Edit");
     expect(row.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
-    expect(row.querySelector("svg")).toHaveAttribute(
-      "width",
-      field === "channel name" ? "1rem" : "0.875rem",
-    );
     expect(
       screen.queryByRole("button", { name: "Edit details" }),
     ).not.toBeInTheDocument();
