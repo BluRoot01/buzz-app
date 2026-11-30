@@ -3220,16 +3220,17 @@ export class CodexRuntime {
       server.threads.set(once.threadId, agent.key);
       if (kept) {
         // Recorded threads past keeping go with their day: Codex deletes
-        // their rollouts, which Usage no longer reads. Its key is kept only
-        // while Usage is on.
+        // their rollouts, which Usage no longer reads. Its key, in the record
+        // and the thread's name, is kept only while Usage is on.
+        const wake = this.usageOn() ? key : undefined;
         await standaloneSessions(this.storage, "codex", agent.key).add(
           once.threadId,
-          this.usageOn() ? key : undefined,
+          wake,
           (ids) => forget(rpc, ids),
         );
         await rpc.request("thread/name/set", {
           threadId: once.threadId,
-          name: onceName(agent, key),
+          name: onceName(agent, wake),
         });
       }
       signal.throwIfAborted();

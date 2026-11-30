@@ -6660,12 +6660,16 @@ it("records a one-off thread without its turn's key while Usage is off", async (
   });
   await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
   await f.complete(0, "");
-  // The thread is still the agent's, so Usage counts it; its key is not kept.
+  // The thread is still the agent's, so Usage counts it; its key is kept
+  // neither in the record nor in the thread's name.
   expect(
     standaloneSessions(f.store, "codex", pubkey)
       .list()
       .map(({ id, wake }) => [id, wake]),
   ).toEqual([["thread-1", undefined]]);
+  expect(
+    f.sent.find((wire) => wire.method === "thread/name/set")?.params,
+  ).toEqual({ threadId: "thread-1", name: "Buzz one-off · Codex" });
 });
 
 it("deletes the one-off threads whose recorded day is past keeping, and no other thread", async () => {

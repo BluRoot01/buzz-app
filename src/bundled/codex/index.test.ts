@@ -7,7 +7,7 @@ import { CodexRuntime } from "./runtime";
 import { CodexSetup } from "./setup";
 import { CodexProvider } from "./tabs";
 import { readUsage } from "./usage";
-import { apply } from "./index";
+import { apply, inject } from "./index";
 import { standaloneSessions } from "../../features/agents/standalone-sessions";
 import { localStore } from "../../features/agents/store";
 import { apply as applyClaude } from "../claude-code/index";
@@ -93,6 +93,10 @@ it.each([
       instructions: "Triage.",
     });
   }
+});
+
+it("injects the settings cards it asks whether Usage is on from", () => {
+  expect(inject).toContain("settingsCards");
 });
 
 it("registers only where the desktop app can run codex and base64", () => {
