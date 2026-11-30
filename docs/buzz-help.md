@@ -69,7 +69,10 @@ if that desktop app is up and running.
   which organize groups of channels/chats/dms. It includes "new" buttons for creating
   more of the same.
 - **Search**: the top bar (⌘K or ⌘T; Ctrl elsewhere). ⌘F searches the current
-  conversation. ⌘/ lists shortcuts.
+  conversation. ⌘/ lists shortcuts. In results, **People** lists each person
+  once: choosing them opens your DM, or a new message to them. People you
+  already message come first, showing when the last message was, or an unread
+  one.
 - **History shortcuts.** On macOS, ⌘← and ⌘→ go back and forward when the
   message composer is empty. A mention Buzz filled in for you still counts as
   empty. Once you’ve typed, they move to the start or end of the line. ⌘[ and ⌘]
@@ -150,7 +153,12 @@ if that desktop app is up and running.
   **Mute** on a conversation silences everything but mentions.
 - **Search** supports `from:`, `in:#channel`, `in:@person`, `after:`,
   `before:`, `"exact phrase"` and `-word`; type `?` for the full list. `ask:`
-  sends the query to your default agent as a new chat.
+  sends the query to your default agent as a new chat. With **Settings →
+  Appearance → Search this device as you type** on, search also finds
+  messages this device already received from any letters you remember
+  (`dplyrlbk` finds "deploy rollback"), as you type, before the community's
+  results arrive. Sorting a conversation's results by **Most recent** shows
+  only the community's results, newest first.
 - **Finder.** With the Finder plugin on (it's off by default), ⌘P (Ctrl+P)
   finds a message in the channel you're in from any piece you remember, and
   ⌘⇧P (Ctrl+Shift+P) searches all of Buzz; a switch under the field changes
