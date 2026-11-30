@@ -42,6 +42,10 @@ const page = (key: string, title = key): RegisteredPage => {
 const BESTIE = page(BESTIE_PAGE, "Bestie");
 const MESSAGES = page("buzz.channels/channels", "Messages");
 const REMINDERS = page("buzz.reminders/reminders", "Reminders");
+const PREVIEWED: RegisteredPage = {
+  ...page("example.previewed/previewed", "Previewed"),
+  preview: () => null,
+};
 const many = (count: number) =>
   Array.from({ length: count }, (_, index) =>
     page(`example.app${index}/app`, `App ${index + 1}`),
@@ -881,4 +885,65 @@ it("a late refusal from an earlier entry leaves the current mode on", async () =
   expect(numbers()).toHaveLength(3);
   await act(async () => reply.resolve(false));
   expect(numbers()).toHaveLength(3);
+});
+
+it("a tab with a hover preview keeps its hint's description, with the keys while numbered", async () => {
+  const { tab, draft } = setup({ pages: [BESTIE, MESSAGES, PREVIEWED] });
+  const describedBy = () =>
+    tab("Previewed").getAttribute("aria-describedby")?.split(" ") ?? [];
+  act(() => tab("Previewed").focus());
+  const hint = await screen.findByRole("tooltip");
+  expect(hint).toHaveTextContent(/Previewed.*Ctrl.*D.*3/);
+  expect(describedBy()).toEqual([hint.id]);
+
+  act(() => draft.focus());
+  ctrlD();
+  act(() => tab("Previewed").focus());
+  const numbered = await screen.findByRole("tooltip");
+  expect(describedBy()).toEqual([DOCK_HINT_ID, numbered.id]);
+});
+
+it("keypad digits open the nth app with Num Lock on; with it off the keypad still moves", async () => {
+  const { tab, draft, onSelect } = setup();
+  draft.focus();
+  ctrlD();
+  // Num Lock off: Numpad2 is a Down Arrow, which the dock leaves to the tabs.
+  press("ArrowDown", { code: "Numpad2" });
+  expect(onSelect).not.toHaveBeenCalled();
+  await waitFor(() => expect(tab("Messages")).toHaveFocus());
+  expect(press("3", { code: "Numpad3" }).defaultPrevented).toBe(true);
+  expect(onSelect).toHaveBeenCalledOnce();
+  expect(onSelect).toHaveBeenCalledWith(REMINDERS.key, expect.anything());
+});
+
+it("the window losing focus ends dock mode", () => {
+  const { draft } = setup();
+  draft.focus();
+  ctrlD();
+  expect(numbers()).toHaveLength(3);
+  act(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  expect(numbers()).toEqual([]);
+});
+
+it("⌘D while a guest holds the keys re-enters the dock even when a dock tab still looks focused, and Escape returns to that guest", () => {
+  const { tab, draft, onSelect } = setup(mac);
+  const host = guestHost();
+  draft.focus();
+  menuRequest(null);
+  expect(tab("Bestie")).toHaveFocus();
+  tab("Messages").focus();
+  // A click into the guest moved the keyboard natively; no blur reached here.
+  menuRequest("guest-1");
+  expect(onSelect).not.toHaveBeenCalled();
+  expect(tab("Bestie")).toHaveFocus();
+  expect(numbers()).toHaveLength(3);
+  expect(invoke).toHaveBeenCalledWith("focus_main_view");
+  invoke.mockClear();
+  press("Escape", { code: "Escape" });
+  expect(invoke).toHaveBeenCalledWith("browser_focus", {
+    sessionId: "guest-1",
+  });
+  host.remove();
 });

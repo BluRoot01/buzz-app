@@ -272,10 +272,10 @@ function PagePreview({
   // Keep both trigger wrappers mounted while selection switches between a
   // rich preview and the dock's instant label, preserving the focused tab.
   const trigger = (
-    <PopoverTrigger
+    <PreviewTrigger
       openOnHover={enabled ? "preview" : false}
       data-popup-preview={enabled ? "" : undefined}
-      render={cloneElement(children, {
+      tab={cloneElement(children, {
         title: enabled || dockHint ? undefined : label,
         "aria-haspopup": enabled ? "dialog" : undefined,
         "aria-expanded": enabled ? open : undefined,
@@ -343,6 +343,27 @@ function PagePreview({
         </ContributionBoundary>
       </PopoverPopup>
     </PopoverRoot>
+  );
+}
+
+/** Base UI merges the tab's own props last, so a description the dock hint
+ * gives this trigger is joined onto the tab instead of replaced by it. */
+function PreviewTrigger({
+  tab,
+  "aria-describedby": describedBy,
+  ...props
+}: ComponentProps<typeof PopoverTrigger> & {
+  tab: ReactElement<ComponentProps<"button">>;
+}) {
+  const own = tab.props["aria-describedby"];
+  return (
+    <PopoverTrigger
+      {...props}
+      render={cloneElement(tab, {
+        "aria-describedby":
+          [own, describedBy].filter(Boolean).join(" ") || undefined,
+      })}
+    />
   );
 }
 

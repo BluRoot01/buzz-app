@@ -357,7 +357,13 @@ export function useDockKeys({
           if (mode.current) {
             const focused = document.activeElement?.closest('[role="tab"]');
             const key = focused?.getAttribute("data-tab-value");
-            if (key && dockList()?.contains(focused ?? null)) {
+            // A guest holding the keys means the dock lost them natively, even
+            // if its tab still has DOM focus.
+            if (
+              key &&
+              guest === null &&
+              dockList()?.contains(focused ?? null)
+            ) {
               actions.current?.open(key);
               return;
             }
@@ -447,12 +453,16 @@ export function useDockKeys({
         event.shiftKey
       )
         return;
-      const digit = /^Digit([1-9])$/.exec(event.code);
+      // Keypad keys are digits only with Num Lock on; off, they move.
+      const pad = /^Numpad([1-9])$/.exec(event.code)?.[1];
+      const digit =
+        /^Digit([1-9])$/.exec(event.code)?.[1] ??
+        (pad === event.key ? pad : undefined);
       const focused = (event.target as Element | null)
         ?.closest?.('[role="tab"]')
         ?.getAttribute("data-tab-value");
       const key = digit
-        ? latest.current.pages[Number(digit[1]) - 1]?.key
+        ? latest.current.pages[Number(digit) - 1]?.key
         : event.key === "Enter" || event.key === " "
           ? focused
           : undefined;
@@ -469,6 +479,9 @@ export function useDockKeys({
         actions.current?.end();
     };
     const pointer = () => actions.current?.end();
+    // A click into a guest page or another app takes the keyboard without a
+    // focusout or a pointerdown here.
+    const blurred = () => actions.current?.end();
     // WebKit sends no focusout when the focused tab itself is removed, such
     // as by disabling its plugin, so a removal that takes focus ends it too.
     const removed = new MutationObserver(() => {
@@ -479,7 +492,9 @@ export function useDockKeys({
     list.addEventListener("keydown", keydown, true);
     list.addEventListener("focusout", focusout);
     window.addEventListener("pointerdown", pointer, true);
+    window.addEventListener("blur", blurred);
     return () => {
+      window.removeEventListener("blur", blurred);
       removed.disconnect();
       list.removeEventListener("keydown", keydown, true);
       list.removeEventListener("focusout", focusout);
