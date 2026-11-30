@@ -12,6 +12,7 @@ import {
   interestText,
   shippedSteps,
   updatedInterest,
+  withoutMarkers,
 } from "./features";
 import type { FeatureAgents } from "./save";
 
@@ -38,6 +39,9 @@ export type Receipt = Readonly<{
   /** `kept`: left unresolved, then kept as it was by the owner. */
   status: "prepared" | "applied" | "failed" | "unresolved" | "kept";
   accepts: boolean;
+  /** For an Undo: it took back an Undo, so it puts back what that Undo
+   * replaced, as Restore previous text does. */
+  redo?: boolean;
   at: number;
 }>;
 
@@ -209,37 +213,65 @@ export type AdoptPart = Readonly<{
   yours?: string;
 }>;
 
+/** What shows a line is a given line of the steps, however it is worded:
+ * a step's number, or else the words before its first full stop. */
+const head = (line: string) => {
+  const step = /^\s*(\d+)\.\s/.exec(line);
+  if (step) return `step ${step[1]}`;
+  return /^(.+?)\.(?:\s|$)/.exec(line.trim())?.[1];
+};
+
 /** How `text`, set up by hand, would become the latest version: the
  * version it is closest to, and its parts, each addition a block of lines
- * set apart by blank lines. */
+ * set apart by blank lines. Of lines that take the place of some of the
+ * version's, only those with the same head as one they replace are a
+ * rewording; any other line is offered as an addition, so no one's text is
+ * dropped because it is near a changed step. */
 export function adoptPlan(text: string, feature: Feature) {
   const closest = closestVersion(text, feature);
   const steps = shippedSteps(feature, closest) ?? "";
   // Markers of a version this build doesn't have are no one's lines.
-  const lines = text.replace(/^.*<!-- \/?buzz:bestie\/.*-->.*$/gm, "");
+  const lines = withoutMarkers(text, feature);
   const changes = diffLines(`${plain(steps)}\n`, `${plain(lines)}\n`);
   const parts: AdoptPart[] = [];
   let seen = false;
+  const add = (value: string) => {
+    for (const block of value.split(/\n[ \t]*\n/))
+      if (block.trim())
+        parts.push({ kind: "addition", text: plain(block), above: !seen });
+  };
   changes.forEach((change, index) => {
     if (!change.added && !change.removed) {
       if (change.value.trim()) seen = true;
       return;
     }
-    // Lines that take the place of others change the version; they aren't
-    // kept beside its text.
-    if (change.added && !changes[index - 1]?.removed) {
-      for (const block of change.value.split(/\n[ \t]*\n/))
-        if (block.trim())
-          parts.push({ kind: "addition", text: plain(block), above: !seen });
+    if (change.added) {
+      // Lines after removed ones are worked out with them, below.
+      if (!changes[index - 1]?.removed) add(change.value);
       return;
     }
-    const next = changes[index + 1];
-    if (change.removed && (change.value.trim() || next?.added))
+    const next = changes[index + 1]?.added ? changes[index + 1] : undefined;
+    const heads = new Set(change.value.split("\n").map(head));
+    heads.delete(undefined);
+    // Lines that reword a step change the version; they aren't kept beside
+    // its text. The rest, kept in order, split where a rewording was.
+    const yours: string[] = [];
+    let rest = "";
+    for (const line of next?.value.split("\n") ?? []) {
+      const key = line.trim() ? head(line) : undefined;
+      if (key !== undefined && heads.has(key)) {
+        yours.push(line);
+        rest += "\n\n";
+      } else rest += `${line}\n`;
+    }
+    const replaced = plain(yours.join("\n"));
+    if (change.value.trim() || replaced)
       parts.push({
         kind: "difference",
         text: plain(change.value),
-        ...(next?.added && next.value.trim() && { yours: plain(next.value) }),
+        ...(replaced && { yours: replaced }),
       });
+    add(rest);
   });
   return { closest, parts };
 }
@@ -324,6 +356,9 @@ export async function applyInterest(
     after,
     status: "prepared",
     accepts: op.action !== "undo" || to !== "untracked",
+    ...(op.action === "undo" &&
+      op.receipt.action === "undo" &&
+      !op.receipt.redo && { redo: true }),
     at: Date.now(),
   };
   try {

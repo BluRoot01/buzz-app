@@ -450,6 +450,94 @@ it("adopts an Interest set up by hand as one policy: version 3 and the blocks it
   ]);
 });
 
+it("keeps an owner's paragraph after a step they reworded, and drops only the rewording", () => {
+  const step7 = v2.split("\n").find((line) => line.startsWith("7. ")) ?? "";
+  expect(step7).not.toBe("");
+  const reworded = step7.replace("Send no message.", "Send one message.");
+  // The same words as the step, in a paragraph of the owner's.
+  const paragraph =
+    "FINISH. Set last_dream in mem/heartbeat, then append a receipt.";
+  const text = v2.replace(step7, `${reworded}\n\n${paragraph}`);
+  const { parts } = adoptPlan(text, dream);
+  expect(parts).toEqual([
+    { kind: "difference", text: step7, yours: reworded },
+    { kind: "addition", text: paragraph, above: false },
+  ]);
+  const result = adopted(
+    dream,
+    parts.filter(({ kind }) => kind === "addition"),
+  );
+  expect(result).toBe(`${v3}\n\n${paragraph}`);
+  expect(interestState(result, dream)).toEqual({
+    state: "current",
+    version: 3,
+  });
+  // A step deleted and a line of the owner's in its place, with no step
+  // number of its own, is offered to keep too.
+  const own = "Never review on weekends.";
+  expect(adoptPlan(v2.replace(step7, own), dream).parts).toEqual([
+    { kind: "difference", text: step7 },
+    { kind: "addition", text: own, above: false },
+  ]);
+});
+
+it("takes out a damaged marker of Dreaming and keeps the owner's words beside it", () => {
+  const damaged = `Before it <!--/buzz:bestie/dream.nightly--> after it.\n\n${v2}`;
+  expect(interestState(damaged, dream)).toEqual({ state: "edited-markers" });
+  const { parts } = adoptPlan(damaged, dream);
+  expect(parts).toEqual([
+    { kind: "addition", text: "Before it after it.", above: true },
+  ]);
+  const result = adopted(dream, parts);
+  expect(result).toBe(`Before it after it.\n\n${v3}`);
+  expect(interestState(result, dream)).toEqual({
+    state: "current",
+    version: 3,
+  });
+});
+
+it("leaves a newer Buzz's text untouched even with a stray marker beside it", async () => {
+  const newer = `${marked(4, "Steps from a newer Buzz.")}\n\nOld note: <!--buzz:bestie/dream.nightly`;
+  expect(interestState(newer, dream)).toEqual({ state: "ahead", version: 4 });
+  // A damaged opening of a newer version counts too.
+  expect(
+    interestState(`<!--buzz:bestie/dream.nightly v5\n${v2}`, dream),
+  ).toEqual({ state: "ahead", version: 5 });
+  const here = attentionHere(newer);
+  const receipts = receiptsHere();
+  await expect(
+    applyInterest(
+      here.agents,
+      here.agent(),
+      dream,
+      { action: "adopt", text: adopted(dream, []) },
+      receipts,
+    ),
+  ).rejects.toThrow("set by a newer Buzz");
+  expect(here.live()).toBe(newer);
+  expect(here.save).not.toHaveBeenCalled();
+  expect(receipts.list(dream.id)).toEqual([]);
+});
+
+it("saves again with Restore previous text, whose Undo puts back the text from before it", async () => {
+  const here = attentionHere(marked(2, v2));
+  const receipts = receiptsHere();
+  const apply = (op: Parameters<typeof applyInterest>[3]) =>
+    applyInterest(here.agents, here.agent(), dream, op, receipts);
+  const update = await apply({ action: "update" });
+  const undo = await apply({ action: "undo", receipt: update });
+  expect(undo.redo).toBeUndefined();
+  expect(here.live()).toBe(marked(2, v2));
+  const restore = await apply({ action: "undo", receipt: undo });
+  expect(restore).toMatchObject({ action: "undo", redo: true, to: "v3" });
+  expect(here.live()).toBe(update.after.instructions);
+  expect(undoable(receipts, dream)?.id).toBe(restore.id);
+  // Its Undo is an Undo again, back to the text before the Restore.
+  const again = await apply({ action: "undo", receipt: restore });
+  expect(again.redo).toBeUndefined();
+  expect(here.live()).toBe(marked(2, v2));
+});
+
 it("hides an update for 7 days with Later, until a newer version with Keep as is, and keeps the last 10 receipts", () => {
   vi.useFakeTimers({ now: new Date(2026, 10, 12) });
   const receipts = receiptsHere();

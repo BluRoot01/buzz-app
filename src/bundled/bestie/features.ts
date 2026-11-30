@@ -227,6 +227,28 @@ const leftovers = (feature: Feature) =>
     "g",
   );
 
+/** `text` with every marker of the feature taken out, whole or damaged,
+ * and the marker comments of other Bestie features: only the markers, so
+ * the owner's words on the same line stay. A line left empty is blank. */
+export function withoutMarkers(text: string, feature: Feature) {
+  return text
+    .replace(new RegExp(`[ \\t]*${leftovers(feature).source}`, "g"), "")
+    .replace(
+      /[ \t]*<!--[ \t]*\/?[ \t]*buzz:bestie\/[^\s>]*(?:[ \t]*v\d+)?[ \t]*-->/g,
+      "",
+    );
+}
+
+/** The highest version on an opening marker of the feature in `text`, even
+ * a damaged one, or 0 for none. */
+function newestMarker(text: string, feature: Feature) {
+  const openings = new RegExp(
+    `<!--[ \\t]*${nameOf(feature)}(?![\\w.]|-\\w)[ \\t]*v(\\d+)`,
+    "g",
+  );
+  return Math.max(0, ...[...text.matchAll(openings)].map(([, v]) => Number(v)));
+}
+
 /** Whether `instructions` hold the feature's section: `on` for one or more
  * whole sections, `edited` when a marker of it was changed, removed or added
  * by hand, so where it starts or ends is the owner's to say. */
@@ -415,9 +437,11 @@ export function closestVersion(text: string, feature: Feature) {
 
 /** Where a feature's Interest stands against the versions this build
  * has, by the first that holds:
+ * - `ahead`: a newer Buzz saved it, as an opening marker of a later
+ *   version shows even when another marker is damaged; this build never
+ *   offers an older one;
  * - `edited-markers`: its markers were changed, so where it starts or ends
  *   isn't clear;
- * - `ahead`: a newer Buzz saved it; this build never offers an older one;
  * - `untracked`: it has no markers and isn't a version saved without them,
  *   as one set up by hand; `closest` is the version it is nearest;
  * - `current`, `customized-latest`: the latest version, its steps as they
@@ -435,6 +459,10 @@ export type InterestState =
 
 export function interestState(text: string, feature: Feature): InterestState {
   const latest = feature.version;
+  // A newer Buzz's marker wins over damage elsewhere: its text is never
+  // this build's to change.
+  const newest = newestMarker(text, feature);
+  if (newest > latest) return { state: "ahead", version: newest };
   if (featureState(text, feature) === "edited")
     return { state: "edited-markers" };
   const found = interestSection(text, feature);

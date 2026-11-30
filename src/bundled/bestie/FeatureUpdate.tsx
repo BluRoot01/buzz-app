@@ -286,7 +286,8 @@ export function FeatureUpdate({
   // stays.
   const name = (label: string) =>
     label === "untracked" ? "your earlier text" : `version ${label.slice(1)}`;
-  const undid = last?.action === "undo";
+  // Restore previous text takes back an Undo, which saves the text again.
+  const undid = last?.action === "undo" && !last.redo;
   const saved =
     state.state === "ahead" ? null : last?.status === "applied" ? (
       <PreferenceRow
@@ -460,23 +461,35 @@ export function FeatureUpdate({
               ? `Its start or end line was changed. Version ${latest} puts its steps back between their lines.`
               : `Closest to version ${plan.closest}.`}
           </p>
-          {additions.length > 0 && (
-            <h3 className="text-label">Lines to keep after version {latest}</h3>
-          )}
-          {additions.map((part) => (
-            <Checkbox
-              key={part.text}
-              checked={!dropped.includes(part.text)}
-              onCheckedChange={(on) =>
-                setDropped(
-                  on
-                    ? dropped.filter((text) => text !== part.text)
-                    : [...dropped, part.text],
-                )
-              }
-              label={<span className="whitespace-pre-wrap">{part.text}</span>}
-            />
-          ))}
+          {/* Grouped where the save puts them. */}
+          {(["before", "after"] as const).map((where) => {
+            const group = additions.filter(
+              ({ above }) => !!above === (where === "before"),
+            );
+            return group.length === 0 ? null : (
+              <section key={where} className="grid gap-2">
+                <h3 className="text-label">
+                  Lines to keep {where} version {latest}
+                </h3>
+                {group.map((part) => (
+                  <Checkbox
+                    key={part.text}
+                    checked={!dropped.includes(part.text)}
+                    onCheckedChange={(on) =>
+                      setDropped(
+                        on
+                          ? dropped.filter((text) => text !== part.text)
+                          : [...dropped, part.text],
+                      )
+                    }
+                    label={
+                      <span className="whitespace-pre-wrap">{part.text}</span>
+                    }
+                  />
+                ))}
+              </section>
+            );
+          })}
           {differences.length > 0 && (
             <h3 className="text-label">
               Differs from version {plan.closest}. Version {latest}'s text will

@@ -1647,6 +1647,28 @@ it("puts back lines added after a new version, from the row an Undo leaves", asy
     expect(save.mock.calls[2]?.[1].attention).toEqual({
       [DREAM]: { type: "interest", instructions: edited },
     });
+    // Restored, it reads as saved again, and its Undo goes back to the
+    // text from before the Restore.
+    rerender(<Tab agent={dreaming(edited)} />);
+    const today = new Date().toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+    });
+    const savedRow = screen
+      .getByText(`Saved version ${dream.version} · ${today}`)
+      .closest(".buzz-preference-row") as HTMLElement;
+    expect(screen.queryByText(/^Undid /)).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Restore previous/ }),
+    ).toBeNull();
+    await user.click(within(savedRow).getByRole("button", { name: "Undo" }));
+    expect(save.mock.calls[3]?.[1].attention).toEqual({
+      [DREAM]: { type: "interest", instructions: before },
+    });
+    rerender(<Tab agent={dreaming(before)} />);
+    expect(
+      screen.getByRole("button", { name: "Restore previous text" }),
+    ).toBeVisible();
     unmount();
   }
 });
@@ -1723,6 +1745,64 @@ it("adopts a Dreaming set up by hand as version 3 with the lines it chose to kee
       instructions: `${interestText(dream)}\n\n${ownLines}`,
     },
   });
+});
+
+it("groups the lines Review keeps by where version 3 puts them, and keeps a paragraph after a reworded step", async () => {
+  const user = userEvent.setup();
+  const { relay } = community(ada.pubkey);
+  const { agents, save } = host();
+  const Tab = bestieTab(relay, agents, navigation, settingsCards).component;
+  const top = "FIRST. Read the owner's pinned note.";
+  const step7 = dreamV2.split("\n").find((line) => line.startsWith("7. "));
+  const reworded = "7. FINISH. Set last_dream in mem/heartbeat every night.";
+  // Its own words, like the step's, but no step of its own.
+  const after =
+    "FINISH NOTES. Set last_dream in mem/heartbeat only after the receipt.";
+  const text = `${top}\n\n${dreamV2.replace(step7 ?? "", `${reworded}\n\n${after}`)}`;
+  render(<Tab agent={dreaming(text)} />);
+  await user.click(screen.getByRole("button", { name: "Review" }));
+  const dialog = await screen.findByRole("dialog");
+  const group = (where: string) =>
+    within(dialog)
+      .getByText(`Lines to keep ${where} version ${dream.version}`)
+      .closest("section") as HTMLElement;
+  expect(
+    within(group("before")).getByRole("checkbox", { name: top }),
+  ).toBeChecked();
+  expect(
+    within(group("after")).getByRole("checkbox", { name: after }),
+  ).toBeChecked();
+  expect(within(dialog).queryByRole("checkbox", { name: reworded })).toBeNull();
+  expect(
+    within(dialog).getByText(
+      `Your text here, which will be replaced: ${reworded}`,
+    ),
+  ).toBeVisible();
+  await user.click(
+    within(dialog).getByRole("button", {
+      name: `Use version ${dream.version}`,
+    }),
+  );
+  expect(save.mock.calls[0]?.[1].attention).toEqual({
+    [DREAM]: {
+      type: "interest",
+      instructions: `${top}\n\n${interestText(dream)}\n\n${after}`,
+    },
+  });
+});
+
+it("shows each heading of kept lines only when it has lines", async () => {
+  const user = userEvent.setup();
+  const { relay } = community(ada.pubkey);
+  const { agents } = host();
+  const Tab = bestieTab(relay, agents, navigation, settingsCards).component;
+  render(<Tab agent={dreaming(`${dreamV2}\n\n${ownLines}`)} />);
+  await user.click(screen.getByRole("button", { name: "Review" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(
+    within(dialog).getByText(`Lines to keep after version ${dream.version}`),
+  ).toBeVisible();
+  expect(within(dialog).queryByText(/Lines to keep before/)).toBeNull();
 });
 
 it("offers Dreaming whose closing line was deleted the way it offers one set up by hand, showing the result first", async () => {
@@ -1867,5 +1947,15 @@ it("offers nothing to do to a Dreaming a newer Buzz set, not even Undo", async (
   );
   expect(screen.getByText("Dreaming is version 4")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  // A stray marker elsewhere doesn't make it this build's to review.
+  rerender(
+    <Tab
+      agent={dreaming(
+        "<!-- buzz:bestie/dream.nightly v4 -->\nSteps from a newer Buzz.\n<!-- /buzz:bestie/dream.nightly -->\n\nOld note: buzz:bestie/dream.nightly",
+      )}
+    />,
+  );
+  expect(screen.getByText("Dreaming is version 4")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Review|Undo/ })).toBeNull();
   expect(save).toHaveBeenCalledTimes(1);
 });
