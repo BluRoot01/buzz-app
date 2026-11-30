@@ -4,6 +4,7 @@ import {
   REPLY_CORRELATION_MS,
 } from "../agents/local-activity";
 import { StrictMode } from "react";
+import { ExpandedActivityGroupContext } from "./ActivityDisclosure";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { bytesToHex } from "nostr-tools/utils";
 import "@testing-library/jest-dom/vitest";
@@ -54,7 +55,10 @@ import { MessageRow } from "./MessageRow";
 import { MessageContextMenus } from "./MessageActionBar";
 import { ReplySummary } from "./ReplySummary";
 import { setClockPreference } from "../../shared/clock-preference";
-import { formatFullTimestamp } from "../../shared/datetime";
+import {
+  formatFullTimestamp,
+  formatItemTimestamp,
+} from "../../shared/datetime";
 import { MessageManagement } from "./MessageManagement";
 import type { ChannelMessage, Profile } from "../relay/contracts";
 import type { AttachmentRendererProps } from "../conversation/contracts";
@@ -3691,7 +3695,8 @@ it("shows a message for agents as one line from its author to whom it addresses"
     expect(line.parentElement?.querySelector("time:not(.sr-only)")).toBeNull();
     fireEvent.click(line);
     expect(line).toHaveAttribute("aria-expanded", "true");
-    expect(line.parentElement?.querySelector("time:not(.sr-only)")).toBeNull();
+    // Opened, the line shows when it was sent.
+    expect(line.parentElement?.querySelector("time")).not.toBeNull();
     expect(
       screen.queryByRole("button", { name: "View Morgarita profile" }),
     ).toBeNull();
@@ -3700,9 +3705,6 @@ it("shows a message for agents as one line from its author to whom it addresses"
     expect(expanded?.querySelector('[class*="messageBubble"]')).toBeNull();
     expect(expanded?.querySelector("[data-own]")).toBeNull();
 
-    expect(line.parentElement?.querySelector("time:not(.sr-only)")).toBeNull();
-    fireEvent.pointerEnter(expanded ?? line);
-    expect(line.parentElement?.querySelector("time:not(.sr-only)")).toBeNull();
     // Base UI binds the trigger to its panel. One stable message anchor stays
     // outside the animated content, including while that content is retiring.
     const panelId = line.getAttribute("aria-controls");
@@ -5890,6 +5892,67 @@ it("reads a relayed line's date when Message timestamps hides its clock", () => 
     ).toBeVisible();
     // No clock shows on the line.
     expect(view.container.querySelector("time [aria-hidden]")).toBeNull();
+  } finally {
+    cleanup();
+    setClockPreference({ messageTimestamps: "show" });
+  }
+});
+
+it("shows an expanded agents line's send time, under Message timestamps", () => {
+  const subscribe = () => () => {};
+  const profiles = new Map();
+  const session = {
+    viewer: "owner",
+    channels: { list: () => listed, subscribeList: subscribe },
+    messages: {},
+    profiles: { snapshot: () => profiles, subscribe },
+  } as unknown as RelaySession;
+  const shown = (
+    container: "history" | "standalone",
+    inGroup: false | "time" | "repeat" = false,
+  ) => (
+    <ExpandedActivityGroupContext.Provider value={inGroup}>
+      <MessageRow
+        row={{ ...row, audience: "agents", replyCount: 0 }}
+        profile={{ name: "Agent" }}
+        session={session}
+        media={() => undefined}
+        onOpenLink={() => false}
+        day={false}
+        retry={undefined}
+        recordedActivity={{
+          requestId: row.id,
+          active: false,
+          ownsLive: false,
+          container,
+        }}
+      />
+    </ExpandedActivityGroupContext.Provider>
+  );
+  const clock = formatItemTimestamp(row.createdAt, { withTime: true });
+  const view = renderDom(shown("history", "time"));
+  try {
+    expect(view.container.querySelector("time")).toHaveTextContent(clock);
+    // A row repeating the minute above keeps its time only for screen
+    // readers, until it is opened.
+    view.rerender(shown("history", "repeat"));
+    expect(view.container.querySelector("time")).toBeInTheDocument();
+    expect(view.container.querySelector("time [aria-hidden]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Agent: Root" }));
+    expect(view.container.querySelector("time")).toHaveTextContent(clock);
+    setClockPreference({ messageTimestamps: "hide" });
+    view.rerender(shown("history", "time"));
+    expect(view.container.querySelector("time [aria-hidden]")).toBeNull();
+    setClockPreference({ messageTimestamps: "show" });
+    cleanup();
+    // A closed thread root, or a standalone line, shows its time once opened.
+    for (const container of ["history", "standalone"] as const) {
+      const closed = renderDom(shown(container));
+      expect(closed.container.querySelector("time")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Agent: Root" }));
+      expect(closed.container.querySelector("time")).toHaveTextContent(clock);
+      cleanup();
+    }
   } finally {
     cleanup();
     setClockPreference({ messageTimestamps: "show" });
