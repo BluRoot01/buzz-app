@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { setTimeout as hold } from "node:timers/promises";
 import { generateSecretKey } from "nostr-tools";
 import { test, expect } from "./runner.mjs";
@@ -179,6 +180,11 @@ test.describe("agent-stream", () => {
       let spent, wallMs;
       try {
         await c.throttle(Number(process.env.PERF_CPU));
+        const profile = process.env.PERF_CPU_PROFILE;
+        if (profile) {
+          await perf.cdp.send("Profiler.enable");
+          await perf.cdp.send("Profiler.start");
+        }
         const start = await c.read();
         const began = Date.now();
         while (Date.now() - began < STREAM_MS) {
@@ -188,6 +194,10 @@ test.describe("agent-stream", () => {
         wallMs = Date.now() - began;
         await hold(2_000);
         spent = c.spent(start, await c.read());
+        if (profile) {
+          const { profile: data } = await perf.cdp.send("Profiler.stop");
+          writeFileSync(`${profile}-${i}.cpuprofile`, JSON.stringify(data));
+        }
       } finally {
         await c.throttle(1);
       }
