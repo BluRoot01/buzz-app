@@ -1077,6 +1077,36 @@ describe("an open's attempt observer", () => {
     await expect(again).resolves.toEqual({ status: "opened" });
   });
 
+  it("an open that only changes the visit's address source refreshes history and delivers once", async () => {
+    const { host, navigation: nav, history } = setup();
+    const message: OpenTarget = {
+      version: 1,
+      kind: "conversation",
+      scope: {
+        viewer: "a".repeat(64),
+        communityOrigin: "https://relay.example",
+      },
+      channelId: "alpha",
+      messageId: "b".repeat(64),
+    };
+    void nav.open(message);
+    const before = nav.snapshot().attempt;
+    host.complete(before, { status: "opened" });
+    const source = { ...message, messageLink: true } as const;
+    const { deliveries, onAttempt } = observe(nav);
+    const linked = nav.open(source, { onAttempt });
+    expect(deliveries).toHaveLength(1);
+    const { tracked, current } = only(deliveries);
+    expect(tracked.attempt).not.toBe(before);
+    expect(tracked.attempt.entry).toEqual({ ...before.entry, target: source });
+    expect(history.snapshot().current.target).toEqual(source);
+    expect(current).toBe(tracked.attempt);
+    host.complete(tracked.attempt, { status: "opened" });
+    await expect(tracked.result).resolves.toEqual({ status: "opened" });
+    await expect(linked).resolves.toEqual({ status: "opened" });
+    expect(deliveries).toHaveLength(1);
+  });
+
   it("a return to the opener from a passing visit delivers the observer on the opener's attempt, not the departing one", async () => {
     const { host, navigation: nav } = setup();
     void nav.open(page);
