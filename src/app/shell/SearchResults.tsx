@@ -8,7 +8,9 @@ import { publicKeyLabels } from "../../shared/identity/public-key";
 import {
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -806,12 +808,13 @@ export function SearchResults({
   const [movedFor, setMovedFor] = useState<string>();
   if (movedFor !== undefined && movedFor !== searchKey) setMovedFor(undefined);
   // The search whose relay hits stopped waiting for a rerank.
-  const [releasedFor, setReleasedFor] = useState<string>();
+  const releasedRef = useRef<string>(undefined);
+  const [, release] = useReducer((count: number) => count + 1, 0);
   // Where device rows first placed Messages among the sections, by search.
-  const [messageStrengthFor, setMessageStrengthFor] = useState<{
+  const messageStrengthRef = useRef<{
     key: string;
     strength: number;
-  }>();
+  }>(undefined);
   // This device's matches show on every key, and the relay's join below them
   // (device-merge.ts). An author or date filter, an `in:` that names no
   // single conversation, or quotes and `-` exclusions, which the fuzzy match
@@ -842,17 +845,19 @@ export function SearchResults({
       deviceIndex ? searchDebounce(() => setAskedFor(searchKey)) : undefined,
     [deviceIndex, searchKey],
   );
-  const [merge, setMerge] = useState<DeviceMerge>();
+  const mergeRef = useRef<DeviceMerge>(undefined);
   // With the setting off there is no merge, and the relay's hits show as on main.
   const nextMerge =
     deviceFirst &&
-    nextDeviceMerge(merge, {
+    nextDeviceMerge(mergeRef.current, {
       key: searchKey,
       device: deviceMessages,
       asked: askedFor === searchKey || !search.loading,
       moved: movedFor === searchKey,
     });
-  if (nextMerge && nextMerge !== merge) setMerge(nextMerge);
+  useLayoutEffect(() => {
+    if (nextMerge) mergeRef.current = nextMerge;
+  });
   const messageHits = nextMerge
     ? mergedMessages(nextMerge, search.messages, (message) => {
         if (offline) return false;
@@ -1455,18 +1460,21 @@ export function SearchResults({
     : picked;
   const rankedPeople = rankPeople(people, peopleNeedle, usage, pickedPerson);
   // Each person's live one-to-one DM, the one their row opens.
-  const liveDms = new Map<string, ChannelSummary>();
-  for (const channel of list.channels) {
-    const [only] = channel.participants ?? [];
-    if (
-      channel.channelType === "dm" &&
-      !channel.archived &&
-      channel.participants?.length === 1 &&
-      only &&
-      !liveDms.has(only)
-    )
-      liveDms.set(only, channel);
-  }
+  const liveDms = useMemo(() => {
+    const map = new Map<string, ChannelSummary>();
+    for (const channel of list.channels) {
+      const [only] = channel.participants ?? [];
+      if (
+        channel.channelType === "dm" &&
+        !channel.archived &&
+        channel.participants?.length === 1 &&
+        only &&
+        !map.has(only)
+      )
+        map.set(only, channel);
+    }
+    return map;
+  }, [list.channels]);
   // A person's row opens your live DM with them, so that DM needs no row of
   // its own. An agent's "New chat" row goes somewhere else, so its DM stays.
   const listedPeople = new Set(rankedPeople.map(({ person }) => person.pubkey));
@@ -2115,7 +2123,7 @@ export function SearchResults({
         member: !!channel && joined(channel),
       };
     },
-    held: movedFor === searchKey || releasedFor === searchKey,
+    held: movedFor === searchKey || releasedRef.current === searchKey,
   });
   // Under device rows, the relay's join once, already reranked. A rerank
   // that runs past RERANK_WAIT lets them in as they came and is dropped.
@@ -2126,14 +2134,19 @@ export function SearchResults({
   );
   const deviceShown = rerank.messages.filter(({ id }) => deviceIds.has(id));
   const joining =
-    releasedFor !== searchKey &&
+    releasedRef.current !== searchKey &&
     deviceShown.length > 0 &&
     deviceShown.length < rerank.messages.length;
   const waiting = joining && rerank.pending;
-  if (joining && !waiting) setReleasedFor(searchKey);
+  useLayoutEffect(() => {
+    if (joining && !waiting) releasedRef.current = searchKey;
+  });
   useEffect(() => {
     if (!waiting) return;
-    const timer = setTimeout(() => setReleasedFor(searchKey), RERANK_WAIT);
+    const timer = setTimeout(() => {
+      releasedRef.current = searchKey;
+      release();
+    }, RERANK_WAIT);
     return () => clearTimeout(timer);
   }, [waiting, searchKey]);
   const shownHits = waiting ? deviceShown : rerank.messages;
@@ -2144,8 +2157,7 @@ export function SearchResults({
     const name = resolveName(
       displayId,
       profiles.get(displayId)?.name ?? displayId.slice(0, 10),
-      list.channels.find((channel) => channel.id === message.channelId)
-        ?.members ?? noMembers,
+      channel?.members ?? noMembers,
     );
     const text = message.text || message.preview;
     const shown = snippet(text, terms);
@@ -2500,11 +2512,16 @@ export function SearchResults({
   // Once device rows show, Messages keeps the place they gave it for this
   // search: the relay's hits joining don't move it above a name someone is
   // about to press Enter on.
-  if (deviceShown.length > 0 && messageStrengthFor?.key !== searchKey)
-    setMessageStrengthFor({ key: searchKey, strength: liveMessageStrength });
+  const nextMessageStrength =
+    deviceShown.length > 0 && messageStrengthRef.current?.key !== searchKey
+      ? { key: searchKey, strength: liveMessageStrength }
+      : messageStrengthRef.current;
+  useLayoutEffect(() => {
+    messageStrengthRef.current = nextMessageStrength;
+  });
   const messageStrength =
-    messageStrengthFor?.key === searchKey
-      ? messageStrengthFor.strength
+    nextMessageStrength?.key === searchKey
+      ? nextMessageStrength.strength
       : liveMessageStrength;
   const messageCount = search.hasMore ? `${hits}+` : undefined;
   const messageLead = namedGroups.findIndex(
