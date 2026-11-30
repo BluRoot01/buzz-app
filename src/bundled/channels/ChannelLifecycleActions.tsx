@@ -1,6 +1,8 @@
 import type { ChannelSummary } from "../../features/relay/contracts";
 import type { ChannelLifecycleAction } from "../../features/relay/channel-lifecycle-protocol";
 import { Button } from "../../shared/design-system/ui/Button";
+import { PreferenceRow } from "../../shared/design-system/ui/PreferenceRow";
+import { SettingsGroup } from "../../shared/design-system/ui/SettingsGroup";
 import {
   ArchiveIcon,
   SignOutIcon,
@@ -61,53 +63,34 @@ export function ChannelLifecycleActions({
   if (!permissions?.canLeave && !canToggleArchive && !permissions?.canDelete)
     return null;
   return (
-    <div className={styles.settingsActions}>
+    <SettingsGroup>
       {permissions.canLeave && (
-        <button
-          type="button"
-          data-variant="subtle"
-          className={styles.settingsActionRow}
+        <PreferenceRow
+          icon={<SignOutIcon size={16} />}
+          title={`Leave ${noun}`}
           onClick={(event) => choose("leave", event.currentTarget)}
-        >
-          <span className={styles.settingsActionIcon} aria-hidden="true">
-            <SignOutIcon size={16} />
-          </span>
-          <span>Leave {noun}</span>
-        </button>
+        />
       )}
       {canToggleArchive && (
-        <button
-          type="button"
-          data-variant="subtle"
-          className={styles.settingsActionRow}
+        <PreferenceRow
+          icon={<ArchiveIcon size={16} />}
+          title={`${permissions.canUnarchive ? "Unarchive" : "Archive"} ${noun}`}
           onClick={(event) =>
             choose(
               permissions.canUnarchive ? "unarchive" : "archive",
               event.currentTarget,
             )
           }
-        >
-          <span className={styles.settingsActionIcon} aria-hidden="true">
-            <ArchiveIcon size={16} />
-          </span>
-          <span>
-            {permissions.canUnarchive ? "Unarchive" : "Archive"} {noun}
-          </span>
-        </button>
+        />
       )}
       {permissions.canDelete && (
-        <button
-          type="button"
-          data-variant="destructive"
-          className={`${styles.settingsActionRow} ${styles.settingsActionDanger}`}
+        <PreferenceRow
+          icon={<TrashIcon size={16} />}
+          title={`Delete ${noun}`}
+          tone="danger"
           onClick={(event) => choose("delete", event.currentTarget)}
-        >
-          <span className={styles.settingsActionIcon} aria-hidden="true">
-            <TrashIcon size={16} />
-          </span>
-          <span>Delete {noun}</span>
-        </button>
+        />
       )}
-    </div>
+    </SettingsGroup>
   );
 }

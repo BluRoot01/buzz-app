@@ -597,9 +597,7 @@ it.each(["save", "check"] as const)(
       expect(edit).toHaveAccessibleName("Edit description");
       expect(edit).toBeDisabled();
       expect(edit).toHaveAttribute("aria-busy", "true");
-      expect(
-        edit.querySelector(".motion-safe\\:animate-spin"),
-      ).toBeInTheDocument();
+      expect(edit.querySelector(".buzz-button-spinner")).toBeInTheDocument();
       expect(action).toHaveAttribute("aria-busy", "true");
       expect(
         screen.queryByText(/Saving channel details/),
@@ -1407,10 +1405,7 @@ it.each(["description", "channel name"])(
     const row = await screen.findByRole("button", { name: `Edit ${field}` });
     expect(row).toHaveAttribute("aria-haspopup", "dialog");
     expect(row).not.toHaveTextContent("Edit");
-    expect(row.querySelector("svg")?.parentElement).toHaveAttribute(
-      "aria-hidden",
-      "true",
-    );
+    expect(row.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
     expect(row.querySelector("svg")).toHaveAttribute(
       "width",
       field === "channel name" ? "1rem" : "0.875rem",

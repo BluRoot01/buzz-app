@@ -104,8 +104,11 @@ for (const action of ["archive", "delete"]) {
         await page.unroute("**/api/relay/primary/query", holdPermissions);
       const trigger = panel.getByRole("button", { name: label, exact: true });
       await expect(trigger).toBeVisible();
-      const variant = action === "delete" ? "destructive" : "subtle";
-      await expect(trigger).toHaveAttribute("data-variant", variant);
+      if (action === "delete") {
+        await expect(trigger).toHaveAttribute("data-tone", "danger");
+      } else {
+        await expect(trigger).not.toHaveAttribute("data-tone", "danger");
+      }
       await expect(
         panel.getByRole("button", { name: "Leave channel", exact: true }),
       ).toHaveCount(0);

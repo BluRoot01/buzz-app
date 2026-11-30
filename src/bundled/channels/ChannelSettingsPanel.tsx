@@ -37,11 +37,15 @@ import {
   SparklesIcon,
   UsersIcon,
 } from "../../shared/design-system/icons/index";
+import { Button } from "../../shared/design-system/ui/Button";
+import { IconButton } from "../../shared/design-system/ui/IconButton";
+import { PreferenceRow } from "../../shared/design-system/ui/PreferenceRow";
+import { SettingsGroup } from "../../shared/design-system/ui/SettingsGroup";
+import { SwitchPreferenceRow } from "../../shared/design-system/ui/SwitchPreferenceRow";
 import { Tabs } from "../../shared/design-system/ui/Tabs";
 import { Tooltip } from "../../shared/design-system/ui/Tooltip";
 import { Panel } from "../../shared/design-system/ui/Panel";
 import { PanelHeader } from "../../shared/design-system/ui/PanelHeader";
-import { Switch } from "../../shared/design-system/ui/Switch";
 import styles from "./Channels.module.css";
 import type { ChannelDetailsCapability } from "../../features/relay/channel-details";
 import {
@@ -52,8 +56,17 @@ import { channelDurationLabel } from "./ChannelDurationField";
 import { writeClipboardText } from "../../shared/clipboard";
 import { diagnosticsAvailable } from "../../features/developer/mode";
 
-function formatCreatedDate(unixSeconds: number) {
+const MAX_DATE_SECONDS = 8_640_000_000_000;
+
+function formatCreatedDate(unixSeconds: number): string | undefined {
+  if (
+    !Number.isFinite(unixSeconds) ||
+    unixSeconds <= 0 ||
+    unixSeconds > MAX_DATE_SECONDS
+  )
+    return undefined;
   const date = new Date(unixSeconds * 1000);
+  if (Number.isNaN(date.getTime())) return undefined;
   const sameYear = date.getFullYear() === new Date().getFullYear();
   return new Intl.DateTimeFormat(undefined, {
     month: "short",
@@ -77,12 +90,11 @@ function channelSubtitle(channel: ChannelSummary) {
       ].label,
     );
   if (channel.archived) parts.push("Archived");
-  if (
-    typeof channel.createdAt === "number" &&
-    Number.isFinite(channel.createdAt) &&
-    channel.createdAt > 0
-  )
-    parts.push(`Created ${formatCreatedDate(channel.createdAt)}`);
+  const created =
+    typeof channel.createdAt === "number"
+      ? formatCreatedDate(channel.createdAt)
+      : undefined;
+  if (created) parts.push(`Created ${created}`);
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
@@ -290,31 +302,20 @@ export function ChannelSettingsPanel({
                         )}
                       </div>
                       {edit && (
-                        <button
-                          type="button"
-                          className={styles.settingsDescriptionEdit}
+                        <IconButton
                           aria-label="Edit description"
+                          title="Edit description"
+                          variant="ghost"
+                          size="sm"
+                          hint="familiar"
                           aria-haspopup="dialog"
+                          loading={edit.pending}
                           disabled={edit.pending}
-                          aria-busy={edit.pending || undefined}
+                          icon={<PencilSimpleIcon size={14} />}
                           onClick={(event) =>
                             edit.open(event.currentTarget, "description")
                           }
-                        >
-                          <span
-                            className={styles.settingsDetailIcon}
-                            aria-hidden="true"
-                          >
-                            {edit.pending ? (
-                              <CircleNotchIcon
-                                size={14}
-                                className="motion-safe:animate-spin"
-                              />
-                            ) : (
-                              <PencilSimpleIcon size={14} />
-                            )}
-                          </span>
-                        </button>
+                        />
                       )}
                     </div>
                   )}
@@ -323,7 +324,7 @@ export function ChannelSettingsPanel({
                   showAccess ||
                   showDuration ||
                   showAutoJoin) && (
-                  <dl className={styles.settingsDetails}>
+                  <SettingsGroup>
                     {channel.members && (
                       <SettingsRow
                         icon={<UsersIcon size={16} />}
@@ -364,7 +365,7 @@ export function ChannelSettingsPanel({
                         membership={membership}
                       />
                     )}
-                  </dl>
+                  </SettingsGroup>
                 )}
               </>
             )}
@@ -424,8 +425,6 @@ function AutoJoinSetting({
   if (error && !!channel.autoJoin === error.enabled) setError(undefined);
   const operation = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => operation.current?.abort(), []);
-  const control = useId();
-  const description = useId();
   const alert = useId();
   if (!managesCommunity(role)) return null;
   const disabled = pending || !lifecycle.available;
@@ -465,42 +464,24 @@ function AutoJoinSetting({
     }
   };
   return (
-    <div
-      className={styles.settingsSwitch}
-      data-disabled={disabled || undefined}
-    >
-      <dt className={styles.settingsSwitchTerm}>
-        <span className={styles.settingsRowIcon} aria-hidden="true">
-          <SparklesIcon size={16} />
-        </span>
-        <span className={styles.settingsSwitchCopy}>
-          <label htmlFor={control} className={styles.settingsSwitchLabel}>
-            Starter channel
-          </label>
-          <span id={description} className={styles.settingsSwitchDescription}>
-            New community members are added to this channel automatically.
-          </span>
-        </span>
-      </dt>
-      <dd className={styles.settingsSwitchControl}>
-        <Switch
-          id={control}
-          aria-label="Starter channel for new members"
-          aria-describedby={error ? `${description} ${alert}` : description}
-          checked={!!channel.autoJoin}
-          disabled={disabled}
-          aria-busy={pending || undefined}
-          onCheckedChange={(enabled) => void toggle(enabled)}
-        />
-      </dd>
-      {error && (
-        <dd className={styles.settingsSwitchError}>
+    <SwitchPreferenceRow
+      icon={<SparklesIcon size={16} />}
+      label="Starter channel"
+      description="New community members are added to this channel automatically."
+      aria-label="Starter channel for new members"
+      aria-describedby={error ? alert : undefined}
+      checked={!!channel.autoJoin}
+      disabled={disabled}
+      aria-busy={pending || undefined}
+      onCheckedChange={(enabled) => void toggle(enabled)}
+      feedback={
+        error && (
           <p id={alert} role="alert" className="text-danger">
             {error.message}
           </p>
-        </dd>
-      )}
-    </div>
+        )
+      }
+    />
   );
 }
 
@@ -575,7 +556,7 @@ function AccessRow({
   );
 }
 
-/** Icon-led single-line row; a native button's ::after covers the row without losing list semantics. */
+/** Shared icon-led row; becomes a whole-row action button when `onOpen` is supplied. */
 function SettingsRow({
   icon,
   label,
@@ -591,53 +572,39 @@ function SettingsRow({
   loading?: boolean | undefined;
   onOpen?: ((trigger: HTMLButtonElement) => void) | undefined;
 }) {
-  const term = (
-    <span className={styles.settingsDetailLabel}>
-      <span className={styles.settingsRowIcon} aria-hidden="true">
-        {icon}
-      </span>
-      <span>{label}</span>
-    </span>
-  );
   return (
-    <div className={styles.settingsRow}>
-      <dt>
-        {onOpen ? (
-          <button
-            type="button"
-            className={styles.settingsDetailAction}
-            aria-label={
-              actionLabel
-                ? `${actionLabel} ${label.toLowerCase()}`
-                : `View ${label.toLowerCase()}`
-            }
-            aria-description={value}
-            aria-haspopup="dialog"
-            disabled={loading}
-            aria-busy={loading || undefined}
-            onClick={(event) => {
-              if (!loading) onOpen(event.currentTarget);
-            }}
-          >
-            {term}
-          </button>
-        ) : (
-          term
-        )}
-      </dt>
-      <dd className={styles.settingsRowValue}>
-        <span>{value}</span>
-        {onOpen && (
-          <span className={styles.settingsRowChevron} aria-hidden="true">
-            {loading ? (
-              <CircleNotchIcon size={14} className="motion-safe:animate-spin" />
-            ) : (
-              <CaretRightIcon size={16} />
-            )}
-          </span>
-        )}
-      </dd>
-    </div>
+    <PreferenceRow
+      icon={icon}
+      title={label}
+      loading={loading}
+      aria-label={
+        onOpen
+          ? actionLabel
+            ? `${actionLabel} ${label.toLowerCase()}`
+            : `View ${label.toLowerCase()}`
+          : undefined
+      }
+      aria-description={onOpen ? value : undefined}
+      aria-haspopup={onOpen ? "dialog" : undefined}
+      onClick={onOpen ? (event) => onOpen(event.currentTarget) : undefined}
+      trailing={
+        <span className={styles.settingsRowValue}>
+          <span>{value}</span>
+          {onOpen && (
+            <span className={styles.settingsRowChevron} aria-hidden="true">
+              {loading ? (
+                <CircleNotchIcon
+                  size={14}
+                  className="motion-safe:animate-spin"
+                />
+              ) : (
+                <CaretRightIcon size={16} />
+              )}
+            </span>
+          )}
+        </span>
+      }
+    />
   );
 }
 
@@ -668,9 +635,10 @@ function ChannelIdFooter({ id }: { id: string }) {
         disableHoverablePopup
         content={<span role="status">Channel ID copied</span>}
       >
-        <button
-          type="button"
-          className={styles.settingsFooterAction}
+        <Button
+          variant="ghost"
+          size="row"
+          shape="control"
           aria-label="Copy channel id"
           aria-description={id}
           aria-haspopup="false"
@@ -679,14 +647,16 @@ function ChannelIdFooter({ id }: { id: string }) {
             if (state !== "copying") void copy();
           }}
         >
-          <span className={styles.settingsFooterCopy}>
-            <span>Channel ID</span>
-            <span className={styles.settingsFooterValue}>{id}</span>
+          <span className={styles.settingsFooterContent}>
+            <span className={styles.settingsFooterCopy}>
+              <span>Channel ID</span>
+              <span className={styles.settingsFooterValue}>{id}</span>
+            </span>
+            <span className={styles.settingsDetailIcon} aria-hidden="true">
+              <CopyIcon size={14} />
+            </span>
           </span>
-          <span className={styles.settingsDetailIcon} aria-hidden="true">
-            <CopyIcon size={14} />
-          </span>
-        </button>
+        </Button>
       </Tooltip>
       {state === "failed" && (
         <p role="alert" className="text-danger">

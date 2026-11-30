@@ -1,36 +1,114 @@
-import { useId, type ReactNode } from "react";
+import { Button as BaseButton } from "@base-ui/react/button";
+import {
+  useId,
+  type ComponentProps,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 type ControlLabel = {
   "aria-labelledby": string;
   "aria-describedby"?: string | undefined;
 };
 
-/** Shared settings layout. The trailing control owns interaction and state. */
+/** Shared settings layout. Trailing controls own their state; pass `onClick` for a whole-row action. */
 export function PreferenceRow({
   id: rowId,
   variant = "default",
+  tone = "default",
   icon,
   title,
   subtitle,
   trailing,
+  feedback,
   controlId,
   accessibleTitle,
   disabled = false,
+  loading = false,
+  onClick,
+  "aria-label": ariaLabel,
+  "aria-description": ariaDescription,
+  "aria-haspopup": ariaHasPopup,
+  "aria-busy": ariaBusy,
 }: {
   id?: string;
   variant?: "default" | "search";
+  tone?: "default" | "danger";
   icon?: ReactNode;
   title: ReactNode;
   subtitle?: ReactNode;
   trailing?: ReactNode | ((label: ControlLabel) => ReactNode);
+  /** Inline error or status rendered across the bottom of the row. */
+  feedback?: ReactNode;
   /** Associate the title with a switch, checkbox, or other labelled input. */
   controlId?: string;
   accessibleTitle?: string | undefined;
   disabled?: boolean | undefined;
+  loading?: boolean | undefined;
+  onClick?: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined;
+  "aria-label"?: string | undefined;
+  "aria-description"?: string | undefined;
+  "aria-haspopup"?: ComponentProps<"button">["aria-haspopup"];
+  "aria-busy"?: ComponentProps<"button">["aria-busy"];
 }) {
   const id = useId();
   const titleId = `${id}-title`;
   const subtitleId = subtitle ? `${id}-subtitle` : undefined;
+  const trailingContent =
+    typeof trailing === "function"
+      ? trailing({
+          "aria-labelledby": titleId,
+          "aria-describedby": subtitleId,
+        })
+      : trailing;
+  if (onClick) {
+    return (
+      <BaseButton
+        id={rowId}
+        type="button"
+        data-buzz-ui=""
+        className="buzz-preference-row buzz-preference-row-action"
+        data-variant={variant}
+        data-tone={tone === "danger" ? "danger" : undefined}
+        data-disabled={disabled || loading || undefined}
+        data-loading={loading || undefined}
+        data-has-icon={icon ? "" : undefined}
+        disabled={disabled || loading}
+        aria-label={ariaLabel ?? accessibleTitle}
+        aria-description={ariaDescription}
+        aria-haspopup={ariaHasPopup}
+        aria-busy={loading || ariaBusy || undefined}
+        onClick={(event) => {
+          if (disabled || loading) {
+            event.preventDefault();
+            return;
+          }
+          onClick(event);
+        }}
+      >
+        {icon && (
+          <span className="buzz-preference-row-icon" aria-hidden="true">
+            {icon}
+          </span>
+        )}
+        <span className="buzz-preference-row-content">
+          <span id={titleId} className="buzz-preference-row-label">
+            {title}
+          </span>
+          {subtitle && (
+            <span id={subtitleId} className="buzz-preference-row-description">
+              {subtitle}
+            </span>
+          )}
+        </span>
+        {trailingContent != null && (
+          <span className="buzz-preference-row-trailing">
+            {trailingContent}
+          </span>
+        )}
+      </BaseButton>
+    );
+  }
   const Title = controlId && variant !== "search" ? "label" : "div";
   return (
     <div
@@ -38,6 +116,7 @@ export function PreferenceRow({
       data-buzz-ui=""
       className="buzz-preference-row"
       data-variant={variant}
+      data-tone={tone === "danger" ? "danger" : undefined}
       data-disabled={disabled || undefined}
       data-has-icon={icon ? "" : undefined}
     >
@@ -61,15 +140,11 @@ export function PreferenceRow({
           </span>
         )}
       </div>
-      {trailing != null && (
-        <div className="buzz-preference-row-trailing">
-          {typeof trailing === "function"
-            ? trailing({
-                "aria-labelledby": titleId,
-                "aria-describedby": subtitleId,
-              })
-            : trailing}
-        </div>
+      {trailingContent != null && (
+        <div className="buzz-preference-row-trailing">{trailingContent}</div>
+      )}
+      {feedback && (
+        <div className="buzz-preference-row-feedback">{feedback}</div>
       )}
     </div>
   );

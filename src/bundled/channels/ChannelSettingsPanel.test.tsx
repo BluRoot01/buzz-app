@@ -187,7 +187,9 @@ it.each([
         Diagnostics
       </ChannelSettingsPanel>,
     );
-    const row = screen.getByText("Access", { exact: true }).closest("div");
+    const row = screen
+      .getByText("Access", { exact: true })
+      .closest<HTMLElement>(".buzz-preference-row");
     assert(row);
     expect(row).toHaveTextContent(new RegExp(`^Access${label}$`));
     expect(within(row).queryByRole("button")).not.toBeInTheDocument();
@@ -460,15 +462,6 @@ const noAutoJoinSwitch = () =>
   expect(
     screen.queryByRole("switch", { name: "Starter channel for new members" }),
   ).not.toBeInTheDocument();
-/** Every child of the details list is a `div` of terms then definitions. */
-const expectDefinitionRows = (node: Element) => {
-  const list = node.closest("dl");
-  assert(list);
-  for (const row of list.children)
-    expect(
-      `${row.tagName}:${[...row.children].map((child) => child.tagName).join(",")}`,
-    ).toMatch(/^DIV:DT(,DT)*(,DD)+$/);
-};
 
 // [case, channel, community role, switch shown, roster read held]
 it.each<[string, ChannelSummary, Role | undefined, boolean, boolean]>([
@@ -545,11 +538,7 @@ it.each<[string, ChannelSummary, Role | undefined, boolean, boolean]>([
         "New community members are added to this channel automatically.",
       );
       expect(control).not.toBeChecked();
-      // The label is the row's term; the switch belongs to its definition.
-      expect(control.closest("dd")?.previousElementSibling).toHaveTextContent(
-        "Starter channel",
-      );
-      expectDefinitionRows(control);
+      expect(screen.getByText("Starter channel")).toBeVisible();
       expect(screen.getByText("Members").compareDocumentPosition(control)).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
@@ -654,7 +643,6 @@ it.each([
     await user.click(autoJoinSwitch());
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(copy);
-    expectDefinitionRows(alert);
     expect(autoJoinSwitch()).toHaveAccessibleDescription(
       `New community members are added to this channel automatically. ${copy}`,
     );
@@ -726,7 +714,9 @@ it("shows duration for active group channels and omits it when archived, cached,
       Diagnostics
     </ChannelSettingsPanel>,
   );
-  const row = screen.getByText("Duration", { exact: true }).closest("div");
+  const row = screen
+    .getByText("Duration", { exact: true })
+    .closest<HTMLElement>(".buzz-preference-row");
   assert(row);
   expect(row).toHaveTextContent(/^Duration7 days$/);
   expect(within(row).queryByRole("button")).not.toBeInTheDocument();
@@ -746,7 +736,9 @@ it("shows duration for active group channels and omits it when archived, cached,
     </ChannelSettingsPanel>,
   );
   expect(
-    screen.getByText("Duration", { exact: true }).closest("div"),
+    screen
+      .getByText("Duration", { exact: true })
+      .closest(".buzz-preference-row"),
   ).toHaveTextContent(/^DurationOngoing$/);
 
   for (const hidden of [
@@ -804,4 +796,24 @@ it("shows known access and creation date in the header subtitle without inventin
     </ChannelSettingsPanel>,
   );
   expect(screen.getByText("Private · Archived")).toBeVisible();
+
+  for (const outOfRange of [8_640_000_000_001, 1_796_058_105_000_000, -1, 0]) {
+    rerender(
+      <ChannelSettingsPanel
+        scope="community:viewer"
+        channel={{
+          id: "alpha",
+          name: "Alpha",
+          channelType: "stream",
+          visibility: "public",
+          createdAt: outOfRange,
+        }}
+        close={() => {}}
+      >
+        Diagnostics
+      </ChannelSettingsPanel>,
+    );
+    expect(screen.getByRole("heading", { name: "Alpha" })).toBeVisible();
+    expect(screen.queryByText(/Created /)).not.toBeInTheDocument();
+  }
 });
