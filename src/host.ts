@@ -9,7 +9,10 @@ export type Browser = {
     url: string;
     storage?: string;
     /** Newer hosts hand back a way to picture the page; older ones ignore it. */
-    ref?: Ref<{ capture?(): Promise<{ data: string; type: string }> }>;
+    ref?: Ref<{
+      capture?(): Promise<{ data: string; type: string }>;
+      input?(input: object): Promise<void>;
+    }>;
   }>;
 };
 

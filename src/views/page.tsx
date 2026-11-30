@@ -5,6 +5,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
+import type { CanvasInput } from "../looks";
 import type { Browser } from "../host";
 import { Input } from "../kit";
 import type { CanvasViewProps, CanvasViewType } from "../view";
@@ -89,18 +90,28 @@ function HostPage({
   const frame = useRef<HTMLDivElement>(null);
   const page = useRef<{
     capture?(): Promise<{ data: string; type: string }>;
+    input?(input: CanvasInput): Promise<void>;
   }>(null);
   const offer = useRef(offerPicture);
   offer.current = offerPicture;
   useEffect(
     () =>
-      offer.current?.(async () => {
-        if (!page.current?.capture)
-          throw new Error(
-            "This page is not showing now, or this version of Buzz cannot picture pages.",
-          );
-        return page.current.capture();
-      }),
+      offer.current?.(
+        async () => {
+          if (!page.current?.capture)
+            throw new Error(
+              "This page is not showing now, or this version of Buzz cannot picture pages.",
+            );
+          return page.current.capture();
+        },
+        async (input) => {
+          if (!page.current?.input)
+            throw new Error(
+              "This page is not showing now, or this version of Buzz cannot act in pages.",
+            );
+          return page.current.input(input);
+        },
+      ),
     [],
   );
   // A new address from someone else is a new guest: the host view keeps the

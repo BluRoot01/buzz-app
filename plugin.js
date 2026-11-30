@@ -341,9 +341,12 @@ function CanvasPanel({ channel, roaming, views, viewer, name, id, open, close, T
 	const lookedAt = useRef(void 0);
 	useEffect(() => {
 		let timer;
-		const stop = looks?.watch((seen, by) => {
+		const stop = looks?.watch((seen, by, did) => {
 			if (seen !== lookedAt.current) return;
-			setLooked(by);
+			setLooked({
+				by,
+				did
+			});
 			clearTimeout(timer);
 			timer = setTimeout(() => setLooked(void 0), LOOKED);
 		});
@@ -548,11 +551,11 @@ function CanvasPanel({ channel, roaming, views, viewer, name, id, open, close, T
 		state: item.state,
 		interactive: !following,
 		update: (next) => void change((current) => updateItem(current, views, item.id, next)),
-		offerPicture: looks && ((take) => looks.offer(item.id, take))
+		offerPicture: looks && ((take, act) => looks.offer(item.id, take, act))
 	}), looked && /* @__PURE__ */ createElement("p", {
 		className: styles.looked,
 		role: "status"
-	}, name(looked), " looked at this view.")) : /* @__PURE__ */ createElement("div", { className: styles.empty }, item ? /* @__PURE__ */ createElement(EmptyState, {
+	}, name(looked.by), " ", looked.did === "acted" ? "acted in" : "looked at", " this view.")) : /* @__PURE__ */ createElement("div", { className: styles.empty }, item ? /* @__PURE__ */ createElement(EmptyState, {
 		title: "This view needs a plugin",
 		description: `Nothing on this device can show a "${item.type}" view.`
 	}) : /* @__PURE__ */ createElement(EmptyState, {
@@ -698,19 +701,27 @@ function createCanvasChannel(options) {
 }
 //#endregion
 //#region src/looks.ts
-/** The pictures the views showing on this device can give an agent. A view
-* nobody is showing here has none: an agent sees only what its owner does. */
+/** What the views showing on this device let an agent see and do. A view
+* nobody is showing here offers nothing: an agent reaches only what its
+* owner sees. */
 function createCanvasLooks() {
 	const offers = /* @__PURE__ */ new Map();
 	const watchers = /* @__PURE__ */ new Map();
 	const key = (channelId, itemId) => `${channelId}\n${itemId}`;
+	const tell = (channelId, itemId, by, did) => {
+		for (const listener of watchers.get(channelId) ?? []) listener(itemId, by, did);
+	};
 	return {
 		in: (channelId) => ({
-			offer(itemId, take) {
+			offer(itemId, take, act) {
 				const at = key(channelId, itemId);
-				offers.set(at, take);
+				const offer = {
+					take,
+					act
+				};
+				offers.set(at, offer);
 				return () => {
-					if (offers.get(at) === take) offers.delete(at);
+					if (offers.get(at) === offer) offers.delete(at);
 				};
 			},
 			watch(listener) {
@@ -725,10 +736,18 @@ function createCanvasLooks() {
 		/** Undefined when no view showing here offers that picture. The viewer
 		* is told before it is taken. */
 		take(channelId, itemId, by) {
-			const take = offers.get(key(channelId, itemId));
-			if (!take) return;
-			for (const listener of watchers.get(channelId) ?? []) listener(itemId, by);
-			return take();
+			const offer = offers.get(key(channelId, itemId));
+			if (!offer) return;
+			tell(channelId, itemId, by, "looked");
+			return offer.take();
+		},
+		/** Undefined when no view showing here can be acted in. The viewer is
+		* told before anything is done. */
+		act(channelId, itemId, by, input) {
+			const act = offers.get(key(channelId, itemId))?.act;
+			if (!act) return;
+			tell(channelId, itemId, by, "acted");
+			return act(input);
 		}
 	};
 }
@@ -739,6 +758,39 @@ var string = (args, key) => {
 	if (typeof value !== "string" || !value) throw new Error(`${key} is required.`);
 	return value;
 };
+var MODIFIERS = [
+	"shift",
+	"control",
+	"alt",
+	"meta"
+];
+/** What `canvas_act` was asked to do, or a throw saying what is missing. */
+function canvasInput(args) {
+	switch (args.action) {
+		case "click": {
+			const { x, y } = args;
+			if (typeof x !== "number" || typeof y !== "number" || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) throw new Error("A click needs x and y, each from 0 to 1 as a fraction of the view.");
+			return {
+				type: "click",
+				x,
+				y
+			};
+		}
+		case "text": return {
+			type: "text",
+			text: string(args, "text")
+		};
+		case "key": {
+			const held = Array.isArray(args.modifiers) ? args.modifiers : [];
+			return {
+				type: "key",
+				key: string(args, "key"),
+				modifiers: MODIFIERS.filter((modifier) => held.includes(modifier))
+			};
+		}
+		default: throw new Error("action is click, text or key.");
+	}
+}
 /** The agent reads and saves the scene as itself, on its own connection, so
 * the relay applies the agent's access to the channel, not its owner's. */
 function canvasTools(views, show, looks) {
@@ -796,6 +848,62 @@ function canvasTools(views, show, looks) {
 				...picture,
 				...shows && { text: shows }
 			};
+		}),
+		tool("canvas_act", "Click, type or press a key in one view on this conversation's canvas, as your owner would, their signed-in pages included. The canvas tells them you acted. Works only while your owner has a browser view showing in the desktop app. Call canvas_look first to see where things are, and again to see the result.", {
+			action: {
+				...str,
+				enum: [
+					"click",
+					"text",
+					"key"
+				],
+				description: "click: at x and y. text: types text where the cursor is, so click a field first. key: presses one key."
+			},
+			x: {
+				type: "number",
+				description: "For click: how far across the view, from 0 at its left edge to 1 at its right."
+			},
+			y: {
+				type: "number",
+				description: "For click: how far down the view, from 0 at its top edge to 1 at its bottom."
+			},
+			text: {
+				...str,
+				description: "For text: what to type."
+			},
+			key: {
+				...str,
+				description: "For key: one character, or Enter, Tab, Escape, Backspace, Delete, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, Home, End, PageUp or PageDown."
+			},
+			modifiers: {
+				type: "array",
+				items: {
+					...str,
+					enum: [
+						"shift",
+						"control",
+						"alt",
+						"meta"
+					]
+				},
+				description: "For key: keys held with it."
+			},
+			id: {
+				...str,
+				description: "Omit for the view in front."
+			}
+		}, ["action"], async (client, context, args) => {
+			const id = channel(context);
+			const { scene } = await readScene(read(client), id, views);
+			if (scene.driver && scene.driver !== client.pubkey) throw new Error("Someone else is driving this canvas. Call canvas_drive to take the wheel first, and only when asked to.");
+			const item = scene.items.find((item) => item.id === (typeof args.id === "string" ? args.id : scene.active));
+			if (!item) throw new Error("There is no such view on this canvas.");
+			const input = canvasInput(args);
+			client.signal?.throwIfAborted();
+			const done = looks.act(id, item.id, client.pubkey, input);
+			if (!done) throw new Error("That view cannot be acted in: only a browser view your owner has showing in the desktop app can.");
+			await done;
+			return "Done. Call canvas_look to see what the view shows now.";
 		}),
 		tool("canvas_open", "Open a view on this conversation's canvas and bring it to the front, for everyone following. Reusing an id replaces that view. Shows the canvas beside the conversation when your owner is viewing it.", {
 			type: {
@@ -1081,6 +1189,9 @@ function HostPage({ View, state, interactive, update, offerPicture }) {
 	useEffect(() => offer.current?.(async () => {
 		if (!page.current?.capture) throw new Error("This page is not showing now, or this version of Buzz cannot picture pages.");
 		return page.current.capture();
+	}, async (input) => {
+		if (!page.current?.input) throw new Error("This page is not showing now, or this version of Buzz cannot act in pages.");
+		return page.current.input(input);
 	}), []);
 	const [guest, setGuest] = useState({
 		url: state.url,
@@ -1427,7 +1538,7 @@ function apply(ctx) {
 	}), looks)) ctx.agents.addTool(tool);
 	ctx.agents.addInstructions({
 		id: "canvas",
-		text: "To show people a web page, map or video beside the conversation, open it on the canvas with canvas_open; call canvas_read first for the view types and their state. canvas_look shows you a view as a picture: use it only when someone here asks what a view shows."
+		text: "To show people a web page, map or video beside the conversation, open it on the canvas with canvas_open; call canvas_read first for the view types and their state. canvas_look shows you a view as a picture and canvas_act clicks, types or presses a key in it: use them only when someone here asks what a view shows or asks you to do something in it."
 	});
 }
 //#endregion

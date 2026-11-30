@@ -25,7 +25,7 @@ import {
   type CanvasScene,
 } from "./scene";
 import type { CanvasChannel } from "./store";
-import type { ChannelLooks } from "./looks";
+import type { ChannelLooks, Look } from "./looks";
 import type { CanvasViews, CanvasViewType } from "./view";
 import { styles } from "./styles";
 
@@ -100,13 +100,13 @@ export function CanvasPanel({
   looks?: ChannelLooks | undefined;
 }) {
   // Who just looked at this tab's view, shown for a while.
-  const [looked, setLooked] = useState<string>();
+  const [looked, setLooked] = useState<{ by: string; did: Look }>();
   const lookedAt = useRef<string | undefined>(undefined);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = looks?.watch((seen, by) => {
+    const stop = looks?.watch((seen, by, did) => {
       if (seen !== lookedAt.current) return;
-      setLooked(by);
+      setLooked({ by, did });
       clearTimeout(timer);
       timer = setTimeout(() => setLooked(undefined), LOOKED);
     });
@@ -387,11 +387,14 @@ export function CanvasPanel({
                 updateItem(current, views, item.id, next),
               )
             }
-            offerPicture={looks && ((take) => looks.offer(item.id, take))}
+            offerPicture={
+              looks && ((take, act) => looks.offer(item.id, take, act))
+            }
           />
           {looked && (
             <p className={styles.looked} role="status">
-              {name(looked)} looked at this view.
+              {name(looked.by)}{" "}
+              {looked.did === "acted" ? "acted in" : "looked at"} this view.
             </p>
           )}
         </div>
