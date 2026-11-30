@@ -4,6 +4,7 @@ import {
   REPLY_CORRELATION_MS,
 } from "../agents/local-activity";
 import { StrictMode } from "react";
+import { ExpandedActivityGroupContext } from "./ActivityDisclosure";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { bytesToHex } from "nostr-tools/utils";
 import "@testing-library/jest-dom/vitest";
@@ -13,6 +14,7 @@ import { expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render as renderDom,
   screen,
@@ -22,6 +24,11 @@ import {
 import userEvent from "@testing-library/user-event";
 import { PREVIEW_REST_MS } from "../../shared/design-system/ui/hoverIntent";
 import { messageCopyText } from "./message-copy";
+import {
+  SPRING_LOAD_DELAY_MS,
+  SPRING_LOAD_GRACE_MS,
+} from "./spring-loaded-drag";
+import { serializeSelection } from "./selection-copy";
 import { useShowingDraft } from "./draft-places";
 import { clearView, writeView } from "../../shared/view-state";
 import {
@@ -48,6 +55,10 @@ import { MessageRow } from "./MessageRow";
 import { MessageContextMenus } from "./MessageActionBar";
 import { ReplySummary } from "./ReplySummary";
 import { setClockPreference } from "../../shared/clock-preference";
+import {
+  formatFullTimestamp,
+  formatItemTimestamp,
+} from "../../shared/datetime";
 import { MessageManagement } from "./MessageManagement";
 import type { ChannelMessage, Profile } from "../relay/contracts";
 import type { AttachmentRendererProps } from "../conversation/contracts";
@@ -1021,8 +1032,11 @@ it.each([undefined, { width: 640, height: 400 }])(
       expect(view.container.querySelector("img, canvas, a[href]")).toBeNull();
       expect(screen.queryByText("Image unavailable")).not.toBeInTheDocument();
       view.rerender(show(false));
-      const unavailable = screen.getByRole("status");
-      expect(unavailable).toHaveTextContent("Image unavailable");
+      // The row's toolbar keeps an empty status of its own.
+      const unavailable = screen
+        .getAllByRole("status")
+        .find((status) => status.textContent === "Image unavailable");
+      expect(unavailable).toBeDefined();
       if (dimensions)
         expect(unavailable).toHaveStyle({
           width: "360px",
@@ -1030,7 +1044,11 @@ it.each([undefined, { width: 640, height: 400 }])(
         });
       else expect(unavailable).not.toHaveAttribute("style");
       expect(view.container.querySelector("img, canvas, a[href]")).toBeNull();
-      expect(media).toHaveBeenCalledWith("https://image.test/unavailable.png");
+      expect(media).toHaveBeenCalledWith(
+        "https://image.test/unavailable.png",
+        undefined,
+        "channel",
+      );
     } finally {
       view.unmount();
     }
@@ -1058,7 +1076,11 @@ it("does not bypass the session media resolver to paint an inaccessible attachme
       retry={undefined}
     />,
   );
-  expect(media).toHaveBeenCalledWith("https://image.test/original.png");
+  expect(media).toHaveBeenCalledWith(
+    "https://image.test/original.png",
+    undefined,
+    "channel",
+  );
   expect(html).toContain("Image unavailable");
   expect(html).not.toContain("<canvas");
   expect(html).not.toContain("<img");
@@ -1083,7 +1105,12 @@ it("requests a small profile image without downsizing message attachments", () =
   );
 
   expect(media).toHaveBeenCalledWith("https://image.test/avatar.png", "small");
-  expect(media).toHaveBeenCalledWith("https://image.test/attachment.png");
+  // A message's image is saved with its channel; the avatar with none.
+  expect(media).toHaveBeenCalledWith(
+    "https://image.test/attachment.png",
+    undefined,
+    "channel",
+  );
 });
 
 it("renders proxy audio attachments with an inline player", () => {
@@ -1171,6 +1198,50 @@ it("lets a plugin draw an image it claims, apart from the gallery", () => {
     "card from /api/relay/media?url=https%3A%2F%2Fimage.test%2Fada.png",
     "1 image",
   ]);
+});
+
+it("copies each file card in a message on its own line", () => {
+  const external = "https://example.org/two.pdf";
+  try {
+    renderMessage({
+      row: {
+        ...row,
+        attachments: [
+          {
+            url: "https://relay.test/one",
+            kind: "file",
+            name: "one.zip",
+            size: 2516582,
+          },
+          { url: external, kind: "file", name: "two.pdf", size: 1024 },
+        ],
+      },
+      // Community media is proxied; other hosts map to themselves.
+      media: (url) =>
+        url === external
+          ? url
+          : `/api/relay/media?url=${encodeURIComponent(url)}`,
+    });
+    const selection = document.getSelection();
+    if (!selection) throw new Error("jsdom selection missing");
+    // A drag from the caption's start to the end of the last card.
+    const range = document.createRange();
+    range.setStart(screen.getByText("Root"), 0);
+    range.setEndAfter(screen.getByText("1 KB"));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(
+      (["text", "markdown", "html"] as const).map((format) =>
+        serializeSelection(selection, format),
+      ),
+    ).toEqual([
+      `Root\none.zip\ntwo.pdf (${external})`,
+      `Root\none.zip\n[two.pdf](${external})`,
+      `<p>Root</p><p>one.zip</p><p><a href="${external}">two.pdf</a></p>`,
+    ]);
+  } finally {
+    cleanup();
+  }
 });
 
 it("lets a plugin open a file from the host file card, keeping Download", () => {
@@ -1558,6 +1629,12 @@ it.each(["peer", "own"] as const)(
       },
       messages: { report: vi.fn(async () => {}) },
       profiles: { subscribe: () => () => {}, event: () => undefined },
+      read: async () => [],
+      subscribeLive: () => () => {},
+      live: {
+        snapshot: () => ({ status: "connected", heads: [] }),
+        subscribe: () => () => {},
+      },
       outbox: {
         supports: () => true,
         subscribe: () => () => {},
@@ -1601,6 +1678,7 @@ it.each(["peer", "own"] as const)(
               "Copy message",
               "Send to channel",
               "Copy link",
+              "Pin to channel",
               "Delete message",
               "Follow thread",
               "Report",
@@ -1609,6 +1687,7 @@ it.each(["peer", "own"] as const)(
               "Mark as unread",
               "Copy message",
               "Copy link",
+              "Pin to channel",
               "Follow thread",
               "Report",
             ],
@@ -1992,8 +2071,8 @@ it("rejects attachment URLs outside the shared safe-link policy", () => {
       name: "Open image attachment",
     });
     expect(media.mock.calls).toEqual([
-      ["https://safe.test/a.png"],
-      ["https://safe.test/a.png", "small"],
+      ["https://safe.test/a.png", undefined, "channel"],
+      ["https://safe.test/a.png", "small", "channel"],
     ]);
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute("href", "https://safe.test/a.png");
@@ -2580,6 +2659,12 @@ it.each(["own", "other", "root", "pending", "archived", "read-only"])(
       channels: { list: () => snapshot, subscribeList: () => () => {} },
       messages: { sendToChannel: send },
       outbox: { supports: () => true },
+      read: async () => [],
+      subscribeLive: () => () => {},
+      live: {
+        snapshot: () => ({ status: "connected", heads: [] }),
+        subscribe: () => () => {},
+      },
       unread: {
         subscribe: () => () => {},
         subscribeSync: () => () => {},
@@ -3361,10 +3446,11 @@ it.each([true, false])(
   },
 );
 
-it.each(["", "Please review this.\n\n"])(
-  "places session cards outside the caption bubble and keeps message interactions (caption=%s)",
+it.each(["", "Please review "])(
+  "keeps chat links in their authored bubble with normal message interactions (caption=%s)",
   async (caption) => {
-    const content = `${caption}[Session: PR 45 fixes](buzz://channel/session-id)`;
+    const suffix = caption ? " before merge." : "";
+    const content = `${caption}[Session: PR 45 fixes](buzz://channel/session-id)${suffix}`;
     const reply = vi.fn(),
       thread = vi.fn(),
       open = vi.fn(() => true),
@@ -3389,23 +3475,16 @@ it.each(["", "Please review this.\n\n"])(
         />,
       );
       const card = screen.getByRole("link", {
-        name: "Open Chat: PR 45 fixes",
+        name: "Session: PR 45 fixes",
       });
       const bubble = container.querySelector("[class*=messageBubble]");
-      expect(card.closest("[data-solo-cards]")).not.toBeNull();
-      expect(card.closest("[class*=messageBubble]")).toBeNull();
-      if (caption) {
-        if (!bubble) throw new Error("Caption bubble missing");
-        expect(bubble).toHaveTextContent("Please review this.");
-        expect(
-          card.compareDocumentPosition(bubble) &
-            Node.DOCUMENT_POSITION_FOLLOWING,
-        ).toBeTruthy();
-      } else {
-        expect(bubble).toBeNull();
-        expect(container.querySelector("[data-bubble]")).toBeNull();
-        expect(container.querySelector("[data-own]")).toBeNull();
-      }
+      expect(card.closest("[data-solo-cards]")).toBeNull();
+      expect(card.closest("[class*=messageBubble]")).toBe(bubble);
+      expect(bubble).toHaveTextContent(
+        `${caption}Session: PR 45 fixes${suffix}`,
+      );
+      expect(container.querySelector("[data-bubble]")).not.toBeNull();
+      expect(container.querySelector("[data-own]")).not.toBeNull();
       expect(container.querySelectorAll("[data-message-id=root]")).toHaveLength(
         1,
       );
@@ -3429,7 +3508,7 @@ it.each(["", "Please review this.\n\n"])(
   },
 );
 
-it("keeps the timestamp seek action beside a detached session card", () => {
+it("keeps the timestamp seek action beside an inline chat link", () => {
   const seek = vi.fn();
   try {
     renderDom(
@@ -3450,9 +3529,9 @@ it("keeps the timestamp seek action beside a detached session card", () => {
     expect(seek).toHaveBeenCalledWith(42);
     expect(
       screen
-        .getByRole("link", { name: "Open Chat: Fix" })
+        .getByRole("link", { name: "Session: Fix" })
         .closest("[class*=messageBubble]"),
-    ).toBeNull();
+    ).not.toBeNull();
   } finally {
     cleanup();
   }
@@ -3616,7 +3695,8 @@ it("shows a message for agents as one line from its author to whom it addresses"
     expect(line.parentElement?.querySelector("time:not(.sr-only)")).toBeNull();
     fireEvent.click(line);
     expect(line).toHaveAttribute("aria-expanded", "true");
-    expect(line.parentElement?.querySelector("time:not(.sr-only)")).toBeNull();
+    // Opened, the line shows when it was sent.
+    expect(line.parentElement?.querySelector("time")).not.toBeNull();
     expect(
       screen.queryByRole("button", { name: "View Morgarita profile" }),
     ).toBeNull();
@@ -3625,9 +3705,6 @@ it("shows a message for agents as one line from its author to whom it addresses"
     expect(expanded?.querySelector('[class*="messageBubble"]')).toBeNull();
     expect(expanded?.querySelector("[data-own]")).toBeNull();
 
-    expect(line.parentElement?.querySelector("time:not(.sr-only)")).toBeNull();
-    fireEvent.pointerEnter(expanded ?? line);
-    expect(line.parentElement?.querySelector("time:not(.sr-only)")).toBeNull();
     // Base UI binds the trigger to its panel. One stable message anchor stays
     // outside the animated content, including while that content is retiring.
     const panelId = line.getAttribute("aria-controls");
@@ -3950,16 +4027,43 @@ it("offers the viewer's own message the activity of each agent it names", async 
 
 it("keeps agent and human emoji reactions ordinary, without treating them as activity", () => {
   const agent = { id: "agent-reaction", authorId: "agent" };
+  const repeatedAgent = { id: "agent-reaction-repeat", authorId: "agent" };
   const human = { id: "human-reaction", authorId: "human" };
+  const firstCustomUrl = "https://emoji.example/party-one.png";
+  const secondCustomUrl = "https://emoji.example/party-two.png";
   const reactions = [
-    { content: "👀", events: [agent, human] },
+    { content: "👀", events: [agent, human, repeatedAgent] },
     { content: "💬", events: [agent] },
     { content: "✅", events: [agent] },
+    {
+      content: ":party:",
+      emoji: { shortcode: "party", url: firstCustomUrl },
+      events: [agent, human],
+    },
+    {
+      content: ":party:",
+      emoji: { shortcode: "party", url: secondCustomUrl },
+      events: [agent],
+    },
+    {
+      content: ":empty:",
+      emoji: { shortcode: "empty", url: "https://emoji.example/empty.png" },
+      events: [],
+    },
   ];
+  const writes = { react: vi.fn(), remove: vi.fn() };
+  const references = {
+    channels: {
+      list: () => ({ status: "ready", channels: [] }),
+      subscribeList: () => () => {},
+    },
+    messages: writes,
+  } as unknown as RelaySession;
   try {
     const view = renderDom(
       <MessageRow
         row={{ ...row, reactions }}
+        references={references}
         profile={undefined}
         media={() => undefined}
         onOpenLink={() => false}
@@ -3971,9 +4075,55 @@ it("keeps agent and human emoji reactions ordinary, without treating them as act
         }
       />,
     );
-    expect(view.getAllByText("👀", { exact: true })).toHaveLength(2);
-    expect(view.getAllByText("💬", { exact: true })).toHaveLength(1);
-    expect(view.getAllByText("✅", { exact: true })).toHaveLength(1);
+    const reactionGroup = view.getByRole("group", { name: "Reactions" });
+    expect(reactionGroup).toHaveAttribute("role", "group");
+    expect(reactionGroup).toHaveAccessibleName("Reactions");
+    expect(reactionGroup).toHaveAttribute(
+      "data-copy-text",
+      "👀 2, 💬 1, ✅ 1, :party: 2, :party: 1",
+    );
+    const badges = reactionGroup.querySelectorAll<HTMLElement>(
+      ":scope > [data-reaction]",
+    );
+    expect(badges).toHaveLength(5);
+    const firstBadge = badges.item(0);
+    if (!firstBadge) throw new Error("Missing first reaction badge");
+    expect(
+      [...badges].map((badge) => badge.getAttribute("data-reaction")),
+    ).toEqual(["👀", "💬", "✅", ":party:", ":party:"]);
+    expect(
+      [...reactionGroup.querySelectorAll('[data-reaction=":party:"]')].map(
+        (badge) => badge.getAttribute("data-reaction-url"),
+      ),
+    ).toEqual([firstCustomUrl, secondCustomUrl]);
+    expect(
+      within(reactionGroup).getByRole("img", { name: "👀: 2 people" }),
+    ).toBeVisible();
+    expect(firstBadge).toHaveTextContent("2");
+    expect(
+      within(reactionGroup).getByRole("img", { name: "💬: 1 person" }),
+    ).toBeVisible();
+    expect(
+      within(reactionGroup).getAllByRole("img", {
+        name: ":party:: 2 people",
+      }),
+    ).toHaveLength(1);
+    expect(
+      within(reactionGroup).getAllByRole("img", {
+        name: ":party:: 1 person",
+      }),
+    ).toHaveLength(1);
+    expect(
+      reactionGroup.querySelector(':scope > [data-reaction=":empty:"]'),
+    ).toBeNull();
+    expect(
+      reactionGroup.querySelector(
+        "button, a[href], input, select, textarea, [tabindex]",
+      ),
+    ).toBeNull();
+    fireEvent.click(firstBadge);
+    expect(writes.react).not.toHaveBeenCalled();
+    expect(writes.remove).not.toHaveBeenCalled();
     expect(
       screen.queryByRole("img", { name: "Other agent working" }),
     ).toBeNull();
@@ -4356,8 +4506,8 @@ it.each([
   {
     claim: "shot",
     fails: false,
-    card: false,
-    listed: ["notes.txt", "shot.png"],
+    card: true,
+    listed: ["notes.txt"],
     content: "[Session: PR 45 fixes](buzz://channel/session-id)",
   },
 ])(
@@ -5502,3 +5652,309 @@ it.each([true, false])(
     }
   },
 );
+
+it("opens the thread when a file drag rests on its summary, unless already open", () => {
+  vi.useFakeTimers();
+  try {
+    const onOpenThread = vi.fn();
+    // jsdom drag events carry no pointer position, and each drag here comes
+    // in at its own point.
+    let clientX = 1;
+    const drag = (
+      kind: "dragEnter" | "dragOver" | "dragLeave",
+      target: HTMLElement,
+    ) => {
+      const event = createEvent[kind](target, {
+        dataTransfer: { types: ["Files"] },
+      });
+      Object.defineProperty(event, "clientX", { value: clientX });
+      fireEvent(target, event);
+    };
+    // The delay ends, and the target opens on the drag's next dragover.
+    const rest = (summary: HTMLElement) => {
+      vi.advanceTimersByTime(SPRING_LOAD_DELAY_MS);
+      drag("dragOver", summary);
+    };
+    const props = {
+      row,
+      profile: undefined,
+      media: () => undefined,
+      onOpenLink: () => false,
+      day: false,
+      retry: undefined,
+      onOpenThread,
+    };
+    const view = renderDom(<MessageRow {...props} />);
+    const summary = screen.getByRole("button", {
+      name: "View thread: 23 replies",
+    });
+    drag("dragEnter", summary);
+    vi.advanceTimersByTime(SPRING_LOAD_GRACE_MS);
+    expect(summary).toHaveAttribute("data-spring-loaded", "on");
+    rest(summary);
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("root", "root");
+    drag("dragLeave", summary);
+    clientX = 2;
+    view.rerender(<MessageRow {...props} threadOpen />);
+    const opened = screen.getByRole("button", {
+      name: "View thread: 23 replies",
+    });
+    drag("dragEnter", opened);
+    expect(opened).not.toHaveAttribute("data-spring-loaded");
+    rest(opened);
+    expect(onOpenThread).toHaveBeenCalledTimes(1);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+it("renames a mounted relayed line's date when the time zone changes", async () => {
+  const NativeFormat = Intl.DateTimeFormat;
+  let timeZone = "Europe/London";
+  function dateTimeFormat(
+    locale?: Intl.LocalesArgument,
+    options?: Intl.DateTimeFormatOptions,
+  ) {
+    return new NativeFormat(locale ?? "en-US", { timeZone, ...options });
+  }
+  vi.spyOn(Intl, "DateTimeFormat").mockImplementation(dateTimeFormat);
+  const subscribe = () => () => {};
+  const profiles = new Map([["zerk", { name: "Zerk", isAgent: true }]]);
+  const session = {
+    viewer: "owner",
+    channels: {
+      list: () => ({ status: "ready", channels: [] }),
+      subscribeList: subscribe,
+    },
+    messages: {},
+    profiles: { snapshot: () => profiles, subscribe },
+  } as unknown as RelaySession;
+  try {
+    renderDom(
+      <MessageRow
+        row={{
+          ...row,
+          authorId: "owner",
+          replyCount: 0,
+          content: "Rebase on main",
+          relayedFrom: { agent: "zerk", verified: true },
+        }}
+        profile={{ name: "Gil" }}
+        session={session}
+        viewer="owner"
+        media={() => undefined}
+        onOpenLink={() => false}
+        day={false}
+        retry={undefined}
+      />,
+    );
+    const name = () =>
+      screen
+        .getByRole("button", { name: /^Zerk: Rebase on main/ })
+        .getAttribute("aria-label");
+    expect(name()).toMatch(/GMT|BST/);
+    await Promise.resolve();
+    timeZone = "America/Los_Angeles";
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(name()).toMatch(/PDT|PST/);
+  } finally {
+    cleanup();
+    vi.restoreAllMocks();
+  }
+});
+
+it("draws a verified relayed message as its agent's quiet line, never the signer's", () => {
+  const subscribe = () => () => {};
+  const profiles = new Map([
+    ["zerk", { name: "Zerk", isAgent: true }],
+    ["juno", { name: "Juno", isAgent: true }],
+  ]);
+  const session = {
+    viewer: "owner",
+    channels: {
+      list: () => ({
+        status: "ready",
+        channels: [{ id: "source", name: "rebase", channelType: "stream" }],
+      }),
+      subscribeList: subscribe,
+    },
+    messages: {},
+    profiles: { snapshot: () => profiles, subscribe },
+  } as unknown as RelaySession;
+  const relayed = (verified: boolean, channelId?: string) => ({
+    ...row,
+    authorId: "owner",
+    replyCount: 0,
+    reactions: [{ content: "👍", events: [{ id: "r1", authorId: "juno" }] }],
+    mentions: ["juno"],
+    content: "@Juno Relayed for Zerk\n\nRebase on main",
+    relayedFrom: {
+      agent: "zerk",
+      notice: "@Juno Relayed for Zerk",
+      verified,
+      ...(channelId ? { channelId } : {}),
+    },
+  });
+  const props = {
+    profile: { name: "Gil" },
+    session,
+    viewer: "owner",
+    media: () => undefined,
+    onOpenLink: () => false,
+    day: false,
+    retry: undefined,
+  };
+  const when = formatFullTimestamp(row.createdAt);
+  try {
+    const view = renderDom(
+      <MessageRow {...props} row={relayed(true, "source")} />,
+    );
+    const trigger = screen.getByRole("button", {
+      name: `Zerk from #rebase: Rebase on main, ${when}`,
+    });
+    expect(screen.queryByText(/Relayed for/)).toBeNull();
+    // The source chat stays a link on the line, above its button.
+    expect(screen.getByRole("link", { name: /rebase/ })).toBeVisible();
+    expect(view.container.querySelector("[data-viewer-message]")).toBeNull();
+    fireEvent.click(trigger);
+    expect(screen.getByText("Sent as you · to Juno")).toBeVisible();
+    expect(screen.getByText("Rebase on main")).toBeVisible();
+    expect(screen.queryByText(/Relayed for/)).toBeNull();
+    // The line carries no reactions row.
+    expect(view.container.querySelector("[data-message-reactions]")).toBeNull();
+    // A thread on the line stays in view while it is collapsed.
+    fireEvent.click(trigger);
+    view.rerender(
+      <MessageRow
+        {...props}
+        row={{ ...relayed(true, "source"), replyCount: 2 }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", {
+        name: `Zerk from #rebase: Rebase on main, 2 replies, ${when}`,
+      }),
+    ).toBeVisible();
+    expect(screen.getByText("2 replies")).toBeVisible();
+    // A chat the reader is not in stays unnamed.
+    view.rerender(<MessageRow {...props} row={relayed(true, "elsewhere")} />);
+    expect(
+      screen.getByRole("button", { name: `Zerk: Rebase on main, ${when}` }),
+    ).toBeVisible();
+    // Unverified, it is the signer's ordinary message with its notice.
+    view.rerender(<MessageRow {...props} row={relayed(false, "source")} />);
+    expect(screen.getByText(/Relayed for Zerk/)).toBeVisible();
+    expect(
+      view.container.querySelector("[data-message-reactions]"),
+    ).not.toBeNull();
+  } finally {
+    cleanup();
+  }
+});
+
+it("reads a relayed line's date when Message timestamps hides its clock", () => {
+  setClockPreference({ messageTimestamps: "hide" });
+  const subscribe = () => () => {};
+  const profiles = new Map([["zerk", { name: "Zerk", isAgent: true }]]);
+  const list = { status: "ready", channels: [] };
+  const session = {
+    viewer: "owner",
+    channels: { list: () => list, subscribeList: subscribe },
+    messages: {},
+    profiles: { snapshot: () => profiles, subscribe },
+  } as unknown as RelaySession;
+  const view = renderDom(
+    <MessageRow
+      row={{
+        ...row,
+        authorId: "owner",
+        replyCount: 0,
+        content: "Rebase on main",
+        relayedFrom: { agent: "zerk", verified: true },
+      }}
+      profile={{ name: "Gil" }}
+      session={session}
+      viewer="owner"
+      media={() => undefined}
+      onOpenLink={() => false}
+      day={false}
+      retry={undefined}
+    />,
+  );
+  try {
+    expect(
+      screen.getByRole("button", {
+        name: `Zerk: Rebase on main, ${formatFullTimestamp(row.createdAt)}`,
+      }),
+    ).toBeVisible();
+    // No clock shows on the line.
+    expect(view.container.querySelector("time [aria-hidden]")).toBeNull();
+  } finally {
+    cleanup();
+    setClockPreference({ messageTimestamps: "show" });
+  }
+});
+
+it("shows an expanded agents line's send time, under Message timestamps", () => {
+  const subscribe = () => () => {};
+  const profiles = new Map();
+  const session = {
+    viewer: "owner",
+    channels: { list: () => listed, subscribeList: subscribe },
+    messages: {},
+    profiles: { snapshot: () => profiles, subscribe },
+  } as unknown as RelaySession;
+  const shown = (
+    container: "history" | "standalone",
+    inGroup: false | "time" | "repeat" = false,
+  ) => (
+    <ExpandedActivityGroupContext.Provider value={inGroup}>
+      <MessageRow
+        row={{ ...row, audience: "agents", replyCount: 0 }}
+        profile={{ name: "Agent" }}
+        session={session}
+        media={() => undefined}
+        onOpenLink={() => false}
+        day={false}
+        retry={undefined}
+        recordedActivity={{
+          requestId: row.id,
+          active: false,
+          ownsLive: false,
+          container,
+        }}
+      />
+    </ExpandedActivityGroupContext.Provider>
+  );
+  const clock = formatItemTimestamp(row.createdAt, { withTime: true });
+  const view = renderDom(shown("history", "time"));
+  try {
+    expect(view.container.querySelector("time")).toHaveTextContent(clock);
+    // A row repeating the minute above keeps its time only for screen
+    // readers, until it is opened.
+    view.rerender(shown("history", "repeat"));
+    expect(view.container.querySelector("time")).toBeInTheDocument();
+    expect(view.container.querySelector("time [aria-hidden]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Agent: Root" }));
+    expect(view.container.querySelector("time")).toHaveTextContent(clock);
+    setClockPreference({ messageTimestamps: "hide" });
+    view.rerender(shown("history", "time"));
+    expect(view.container.querySelector("time [aria-hidden]")).toBeNull();
+    setClockPreference({ messageTimestamps: "show" });
+    cleanup();
+    // A closed thread root, or a standalone line, shows its time once opened.
+    for (const container of ["history", "standalone"] as const) {
+      const closed = renderDom(shown(container));
+      expect(closed.container.querySelector("time")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Agent: Root" }));
+      expect(closed.container.querySelector("time")).toHaveTextContent(clock);
+      cleanup();
+    }
+  } finally {
+    cleanup();
+    setClockPreference({ messageTimestamps: "show" });
+  }
+});

@@ -425,6 +425,22 @@ export const ROLE_GROUPS: RoleGroup[] = [
         status: "core",
       },
       {
+        token: "bg-surface-message-raised",
+        variable: "--surface-message-raised",
+        pointsAt:
+          "bubble-received-raised: bubble-received light / #383838 dark",
+        use: "Received bubbles inside an Inline sheet, which sits on neutral-raised; the sheet sets it as its surface-message.",
+        status: "core",
+      },
+      {
+        token: "bg-surface-message-raised-hover",
+        variable: "--surface-message-raised-hover",
+        pointsAt:
+          "surface-message-raised mixed 5% toward black in light mode / white in dark mode",
+        use: "Received bubble fill inside an Inline sheet while its actions show.",
+        status: "core",
+      },
+      {
         token: "bg-surface-message-own-hover",
         variable: "--surface-message-own-hover",
         pointsAt:
@@ -458,15 +474,22 @@ export const ROLE_GROUPS: RoleGroup[] = [
       {
         token: "--affordance-reaction",
         variable: "--affordance-reaction",
+        pointsAt: "black 6% light / black 12% dark",
+        use: "Reaction strip on received bubbles and the panel; the add-reaction hover lays it again on top. Dark mode darkens too, so Apple's grey symbol emoji stay visible.",
+        status: "core",
+      },
+      {
+        token: "--affordance-agent-preview",
+        variable: "--affordance-agent-preview",
         pointsAt: "black 6% light / white 10% dark",
-        use: "Reaction strip on received bubbles and the panel; the add-reaction hover lays it again on top.",
+        use: "Compact agent activity bubble.",
         status: "core",
       },
       {
         token: "--affordance-reaction-own",
         variable: "--affordance-reaction-own",
         pointsAt:
-          "affordance-reaction; at Buzzin’, black 6% on the accent fill (white 10% on Mono in light mode)",
+          "affordance-reaction; at Buzzin’, black 6% on the accent fill, 12% in dark mode (white 10% on Mono in light mode)",
         use: "Reaction strip inside your own bubble. It follows the bubble's lightness, as its chips do.",
         status: "core",
       },
@@ -922,7 +945,7 @@ export const ROLE_GROUPS: RoleGroup[] = [
         token: "status-availability-online",
         variable: "--status-availability-online",
         pointsAt: "green-10 light / green-10 dark",
-        use: "Online availability label. Accepted contrast exception: below AA in light mode and APCA in both modes; see docs/presence.md.",
+        use: "Online availability label. Accepted contrast exception: below AA in light mode and APCA in both modes.",
         status: "core",
       },
       {

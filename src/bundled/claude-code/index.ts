@@ -9,22 +9,27 @@ import { type ComponentType, createElement } from "react";
 import { pubkeyOf } from "../../features/agents/membership";
 import { ownerReads, readyOwnerReads } from "../../features/agents/reads";
 import { withProviderWords } from "../../features/agents/failure-words";
-import { refusedByBuzz } from "./auth";
+import { PROTECTED_NEEDS, refusedByBuzz } from "./auth";
 import type { PluginModule } from "../../plugins/api";
 import { ClaudeLogoIcon } from "../../shared/design-system/icons";
 import { claudeRun, TYPE_ID } from "./run";
 import {
   followRecommended,
+  onAutomatic,
   recommendedRun,
 } from "../../features/agents/recommended";
 import type { AgentHandle } from "../../features/agents/service";
 import { ClaudeDefaults } from "./defaults";
+import { HARNESS } from "./attribution";
+import { routeFor, upstreamFor } from "../../features/agents/gateway/route";
 import { ClaudeRuntime, type Config, config, DEFAULT_CONFIG } from "./runtime";
 import { ClaudeSetup, withScript } from "./setup";
 import { createTabs } from "./tabs";
 import { targetKey } from "../../features/navigation/targets";
+import { activeRoute, routeLabel } from "../../features/agents/model-routes";
 import type { ClaudeConnection } from "./ClaudeSettings";
 import { readUsage } from "./usage";
+import { usageOn } from "../../features/agents/standalone-sessions";
 
 export { TYPE_ID };
 /** How often Buzz's copy of Claude looks for a new release. */
@@ -89,11 +94,15 @@ export const apply: PluginModule["apply"] = (ctx) => {
     });
   ctx.agentProtection.registerModels({
     label: "Claude",
+    // Only what a review can run: it needs the saved key, never a sign-in
+    // or a device-list key.
     models: async () =>
-      (await setup.catalog()).map((model) => ({
-        id: model.value,
-        label: model.displayName ?? model.value,
-      })),
+      !(await setup.auth.has())
+        ? []
+        : (await setup.catalog()).map((model) => ({
+            id: model.value,
+            label: model.displayName ?? model.value,
+          })),
     complete: (model, prompt, signal) => setup.review(model, prompt, signal),
   });
   // A candidate needs Claude signed in and its model and level listed.
@@ -114,7 +123,9 @@ export const apply: PluginModule["apply"] = (ctx) => {
         ? { resolveDirectory: host.resolveDirectory.bind(host) }
         : {}),
     },
-    (key) => ownerReads(agents.relay(key), pubkeyOf(key)),
+    (key) =>
+      agents.conversationReads?.(key) ??
+      ownerReads(agents.relay(key), pubkeyOf(key)),
     (key, signal) => agents.core(key, signal),
     agents.storage,
     (raw, remote) => (remote ? config(raw) : providerDefaults.resolve(raw)),
@@ -142,8 +153,25 @@ export const apply: PluginModule["apply"] = (ctx) => {
     undefined,
     undefined,
     (agent, signal, channelId) =>
-      readyOwnerReads(agents.relay(agent.key), agent, signal, channelId),
+      readyOwnerReads(
+        agents.relay(agent.key),
+        agent,
+        signal,
+        channelId,
+        undefined,
+        () => agents.conversationReads?.(agent.key),
+      ),
+    // A session control's route, as the runner decides a turn's.
+    (key) => {
+      const route = routeFor(key);
+      return route.kind === "eligible" &&
+        route.harnesses.includes(HARNESS) &&
+        upstreamFor(HARNESS)
+        ? route
+        : undefined;
+    },
   );
+  runtime.usageOn = usageOn(ctx.settingsCards);
   /** A Claude agent is running, so Buzz's copy is needed; unknown until the
    * agents have loaded. */
   let needed: boolean | undefined;
@@ -213,8 +241,15 @@ export const apply: PluginModule["apply"] = (ctx) => {
   });
   agents.register<Config>({
     id: TYPE_ID,
+    // Declares its harness to the gateway, which attributes its turns. Only
+    // attributes: Claude keeps its own endpoint, so the route never holds
+    // or fails a turn.
+    gateway: { harness: HARNESS, mode: "attribution" },
     execution: true,
     conversationFolders: true,
+    conversationSections: true,
+    notes: true,
+    skillFolders: ["~/.claude/skills"],
     hooks: { events: CLAUDE_HOOK_EVENTS },
     retire: (pubkey) => runtime.retire(pubkey),
     protection: true,
@@ -223,6 +258,10 @@ export const apply: PluginModule["apply"] = (ctx) => {
     description:
       "Claude on this computer. Each thread it is mentioned in is one continuing session.",
     defaults: () => ({ config: DEFAULT_CONFIG }),
+    settingsProposal: {
+      compactAt: "unprotected",
+      resolveRecommended: recommended.find,
+    },
     readModelSettings: (saved, context) =>
       providerDefaults.readModelSettings(saved, context),
     Create,
@@ -242,37 +281,57 @@ export const apply: PluginModule["apply"] = (ctx) => {
         .model,
     }),
     recommends: (candidate) => setup.offers(candidate),
+    // Protected agents never get the device list, so a new one that starts
+    // protected waits for the person's own setup or a saved key.
+    admitsCreation: {
+      check: async () =>
+        (await agents.startsProtected()) && !(await setup.auth.protectedReady())
+          ? PROTECTED_NEEDS
+          : undefined,
+      subscribe: (listener) => {
+        let last = setup.snapshot().protectedReady;
+        return setup.subscribe(() => {
+          const now = setup.snapshot().protectedReady;
+          if (now === last) return;
+          last = now;
+          listener();
+        });
+      },
+    },
     adopt: (carry, saved) => ({
       ...saved,
       instructions: carry.instructions ?? saved.instructions,
+      scope: carry.sessionScope ?? saved.scope,
       workspace: carry.workspace ?? saved.workspace,
     }),
     carry: (saved) => {
-      const { instructions, workspace } = config(saved);
+      const { instructions, workspace, scope } = config(saved);
       return {
         ...(instructions.trim() && { instructions }),
         ...(workspace !== DEFAULT_CONFIG.workspace && { workspace }),
+        ...(scope !== DEFAULT_CONFIG.scope && { sessionScope: scope }),
       };
     },
     describeMigration: (saved) => {
-      const { model, effort, scope } = config(saved);
+      const { model, effort } = config(saved);
       return [
         { id: "model", label: "Model", isOverride: Boolean(model.trim()) },
         { id: "thinking", label: "Thinking", isOverride: Boolean(effort) },
-        {
-          id: "sessions",
-          label: "Sessions",
-          isOverride: scope !== DEFAULT_CONFIG.scope,
-          unchangedKey: scope,
-        },
       ];
     },
-    summary: (agent) =>
-      followRecommended(
+    summary: (agent) => {
+      const { model } = followRecommended(
         agent.config,
         config(agent.config),
         recommended.current(),
-      ).model || "Claude",
+      );
+      return (
+        activeRoute(TYPE_ID, model, onAutomatic(agent.config, TYPE_ID))
+          ?.label ??
+        routeLabel(TYPE_ID, model) ??
+        (model || "Claude")
+      );
+    },
     ...(spawn &&
       readFile && {
         usage: async (agent, { since, signal }) => {
@@ -294,7 +353,9 @@ export const apply: PluginModule["apply"] = (ctx) => {
                 ),
               ),
           );
-          return found.flat().sort((a, b) => b.lastAt - a.lastAt);
+          return (await runtime.withWakes(agent.key, found.flat())).sort(
+            (a, b) => b.lastAt - a.lastAt,
+          );
         },
       }),
     provider: {
