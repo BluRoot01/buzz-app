@@ -1394,6 +1394,86 @@ it("opens a linked thread from a readable channel through one stable opener", ()
   }
 });
 
+it.each([
+  ["a literal hashtag", "#garden", "#garden"],
+  ["an escaped hashtag", "\\#garden", "#garden"],
+  [
+    "a linked channel label",
+    "[#garden](https://example.test/garden)",
+    "#garden",
+  ],
+  ["a Markdown heading", "## garden", "garden"],
+  ["an empty root message", "", "Thread · Alpha"],
+  ["the existing 80-character truncation", "x".repeat(90), "x".repeat(80)],
+] as const)(
+  "renders the generated thread tab for %s",
+  (_, content, expected) => {
+    setThreadPlacementPreference("main");
+    const channels = [{ id: "alpha", name: "Alpha" }];
+    const channelList = { channels };
+    const rootWindow = { rows: [{ id: "root", content }] };
+    const session = {
+      viewer: "viewer",
+      channels: {
+        list: () => channelList,
+        window: () => rootWindow,
+      },
+    } as unknown as RelaySession;
+    const panelSnapshot: RegisteredPanel[] = [];
+    const panels = {
+      snapshot: () => panelSnapshot,
+      subscribe: () => () => {},
+    } as unknown as Panels;
+    const relaySnapshot = { status: "ready", session } as const;
+    const relay = {
+      snapshot: () => relaySnapshot,
+    } as unknown as RelayData;
+    let workspace!: ReturnType<typeof useConversationTabs>;
+    function Harness() {
+      const state = useChannelTabState(session, "alpha");
+      workspace = useConversationTabs({
+        profiles: new Map(),
+        state,
+        relay,
+        session,
+        panels,
+        current: channels[0],
+        channels,
+        scope: "scope:viewer",
+        conversationIcon: () => null,
+        leadingIds: [],
+        continuingVisit: true,
+        isLive: () => true,
+        openLink: () => false,
+        mainPane: true,
+      });
+      return (
+        <PanelWorkspace
+          main
+          label="Channel tabs"
+          value={workspace.selectedMain}
+          select={(id) =>
+            state.selectMain(id === "conversation" ? undefined : id)
+          }
+          items={[
+            { id: "conversation", label: "Conversation", content: null },
+            ...workspace.mainItems.map((item) => ({ ...item, content: null })),
+          ]}
+        />
+      );
+    }
+    try {
+      render(<Harness />);
+      act(() => {
+        expect(workspace.openLinkedThread("alpha", "root", "root")).toBe(true);
+      });
+      expect(screen.getByRole("tab", { name: expected })).toBeVisible();
+    } finally {
+      setThreadPlacementPreference("side");
+    }
+  },
+);
+
 it.each(["linked", "conversation"] as const)(
   "%s thread opening preserves only the selected side panel's context",
   (opener) => {

@@ -13,6 +13,7 @@ import type { RelayData } from "../../features/relay/service";
 import type { RelaySession } from "../../features/relay/session";
 import type { ChannelSummary, Profile } from "../../features/relay/contracts";
 import type { ConversationExtensions } from "../../features/conversation/contracts";
+import { plainText } from "../../features/notifications/content";
 import {
   panelOpening,
   type PanelOpening,
@@ -810,12 +811,7 @@ export function useConversationTabs({
     const root = queries.channels
       .window(tab.channelId)
       .rows.find((row) => row.id === rootId);
-    const text = root?.content
-      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-      .replace(/[*_`~>#]/g, "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 80);
+    const text = plainText(root?.content ?? "").slice(0, 80);
     return text || (name ? `Thread · ${name}` : "Thread");
   }
   // The current conversation's own threads are already in its channel.
