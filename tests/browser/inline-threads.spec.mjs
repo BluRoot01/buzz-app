@@ -1,15 +1,6 @@
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import { test, expect } from "./fixture.mjs";
 import { hoverMessage } from "./message-actions.mjs";
-import {
-  anchor,
-  clickRow,
-  end,
-  expectAnchor,
-  open,
-  settle,
-} from "./timeline.mjs";
+import { anchor, clickRow, expectAnchor, open, settle } from "./timeline.mjs";
 
 // Browser-only: the inline thread and details are dialogs on the conversation
 // visit. Only real history events, layout around a composer and the composer's
@@ -406,22 +397,12 @@ test.describe("Inline", () => {
     ).toBe("none");
   });
 
-  test("details keep the conversation in place on open and let the latest message scroll above the sheet", async ({
+  test("details in the channel expand in place under its composer", async ({
     page,
     app,
-    context,
   }) => {
-    await context.route("**/api/relay/primary/media?**", (route) =>
-      route.fulfill({
-        path: fileURLToPath(
-          new URL("../../public/shell-gradient.png", import.meta.url),
-        ),
-        contentType: "image/png",
-      }),
-    );
     await open(page, app);
     details(app, "Channel findings", undefined, [
-      ["imeta", "url https://primary.example/media/photo.png", "m image/png"],
       [
         "imeta",
         "url https://primary.example/media/report.pdf",
@@ -430,255 +411,17 @@ test.describe("Inline", () => {
       ],
     ]);
     const timeline = page.locator("[data-channel-timeline]");
-    const latest = timeline
-      .locator("[data-message-id]")
-      .filter({ hasText: "Channel findings" });
-    const opener = showMore(timeline, "Channel findings");
-    await expect(opener).toBeInViewport();
-    await end(page);
-    const before = await anchor(page);
-    await clickRow(page, opener);
-    const reader = detailsSheet(page);
-    await expect(reader).toBeVisible();
-    await expect(reader).toBeFocused();
-    await settle(page);
-    await expectAnchor(page, before);
-    const historyBox = await history(page).boundingBox();
-    const readerBox = await reader.boundingBox();
-    const latestBottom = async () => {
-      const box = await latest.boundingBox();
-      return box.y + box.height;
-    };
-    expect(await latestBottom()).toBeGreaterThan(readerBox.y);
-    const exposedY = (historyBox.y + readerBox.y) / 2;
-    await page.mouse.move(historyBox.x + historyBox.width / 2, exposedY);
-    await page.mouse.wheel(0, historyBox.height);
-    await expect.poll(latestBottom).toBeLessThanOrEqual(readerBox.y);
-    await settle(page);
-    await expect(reader).toBeVisible();
-    expect(await latestBottom()).toBeLessThanOrEqual(readerBox.y);
-    // The whole message lists its attachments, as its row does, and media
-    // opens over the reader and closes back to it.
-    const image = reader.getByRole("link", {
-      name: "Open image attachment",
-      exact: true,
-    });
-    await expect(image).toBeVisible();
+    await expandsInPlace(page, timeline, "Channel findings");
+    // Its attachments stay under it, in the row's own list.
     await expect(
-      reader.getByRole("link", { name: "Download report.pdf", exact: true }),
+      timeline
+        .locator("[data-message-id]")
+        .filter({ hasText: "Channel findings" })
+        .getByText("report.pdf"),
+    ).toHaveCount(1);
+    await expect(
+      page.getByRole("textbox", { name: "Message #Alpha" }),
     ).toBeVisible();
-    await image.click();
-    const closeViewer = page.getByRole("button", {
-      name: "Close fullscreen viewer",
-      exact: true,
-    });
-    await expect(closeViewer).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(closeViewer).toHaveCount(0);
-    await expect(reader).toBeVisible();
-    await expect(image).toBeFocused();
-    // The composer stays usable above the reader.
-    const composer = page.getByRole("textbox", { name: "Message #Alpha" });
-    await composer.click();
-    await composer.pressSequentially("Thanks");
-    await expect(reader).toBeVisible();
-    await page.goBack();
-    await expect(reader).toHaveCount(0);
-    await settle(page);
-    await expectAnchor(page, before);
-    await page.goForward();
-    await expect(detailsSheet(page)).toBeVisible();
-    await page.reload();
-    await expect(reader).toBeVisible();
-    await settle(page);
-    const reloadedHistory = await history(page).boundingBox();
-    const reloadedReader = await reader.boundingBox();
-    // The gutter of the exposed history still dismisses the sheet.
-    await page.mouse.click(
-      (reloadedHistory.x + reloadedReader.x) / 2,
-      (reloadedHistory.y + reloadedReader.y) / 2,
-    );
-    await expect(reader).toHaveCount(0);
-    await page.goForward();
-    await expect(detailsSheet(page)).toHaveCount(0);
-    // With the latest message above the sheet, a new one lands there too.
-    await clickRow(page, showMore(timeline, "Channel findings"));
-    await expect(reader).toBeVisible();
-    await settle(page);
-    const openReader = await reader.boundingBox();
-    await page.mouse.move(
-      historyBox.x + historyBox.width / 2,
-      (historyBox.y + openReader.y) / 2,
-    );
-    await page.mouse.wheel(0, historyBox.height);
-    await expect.poll(latestBottom).toBeLessThanOrEqual(openReader.y);
-    await settle(page);
-    app.append("primary", "alpha", "Arrives above the sheet", true, false);
-    const arrived = timeline
-      .locator("[data-message-id]")
-      .filter({ hasText: "Arrives above the sheet" });
-    await expect(arrived).toBeVisible();
-    await expect
-      .poll(async () => {
-        const box = await arrived.boundingBox();
-        return box.y + box.height;
-      })
-      .toBeLessThanOrEqual(openReader.y);
-    await settle(page);
-    await expect(reader).toBeVisible();
-    // A drag from one message into the one above, which selects text,
-    // keeps it open. The sheet tells a drag from a click by how far the
-    // pointer moved, so this checks no selection: Linux Chromium in CI does
-    // not extend this drag's selection, while macOS Chromium and WebKit do.
-    const text = await arrived
-      .getByText("Arrives above the sheet", { exact: true })
-      .boundingBox();
-    const above = await latest
-      .getByText("Channel findings", { exact: true })
-      .boundingBox();
-    await page.mouse.move(text.x + text.width - 2, text.y + text.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(above.x + 4, above.y + above.height / 2, {
-      steps: 8,
-    });
-    await page.mouse.up();
-    await expect(reader).toBeVisible();
-    // A press beside a short message, in the history the sheet dims,
-    // dismisses it as the scrim did.
-    const row = await arrived.boundingBox();
-    await page.mouse.click(
-      Math.min(row.x + row.width - 24, text.x + text.width + 160),
-      text.y + text.height / 2,
-    );
-    await expect(reader).toHaveCount(0);
-  });
-
-  // Browser-only: only a real media element proves the clip plays on through
-  // the move.
-  test("a details video plays on into the reader and back into the chat", async ({
-    page,
-    app,
-  }) => {
-    // Chromium seeks only in media served by byte range.
-    const bytes = await readFile(
-      new URL(
-        "../fixtures/message-gallery/assets/sample-long.mp4",
-        import.meta.url,
-      ),
-    );
-    await page.route("**/api/relay/primary/media?**", (route) => {
-      const range = /^bytes=(\d+)-(\d*)$/.exec(
-        route.request().headers().range ?? "",
-      );
-      const start = Number(range?.[1] ?? 0);
-      const last = range?.[2]
-        ? Math.min(Number(range[2]), bytes.length - 1)
-        : bytes.length - 1;
-      return route.fulfill({
-        status: range ? 206 : 200,
-        contentType: "video/mp4",
-        headers: {
-          "accept-ranges": "bytes",
-          ...(range && {
-            "content-range": `bytes ${start}-${last}/${bytes.length}`,
-          }),
-        },
-        body: bytes.subarray(start, last + 1),
-      });
-    });
-    await open(page, app);
-    const event = app.append(
-      "primary",
-      "alpha",
-      `Video findings\n\n${filler}`,
-      true,
-      false,
-      undefined,
-      undefined,
-      [
-        ["audience", "details"],
-        [
-          "imeta",
-          "url https://primary.example/media/sample.mp4",
-          "m video/mp4",
-        ],
-      ],
-    );
-    const timeline = page.locator("[data-channel-timeline]");
-    const row = timeline.locator(`[data-message-id="${event.id}"]`);
-    const brief = row.locator("video");
-    const reader = detailsSheet(page);
-    const read = (video) =>
-      video.evaluate((element) => ({
-        live: element.dataset.journey === "live",
-        playing: !element.paused,
-        seconds: element.currentTime,
-        // A seek or a reload begins a new stretch.
-        stretches: element.played.length,
-        volume: element.volume,
-        muted: element.muted,
-      }));
-    await expect
-      .poll(() => brief.evaluate((video) => video.readyState))
-      .toBeGreaterThanOrEqual(2);
-    await brief.evaluate((video) => {
-      video.dataset.journey = "live";
-      video.volume = 0.5;
-      video.muted = true;
-      video.currentTime = 20;
-    });
-    await row.getByRole("button", { name: "Play video", exact: true }).focus();
-    await page.keyboard.press("Enter");
-    await expect
-      .poll(async () => (await read(brief)).seconds)
-      .toBeGreaterThan(20.3);
-
-    // Expanded mid-playback, the reader shows the chat's own player, which
-    // plays on: it loads, seeks and restarts nothing.
-    await clickRow(page, showMore(timeline, "Video findings"));
-    const taken = reader.locator("video");
-    await expect(taken).toHaveCount(1);
-    await expect(brief).toHaveCount(0);
-    const opened = await read(taken);
-    expect(opened).toMatchObject({
-      live: true,
-      playing: true,
-      stretches: 1,
-      volume: 0.5,
-      muted: true,
-    });
-    // The chat keeps the frame it left on while the reader has its player.
-    await expect(row.locator("canvas")).toHaveCount(1);
-    await expect
-      .poll(async () => (await read(taken)).seconds)
-      .toBeGreaterThan(opened.seconds);
-    await expect(
-      reader.getByRole("button", { name: "Pause video", exact: true }),
-    ).toBeAttached();
-    // A right-click on it opens the reader's media menu, though React drew
-    // the video in the chat.
-    await taken.click({ button: "right", position: { x: 12, y: 12 } });
-    const copy = page.getByRole("menuitem", { name: "Copy video URL" });
-    await expect(copy).toBeVisible();
-    // Escape belongs to the menu once it has focus; before then, the reader.
-    await expect(page.getByRole("menu")).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(copy).toHaveCount(0);
-    await expect(reader).toHaveCount(1);
-
-    // Closed, it moves back into the chat, still playing.
-    const returned = (await read(taken)).seconds;
-    await reader.focus();
-    await page.keyboard.press("Escape");
-    await expect(reader).toHaveCount(0);
-    await expect(row.locator("canvas")).toHaveCount(0);
-    await expect
-      .poll(async () => {
-        const now = await read(brief);
-        return now.live && now.playing && now.seconds > returned;
-      })
-      .toBe(true);
-    expect((await read(brief)).stretches).toBe(1);
   });
 
   test("Move to side panel hands the thread, its draft and the reply it answers to a tab", async ({
@@ -782,33 +525,5 @@ test.describe("Inline", () => {
     } finally {
       release();
     }
-  });
-});
-
-test.describe("Sending", () => {
-  test.use({ productionBroker: false, sendChannels: ["alpha"] });
-
-  test("a send from the composer closes the details read over it", async ({
-    page,
-    app,
-  }) => {
-    await open(page, app);
-    details(app, "Channel findings");
-    await showMore(
-      page.locator("[data-channel-timeline]"),
-      "Channel findings",
-    ).click();
-    await expect(detailsSheet(page)).toBeVisible();
-    const composer = page.getByRole("textbox", { name: "Message #Alpha" });
-    await composer.click();
-    await composer.pressSequentially("Thanks, merging");
-    await composer.press("Enter");
-    await expect(detailsSheet(page)).toHaveCount(0);
-    await expect(
-      page.locator("[data-channel-timeline]").getByText("Thanks, merging"),
-    ).toBeVisible();
-    // Like ✕, the send retired the visit: Forward does not reopen it.
-    await page.goForward();
-    await expect(detailsSheet(page)).toHaveCount(0);
   });
 });

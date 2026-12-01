@@ -103,7 +103,7 @@ import { DeliveryNotice } from "./DeliveryNotice";
 import { useReferenceDirectory } from "./ReferenceText";
 import { withoutRelayNotice } from "../relay/relayed-from";
 import { EditedMarker, MessageMarkdown } from "./MessageMarkdown";
-import { DetailsMessage } from "./DetailsMessage";
+import { type DetailsState, DetailsMessage } from "./DetailsMessage";
 import { MessageAttachments, useAttachmentGroups } from "./MessageAttachments";
 import { useComposerScope } from "./composer-overlay";
 import {
@@ -182,6 +182,14 @@ export type MessageRowProps = {
   keepMounted?: ((messageId: string) => () => void) | undefined;
   /** A details message in this row expanded or folded in place. */
   onExpandDetails?: (() => void) | undefined;
+  /** A details message in this row drew itself expanded as the latest. */
+  onAutoOpenDetails?: ((messageId: string) => void) | undefined;
+  /** Where a list that unmounts rows keeps whether each details message is
+   * expanded. */
+  detailsState?: Map<string, DetailsState> | undefined;
+  /** The conversation's latest public message, which opens whole when it is a
+   * details message from one of the viewer's agents. */
+  latest?: boolean | undefined;
   onOpenThread?:
     | ((messageId: string, threadRootId: string, intent?: "reply") => void)
     | undefined;
@@ -307,6 +315,9 @@ function MessageRowContent({
   retry,
   keepMounted,
   onExpandDetails,
+  onAutoOpenDetails,
+  detailsState,
+  latest = false,
   onOpenThread,
   onReply,
   startsThreads = true,
@@ -570,13 +581,17 @@ function MessageRowContent({
     row.authorId,
   );
   const agentAuthor = !row.workflowOwnerId && avatarShape === "squircle";
+  const latestDetails = latest && row.audience === "details";
   const owner = useProfileOwner(
     session,
-    agentAuthor && !stackPrevious ? row.authorId : undefined,
+    // The latest details message asks even when stacked: the viewer's own
+    // agent's opens whole.
+    agentAuthor && (!stackPrevious || latestDetails) ? row.authorId : undefined,
   );
   // The viewer's own agents do not need an owner attribution.
   const ownerLabel =
     owner &&
+    !stackPrevious &&
     owner.id !== viewer &&
     owner.profile &&
     !owner.profile.nameIsFallback
@@ -945,14 +960,13 @@ function MessageRowContent({
         )}
       </div>
     ) : row.audience === "details" ? (
-      // Details read as their brief, which opens into their own reader.
+      // Details read as their brief, and expand in place.
       <DetailsMessage
         messageId={row.id}
-        channelId={row.channelId}
-        author={name}
-        createdAt={row.createdAt}
-        keepMounted={keepMounted}
         onExpand={onExpandDetails}
+        onAutoOpen={onAutoOpenDetails}
+        kept={detailsState}
+        latestOwn={latestDetails && !!viewer && owner?.id === viewer}
         preview={
           <MessageMarkdown
             directory={directory}
@@ -967,24 +981,7 @@ function MessageRowContent({
             edited={editedInBody && displayRow.edited}
           />
         }
-      >
-        <MessageMarkdown
-          directory={directory}
-          session={references}
-          scope={scope}
-          row={displayRow}
-          extensions={extensions}
-          media={media}
-          onOpenLink={openLink}
-          canOpenLink={canOpenLink}
-          participantProfiles={participantProfiles}
-        />
-        <MessageAttachments
-          {...attachmentList}
-          groups={attachmentGroups}
-          reader
-        />
-      </DetailsMessage>
+      />
     ) : (
       <MessageMarkdown
         directory={directory}

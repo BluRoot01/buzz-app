@@ -6,7 +6,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -91,187 +90,16 @@ function row(
   );
 }
 
-it("shows a details message's video in the dialog that opens it whole", () => {
-  render(row([video]));
-  // The brief's player sits under its card.
+it("keeps a details message's attachments under it as it expands in place", () => {
+  render(row([video, image("one"), file, audio]));
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByText("More of the findings follow.")).toBeInTheDocument();
+  // The row's own list, once: nothing draws a second copy.
   expect(screen.getAllByRole("button", { name: "Play video" })).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  const dialog = within(screen.getByRole("dialog"));
-  expect(dialog.getByText("More of the findings follow.")).toBeInTheDocument();
-  expect(
-    dialog.getByRole("button", { name: "Play video" }),
-  ).toBeInTheDocument();
-  expect(
-    dialog.getByRole("button", { name: "Open video fullscreen" }),
-  ).toBeInTheDocument();
-});
-
-it("lists a details message's attachments in the dialog that opens it whole, as its row lists them", () => {
-  // A plugin draws one image itself, as a card.
-  const card = {
-    id: "card",
-    title: "Card",
-    key: "test.plugin/card",
-    pluginId: "test.plugin",
-    revision: "one",
-    matches: (attachment: { name?: string }) =>
-      attachment.name === "Ada.agent.png",
-    component: () => <span>Ada's card</span>,
-  };
-  const cards = [card];
-  const none: never[] = [];
-  const empty = { snapshot: () => none, subscribe: () => () => {} };
-  render(
-    row(
-      [
-        image("solo"),
-        file,
-        image("one"),
-        image("two"),
-        image("three"),
-        image("four"),
-        audio,
-        { ...image("ada"), name: "Ada.agent.png" },
-      ],
-      {
-        extensions: {
-          tools: empty,
-          inline: empty,
-          attachments: { snapshot: () => cards, subscribe: () => () => {} },
-        },
-      },
-    ),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  const dialog = within(screen.getByRole("dialog"));
-  expect(
-    dialog.getByRole("link", { name: "Open image attachment" }),
-  ).toBeInTheDocument();
-  expect(
-    dialog.getByRole("link", { name: "Download report.pdf" }),
-  ).toBeInTheDocument();
-  // Four or more are the row's grid of tiles.
-  expect(
-    within(dialog.getByRole("group", { name: "4 images" })).getByRole("link", {
-      name: "Open image 4 of 4",
-    }),
-  ).toBeInTheDocument();
-  expect(
-    dialog.getByRole("button", { name: "Play voice.mp3" }),
-  ).toBeInTheDocument();
-  expect(dialog.getByText("Ada's card")).toBeInTheDocument();
-});
-
-it("plays a details message's audio on in the dialog that opens it whole, and back in its row", async () => {
-  render(row([audio]));
-  const brief = document.querySelector("audio");
-  if (!brief) throw new Error("Missing brief audio");
-  fireEvent.click(screen.getByRole("button", { name: "Play voice.mp3" }));
-  brief.currentTime = 42;
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  // The dialog plays the row's own clip on from its place: it loads no copy
-  // and offers no Play at 0:00.
-  const dialog = within(screen.getByRole("dialog"));
-  expect(screen.getByRole("dialog").querySelector("audio")).toBeNull();
-  expect(brief.paused).toBe(false);
-  expect(dialog.getByText("00:42")).toBeInTheDocument();
-
-  fireEvent.click(dialog.getByRole("button", { name: "Pause voice.mp3" }));
-  expect(brief.paused).toBe(true);
-  brief.currentTime = 50;
-  fireEvent.timeUpdate(brief);
-  expect(dialog.getByText("00:50")).toBeInTheDocument();
-  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(brief.currentTime).toBe(50);
-  expect(brief.paused).toBe(true);
-  expect(await screen.findByText("00:50")).toBeInTheDocument();
-  expect(
-    screen.getByRole("button", { name: "Play voice.mp3" }),
-  ).toBeInTheDocument();
-});
-
-// A plugin's player is its own, so the dialog's copy of it starts afresh.
-it("pauses audio a plugin plays in a details message's row when the dialog opens it whole", () => {
-  const clips = [
-    {
-      id: "clip",
-      title: "Clip",
-      key: "test.plugin/clip",
-      pluginId: "test.plugin",
-      revision: "one",
-      matches: (attachment: { kind: string }) => attachment.kind === "audio",
-      // biome-ignore lint/a11y/useMediaCaption: A fixture clip has no captions.
-      component: () => <audio />,
-    },
-  ];
-  const none: never[] = [];
-  const empty = { snapshot: () => none, subscribe: () => () => {} };
-  render(
-    row([audio], {
-      extensions: {
-        tools: empty,
-        inline: empty,
-        attachments: { snapshot: () => clips, subscribe: () => () => {} },
-      },
-    }),
-  );
-  const brief = document.querySelector("audio");
-  if (!brief) throw new Error("Missing plugin audio");
-  void brief.play();
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  expect(screen.getByRole("dialog").querySelector("audio")).not.toBeNull();
-  expect(brief.paused).toBe(true);
-});
-
-it("closes media opened from the reader's dialog on Escape, and leaves the dialog open", async () => {
-  render(row([image("solo")]));
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("link", {
-      name: "Open image attachment",
-    }),
-  );
-  const close = screen.getByRole("button", { name: "Close fullscreen viewer" });
-  fireEvent.keyDown(close, { key: "Escape" });
-  await waitFor(() => expect(close).not.toBeInTheDocument());
-  expect(
-    within(screen.getByRole("dialog")).getByText(
-      "More of the findings follow.",
-    ),
-  ).toBeInTheDocument();
-});
-
-it("leaves Escape to media open over the reader's dialog", async () => {
-  render(row([video]));
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  // A page's media review opens over the dialog, outside it.
-  const review = document.createElement("div");
-  review.setAttribute("role", "dialog");
-  review.setAttribute("aria-modal", "true");
-  document.body.append(review);
-  fireEvent.keyDown(review, { key: "Escape" });
-  expect(screen.getByRole("dialog", { name: "author" })).toBeInTheDocument();
-  // Closing, it is still in the page for its exit, and no longer over the
-  // dialog.
-  review.setAttribute("data-ending-style", "");
-  fireEvent.keyDown(document.body, { key: "Escape" });
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "author" })).toBeNull(),
-  );
-});
-
-it("draws no player in the reader for a video the row shows as a gallery tile", () => {
-  render(
-    row([image("one"), image("two"), image("three"), video], {
-      onOpenMediaReview: () => {},
-    }),
-  );
-  expect(screen.queryByRole("button", { name: "Play video" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  const dialog = within(screen.getByRole("dialog"));
-  expect(dialog.getByText("More of the findings follow.")).toBeInTheDocument();
-  expect(dialog.queryByRole("button", { name: "Play video" })).toBeNull();
+  expect(screen.getAllByText("report.pdf")).toHaveLength(1);
+  expect(document.querySelectorAll("audio")).toHaveLength(1);
+  expect(document.querySelectorAll('img[src*="one.png"]')).toHaveLength(1);
 });
 
 it("keeps a row mounted while a reader plays its video, to take it back", async () => {
