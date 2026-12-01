@@ -1855,7 +1855,9 @@ export function serve({
       opened.install(extension);
       opened.mcp = { key, clients, extension };
     });
-    // A failed change is tried again at the next open.
+    // A change that failed as a whole is tried again at the next open. A
+    // server that fails to start stays down until the list changes or Pi
+    // restarts.
     const done = opened.mcpUse;
     opened.mcpUse = done.catch(() => undefined);
     return done;
