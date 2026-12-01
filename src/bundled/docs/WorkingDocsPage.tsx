@@ -177,6 +177,7 @@ export function WorkingDocsCommunity({
   const searchRef = useRef<HTMLElement>(null);
   const {
     collection,
+    loaded,
     loading,
     error,
     showRefresh,
@@ -326,6 +327,7 @@ export function WorkingDocsCommunity({
         query,
         trash,
         searchRef,
+        loaded,
         loading,
         showRefresh,
         more: collection.more,

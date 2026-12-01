@@ -1413,15 +1413,15 @@ export function createUnread({
     const grouped = new Map<string, ThreadActivityItem>();
     const mentions: MentionActivityItem[] = [];
     // Only unread activity is presented; most publishes have none.
-    let presented: Map<string, string> | undefined;
+    let rowsById: Map<string, ChannelMessage> | undefined;
     const previewOf = (event: RelayEvent) => {
-      presented ??= new Map(
-        folded(channelId).map((message) => [message.id, previewText(message)]),
+      rowsById ??= new Map(
+        folded(channelId).map((message) => [message.id, message]),
       );
-      return (
-        presented.get(event.id) ??
-        previewBody(event.content, messageAudience(event))
-      );
+      const row = rowsById.get(event.id);
+      return row
+        ? previewText(row)
+        : previewBody(event.content, messageAudience(event));
     };
     for (const evidence of byChannel.get(channelId) ?? []) {
       const { event, rootId } = evidence;
@@ -1700,26 +1700,31 @@ export function createUnread({
         }
         if (!groups.size) continue;
         const rows = folded(channel.id);
-        const content = new Map(rows.map((row) => [row.id, previewText(row)]));
+        const rowsById = new Map(rows.map((row) => [row.id, row]));
+        const previewOfRow = (event: RelayEvent) => {
+          const row = rowsById.get(event.id);
+          return row
+            ? previewText(row)
+            : previewBody(event.content, messageAudience(event));
+        };
         // Only what a preview binds, so other changes to the message keep
         // the snapshot equal.
-        const previewRows = new Map(
-          rows.map((row) => [
-            row.id,
-            {
-              content: row.content,
-              // A patch shows as raw text, so it binds no one.
-              mentions: row.diff ? [] : row.mentions,
-              ...(row.mentionReferences && !row.diff
-                ? { mentionReferences: row.mentionReferences }
-                : {}),
-              ...(row.edited ? { edited: true as const } : {}),
-              ...(row.attachmentSeams
-                ? { attachmentSeams: row.attachmentSeams }
-                : {}),
-            },
-          ]),
-        );
+        const previewMentionsOf = (id: string) => {
+          const row = rowsById.get(id);
+          if (!row) return noMentions;
+          return {
+            content: row.content,
+            // A patch shows as raw text, so it binds no one.
+            mentions: row.diff ? [] : row.mentions,
+            ...(row.mentionReferences && !row.diff
+              ? { mentionReferences: row.mentionReferences }
+              : {}),
+            ...(row.edited ? { edited: true as const } : {}),
+            ...(row.attachmentSeams
+              ? { attachmentSeams: row.attachmentSeams }
+              : {}),
+          };
+        };
         // A session's top-level row shows its newest message from someone
         // else, unless that message is the root of its own thread row. This
         // mostly matches its newest evidence, but follows a relay-signed row's
@@ -1835,11 +1840,9 @@ export function createUnread({
                 : {}),
               authorId: shownSender.authorId,
               workflowOwnerId: shownSender.workflowOwnerId,
-              preview:
-                content.get(shown.id) ??
-                previewBody(shown.content, messageAudience(shown)),
+              preview: previewOfRow(shown),
               previewMessageId: shown.id,
-              previewMentions: previewRows.get(shown.id) ?? noMentions,
+              previewMentions: previewMentionsOf(shown.id),
               createdAt: shown.created_at,
               ...(more.length
                 ? {

@@ -529,6 +529,13 @@ export const ROLE_GROUPS: RoleGroup[] = [
         use: "Quiet recessed reading panes, including global search previews.",
         status: "core",
       },
+      {
+        token: "--surface-preview-paper",
+        variable: "--surface-preview-paper",
+        pointsAt: "neutral-1 light / neutral-2 dark",
+        use: "Paper within a document thumbnail.",
+        status: "core",
+      },
     ],
   },
   {
@@ -1889,6 +1896,16 @@ export const TYPE_ROLES: TypeRole[] = [
     tracking: "0.0025em",
     weight: "500",
     use: "Compact controls and row labels.",
+    status: "core",
+  },
+  {
+    token: "text-card-title",
+    pointsAt: "body/label-small with compact line spacing",
+    size: "14px",
+    lineHeight: "18px",
+    tracking: "0.0025em",
+    weight: "500",
+    use: "Titles below card previews.",
     status: "core",
   },
   {

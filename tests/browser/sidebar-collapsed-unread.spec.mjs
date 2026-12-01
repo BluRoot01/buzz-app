@@ -136,8 +136,11 @@ test("collapsed headings follow unread, confirmed mute and read changes", async 
   const team = page.locator('[data-sidebar-section="channels"]');
   const unfiled = team.locator('button[data-channel-id="beta"]');
   await expect(unfiled).toBeVisible();
+  // The old row can still take up space during the move and shift Team.
+  await expect(beta).toHaveCount(0);
   const teamSummary = team.locator("summary");
   await teamSummary.click();
+  await expect(unfiled).toBeHidden();
   await expect(teamSummary.getByText("Team", { exact: true })).toHaveCSS(
     "color",
     await ink("text-navigation-unread"),

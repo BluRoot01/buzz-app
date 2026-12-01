@@ -110,16 +110,33 @@ if that desktop app is up and running.
 
 ## Getting started
 
-- **First launch.** Sign in with an account, or use **Other options** to join
-  a community by its address or an invite link, or to bring an existing key.
-  Someone who used an older Buzz on this computer can bring that identity over.
+- **First launch.** Buzz first asks whether you're new. **I’m new to Buzz**
+  creates an account. **I’ve used Buzz before** opens **Let’s find your
+  account**: continue with an older Buzz identity on this computer, sign in
+  with your account, or enter your private key. None of these create a new
+  identity, and a sign-in to an account with no identity yet asks before making
+  one. **Join with an invite link** joins a community by its invite link or
+  address.
+- **Find an old identity on your Mac.** If Buzz has not found the old app, choose
+  **Find my Buzz identity on this Mac**. Buzz checks only when you click and uses
+  the identity it finds to sign you in. Your Mac may ask you to allow access.
+  This also works when the old app’s data folder has been deleted.
+- **Signed in as.** Join screens and an empty community list show which
+  identity you're signed in as. Communities you expected missing? You may be
+  signed in with a different identity: **Check your identity** opens
+  **Settings → Buzz → Identity**.
+- **Two identities.** When your account uses a different identity than this
+  computer, Buzz asks whether to keep this computer's identity or switch to
+  your account's. Switching restarts Buzz, and communities tied to this
+  computer's identity stop showing until you bring its private key back.
 - **Keep a copy of your key.** Your identity is a private key. Buzz shows
   whether it's backed up in **Settings → Buzz → Identity**, and **Copy private key**
   makes a copy for a password manager. Without a copy, a lost key means a lost
   identity. Never paste a private key into a chat.
 - **More communities.** Use **Join a community** in the community picker with an
   invite link or address. To bring people in, use **Invite to community** there
-  or in **Membership**.
+  or in **Membership**. An invite's expiry can be **Never expires** on relays
+  that support it.
 - **Phone.** **Settings → Mobile app** signs the phone in with the same account,
   or pairs it with a QR code.
 
@@ -159,6 +176,15 @@ if that desktop app is up and running.
 - **Chats** are **Ongoing** or **Temporary**, which archive after a while
   without messages. The model picker beside Send changes the model for that
   chat. Sharing a chat with a channel shares its whole history.
+- **Link a PR to a chat.** With the GitHub plugin on, open a PR message's
+  **More message actions (⋯)** in a writable Solo chat you own, then choose
+  **Link PR to chat**. A message with several distinct PRs lists them in a
+  **Pull requests** submenu. Its status replaces the sidebar chat icon; reopen
+  the menu to unlink it. Repeated links to the same PR count once. This
+  works with **Open GitHub links in Buzz** off. A chat links one PR; choosing
+  another replaces it.
+- **A PR's conversation.** A PR's GitHub panel shows its conversation below
+  the description, and you can post a top-level comment from it.
 - **Channels** are open (anyone can find and join them) or private (invite
   only). The member avatars in the header manage members, access and roles.
   Archived channels are read-only, and owners and admins can unarchive them.
@@ -330,16 +356,17 @@ You can keep editing while a save is in progress. If a save fails, use Retry sav
 Unsaved drafts survive browsing within the connected session and are cleared
 when you restart the app.
 
-The collection shows the docs you can read. Search by title or content. Each
-doc row shows its last editor’s avatar beside the relative save time. Hover for
-their name.
+The collection shows a page preview for each doc you can read. Each preview
+shows the title, the last editor’s avatar, and the relative save time. Hover
+over the avatar for the editor’s name. Search by title or content.
 Loaded collections follow saved revisions and access changes. Revoked docs are
 removed. Use **Filter docs → Show Trash** to browse or search only
 trashed docs. Select the **Trash** chip in the search bar to return to the main list.
 The list and open docs check for edits automatically. If **Refresh docs** or
 **Refresh doc** appears, use it to check again.
 
-New docs are private. After the first save, open **Share doc** to grant access
+Select the **+** card at the start of the collection to create a private
+doc. After the first save, open **Share doc** to grant access
 or choose **Copy link**. View only allows community members to read. Readers see
 a disabled **Viewing** control with a hint explaining their access. A link
 grants no access. Sharing includes retained revisions, and the relay operator
@@ -414,6 +441,10 @@ computer running Buzz, then select **Retry upload**.
   stay readable meanwhile.
 - **Refused by a community**: the notice says what to do, such as sign in,
   switch accounts, or ask an admin for access.
+- **Asked to sign in again after a wake or a short outage**: if Buzz couldn't
+  check a saved sign-in, it keeps it and tries again, and the notice says when
+  secure storage or the clock needs attention. The first **Sign in again**
+  checks the saved sign-in once more before it opens the browser.
 
 ### A conversation change didn't send
 

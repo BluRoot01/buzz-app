@@ -6,6 +6,10 @@ import type { SectionChoices } from "../../features/agent-harness/sections/choic
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddedTool } from "../../buzz-mcp/session-tools";
 import {
+  createToolOperation,
+  type AgentToolAuthority,
+} from "../../features/agents/tool-operation";
+import {
   type RecommendedRun,
   recommendedRun,
 } from "../../features/agents/recommended";
@@ -1228,6 +1232,56 @@ describe("GooseRuntime", () => {
     } finally {
       f.runtime.dispose();
     }
+  });
+
+  it("supplies an operation proof only while the Goose turn runs unstopped", async () => {
+    const provider = createToolOperation("example/proposal", () => ({
+      viewer: "a".repeat(64),
+      community: "https://relay.example.test",
+      check: () => {},
+      release: () => {},
+    }));
+    let authority: AgentToolAuthority | undefined;
+    const tool: AddedTool = {
+      name: "consumer_propose",
+      description: "Propose a question.",
+      inputSchema: { type: "object" },
+      operation: provider.operation,
+      async call(_client, _context, args, proof) {
+        if (!proof) throw new Error("Expected operation proof");
+        authority = provider.resolve(proof, args);
+        authority.check();
+        expect(authority.context.channel).toBe(channel);
+        return "accepted";
+      },
+    };
+    const f = setup({ hold: true, added: [tool] });
+    // A native call's check reads the owner's attention switch.
+    Object.assign(f.agent, { attention: { enabled: () => false } });
+    const interruptible = vi.fn<NonNullable<Delivery["interruptible"]>>();
+    await f.deliver(message("1", "@Gander propose"), { interruptible });
+    await vi.waitFor(() => expect(f.goose()?.turns).toHaveLength(1));
+    const process = f.goose();
+    const sessionId = process?.turns[0]?.sessionId;
+    if (!process || !sessionId) throw new Error("Goose turn did not start");
+    const call = () =>
+      process.mcp(sessionId, "tools/call", {
+        name: tool.name,
+        arguments: { question: "Question" },
+      });
+    const accepted = await call();
+    expect(JSON.stringify(accepted)).not.toContain("active native agent call");
+    expect(accepted?.result).not.toMatchObject({ isError: true });
+    expect(JSON.stringify(accepted)).toContain("accepted");
+    expect(authority).toBeDefined();
+    expect(() => authority?.check()).toThrow("call has ended");
+    authority = undefined;
+    await interruptible.mock.calls[0]?.[0]();
+    const refused = await call();
+    expect(refused?.result).toMatchObject({ isError: true });
+    expect(JSON.stringify(refused)).not.toContain("accepted");
+    expect(JSON.stringify(refused)).toContain("turn has ended");
+    expect(authority).toBeUndefined();
   });
 
   it("returns no read that the owner's Stop overtook", async () => {
