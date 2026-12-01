@@ -36,6 +36,14 @@ async function run() {
     }),
   );
   const saved = changed.value.bytes;
+  // The page keeps running its own timers while the runaway SQL runs.
+  let last = performance.now();
+  let longestGap = 0;
+  const ticks = setInterval(() => {
+    const now = performance.now();
+    longestGap = Math.max(longestGap, now - last);
+    last = now;
+  }, 50);
   const runaway = await timed(() =>
     runTableSql(webTableWorker, {
       op: "change",
@@ -46,6 +54,7 @@ async function run() {
       (error: Error) => error.message,
     ),
   );
+  clearInterval(ticks);
   const after = await timed(() =>
     runTableSql(webTableWorker, {
       op: "query",
@@ -62,6 +71,7 @@ async function run() {
       runaway: runaway.ms,
       after: after.ms,
     },
+    longestGap: Math.round(longestGap),
     groups: queried.value.rows.length,
     runaway: runaway.value,
     after: after.value.rows,

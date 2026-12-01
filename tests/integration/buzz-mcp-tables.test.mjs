@@ -84,11 +84,13 @@ test("the packaged MCP server reads a table's fields and rows, and stops a runaw
       },
       relayKey,
     );
+  const published = [];
   const relay = createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
     request.on("end", () => {
       response.setHeader("content-type", "application/json");
+      if (request.url === "/events") published.push(JSON.parse(body));
       if (request.url !== "/query") return response.end("{}");
       const [filter] = JSON.parse(body);
       const kind = filter?.kinds?.[0];
@@ -169,6 +171,13 @@ test("the packaged MCP server reads a table's fields and rows, and stops a runaw
   });
   assert.match(runaway, /ran longer than 5 seconds and was stopped/);
   assert.ok(Date.now() - started < 8_000);
+  // A save that runs past the deadline publishes no revision.
+  const stalled = await tool("table_save", {
+    table: "t1",
+    sql: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) INSERT INTO goals SELECT 'r' || x, 'r', 'r' FROM c",
+  });
+  assert.match(stalled, /ran longer than 5 seconds and was stopped/);
+  assert.deepEqual(published, []);
   assert.deepEqual(
     JSON.parse(
       await tool("table_query", { table: "t1", sql: "SELECT id FROM goals" }),
