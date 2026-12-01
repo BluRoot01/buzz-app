@@ -461,7 +461,11 @@ function joined(parts: readonly string[], feature: Feature) {
         ? found.slice(0, index).some((other) => other.which === "opening")
         : found.slice(index + 1).some((other) => other.which === "closing");
     const lines = pieces[piece]?.lines;
-    if (moved && paired && lines) lines[at] = `\`${lines[at]?.trim()}\``;
+    const line = lines?.[at];
+    if (!moved || !paired || !lines || line === undefined) return;
+    // The line's own ending stays after the closing backtick.
+    const ending = line.endsWith("\r") ? "\r" : "";
+    lines[at] = `\`${line.trim()}\`${ending}`;
   });
   const kept = pieces
     .map(({ lines }) => lines.join("\n"))

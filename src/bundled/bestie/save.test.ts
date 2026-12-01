@@ -295,6 +295,15 @@ it("turns memory off with the owner's references on both marker lines, quoting t
       `${opening} ${section}\n\nMine.\n\n${closing}`,
       `\`${opening}\`\n\nMine.\n\n${closing}`,
     ],
+    // A quoted line keeps its Windows line ending after the backtick.
+    [
+      `${opening} ${section} ${closing}\r\n`,
+      `\`${opening}\`\n\n\`${closing}\`\r\n`,
+    ],
+    [
+      `Be brief.\r\n\r\n${opening} ${section}\r\nMine.\r\n\r\n${section} ${closing}\r\n`,
+      `Be brief.\r\n\r\n\`${opening}\`\n\nMine.\n\n\`${closing}\`\r\n`,
+    ],
   ] as const;
   for (const [instructions, off] of cases) {
     const saves: string[] = [];
@@ -312,7 +321,9 @@ it("turns memory off with the owner's references on both marker lines, quoting t
     await saveFeature(agents, ada({}, off), memory, true);
     const on = saves[1] ?? "";
     expect(featureState(on, memory)).toBe("on");
-    expect(withFeature(on, memory, false)).toBe(off);
+    // Off again saves the same text, down to its last line ending.
+    await saveFeature(agents, ada({}, on), memory, false);
+    expect(saves).toEqual([off, on, off]);
   }
 });
 
