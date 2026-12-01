@@ -92,7 +92,13 @@ import { MessageEditScope, useMessageEditScope } from "./MessageEditScope";
 import { registerMessageList } from "./message-selection";
 import { setEditWithUpArrowPreference } from "./edit-key-preference";
 import { createRelaySession, type RelaySession } from "../relay/session";
-import { keypair, metadata, roster, signed } from "../relay/testing";
+import {
+  cachedRoster,
+  keypair,
+  metadata,
+  roster,
+  signed,
+} from "../relay/testing";
 import type { EventTemplate } from "nostr-tools";
 import type { RelayEvent } from "../relay/events";
 import type {
@@ -863,16 +869,10 @@ it("shows a local draft in the cached composer without completion, typing or tra
       cachedOnly: true,
       prepared: true,
       persistence: {
-        readStartup: async () => ({
-          discovery: {
-            savedAt: Date.now(),
-            relayAuthor: relay.pubkey,
-            events: [
-              roster(relay, "channel", [viewer.pubkey]),
-              metadata(relay, "channel", "General"),
-            ],
-          },
-        }),
+        roster: cachedRoster(relay.pubkey, [
+          roster(relay, "channel", [viewer.pubkey]),
+          metadata(relay, "channel", "General"),
+        ]),
         read: async () => [],
         write: async () => {},
         remove: async () => {},
