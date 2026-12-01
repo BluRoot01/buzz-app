@@ -9946,10 +9946,40 @@ it("keeps its key when its tables are not deleted, and deletes them when Delete 
   await expect(service.remove(bot)).rejects.toThrow(UNFINISHED);
   warn.mockRestore();
   expect(native.remove).not.toHaveBeenCalled();
+  expect(native.forget).not.toHaveBeenCalled();
   expect(leaveChannels).not.toHaveBeenCalled();
   await service.remove(bot);
   expect(records.tables).toHaveBeenCalledTimes(2);
   expect(native.forget).toHaveBeenCalledWith(member(bot));
+});
+
+it("keeps its key when it can see a tables channel but not who owns it", async () => {
+  const { service, native } = await setup();
+  await service.create({ type: "example/echo", name: "Echo" });
+  const { deleteAgentTables } =
+    await vi.importActual<typeof import("./relay-removal")>("./relay-removal");
+  records.tables.mockImplementationOnce(deleteAgentTables);
+  // The relay shows the agent a private channel without its roster.
+  const relayKey = keypair();
+  native.query.mockImplementation(async (_member, filters) =>
+    (filters as { kinds?: number[]; "#d"?: string[] }[]).flatMap((filter) =>
+      filter.kinds?.[0] === 39000
+        ? [
+            signed(relayKey, {
+              kind: 39000,
+              content: "",
+              tags: [["d", filter["#d"]?.[0] ?? ""], ["private"]],
+            }),
+          ]
+        : [],
+    ),
+  );
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await expect(service.remove(bot)).rejects.toThrow(UNFINISHED);
+  warn.mockRestore();
+  expect(native.remove).not.toHaveBeenCalled();
+  expect(native.forget).not.toHaveBeenCalled();
+  expect(leaveChannels).not.toHaveBeenCalled();
 });
 
 it("joins a Delete already running instead of starting another", async () => {

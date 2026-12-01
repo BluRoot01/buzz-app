@@ -1,6 +1,7 @@
 import {
   inspectTablesChannels,
-  ownTablesChannel,
+  ownTablesChannels,
+  unresolvedTablesChannel,
   type ReadEvents,
   tablesChannels,
 } from "../tables/channel";
@@ -210,13 +211,17 @@ export async function deleteAgentTables(
     await tablesChannels(pubkey, seed),
   );
   signal.throwIfAborted();
-  const own = ownTablesChannel(inspection, pubkey);
-  // Only the one that is the agent's alone is deleted; any other, shared,
-  // someone else's or unreadable to it, keeps its data.
-  if (own) {
-    await deleteTablesChannel(session, own, signal);
-    return "deleted";
-  }
+  // Every one that is the agent's alone is deleted; any other, shared,
+  // someone else's or unreadable to it, keeps its data. A failure stops
+  // here, so Delete keeps the key and retries.
+  const unresolved = unresolvedTablesChannel(inspection);
+  if (unresolved)
+    throw new Error(
+      `Its tables channel ${unresolved}'s members could not be read, so its key is kept.`,
+    );
+  const own = ownTablesChannels(inspection, pubkey);
+  for (const h of own) await deleteTablesChannel(session, h, signal);
+  if (own.length) return "deleted";
   return inspection.usual.state.exists || inspection.fallback.state.exists
     ? "kept"
     : "none";

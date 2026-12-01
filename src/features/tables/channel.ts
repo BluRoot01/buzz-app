@@ -123,11 +123,37 @@ export function ownTablesChannel(
   return undefined;
 }
 
-/** Where an agent's tables are now, or `undefined` before it has any. */
+/** Every one of the two that is the agent's own. */
+export const ownTablesChannels = (
+  { usual, fallback }: TablesInspection,
+  agent: string,
+) =>
+  [usual, fallback]
+    .filter(({ state }) => !channelProblem(state, agent))
+    .map(({ h }) => h);
+
+/** A channel the agent can see but whose members it cannot read: a private
+ * channel shows nothing to non-members, so this may be its own channel
+ * whose roster is not out yet. */
+export const unresolvedTablesChannel = ({
+  usual,
+  fallback,
+}: TablesInspection) =>
+  [usual, fallback].find(({ state }) => state.exists && !state.rosterKnown)?.h;
+
+/** Where an agent's tables are now, or `undefined` before it has any. A
+ * channel it cannot resolve throws for a retry unless the other is its own. */
 export async function findTablesChannel(
   read: ReadEvents,
   agent: string,
   channels: TablesChannels,
 ) {
-  return ownTablesChannel(await inspectTablesChannels(read, channels), agent);
+  const inspection = await inspectTablesChannels(read, channels);
+  const own = ownTablesChannel(inspection, agent);
+  const unresolved = unresolvedTablesChannel(inspection);
+  if (!own && unresolved)
+    throw new Error(
+      `Your tables channel ${unresolved}'s members could not be read. Try again.`,
+    );
+  return own;
 }

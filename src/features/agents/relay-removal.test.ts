@@ -558,18 +558,20 @@ it("a refused deletion keeps the tables and a retry deletes them", async () => {
   expect(h in fixture.channels).toBe(false);
 });
 
-it("keeps a tables channel whose members it cannot read, which is not its own", async () => {
+it("keeps the key when it cannot read who owns a tables channel it can see", async () => {
   const { fixture, h, retire } = await tables(
     { [agent.pubkey]: "owner" },
     true,
     false,
   );
-  expect(await retire()).toBe("kept");
+  await expect(retire()).rejects.toThrow(
+    /could not be read, so its key is kept/,
+  );
   expect(fixture.published).toEqual([]);
   expect(h in fixture.channels).toBe(true);
 });
 
-it("deletes its fallback when its usual channel is someone else's it cannot read", async () => {
+it("deletes its fallback when its usual channel is someone else's private one", async () => {
   const usual = await tablesChannel(agent.pubkey);
   const fallback = await fallbackTablesChannel(SEED);
   const { fixture, instance } = setup(viewer, { [fallback]: [agent.pubkey] });
@@ -577,17 +579,8 @@ it("deletes its fallback when its usual channel is someone else's it cannot read
     filters.flatMap((filter) => {
       const h = (filter["#d"] as string[])[0];
       const kind = (filter.kinds as number[])[0] ?? 0;
-      // The usual channel shows only that it exists.
-      if (h === usual)
-        return kind === 39000
-          ? [
-              signed(relay, {
-                kind,
-                content: "",
-                tags: [["d", h], ["private"]],
-              }),
-            ]
-          : [];
+      // Someone else's private usual channel shows the agent nothing.
+      if (h === usual) return [];
       if (h !== fallback || !(h in fixture.channels)) return [];
       return [
         signed(relay, {
@@ -616,4 +609,56 @@ it("deletes its fallback when its usual channel is someone else's it cannot read
     [["h", fallback], expect.anything()],
   ]);
   expect(fallback in fixture.channels).toBe(false);
+});
+
+it("deletes both of its tables channels when it alone owns both, and keeps the key if one fails", async () => {
+  const usual = await tablesChannel(agent.pubkey);
+  const fallback = await fallbackTablesChannel(SEED);
+  const { fixture, instance } = setup(viewer, {
+    [usual]: [agent.pubkey],
+    [fallback]: [agent.pubkey],
+  });
+  const read = async (filters: readonly Readonly<Record<string, unknown>>[]) =>
+    filters.flatMap((filter) => {
+      const h = (filter["#d"] as string[])[0] as string;
+      const kind = (filter.kinds as number[])[0] ?? 0;
+      if (!(h in fixture.channels)) return [];
+      return [
+        signed(relay, {
+          kind,
+          content: "",
+          tags:
+            kind === 39000
+              ? [["d", h], ["private"]]
+              : [
+                  ["d", h],
+                  ["p", agent.pubkey, "", "owner"],
+                ],
+        }),
+      ];
+    });
+  const retire = () =>
+    deleteAgentTables(
+      instance.session,
+      read,
+      agent.pubkey,
+      async () => SEED,
+      new AbortController().signal,
+    );
+  // The first deletion goes through and the second is refused.
+  fixture.removal.fail = new PublishRejected("restricted: not authorized");
+  fixture.removal.failKind = 9008;
+  fixture.removal.failAfter = 1;
+  await expect(retire()).rejects.toThrow();
+  expect(usual in fixture.channels).toBe(false);
+  expect(fallback in fixture.channels).toBe(true);
+  delete fixture.removal.fail;
+  // The retry finds the first already gone and deletes the second.
+  expect(await retire()).toBe("deleted");
+  expect(fallback in fixture.channels).toBe(false);
+  expect(
+    fixture.published
+      .filter((event) => event.kind === 9008)
+      .map((event) => event.tags.find(([k]) => k === "h")?.[1]),
+  ).toEqual([usual, fallback]);
 });

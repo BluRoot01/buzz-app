@@ -456,7 +456,10 @@ async function createTablesChannel(
     if (state.rosterKnown && state.members.length) return "taken";
   }
   // The relay refuses a create for an id that is in use or was ever used.
-  if (refusal.includes("duplicate:")) return "taken";
+  // When the agent cannot see the channel at all, it is someone else's
+  // private channel or a deleted one; one it sees without its members may
+  // be another session's new channel, which settles nothing yet.
+  if (refusal.includes("duplicate:") && !state?.exists) return "taken";
   throw new Error(
     `Your tables channel ${h} could not be confirmed (${refusal || "no members yet"}). No table data was published; try again.`,
   );

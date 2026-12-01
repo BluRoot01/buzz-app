@@ -289,6 +289,8 @@ export function archiveRelay(
     hold?: Promise<void>;
     fail?: Error;
     failKind?: number;
+    /** How many matching writes go through before `fail` applies. */
+    failAfter?: number;
     apply: boolean;
   } = {
     apply: true,
@@ -366,8 +368,10 @@ export function archiveRelay(
         if (
           removal.fail &&
           (removal.failKind === undefined || removal.failKind === event.kind)
-        )
-          throw removal.fail;
+        ) {
+          if (removal.failAfter) removal.failAfter -= 1;
+          else throw removal.fail;
+        }
         published.push(event);
         if (!removal.apply || event.kind === 30177) return;
         if (event.kind === 5) {

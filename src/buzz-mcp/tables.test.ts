@@ -102,7 +102,9 @@ function relay() {
     const d = (filter["#d"] as string[] | undefined)?.[0];
     if (filter.kinds?.[0] === 39000 || filter.kinds?.[0] === 39002) {
       const channel = d && channels.get(d);
-      if (!channel) return [];
+      // A private channel shows nothing to someone not in it.
+      if (!channel || (channel.private && !channel.roles.has(reader)))
+        return [];
       // Only members read a private channel's roster.
       if (
         filter.kinds[0] === 39002 &&
@@ -426,6 +428,26 @@ it("keeps tables together when another session's new channel has no roster yet",
       .map((event) => tag(event, "h")),
   ).toEqual([usual, usual]);
 });
+
+it("fails for a retry, rather than splitting tables, while its own new channel's roster stays out", async () => {
+  const usual = await tablesChannelOf(a);
+  fake.channel(usual, { [a.pubkey]: "owner" });
+  fake.hiddenRosters.add(usual);
+  await expect(
+    create(a, "goals", "CREATE TABLE goals(v TEXT)"),
+  ).rejects.toThrow(/could not be confirmed.*try again/);
+  expect(fake.published.filter((event) => event.kind === 45010)).toEqual([]);
+  // Once the roster is out, the retry lands in the usual channel.
+  fake.hiddenRosters.delete(usual);
+  expect(await create(a, "goals", "CREATE TABLE goals(v TEXT)")).toMatch(
+    /^created/,
+  );
+  expect(
+    fake.published
+      .filter((event) => event.kind === 45010)
+      .map((event) => tag(event, "h")),
+  ).toEqual([usual, usual]);
+}, 20_000);
 
 it("a deleted usual channel's reserved id sends new tables to the fallback", async () => {
   fake.drop(await tablesChannelOf(a));
