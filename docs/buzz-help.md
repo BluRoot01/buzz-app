@@ -65,9 +65,8 @@ if that desktop app is up and running.
 
 ## Where things are
 
-- **Left nav**: the icons at the top of the far left switch between
-  **Messages**, **Agents** and any pages plugins add. Your communities are at
-  the bottom, and your profile picture below them opens **Settings**.
+- **Top bar**: your communities and your profile picture, which opens
+  **Settings**, sit at its right.
 - **Threads and tabs**: threads, profiles and link panels open by default as a
   sheet over the conversation's message box; Back or **X** closes it. **Move to
   side panel** on the sheet moves its content into a tab on the right. To open them as tabs
@@ -81,9 +80,12 @@ if that desktop app is up and running.
   folds it. The latest one from your own agent in a channel or thread opens in
   full. To keep it collapsed like the others, set **Settings → Appearance →
   Your agent’s latest message** to **Collapsed**.
-- **Left Sidebar**: **Activity** and other pinned pages at the top, then workspaces
-  which organize groups of channels/chats/dms. It includes "new" buttons for creating
-  more of the same.
+- **Left Sidebar**: a stack of cards. The **Plugins** card lists **Messages**,
+  **Agents**, **Activity** and any pages plugins add. Then come **Solo**,
+  **Favorites**, your workspaces (which organize groups of channels/chats/dms),
+  **Team** and **Direct messages**, with "new" buttons for creating more of the
+  same. Drag a card to move it, or its bottom edge to choose how many rows it
+  shows.
 - **Search**: the top bar (⌘K or ⌘T; Ctrl elsewhere). ⌘F searches the current
   conversation. ⌘/ lists shortcuts. In results, **People** lists each person
   once: choosing them opens your DM, or a new message to them. People you
@@ -135,7 +137,8 @@ if that desktop app is up and running.
   identity. Never paste a private key into a chat.
 - **More communities.** Use **Join a community** in the community picker with an
   invite link or address. To bring people in, use **Invite to community** there
-  or in **Membership**.
+  or in **Membership**. An invite's expiry can be **Never expires** on relays
+  that support it.
 - **Phone.** **Settings → Mobile app** signs the phone in with the same account,
   or pairs it with a QR code.
 
@@ -182,6 +185,8 @@ if that desktop app is up and running.
   the menu to unlink it. Repeated links to the same PR count once. This
   works with **Open GitHub links in Buzz** off. A chat links one PR; choosing
   another replaces it.
+- **A PR's conversation.** A PR's GitHub panel shows its conversation below
+  the description, and you can post a top-level comment from it.
 - **Channels** are open (anyone can find and join them) or private (invite
   only). The member avatars in the header manage members, access and roles.
   Archived channels are read-only, and owners and admins can unarchive them.
@@ -353,16 +358,17 @@ You can keep editing while a save is in progress. If a save fails, use Retry sav
 Unsaved drafts survive browsing within the connected session and are cleared
 when you restart the app.
 
-The collection shows the docs you can read. Search by title or content. Each
-doc row shows its last editor’s avatar beside the relative save time. Hover for
-their name.
+The collection shows a page preview for each doc you can read. Each preview
+shows the title, the last editor’s avatar, and the relative save time. Hover
+over the avatar for the editor’s name. Search by title or content.
 Loaded collections follow saved revisions and access changes. Revoked docs are
 removed. Use **Filter docs → Show Trash** to browse or search only
 trashed docs. Select the **Trash** chip in the search bar to return to the main list.
 The list and open docs check for edits automatically. If **Refresh docs** or
 **Refresh doc** appears, use it to check again.
 
-New docs are private. After the first save, open **Share doc** to grant access
+Select the **+** card at the start of the collection to create a private
+doc. After the first save, open **Share doc** to grant access
 or choose **Copy link**. View only allows community members to read. Readers see
 a disabled **Viewing** control with a hint explaining their access. A link
 grants no access. Sharing includes retained revisions, and the relay operator

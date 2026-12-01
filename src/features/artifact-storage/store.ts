@@ -38,6 +38,8 @@ const INDEX_BATCH_SIZE = 256;
 // Bound both transaction hints and queued delivery, including unusually long IDs.
 const MAX_CHANGE_IDS = 512;
 const MAX_CHANGE_CHARACTERS = 16_384;
+// Bound one read transaction like a page.
+const MAX_LOOKUP_IDS = 1000;
 function changeBuffer() {
   let ids = new Set<string>();
   let characters = 0;
@@ -683,6 +685,28 @@ export function createArtifactStore(viewer: string, relay: string) {
           ["metadata", "records", "preferences"],
           (tx, then, done) => readEntry(tx, then, id, done),
         ),
+      getMany(ids) {
+        if (!Array.isArray(ids) || ids.length > MAX_LOOKUP_IDS)
+          return Promise.reject(
+            new Error(`Artifact lookup takes at most ${MAX_LOOKUP_IDS} IDs`),
+          );
+        // The read starts after the collection is ready; keep the caller's IDs.
+        const lookup = [...ids];
+        return run<(ArtifactEntry | undefined)[]>(
+          "readonly",
+          ["metadata", "records", "preferences"],
+          (tx, then, done) => {
+            const entries: (ArtifactEntry | undefined)[] = [];
+            let remaining = lookup.length;
+            if (!remaining) done(entries);
+            for (const [index, id] of lookup.entries())
+              readEntry(tx, then, id, (entry) => {
+                entries[index] = entry;
+                if (--remaining === 0) done(entries);
+              });
+          },
+        );
+      },
       page(query: ArtifactPageQuery) {
         return readPage(query);
       },
