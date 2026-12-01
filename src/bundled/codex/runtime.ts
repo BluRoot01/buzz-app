@@ -31,10 +31,10 @@ import {
 } from "../../features/agents/owner-attestation";
 import {
   type ConversationWake,
-  wakeAnchor,
-  wakeLands,
+  turnOf,
 } from "../../features/agent-harness/plugin-wake";
 import { compactAt } from "../../features/agents/compact-at";
+import { routeFor } from "../../features/agents/model-routes";
 import {
   composeBase,
   sectionsKey,
@@ -210,6 +210,9 @@ type Request = {
   /** The model and effort the owner picked for this turn. */
   model?: string;
   effort?: string;
+  /** Chooses them as the turn this request starts begins
+   * (`Delivery.route`); one that steers asks nothing. */
+  route?: Delivery["route"];
   /** The synced settings in `settings`. */
   synced?: Delivery["synced"];
   /** Called once a final send answers this request, or one steered after it
@@ -219,7 +222,8 @@ type Request = {
   answered: (stopped?: boolean) => void;
   /** A failed final delivery stays pending until this request gets a reply. */
   finalDelivery?: Error | true;
-  step?: (tool: string, target?: string) => void;
+  step?: (tool: string, target?: string, origin?: "buzz") => void;
+  action?: Delivery["action"];
   acknowledged?: (input?: Readonly<{ steering?: true }>) => void;
   accepted?: () => void;
   superseded?: () => void;
@@ -289,6 +293,8 @@ type Active = {
   requests: Request[];
   /** Latest acknowledged mention per Buzz thread; independent of session scope. */
   activity: Map<string, Request>;
+  /** Steered input may not have been consumed by the running inference yet. */
+  actionAmbiguous?: boolean;
   /** The first delivery's gateway route revision, channel and thread: a
    * request steers in only with the same ones, and then runs under the
    * turn's frozen headers. */
@@ -329,6 +335,9 @@ type Lane = {
     signal: AbortSignal;
     restore(): Promise<void>;
     rejectedSpeechClosing?: Promise<void>;
+    /** Set by `end` to the seat's close: typed work queued before it takes
+     * no seat, and a new seat opens after it. */
+    ending?: Promise<void>;
     /** Ends the seat, and tells its owner why. */
     end(error: Error): void;
   };
@@ -497,6 +506,28 @@ const titlePrompt = (text: string) =>
   `Generate a concise, single-line task title of at most 36 characters and under five words where possible. Start with an imperative verb. Capitalize only the first word unless the user's language, proper nouns, acronyms, or code terms require otherwise. Write in the user's language. Do not use quotes, markdown, or trailing punctuation. Do not answer the request.\n\nUser prompt:\n${[...text].slice(0, 800).join("")}`;
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+/** A failed turn's error as Codex reports it on `turn/completed`. */
+type TurnError = { message?: string; codexErrorInfo?: unknown };
+/** A Codex turn that ended failed, keeping Codex's error. */
+class TurnFailed extends Error {
+  constructor(readonly turnError: TurnError) {
+    super(turnError.message ?? "Codex turn failed");
+  }
+}
+/** Whether the provider refused the thread's request itself. Codex resends
+ * the whole thread each turn, so the same history fails the same way and only
+ * a fresh thread recovers. Codex 0.171.0 reports an HTTP 400 with an error
+ * code it doesn't know as `InvalidRequest`, which `protocol/src/error.rs` maps
+ * to `other`, not `badRequest`; until Codex maps it, the provider's
+ * `invalid_request_error` in the message marks it. */
+export function shouldResetCodexThread(turnError: TurnError) {
+  const info = turnError.codexErrorInfo;
+  if (info === "badRequest") return true;
+  return (
+    info === "other" &&
+    (turnError.message ?? "").includes("invalid_request_error")
+  );
+}
 /** Puts back the notes a request took, for a turn that never took it in. */
 function restoreNotes(request: Request) {
   if (request.notes)
@@ -1106,10 +1137,13 @@ export class CodexRuntime {
       throw new Error("The protected agent has no live policy binding");
     handle?.protection?.assertAvailable();
     const settings = this.resolveConfig(agent.config);
+    // A saved route is current only while a router offers it.
+    const routed = routeFor("codex", settings.model) !== undefined;
     const key = JSON.stringify([
       settings.model,
       settings.effort,
       handle?.protection?.key,
+      routed,
     ]);
     const existing = this.previews.get(agent.key);
     if (existing?.key === key) return existing.ready;
@@ -1154,6 +1188,10 @@ export class CodexRuntime {
       });
       // A configured model this Codex does not list still leaves the
       // listed ones to pick, so the picker stays.
+      // A saved route is the current choice; the agents service lists it.
+      // One no router offers runs on Codex's default, which is current.
+      if (routed)
+        return { current: settings.model, models: offered, sendDefaults: true };
       return !model || models.some((row) => row.model === model)
         ? { current: model ?? "", models: offered, sendDefaults: true }
         : {
@@ -1478,7 +1516,7 @@ export class CodexRuntime {
       if (!host?.serveMcp)
         throw new Error("Protected Codex requires the desktop security host");
       const serveMcp = host.serveMcp.bind(host);
-      const rpc = new AppServer((call) => this.tool(call));
+      const rpc = new AppServer((call, tokens) => this.tool(call, tokens));
       const server: Server = {
         rpc,
         protection,
@@ -1654,7 +1692,7 @@ export class CodexRuntime {
   }
   private shared() {
     if (this.server) return this.server;
-    const rpc = new AppServer((call) => this.tool(call));
+    const rpc = new AppServer((call, tokens) => this.tool(call, tokens));
     // Threads set their own cwd; the process just needs a directory that exists.
     const open = () => rpc.open(this.spawnOrdinary(), defaults.workspace);
     const previous = this.closingSharedServer;
@@ -1961,8 +1999,9 @@ export class CodexRuntime {
     // canvas_set; v15 removes message keywords; v16 splits channel and
     // channels into the channel_* tools; v17 split members into the
     // member_* tools; v18 adds search and removes read's q; v19 replaces
-    // solo_workspace_list with workspace_list and adds channel_move.
-    return `buzz.codex.sessions.v19:${scope}:${agent}${sessionKey ? `:session:${sessionKey}` : ""}`;
+    // solo_workspace_list with workspace_list and adds channel_move; v20
+    // adds canvas versions.
+    return `buzz.codex.sessions.v20:${scope}:${agent}${sessionKey ? `:session:${sessionKey}` : ""}`;
   }
   private save(request: Request, entry: Entry, key: string, saved: Saved) {
     // Reinserted so the bounded set keeps the most recently used bindings.
@@ -2089,7 +2128,17 @@ export class CodexRuntime {
     );
     seat.signal.throwIfAborted();
     const entry = this.entry(agent.key, reads.scope);
-    const lane = laneFor(entry, key, settings.scope === "community");
+    let lane = laneFor(entry, key, settings.scope === "community");
+    // An ending seat closes after the typed work queued behind it; a rejoin
+    // waits for that instead of being refused.
+    const ending = lane.voice?.ending;
+    if (ending) {
+      await abortable(
+        ending.catch(() => {}),
+        seat.signal,
+      );
+      lane = laneFor(entry, key, settings.scope === "community");
+    }
     if (lane.voice || lane.voiceOpening)
       throw new Error("This conversation already has a voice seat");
     lane.voiceOpening = true;
@@ -2257,7 +2306,10 @@ export class CodexRuntime {
           loaded,
           signal,
           end(error) {
-            void close();
+            this.ending = close();
+            void this.ending.catch((failure) =>
+              console.error("Codex could not close the Huddle seat", failure),
+            );
             seat.ended(error);
           },
           restore: async () => {
@@ -2420,8 +2472,6 @@ export class CodexRuntime {
     // code, and the agent's own handoff comes from a turn already acting
     // for the owner.
     const wake = trigger.type !== "mention" ? trigger : undefined;
-    const event =
-      trigger.type !== "mention" ? wakeAnchor(trigger) : trigger.event;
     // A workflow's mention waits out a reconnect; the check below decides.
     const ready =
       trigger.type === "mention" && workflowMarked(trigger.event, agent.owner)
@@ -2456,8 +2506,12 @@ export class CodexRuntime {
     const channel = await reads.channel(channelId);
     const solo = await reads.soloChat(agent.owner, channelId, delivery.signal);
     const huddle = isHuddleRoom(channel?.about);
-    const topLevel = solo || huddle || wake?.topLevel === true;
-    if (wake && !wakeLands(wake, topLevel)) return delivery.ignored?.();
+    // Where the host placed it. A Huddle room is Codex's own reason to
+    // answer at the top level.
+    const turn = turnOf(trigger, delivery, channelId, solo || huddle);
+    if (!turn) return delivery.ignored?.();
+    const { event } = turn;
+    const topLevel = turn.topLevel || huddle;
     // Only a Solo chat's Canvas is handed over.
     const canvas = reads.canvas?.bind(reads);
     const [canvasRead, folders] = await Promise.all([
@@ -2628,6 +2682,7 @@ export class CodexRuntime {
       ...(toolRoot ? { toolRoot } : {}),
       ...(delivery.model ? { model: delivery.model } : {}),
       ...(delivery.effort ? { effort: delivery.effort } : {}),
+      ...(delivery.route ? { route: delivery.route } : {}),
       ...(delivery.synced ? { synced: delivery.synced } : {}),
       activityScope: topLevel
         ? channelId
@@ -2659,6 +2714,7 @@ export class CodexRuntime {
       failActivity,
       ...(delivery.accepted ? { accepted: delivery.accepted } : {}),
       ...(delivery.step ? { step: delivery.step } : {}),
+      ...(delivery.action ? { action: delivery.action } : {}),
       ...(delivery.acknowledged ? { acknowledged: delivery.acknowledged } : {}),
       ...(delivery.superseded ? { superseded: delivery.superseded } : {}),
       ...(trigger.type === "mention" && trigger.resumed
@@ -2801,6 +2857,9 @@ export class CodexRuntime {
                     request.solo ? request.canvas : NO_PROJECT,
                   ).section
                 : undefined;
+              // Queue acknowledgement cannot identify which input produced
+              // subsequent items. Resume action evidence at the next turn.
+              active.actionAmbiguous = true;
               const steered = active.rpc.request("turn/steer", {
                 threadId: active.threadId,
                 expectedTurnId: active.turnId,
@@ -3412,6 +3471,30 @@ export class CodexRuntime {
           request.answered();
           return;
         }
+        // Its model route chooses as the turn begins; messages behind it
+        // steer in on that choice.
+        if (request.route) {
+          let chosen: Awaited<ReturnType<NonNullable<Delivery["route"]>>>;
+          try {
+            chosen = await request.route();
+          } finally {
+            delete request.route;
+          }
+          if (!chosen) {
+            request.answered(true);
+            return;
+          }
+          if (chosen.model) request.model = chosen.model;
+          if (chosen.effort) request.effort = chosen.effort;
+          if (entry.abort.signal.aborted) {
+            request.failActivity("Codex was stopped");
+            return;
+          }
+          if (request.current && !request.current()) {
+            request.answered();
+            return;
+          }
+        }
         try {
           await entry.after;
           // A rerun waits for the retired Huddle seat to let go of the lane.
@@ -3531,7 +3614,10 @@ export class CodexRuntime {
       ],
     });
   }
-  private async tool(call: ToolCall): Promise<ToolReply> {
+  private async tool(
+    call: ToolCall,
+    contextTokens?: number,
+  ): Promise<ToolReply> {
     const entries = [...this.entries.values()];
     const matches = (turn?: { threadId?: string; turnId?: string }) =>
       turn?.threadId === call?.threadId && turn?.turnId === call?.turnId;
@@ -3589,6 +3675,8 @@ export class CodexRuntime {
     const { agent } = owner;
     const client = () =>
       appClient(agent, {
+        // Each message it posts carries its thread's context size.
+        contextTokens: () => contextTokens,
         // Its tool registry reviews every call, Buzz's dynamic tools included.
         ...(!this.target ? { nativeCall: check } : {}),
         nativeToolGate: true,
@@ -4319,16 +4407,42 @@ export class CodexRuntime {
     const { settings, agent } = request;
     // A community wake can report its deadline before Codex has stopped.
     const waitForNative = request.unaddressed !== undefined;
+    const actions = new Set<string>();
+    const earlyActions: { id: string; turnId: string; observedAt: number }[] =
+      [];
+    let actionReady = false;
+    const reportAction = (event: (typeof earlyActions)[number]) => {
+      if (
+        event.turnId === active.turnId &&
+        !active.actionAmbiguous &&
+        !active.stopped &&
+        !signal.aborted
+      )
+        request.action?.(event.id, event.observedAt);
+    };
     const followed = follow(
       server.rpc,
       waitForNative ? undefined : signal,
       active,
-      (method, item) => {
+      (method, item, turnId) => {
         if (signal.aborted) return;
         const step = method === "item/started" ? codexStep(item) : undefined;
+        if (
+          step &&
+          turnId &&
+          typeof item.id === "string" &&
+          !actions.has(JSON.stringify([turnId, item.id]))
+        ) {
+          actions.add(JSON.stringify([turnId, item.id]));
+          const event = { id: item.id, turnId, observedAt: Date.now() };
+          // A stdout chunk can include items before the start reply's promise
+          // continuation installs the receipt. Confirm its turn before crediting it.
+          if (!actionReady) earlyActions.push(event);
+          else reportAction(event);
+        }
         if (step)
           for (const taken of active.activity.values())
-            taken.step?.(step.tool, step.target);
+            taken.step?.(step.tool, step.target, step.origin);
         if (method === "item/started" && item.command)
           this.status(agent.key, key, "Working", item.command);
         if (method === "item/completed" && item.type === "commandExecution")
@@ -4362,7 +4476,7 @@ export class CodexRuntime {
         ready();
         return;
       }
-      seat = lane.voice;
+      seat = lane.voice?.ending ? undefined : lane.voice;
       // A seat keeps its loaded thread between turns, and the owner can
       // change a section or the session scope meanwhile: its turns get the
       // sections as they are. Its lane fixes its place and folder.
@@ -4591,6 +4705,9 @@ export class CodexRuntime {
             },
           ]);
         this.acknowledgeActivity(active, request);
+        actionReady = true;
+        for (const event of earlyActions) reportAction(event);
+        earlyActions.length = 0;
         // A conversation new to this agent: name its Solo chat meanwhile.
         if (request.named && !saved && !server.protection)
           void this.offerTitle(
@@ -4688,7 +4805,29 @@ export class CodexRuntime {
       active.finished = true;
       const why = explain?.();
       if (!signal.aborted) {
-        const reason = `Codex could not finish: ${message(error)}.`;
+        const reset =
+          error instanceof TurnFailed &&
+          shouldResetCodexThread(error.turnError);
+        if (reset) {
+          // The next mention starts a new Codex thread, not this refused one.
+          const { [key]: _, ...kept } = entry.saved;
+          entry.saved = kept;
+          await this.storage
+            .set(entry.storageKey, JSON.stringify(kept))
+            .catch((failure) =>
+              console.error("Codex could not forget its thread", failure),
+            );
+          // A seat would keep sending typed work to the refused thread.
+          if (lane.voice && lane.voice.loaded.threadId === active.threadId)
+            lane.voice.end(
+              new Error(
+                "Codex started a fresh session. Join the huddle again to use it.",
+              ),
+            );
+        }
+        const reason = `Codex could not finish: ${message(error)}.${
+          reset ? " Your next mention starts a fresh Codex session." : ""
+        }`;
         await this.publishOwed(active, reason).catch((failure) =>
           console.error("Codex could not publish its failure", failure),
         );
@@ -4755,6 +4894,7 @@ export class CodexRuntime {
 }
 /** A started or completed item, as the app-server reports it. */
 type Item = {
+  id?: string;
   type: string;
   text?: string;
   phase?: string;
@@ -4768,7 +4908,7 @@ function follow(
   rpc: AppServer,
   signal: AbortSignal | undefined,
   turn: { threadId?: string; turnId?: string; finished: boolean },
-  onItem?: (method: string, item: Item) => void,
+  onItem?: (method: string, item: Item, turnId?: string) => void,
 ) {
   let finish!: (status: string) => void;
   let fail!: (error: Error) => void;
@@ -4784,8 +4924,9 @@ function follow(
     const p = wire.params as
       | {
           threadId?: string;
+          turnId?: string;
           message?: string;
-          turn?: { id: string; status: string; error?: { message: string } };
+          turn?: { id: string; status: string; error?: TurnError };
           item?: Item;
         }
       | undefined;
@@ -4795,16 +4936,17 @@ function follow(
     }
     if (!p || !turn.threadId || p.threadId !== turn.threadId) return;
     if (p.turn && turn.turnId && p.turn.id !== turn.turnId) return;
+    if (p.turnId && turn.turnId && p.turnId !== turn.turnId) return;
     const terminalTurn = wire.method === "turn/completed" ? p.turn : undefined;
     // Local failure can settle the caller before Codex settles the turn.
     if (terminalTurn) sawCompletion = true;
     if (turn.finished) return;
     if (wire.method === "turn/started" && p.turn) turn.turnId = p.turn.id;
-    if (p.item && wire.method) onItem?.(wire.method, p.item);
+    if (p.item && wire.method) onItem?.(wire.method, p.item, p.turnId);
     if (terminalTurn) {
       turn.finished = true;
       if (terminalTurn.status === "failed")
-        fail(new Error(terminalTurn.error?.message ?? "Codex turn failed"));
+        fail(new TurnFailed(terminalTurn.error ?? {}));
       else finish(terminalTurn.status);
     }
   });
@@ -4861,10 +5003,12 @@ function continueSession(
 }
 
 /** A started Codex item as a step, named in the shared step vocabulary.
- * Shapes follow codex app-server v2 `ThreadItem` / `CommandAction` (camelCase). */
+ * Shapes follow codex app-server v2 `ThreadItem` / `CommandAction` (camelCase).
+ * `origin` marks a call in the `buzz` tool namespace or to a `buzz` MCP
+ * server. */
 export function codexStep(
   item: Record<string, unknown> | undefined,
-): { tool: string; target?: string } | undefined {
+): { tool: string; target?: string; origin?: "buzz" } | undefined {
   const text = (value: unknown) =>
     typeof value === "string" && value ? value : undefined;
   const step = (tool: string, target?: unknown) => {
@@ -4894,8 +5038,14 @@ export function codexStep(
       return step("Edit", file(first?.path));
     }
     case "mcpToolCall":
-    case "dynamicToolCall":
-      return text(item.tool) ? step(String(item.tool)) : undefined;
+    case "dynamicToolCall": {
+      if (!text(item.tool)) return undefined;
+      const from = item.type === "mcpToolCall" ? item.server : item.namespace;
+      return {
+        tool: String(item.tool),
+        ...(from === "buzz" ? { origin: "buzz" as const } : {}),
+      };
+    }
     case "collabAgentToolCall":
       return step("Agent", item.prompt);
     case "webSearch":

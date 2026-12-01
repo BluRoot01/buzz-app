@@ -31,6 +31,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 it.each([true, false])(
@@ -757,9 +758,14 @@ it("prevents duplicate clipboard writes until the first settles", async () => {
     />,
   );
   const link = screen.getByRole("button", { name: "Copy link" });
+  link.focus();
   fireEvent.click(link);
   try {
-    expect(link.hasAttribute("disabled")).toBe(true);
+    // Disabled in behavior only: a natively disabled button would drop the
+    // keyboard focus that keeps its toolbar, and so its check, on screen.
+    expect(link.getAttribute("aria-disabled")).toBe("true");
+    expect(link.hasAttribute("disabled")).toBe(false);
+    expect(document.activeElement).toBe(link);
     fireEvent.click(link);
     expect(write).toHaveBeenCalledTimes(1);
     expect(write).toHaveBeenCalledWith("buzz://link");
@@ -769,8 +775,47 @@ it("prevents duplicate clipboard writes until the first settles", async () => {
   } finally {
     finish();
   }
-  await screen.findByText("Link copied");
-  expect(link.hasAttribute("disabled")).toBe(false);
+  await waitFor(() =>
+    expect(link.querySelector(".tabler-icon-check")).not.toBeNull(),
+  );
+  expect(link.getAttribute("aria-disabled")).toBe("false");
+});
+
+it("shows the toolbar's copied link as a check in its button for 1.5 seconds, with no toast", async () => {
+  const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  render(<MessageActionBar link="buzz://link" copyText={() => "Hello"} />);
+  const link = screen.getByRole("button", { name: "Copy link" });
+  vi.useFakeTimers();
+  await act(async () => fireEvent.click(link));
+  expect(write).toHaveBeenCalledExactlyOnceWith("buzz://link");
+  expect(link.querySelector(".tabler-icon-check")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Copy link" })).toBe(link);
+  expect(screen.getByRole("status").textContent).toBe("Copied");
+
+  act(() => vi.advanceTimersByTime(1499));
+  expect(link.querySelector(".tabler-icon-check")).not.toBeNull();
+  // The clock a toast mounts on has run: the status is all that says so.
+  expect(screen.getAllByText(/copied/i)).toHaveLength(1);
+  expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+  act(() => vi.advanceTimersByTime(1));
+  expect(link.querySelector(".tabler-icon-link")).not.toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("");
+});
+
+it("reports the toolbar's refused link copy in a toast, and shows no check", async () => {
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(
+    new Error("denied"),
+  );
+  render(<MessageActionBar link="buzz://link" copyText={() => "Hello"} />);
+  const link = screen.getByRole("button", { name: "Copy link" });
+  fireEvent.click(link);
+  const refusal = await screen.findByText(
+    "Couldn’t copy. Try again from the message menu.",
+  );
+  expect(refusal.closest(".buzz-toast")).not.toBeNull();
+  expect(link.querySelector(".tabler-icon-link")).not.toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("");
+  expect(link.getAttribute("aria-disabled")).toBe("false");
 });
 
 it.each([false, true])(
@@ -981,4 +1026,73 @@ it("opens a list's menu from the keyboard and keeps its focus in the list", asyn
   expect(focused).toHaveBeenLastCalledWith("menu", "a");
   fireEvent.keyDown(menu, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(control));
+});
+
+it("hides a revealed floating toolbar when a side workspace mounts over it", async () => {
+  pointerMedia();
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  const show = vi.fn();
+  const hide = vi.fn();
+  HTMLElement.prototype.showPopover = show;
+  HTMLElement.prototype.hidePopover = hide;
+  let frontElement: Element | null = null;
+  const originalElementsFromPoint = document.elementsFromPoint;
+  document.elementsFromPoint = () => (frontElement ? [frontElement] : []);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.hasAttribute("data-panel-workspace"))
+        return new DOMRect(0, 0, 400, 600);
+      if (this.hasAttribute("data-main-workspace"))
+        return new DOMRect(0, 0, 400, 600);
+      return new DOMRect(20, 40, 200, 30);
+    },
+  );
+  function WorkspaceRow({ sideOpen }: { sideOpen: boolean }) {
+    const rowRef = useRef<HTMLDivElement>(null);
+    return (
+      <>
+        <div data-main-workspace="">
+          <div ref={rowRef} data-testid="row">
+            <div data-message-action-anchor="">Hello</div>
+            <MessageActionBar rowRef={rowRef} copyText={() => "Hello"} />
+          </div>
+        </div>
+        {sideOpen && (
+          <div data-panel-workspace="">
+            <div data-testid="side-pane">Thread</div>
+          </div>
+        )}
+      </>
+    );
+  }
+  try {
+    const view = render(<WorkspaceRow sideOpen={false} />);
+    const row = screen.getByTestId("row");
+    fireEvent.pointerEnter(row);
+    fireEvent.pointerOver(screen.getByText("Hello"));
+    expect(row.hasAttribute("data-actions-revealed")).toBe(true);
+    expect(show).toHaveBeenCalled();
+    hide.mockClear();
+
+    view.rerender(<WorkspaceRow sideOpen />);
+    frontElement = screen.getByTestId("side-pane");
+    // Let the DOM mutation observer invalidate the cached workspaces before rAF.
+    await act(async () => {
+      await Promise.resolve();
+      const pending = frames.splice(0);
+      for (const callback of pending) callback(16);
+    });
+    expect(hide).toHaveBeenCalled();
+    expect(row.hasAttribute("data-actions-revealed")).toBe(false);
+  } finally {
+    document.elementsFromPoint = originalElementsFromPoint;
+    Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+    Reflect.deleteProperty(HTMLElement.prototype, "hidePopover");
+    vi.unstubAllGlobals();
+  }
 });

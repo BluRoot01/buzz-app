@@ -3,6 +3,8 @@ mod archive;
 #[cfg(test)]
 mod build_resources;
 mod federated_identity;
+mod update_channel_config;
+mod update_channels;
 use archive::relay_archive;
 mod browser;
 #[cfg(target_os = "macos")]
@@ -97,11 +99,13 @@ use legacy_communities::legacy_communities;
 use local_skills::local_skills_list;
 use os_idle::get_os_idle_seconds;
 use repositories_folder::{repositories_folder_list, repositories_folder_validate};
+mod ffmpeg_install;
 mod relaunch;
 mod relay;
 mod relay_admin;
 mod saved_downloads;
 mod sign_out;
+mod speech;
 mod system_clock;
 use identity::{
     identity_create, identity_export, identity_import, identity_import_legacy,
@@ -847,6 +851,7 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         relay::media_cache_clear,
         relay::media_cache_forget,
         relay::media_cache_usage,
+        ffmpeg_install::install_ffmpeg,
         saved_downloads::media_download_status,
         saved_downloads::media_download_open,
         media_copy_image,
@@ -950,6 +955,7 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         agent_state::app_agent_state_load,
         agent_state::app_agent_state_set,
         decisions::decide,
+        speech::speech_connect,
         title_bar_double_click,
         notification_show,
         #[cfg(target_os = "macos")]
@@ -969,6 +975,8 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         terminal_close,
         terminal_close_owner,
         update_restart,
+        update_channels::update_channels,
+        update_channels::update_channel_check,
         sign_out::sign_out,
         sign_out::sign_out_wipe_refusal
     ]
@@ -1165,6 +1173,12 @@ pub fn run() {
                 app.state::<federated_identity::FederatedIdentity>()
                     .inner()
                     .clone(),
+                // Packaged builds keep `devUrl` in their config but never load it.
+                app.config()
+                    .build
+                    .dev_url
+                    .as_ref()
+                    .filter(|_| tauri::is_dev()),
             ) {
                 Ok(stream) => {
                     app.manage(stream);
@@ -1298,6 +1312,7 @@ pub fn run() {
     };
     builder
         .manage(clipboard::Clipboard::default())
+        .manage(update_channels::compiled_config())
         .manage(mesh_compute::identity(identity.clone()))
         .manage(MeshHost::default())
         .manage(keep_awake::KeepAwake::default())
@@ -1371,6 +1386,7 @@ pub fn run() {
                 webview.state::<federated_identity::socket::Sockets>().clear();
                 webview.state::<federated_identity::FederatedIdentity>().clear_discoveries();
                 webview.state::<HostProcesses>().stop_all();
+                webview.state::<agent_env::AgentEnvs>().page_load();
                 webview.state::<HostMcpServers>().stop_all();
                 webview.state::<HostForward>().stop_all();
                 webview.state::<app_agents::AppAgentHost>().page_load();
