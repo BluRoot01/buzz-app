@@ -144,6 +144,10 @@ function readStartupBudget(
         rowKey !== STARTUP_BUDGET &&
         (rowKey !== key || updated !== undefined),
     );
+    if (updated && !liveKeys.includes(key)) {
+      liveKeys.push(key);
+      liveKeys.sort();
+    }
     const finish = () =>
       ready(liveKeys.flatMap((rowKey) => known.get(rowKey) ?? []));
     const missing = liveKeys.filter((rowKey) => !known.has(rowKey));
@@ -184,17 +188,24 @@ export function createHeadPersistence(
         db.createObjectStore(name, { keyPath: "key" });
   });
   /** Keep the startup store, across identities, within its byte budget. */
-  function evict(store: IDBObjectStore, rows: StartupRow[]) {
+  function evict(
+    store: IDBObjectStore,
+    rows: StartupRow[],
+    required?: StartupRow,
+  ) {
     let total = 0;
     const kept: StartupRow[] = [];
+    const dropped: StartupRow[] = [];
     for (const row of rows.sort(
       (a, b) => mirror(a) - mirror(b) || b.savedAt - a.savedAt,
     )) {
       total += row.bytes;
-      if (total > MAX_BYTES) store.delete(row.key);
-      else kept.push(row);
+      (total > MAX_BYTES ? dropped : kept).push(row);
     }
+    if (required && !kept.includes(required)) return false;
+    for (const row of dropped) store.delete(row.key);
     writeStartupBudget(store, kept);
+    return true;
   }
   function saveStartup(
     store: IDBObjectStore,
@@ -269,11 +280,12 @@ export function createHeadPersistence(
               savedAt: row?.savedAt ?? Date.now(),
             };
             if (data.preferences) updated.hasPreferences = true;
-            store.put({ ...updated, data });
-            readStartupBudget(store, then, scope, updated, (rows) =>
-              evict(store, rows),
-            );
-            done(true);
+            readStartupBudget(store, then, scope, updated, (rows) => {
+              // Keep the existing preferences if their row cannot fit the marker.
+              const fits = evict(store, rows, updated);
+              if (fits) store.put({ ...updated, data });
+              done(fits);
+            });
           }),
         STARTUP,
       ),

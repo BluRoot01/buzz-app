@@ -637,7 +637,7 @@ export function createChannelRosterPersistence(
         else if (current) await erase();
         // A crash before this commit leaves the legacy snapshot authoritative.
         if (!(await legacy.mark(data, epoch)))
-          throw new Error("Legacy roster changed during migration");
+          throw new Error("Could not save roster epoch during migration");
         return { epoch, manifest };
       }
       const epoch = data?.rosterEpoch;
@@ -647,7 +647,7 @@ export function createChannelRosterPersistence(
       if (epoch || !forWrite) return { epoch, manifest: undefined };
       const next = crypto.randomUUID();
       if (!(await legacy.mark(data, next)))
-        throw new Error("Legacy roster changed during initialization");
+        throw new Error("Could not save roster epoch during initialization");
       return { epoch: next, manifest: undefined };
     });
     return state;

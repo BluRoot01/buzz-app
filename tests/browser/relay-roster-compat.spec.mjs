@@ -204,6 +204,52 @@ test("the first roster marker fits within the startup cache budget", async ({
   expect(await restored(await reopen(), author, at)).toEqual(["alpha"]);
 });
 
+test("a roster marker that would be evicted leaves the startup data intact", async ({
+  caches: { current, reopen, author, at, alpha },
+}) => {
+  const saved = {
+    preferences: {
+      savedAt: at,
+      data: { sections: [], assignments: {}, starred: [], muted: [] },
+    },
+  };
+  const oldBytes = await current.evaluate(async (cache, saved) => {
+    const { createHeadPersistence, MAX_BYTES } = await import(
+      "/src/features/relay/persistence.ts"
+    );
+    const { byteSize } = await import("/src/features/relay/budget.ts");
+    const now = Date.now;
+    Date.now = () => saved.preferences.savedAt;
+    try {
+      await cache.writeStartup(saved);
+    } finally {
+      Date.now = now;
+    }
+    const other = createHeadPersistence(
+      "1".repeat(64),
+      "https://other.example",
+    );
+    try {
+      const room =
+        MAX_BYTES - byteSize(saved) - byteSize({ verifiedProfiles: "" });
+      await other.writeStartup({ verifiedProfiles: "x".repeat(room) });
+      const currentBytes = await cache.usage();
+      if (currentBytes + (await other.usage()) !== MAX_BYTES)
+        throw new Error("Expected the startup cache to be full");
+      return currentBytes;
+    } finally {
+      other.close();
+    }
+  }, saved);
+
+  await expect(liveWrite(current, author, at, [alpha])).rejects.toThrow(
+    "Could not save roster epoch",
+  );
+  expect(await startup(current)).toEqual(saved);
+  expect(await current.evaluate((cache) => cache.usage())).toBe(oldBytes);
+  expect(await restored(await reopen(), author, at)).toBeUndefined();
+});
+
 test("fresh evidence can repopulate an already-open candidate after legacy clear", async ({
   caches: { legacy, current, reopen, author, at, alpha, beta, gamma },
 }) => {
