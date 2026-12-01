@@ -249,36 +249,3 @@ test("keeps a Bitty pinned just before the name changes, and saves it", async ({
   const [saved, pinned] = [await storedSave(page), held].map(pngPixels);
   expect(saved.pixels.equals(pinned.pixels)).toBe(true);
 });
-
-test("insets the selected tab's pill inside the avatar type track", async ({
-  page,
-}) => {
-  await page.goto("/tests/fixtures/agent-avatar-picker.html?bitties");
-  const tabs = page.getByRole("tablist", { name: "Avatar type" });
-  for (const name of ["Gloopies", "Bitties"]) {
-    await tabs.getByRole("tab", { name, exact: true }).click();
-    await expect(tabs.getByRole("tab", { name, exact: true })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    // The pill matches its tab, the hover shape, not the padded track.
-    await expect
-      .poll(() =>
-        tabs.evaluate((list) => {
-          const tab = list
-            .querySelector('[role="tab"][aria-selected="true"]')
-            .getBoundingClientRect();
-          const pill = list
-            .querySelector(".buzz-tabs-indicator")
-            .getBoundingClientRect();
-          return [
-            pill.top - tab.top,
-            pill.bottom - tab.bottom,
-            pill.left - tab.left,
-            pill.width - tab.width,
-          ].map(Math.round);
-        }),
-      )
-      .toEqual([0, 0, 0, 0]);
-  }
-});

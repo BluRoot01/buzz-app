@@ -11,6 +11,7 @@ import {
 import { uncropped } from "../../features/profiles/avatar-upload";
 import {
   AgentAvatarPicker,
+  type AvatarPrepare,
   avatarChoice,
   effectiveAvatar,
   useAvatarSources,
@@ -47,9 +48,7 @@ export function AgentIdentityDialog({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [avatarBusy, setAvatarBusy] = useState(false);
-  const avatarRef = useRef<{
-    prepare(destination: string | undefined): Promise<string>;
-  }>(null);
+  const avatarRef = useRef<AvatarPrepare>(null);
   // A source's tab with no pick yet changes nothing: Save stays off, Escape
   // closes and Remove avatar stays for the picture beneath.
   const avatar = avatarChoice(effectiveAvatar(draft, avatarSources));

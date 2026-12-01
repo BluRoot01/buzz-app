@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AgentAvatarPicker,
@@ -91,4 +91,11 @@ function Fixture() {
 }
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<Fixture />);
+// Strict Mode, as the app runs in development: effects set up, clean up and
+// set up again.
+if (root)
+  createRoot(root).render(
+    <StrictMode>
+      <Fixture />
+    </StrictMode>,
+  );

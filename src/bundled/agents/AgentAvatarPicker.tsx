@@ -134,6 +134,15 @@ type AvatarAttempt = Readonly<{
   seed?: string;
 }>;
 type SourceSelection = Extract<AvatarSelection, { kind: "source" }>;
+/** Uploads the avatar for a Save to `destination`. `beforeUpload` runs just
+ * before any upload starts, after everything Save waits for: it throws to
+ * stop the Save with nothing uploaded. */
+export type AvatarPrepare = {
+  prepare(
+    destination: string | undefined,
+    beforeUpload?: () => void,
+  ): Promise<string>;
+};
 
 /** The selection to show and save: a registration that is gone gives way to
  * the choice beneath it; a Save that started shows and keeps its attempt. */
@@ -241,7 +250,7 @@ export function AgentAvatarPicker({
   onBusyChange(busy: boolean): void;
   /** `prepare` uploads to the community Save captured, never the one shown
    * now, so the avatar and the agent can't land in different communities. */
-  avatarRef: Ref<{ prepare(destination: string | undefined): Promise<string> }>;
+  avatarRef: Ref<AvatarPrepare>;
 }) {
   const surfaceCorners = useMediaCorners();
   const filmCorners = useMediaCorners();
@@ -536,14 +545,15 @@ export function AgentAvatarPicker({
     return () => surface.removeEventListener("wheel", wheel);
   }, []);
   const preview = useAvatarPreview(selected ? "" : picture, community, "small");
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Strict Mode runs this setup again after a cleanup: the picker is open.
+    closed.current = false;
+    return () => {
       pending.current?.abort();
       closed.current = true;
       if (kept.current) URL.revokeObjectURL(kept.current.url);
-    },
-    [],
-  );
+    };
+  }, []);
   const shown = local?.picture === picture ? local?.url : undefined;
   const cropping = shown && !local?.fixed ? shown : undefined;
   /** The file a Save of this pick sends: its attempt's, or, on the first
@@ -596,7 +606,7 @@ export function AgentAvatarPicker({
     return attempt.file;
   };
   useImperativeHandle(avatarRef, () => ({
-    async prepare(destination) {
+    async prepare(destination, beforeUpload) {
       const image = cropImage.current;
       const request = new AbortController();
       pending.current = request;
@@ -610,6 +620,7 @@ export function AgentAvatarPicker({
           if (!destination)
             throw new Error("Select a community to use this avatar.");
           const file = await sourceFile(selection, request.signal);
+          beforeUpload?.();
           return await uploadAvatar(file, destination, request.signal);
         }
         // Default framing keeps the original upload.
@@ -642,6 +653,7 @@ export function AgentAvatarPicker({
           throw new Error("Select a community to use an emoji avatar.");
         const file = await paint();
         request.signal.throwIfAborted();
+        beforeUpload?.();
         return await uploadAvatar(file, destination, request.signal);
       } finally {
         if (pending.current === request) pending.current = null;
@@ -744,8 +756,25 @@ export function AgentAvatarPicker({
       const now = latest.current;
       if (now.kind !== "source" || now.entry !== entry) return;
       if (!validSeed(seed)) {
+        // The invalid pick is the newest: it retires the render and any
+        // kept attempt before it, so neither can land, clear this or save.
         const message = "That avatar source gave an invalid seed.";
-        markFailed(entry, now.render, message);
+        const failed: SourceRender = Object.freeze({
+          seed: "",
+          done: Promise.resolve(new Error(message)),
+        });
+        const next: SourceSelection = {
+          kind: "source",
+          entry,
+          picture: now.picture,
+          ...(now.seed === undefined ? {} : { seed: now.seed }),
+          render: failed,
+          previous: now.previous,
+          failed: { message },
+        };
+        keepPick(next);
+        latest.current = next;
+        onChange(next);
         setError(message);
         return;
       }

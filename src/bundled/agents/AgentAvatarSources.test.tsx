@@ -289,6 +289,82 @@ it("ignores an invalid, late or locked pick", async () => {
   expect(image).toHaveBeenCalledOnce();
 });
 
+/** Each alert on screen: "invalid" for the invalid-seed one, else its text.
+ * The picker and the dialog may both show the same failure. */
+const alerts = () => [
+  ...new Set(
+    screen
+      .queryAllByRole("alert")
+      .map((alert) =>
+        /invalid seed/.test(alert.textContent ?? "")
+          ? "invalid"
+          : (alert.textContent ?? ""),
+      ),
+  ),
+];
+
+it("makes an invalid seed the pick: an older render landing later never clears it or saves", async () => {
+  const { user, save, agents, setDraw, choose } = setup();
+  vi.mocked(uploadAvatar).mockResolvedValue("https://images.example/face");
+  const red = later();
+  setDraw(() => red.promise);
+  await user.click(screen.getByRole("tab", { name: "Faces" }));
+  await user.click(screen.getByRole("button", { name: /Red face/ }));
+  choose("");
+  await waitFor(() => expect(alerts()).toEqual(["invalid"]));
+  await act(async () => red.resolve(png("red")));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(alerts()).toEqual(["invalid"]);
+  expect(showing("red")).toBeNull();
+  await user.click(save());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(alerts()).toEqual(["invalid"]);
+  expect(uploadAvatar).not.toHaveBeenCalled();
+  expect(agents.save).not.toHaveBeenCalled();
+  // A valid pick after it saves normally.
+  setDraw(async (seed) => png(seed));
+  await user.click(screen.getByRole("button", { name: "Blue face" }));
+  await waitFor(() => expect(showing("blue")).not.toBeNull());
+  await user.click(save());
+  await waitFor(() =>
+    expect(agents.save).toHaveBeenCalledExactlyOnceWith("a".repeat(64), {
+      picture: "https://images.example/face",
+    }),
+  );
+  expect(uploadAvatar).toHaveBeenCalledOnce();
+  expect(await vi.mocked(uploadAvatar).mock.calls[0]?.[0].text()).toBe("blue");
+});
+
+it("retires a failed Save's kept file when a newer seed is invalid, then saves the next valid pick", async () => {
+  const { user, save, agents, choose } = setup();
+  vi.mocked(uploadAvatar)
+    .mockRejectedValueOnce(new Error("Upload failed"))
+    .mockResolvedValueOnce("https://images.example/blue");
+  await user.click(screen.getByRole("tab", { name: "Faces" }));
+  await user.click(screen.getByRole("button", { name: /Red face/ }));
+  await waitFor(() => expect(showing("red")).not.toBeNull());
+  await user.click(save());
+  await waitFor(() => expect(alerts()).toContain("Upload failed"));
+  choose("");
+  await waitFor(() => expect(alerts()).toEqual(["invalid"]));
+  // Save refuses with the validation error; the kept red file never retries.
+  await user.click(save());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(alerts()).toEqual(["invalid"]);
+  expect(uploadAvatar).toHaveBeenCalledOnce();
+  expect(agents.save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Blue face" }));
+  await waitFor(() => expect(showing("blue")).not.toBeNull());
+  await user.click(save());
+  await waitFor(() =>
+    expect(agents.save).toHaveBeenCalledExactlyOnceWith("a".repeat(64), {
+      picture: "https://images.example/blue",
+    }),
+  );
+  expect(uploadAvatar).toHaveBeenCalledTimes(2);
+  expect(await vi.mocked(uploadAvatar).mock.calls[1]?.[0].text()).toBe("blue");
+});
+
 it("restores the previous choice and moves focus when a picked source goes before Save", async () => {
   const { user, save, setSources } = setup();
   await user.click(screen.getByRole("tab", { name: "Faces" }));
@@ -601,7 +677,13 @@ function pickerHarness(source = faces()) {
   const avatarRef = createRef<{
     prepare(destination: string | undefined): Promise<string>;
   }>();
-  function Harness({ community }: { community: string }) {
+  function Harness({
+    community,
+    open = true,
+  }: {
+    community: string;
+    open?: boolean;
+  }) {
     const [selection, setSelection] = useState<AvatarSelection>({
       kind: "image",
       picture,
@@ -611,16 +693,18 @@ function pickerHarness(source = faces()) {
         <output>
           {selection.kind === "source" && selection.file ? "picked" : ""}
         </output>
-        <AgentAvatarPicker
-          name="Ada"
-          selection={selection}
-          disabled={false}
-          community={community}
-          sources={sources}
-          onChange={setSelection}
-          onBusyChange={() => {}}
-          avatarRef={avatarRef}
-        />
+        {open && (
+          <AgentAvatarPicker
+            name="Ada"
+            selection={selection}
+            disabled={false}
+            community={community}
+            sources={sources}
+            onChange={setSelection}
+            onBusyChange={() => {}}
+            avatarRef={avatarRef}
+          />
+        )}
       </>
     );
   }
@@ -711,6 +795,19 @@ it("draws a seed once: choosing it again keeps its render", async () => {
   expect(await screen.findByText("picked")).toBeInTheDocument();
   choose("red");
   expect(image).toHaveBeenCalledExactlyOnceWith("red");
+});
+
+it("leaves the draft alone when a render lands after the picker closes", async () => {
+  const { Harness, choose, setDraw } = pickerHarness();
+  const red = later();
+  setDraw(() => red.promise);
+  const view = render(<Harness community="https://a.example" />);
+  await userEvent.click(screen.getByRole("tab", { name: "Faces" }));
+  choose("red");
+  view.rerender(<Harness community="https://a.example" open={false} />);
+  await act(async () => red.resolve(png("red")));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryByText("picked")).toBeNull();
 });
 
 it("uploads a failed Save's file again to the community of each new Save", async () => {

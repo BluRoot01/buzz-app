@@ -59,6 +59,7 @@ import { Dialog } from "../../shared/design-system/ui/Dialog";
 import { Select } from "../../shared/design-system/ui/Select";
 import {
   AgentAvatarPicker,
+  type AvatarPrepare,
   effectiveAvatar,
   useAvatarSources,
   type AvatarSelection,
@@ -450,9 +451,7 @@ export function AgentCreateDialog({
   const [error, setError] = useState("");
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [configurationReady, setConfigurationReady] = useState(false);
-  const avatarRef = useRef<{
-    prepare(destination: string | undefined): Promise<string>;
-  }>(null);
+  const avatarRef = useRef<AvatarPrepare>(null);
   const avatarSources = useAvatarSources(agents);
   const liveCommunity = useRef(community);
   liveCommunity.current = community;
@@ -620,8 +619,11 @@ export function AgentCreateDialog({
       // The check above can outlast a community switch; nothing uploads then.
       if (liveCommunity.current !== scope) throw communityChanged();
       // The upload goes to `scope` itself, so a switch away and back during
-      // it can't split the avatar from the agent.
-      const prepared = await avatarRef.current?.prepare(scope);
+      // it can't split the avatar from the agent. A switch while the picker
+      // waits for its render stops this Save before anything uploads.
+      const prepared = await avatarRef.current?.prepare(scope, () => {
+        if (liveCommunity.current !== scope) throw communityChanged();
+      });
       if (liveCommunity.current !== scope) throw communityChanged();
       const picture =
         prepared ??

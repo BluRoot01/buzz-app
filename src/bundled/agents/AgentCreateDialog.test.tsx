@@ -1357,6 +1357,77 @@ it("never writes the agent outside the community its avatar upload went to", asy
   expect(await second?.[0].text()).toBe(await first?.[0].text());
 });
 
+it("uploads nothing when the community moves while Save waits for the avatar's render", async () => {
+  motion.reduced = true;
+  HTMLImageElement.prototype.decode = () => Promise.resolve();
+  let draw: (image: Blob) => void = () => {};
+  const held = new Promise<Blob>((resolve) => (draw = resolve));
+  const sources: readonly RegisteredAgentAvatarSource[] = [
+    Object.freeze({
+      id: "faces",
+      key: "buzz.faces/faces",
+      pluginId: "buzz.faces",
+      revision: "bundled",
+      title: "Faces",
+      icon: <svg />,
+      image: () => held,
+      component: ({ choose }) => (
+        <button type="button" onClick={() => choose("red")}>
+          Red face
+        </button>
+      ),
+    }),
+  ];
+  const agents = {
+    subscribe: () => () => {},
+    avatarSources: () => sources,
+    create: vi.fn(async () => made),
+  } as unknown as Agents & { create: ReturnType<typeof vi.fn> };
+  vi.mocked(uploadAvatar).mockResolvedValueOnce(
+    "https://images.example/b-face",
+  );
+  const dialog = (community: string) => (
+    <AgentCreateDialog
+      agents={agents}
+      types={[echo]}
+      community={community}
+      onCreated={vi.fn()}
+      onClose={vi.fn()}
+    />
+  );
+  const view = render(dialog("https://a.example"));
+  const form = screen.getByRole("dialog", { name: "Create agent" });
+  const user = userEvent.setup();
+  await user.type(within(form).getByLabelText("Name"), "Nova");
+  await user.click(within(form).getByRole("tab", { name: "Faces" }));
+  await user.click(
+    await within(form).findByRole("button", { name: "Red face" }),
+  );
+  await waitFor(() => expect(createButton()).toBeEnabled());
+  // Save in A waits for the render; B is selected before it lands.
+  await user.click(createButton());
+  view.rerender(dialog("https://b.example"));
+  await act(async () => draw(new Blob(["png"], { type: "image/png" })));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The community changed while saving. Save again to create the agent here.",
+  );
+  expect(uploadAvatar).not.toHaveBeenCalled();
+  expect(agents.create).not.toHaveBeenCalled();
+  // A fresh Save in B uploads the same picture to B and writes B's URL.
+  await user.click(createButton());
+  await waitFor(() =>
+    expect(agents.create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        picture: "https://images.example/b-face",
+        community: "https://b.example",
+      }),
+    ),
+  );
+  expect(uploadAvatar).toHaveBeenCalledOnce();
+  expect(vi.mocked(uploadAvatar).mock.calls[0]?.[1]).toBe("https://b.example");
+  expect(await vi.mocked(uploadAvatar).mock.calls[0]?.[0].text()).toBe("png");
+});
+
 it("has the service refuse the write when its community moves before the dialog rerenders", async () => {
   motion.reduced = true;
   HTMLImageElement.prototype.decode = () => Promise.resolve();
