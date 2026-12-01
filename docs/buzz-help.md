@@ -110,9 +110,25 @@ if that desktop app is up and running.
 
 ## Getting started
 
-- **First launch.** Sign in with an account, or use **Other options** to join
-  a community by its address or an invite link, or to bring an existing key.
-  Someone who used an older Buzz on this computer can bring that identity over.
+- **First launch.** Buzz first asks whether you're new. **I’m new to Buzz**
+  creates an account. **I’ve used Buzz before** opens **Let’s find your
+  account**: continue with an older Buzz identity on this computer, sign in
+  with your account, or enter your private key. None of these create a new
+  identity, and a sign-in to an account with no identity yet asks before making
+  one. **Join with an invite link** joins a community by its invite link or
+  address.
+- **Find an old identity on your Mac.** If Buzz has not found the old app, choose
+  **Find my Buzz identity on this Mac**. Buzz checks only when you click and uses
+  the identity it finds to sign you in. Your Mac may ask you to allow access.
+  This also works when the old app’s data folder has been deleted.
+- **Signed in as.** Join screens and an empty community list show which
+  identity you're signed in as. Communities you expected missing? You may be
+  signed in with a different identity: **Check your identity** opens
+  **Settings → Buzz → Identity**.
+- **Two identities.** When your account uses a different identity than this
+  computer, Buzz asks whether to keep this computer's identity or switch to
+  your account's. Switching restarts Buzz, and communities tied to this
+  computer's identity stop showing until you bring its private key back.
 - **Keep a copy of your key.** Your identity is a private key. Buzz shows
   whether it's backed up in **Settings → Buzz → Identity**, and **Copy private key**
   makes a copy for a password manager. Without a copy, a lost key means a lost
