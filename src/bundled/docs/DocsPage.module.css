@@ -20,6 +20,8 @@
 }
 .document {
   height: 100%;
+  /* Keep the reading column in place before a long document fills the pane. */
+  overflow-y: scroll;
   padding-block-start: var(--space-8);
   overflow-wrap: anywhere;
 }
@@ -54,7 +56,13 @@
 .loadingTitle {
   display: flex;
   align-items: center;
-  min-height: calc(1em * var(--text-heading--line-height) + 2px);
+  /* Match the single-line title field's border and bottom padding. */
+  min-height: calc(
+    1em *
+    var(--text-heading--line-height) +
+    2px +
+    var(--space-half)
+  );
 }
 .titleField {
   display: grid;

@@ -777,7 +777,7 @@ export function DocDocument({
           {modeHint ? (
             <Tooltip content={modeHint}>
               <fieldset
-                className="min-w-20 rounded-full"
+                className={`${styles.modeSlot} rounded-full`}
                 aria-label="Doc mode"
                 aria-description={modeHint}
                 // biome-ignore lint/a11y/noNoninteractiveTabindex: The disabled control's hint needs a keyboard trigger.
@@ -788,7 +788,7 @@ export function DocDocument({
             </Tooltip>
           ) : (
             (loading || (doc && canEdit && !doc.deleted)) && (
-              <div className="min-w-20">{modeControl}</div>
+              <div className={styles.modeSlot}>{modeControl}</div>
             )
           )}
           <DocSaveAction
