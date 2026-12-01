@@ -410,6 +410,7 @@ function fixture(
   let lastActivityAt = 0;
   const channelView = () => {
     const listeners = new Set<() => void>();
+    let discoveryRevision = 0;
     const summary = () => ({
       id: "channel",
       name: "test",
@@ -424,10 +425,12 @@ function fixture(
       channelType: soloChannels.has("channel") ? "solo" : "stream",
     });
     return {
-      notify: () => {
+      notify: (discoveryChanged = false) => {
+        if (discoveryChanged) discoveryRevision++;
         for (const listener of listeners) listener();
       },
       queries: {
+        discoveryRevision: () => discoveryRevision,
         subscribeList: (listener: () => void) => {
           listeners.add(listener);
           return () => listeners.delete(listener);
@@ -810,7 +813,7 @@ function fixture(
     snapshot,
     pluginSessions,
     hiddenChannels,
-    notifyChannels: () => channels.notify(),
+    notifyChannels: () => channels.notify(true),
     recordChannelActivity: () => {
       lastActivityAt++;
       channels.notify();
@@ -6334,8 +6337,27 @@ it("updates subscribed sessions for channel access changes and ignores message a
     expect(sessions.list(pubkey)).toEqual(visible);
     const observed = vi.fn(() => sessions.list(pubkey));
     sessions.subscribe(observed);
+    const channelList = vi.spyOn(f.snapshot.session.channels, "list");
+    const channelSummary = vi.fn(() => undefined);
+    Object.assign(f.snapshot.session.channels, { get: channelSummary });
     f.recordChannelActivity();
     expect(observed).not.toHaveBeenCalled();
+    expect(channelList).not.toHaveBeenCalled();
+    expect(channelSummary).not.toHaveBeenCalled();
+    f.hiddenChannels.add("channel");
+    f.notifyChannels();
+    expect(observed).toHaveReturnedWith([]);
+    observed.mockClear();
+    channelList.mockClear();
+    channelSummary.mockClear();
+    f.recordChannelActivity();
+    expect(observed).not.toHaveBeenCalled();
+    expect(channelList).not.toHaveBeenCalled();
+    expect(channelSummary).not.toHaveBeenCalled();
+    f.hiddenChannels.delete("channel");
+    f.notifyChannels();
+    expect(observed).toHaveReturnedWith(visible);
+    observed.mockClear();
     f.hiddenChannels.add("channel");
     f.notifyChannels();
     expect(observed).toHaveReturnedWith([]);

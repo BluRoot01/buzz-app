@@ -170,6 +170,7 @@ describe("channel store", () => {
       ]);
       const initial = queries.list().channels[0];
       const other = queries.list().channels[1];
+      const discovered = queries.discoveryRevision?.();
       const listener = vi.fn();
       queries.subscribeList(listener);
       const incoming = message(alice, "dm", "hello", 10);
@@ -181,6 +182,7 @@ describe("channel store", () => {
       expect(direct?.participants).toBe(initial?.participants);
       expect(preview.channels[1]).toBe(other);
       expect(listener).toHaveBeenCalledOnce();
+      expect(queries.discoveryRevision?.()).toBe(discovered);
 
       live.receive([incoming]);
       expect(queries.list()).toBe(preview);
@@ -194,6 +196,7 @@ describe("channel store", () => {
       live.receive([
         roster(relay, "dm", [viewer.pubkey, replacement], 1_700_000_002),
       ]);
+      expect(queries.discoveryRevision?.()).not.toBe(discovered);
       expect(queries.list().channels[0]).not.toBe(direct);
       expect(queries.list().channels[0]).toMatchObject({
         preview: "hello",

@@ -138,12 +138,16 @@ export const apply: PluginModule["apply"] = (ctx) => {
         : undefined;
     };
     let channels = channelList();
+    let discoveryRevision = channels?.discoveryRevision?.();
     const changed = () => {
+      const revision = channels?.discoveryRevision?.();
+      if (revision !== undefined && revision === discoveryRevision) return;
+      discoveryRevision = revision;
       let listed: Set<string> | undefined;
       let notify = false;
       const current = new Map<string, boolean>();
-      // A channel preview or activity timestamp can change on every message.
-      // Check only the channels that a subscriber's last listing depended on.
+      // Only the channels a subscriber's last listing depended on can
+      // affect the list when discovery changes.
       for (const reads of observed.values()) {
         for (const [id, before] of reads) {
           let readable = current.get(id);
@@ -168,6 +172,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
       if (channels === next) return;
       off?.();
       channels = next;
+      discoveryRevision = channels?.discoveryRevision?.();
       off = channels?.subscribeList(changed);
       runtime.notifySessions();
     });
