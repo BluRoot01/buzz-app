@@ -501,6 +501,7 @@ function ObjectPanel({
             loaded.checklist.state === "merged"
               ? Number(reference.label.slice(1))
               : undefined,
+          size: loaded.checklist.size,
           diff: readDiff,
         }
       : undefined;
@@ -640,7 +641,7 @@ function ObjectPanel({
       {files && changesShown && (
         <div hidden={!showChanges}>
           <PullFiles
-            key={`${files.base}...${files.head}:${files.merged}`}
+            key={`${files.base}...${files.head}:${files.merged}:${files.size?.files ?? ""}:${files.size?.additions ?? ""}:${files.size?.deletions ?? ""}`}
             url={reference.url}
             pull={files}
             diff={files.diff}

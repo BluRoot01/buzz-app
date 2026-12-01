@@ -257,9 +257,13 @@ export type PullStates = Readonly<{
    * head, read once for everyone who asks while it is kept: until its head,
    * base or size as last read changes, nobody has watched or asked for it in
    * a while, or other diffs were asked for since. Readers asking while it is
-   * read share the read; one that failed is read again. Throws where diffs
-   * cannot be read. */
-  diff(url: string, pull: Parameters<GitHubDiff>[0]): Promise<string>;
+   * read share the read; one that failed is read again; `force` bypasses what
+   * is kept. Throws where diffs cannot be read. */
+  diff(
+    url: string,
+    pull: Parameters<GitHubDiff>[0],
+    options?: { force?: boolean },
+  ): Promise<string>;
 }>;
 
 type Rollup = "SUCCESS" | "FAILURE" | "ERROR" | "PENDING" | "EXPECTED";
@@ -834,8 +838,11 @@ export function createPullStates(
    * a public read is not yet earned. */
   const notBefore = new Map<string, number>();
   /** The diffs kept, by pull request, the longest unasked first; each with
-   * what it was read for. */
-  const diffs = new Map<string, { key: string; diff: Promise<string> }>();
+   * what it was read for and when it was last asked for. */
+  const diffs = new Map<
+    string,
+    { key: string; diff: Promise<string>; at: number }
+  >();
   /** Those to read at once, for a level they do not hold yet. */
   const needed = new Set<string>();
   /** The reads readers wait for, by pull request. */
@@ -926,20 +933,23 @@ export function createPullStates(
   };
   /** Forgets the pull requests nobody has watched or asked for in a while. */
   const forget = (now: number) => {
-    for (const url of new Set([...polledAt.keys(), ...states.keys()]))
-      if (
-        !listeners.has(url) &&
-        !requests.has(url) &&
-        (polledAt.get(url) ?? 0) <= now - PULL_RETAIN_MS
-      ) {
-        states.delete(url);
-        errors.delete(url);
-        unreadable.delete(url);
-        readAt.delete(url);
-        polledAt.delete(url);
-        notBefore.delete(url);
-        needed.delete(url);
-        diffs.delete(url);
+    for (const url of new Set([
+      ...polledAt.keys(),
+      ...states.keys(),
+      ...diffs.keys(),
+    ]))
+      if (!listeners.has(url) && !requests.has(url)) {
+        const diff = diffs.get(url);
+        if (diff && diff.at <= now - PULL_RETAIN_MS) diffs.delete(url);
+        if ((polledAt.get(url) ?? 0) <= now - PULL_RETAIN_MS) {
+          states.delete(url);
+          errors.delete(url);
+          unreadable.delete(url);
+          readAt.delete(url);
+          polledAt.delete(url);
+          notBefore.delete(url);
+          needed.delete(url);
+        }
       }
   };
   /** The next poll, when a watched pull request is next due. Public reads
@@ -1310,10 +1320,11 @@ export function createPullStates(
         schedule();
       });
     },
-    diff(raw, pull) {
+    diff(raw, pull, options) {
       const url = keyOf(raw);
       if (!url || !readDiff)
         return Promise.reject(new GhUnavailable("Reading diffs needs gh"));
+      const now = Date.now();
       const key = JSON.stringify([
         pull.repository,
         pull.base,
@@ -1323,7 +1334,8 @@ export function createPullStates(
       ]);
       const kept = diffs.get(url);
       diffs.delete(url);
-      if (kept?.key === key) {
+      if (!options?.force && kept?.key === key) {
+        kept.at = now;
         diffs.set(url, kept);
         return kept.diff;
       }
@@ -1333,9 +1345,11 @@ export function createPullStates(
         if (diffs.get(url)?.diff === diff) diffs.delete(url);
         throw error;
       });
-      diffs.set(url, { key, diff });
-      for (const old of diffs.keys())
-        if (diffs.size > KEPT_DIFFS) diffs.delete(old);
+      diffs.set(url, { key, diff, at: now });
+      for (const old of diffs.keys()) {
+        if (diffs.size <= KEPT_DIFFS) break;
+        diffs.delete(old);
+      }
       return diff;
     },
   };

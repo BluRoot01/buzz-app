@@ -2079,4 +2079,43 @@ it("keeps a pull request's diff until its head or size changes, sharing a read i
   await states.read(pull, { maxAge: 0, level: "details" });
   await states.diff(pull, { ...head, head: "def456" });
   expect(readDiff).toHaveBeenCalledTimes(4);
+  // force bypasses the kept diff.
+  await states.diff(pull, { ...head, head: "def456" }, { force: true });
+  expect(readDiff).toHaveBeenCalledTimes(5);
+});
+
+it("keeps only the most recently used diffs and forgets idle ones", async () => {
+  vi.useFakeTimers();
+  try {
+    const answer = full();
+    const gh = ghFor(() => ({ r0: answer }));
+    const readDiff = vi.fn(async (p: { head: string }) => `diff:${p.head}`);
+    const states = createPullStates(gh, readDiff);
+    const pr = (n: number) => `https://github.com/block/buzz/pull/${n}`;
+    const args = (n: number) => ({
+      repository: "block/buzz",
+      base: "main",
+      head: `h${n}`,
+    });
+
+    // Fill cache to KEPT_DIFFS (4), then touch #1 so #2 is least recently used.
+    for (const n of [1, 2, 3, 4]) await states.diff(pr(n), args(n));
+    await states.diff(pr(1), args(1));
+    await states.diff(pr(5), args(5));
+    expect(readDiff).toHaveBeenCalledTimes(5);
+
+    // #1 is still kept; #2 was evicted.
+    await states.diff(pr(1), args(1));
+    expect(readDiff).toHaveBeenCalledTimes(5);
+    await states.diff(pr(2), args(2));
+    expect(readDiff).toHaveBeenCalledTimes(6);
+
+    // After PULL_RETAIN_MS without watchers, a refresh forgets idle diffs.
+    vi.advanceTimersByTime(PULL_RETAIN_MS + 1);
+    await states.read(pr(99), { maxAge: 0, level: "state" });
+    await states.diff(pr(2), args(2));
+    expect(readDiff).toHaveBeenCalledTimes(7);
+  } finally {
+    vi.useRealTimers();
+  }
 });
