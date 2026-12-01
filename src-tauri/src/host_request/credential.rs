@@ -2,17 +2,19 @@
 //!
 //! Its URL must be spelled one way, at an origin, method and directory its
 //! slot declares; the credential's header can't also come from the plugin.
-//! Admission, the vault's read locks and the worker permit belong to the
-//! request's own task until it really ends, whether or not its caller is
-//! still waiting. The request is handed to the network only while nothing
-//! has retired it, and its answer comes back only if still nothing has, the
-//! release still stands and the whole response is text the echo scrubber
-//! covers. A request handed off is never recalled or retried: after that, a
-//! failure means its outcome is unknown.
+//! Admission and the vault's read locks belong to the request's own task
+//! until it really ends, and each blocking step's worker place to that step
+//! until it returns, whether or not its caller is still waiting. The request
+//! is handed to the network only while nothing has retired it, and its answer
+//! comes back only if still nothing has, the release still stands and the
+//! whole response is text the echo scrubber covers. Retirement after the
+//! handoff stops receiving and drops the response. A request handed off is
+//! never recalled or retried: after that, a failure means its outcome is
+//! unknown.
 
 use super::scrub::{decode, Refused, Scrubber, Work};
 use super::*;
-use crate::host_secrets::{Credential, HostSecrets, Live, LATE_REQUEST};
+use crate::host_secrets::{Credential, HostSecrets, Live, BUSY, LATE_REQUEST};
 use crate::identity::IdentityHost;
 use buzzodz_plugins::secret_slots::SecretSlot;
 use buzzodz_plugins::Manager;
@@ -36,6 +38,8 @@ const TOO_LARGE: &str = "Host response is too large; outcome unknown";
 const STALE: &str =
     "Plugins or Buzz changed while the request ran, so its response was discarded; outcome unknown";
 const WORKER: &str = "Credential work stopped unexpectedly; outcome unknown";
+const UNCHECKED: &str =
+    "Buzz was too busy to check the response, so it was discarded; outcome unknown";
 /// Response fields that are never returned.
 const PRIVATE: &[&str] = &[
     "set-cookie",
@@ -242,9 +246,13 @@ async fn run(
         Ok(client.execute(built))
     })?;
     // Issued: from here on, a failure can't say what the server did.
-    let raw = tokio::time::timeout_at(deadline, receive(pending))
-        .await
-        .map_err(|_| TIMED_OUT.to_owned())??;
+    let raw = tokio::select! {
+        received = tokio::time::timeout_at(deadline, receive(pending)) => {
+            received.map_err(|_| TIMED_OUT.to_owned())??
+        }
+        // Stops receiving; whatever arrived is dropped with the connection.
+        () = live.retired() => return Err(STALE.into()),
+    };
     let viewer = live.viewer().to_owned();
     let (live, (checked, current, lease)) = live
         .on_worker(move || {
@@ -253,7 +261,7 @@ async fn run(
             (checked, current, lease)
         })
         .await
-        .map_err(|_| WORKER.to_owned())?;
+        .map_err(|error| if error == BUSY { UNCHECKED } else { WORKER }.to_owned())?;
     current.map_err(|_| STALE.to_owned())?;
     live.deliver(&identity, deadline)
         .map_err(|_| STALE.to_owned())?;

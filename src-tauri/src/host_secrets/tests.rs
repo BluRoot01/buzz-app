@@ -128,7 +128,7 @@ pub(crate) fn fixture_for(mode: Mode, deadline: Duration, host: serde_json::Valu
     }
 }
 impl Fixture {
-    async fn status(&self) -> Result<SlotState, String> {
+    pub(crate) async fn status(&self) -> Result<SlotState, String> {
         self.secrets
             .status(
                 self.manager.clone(),
@@ -177,14 +177,14 @@ impl Fixture {
             )
             .await
     }
-    fn saved(&self) -> Option<Vec<u8>> {
+    pub(crate) fn saved(&self) -> Option<Vec<u8>> {
         self.vault
             .read(&self.viewer, &self.namespace, PLUGIN, &self.slot)
             .ok()
             .map(|value| value.to_vec())
     }
     /// Status, Open or Reset on its own task, as the main view would call it.
-    fn status_task(&self) -> tokio::task::JoinHandle<Result<SlotState, String>> {
+    pub(crate) fn status_task(&self) -> tokio::task::JoinHandle<Result<SlotState, String>> {
         let (secrets, manager, identity, revision) = (
             self.secrets.clone(),
             self.manager.clone(),
@@ -234,8 +234,13 @@ impl Fixture {
             .unwrap()
             .contains_key(&secret_vault::account(&self.viewer))
     }
+    /// Blocking workers running.
     pub(crate) fn running(&self) -> usize {
         self.secrets.running()
+    }
+    /// Credential requests not yet ended, retired ones included.
+    pub(crate) fn requests(&self) -> usize {
+        self.secrets.0.state().requests.len()
     }
     /// The plugin registry's file.
     pub(crate) fn registry(&self) -> std::path::PathBuf {
@@ -243,12 +248,22 @@ impl Fixture {
             .unwrap()
             .join("plugins/profiles/test/registry.json")
     }
-    pub(crate) async fn idle(&self) {
+    async fn idle_workers(&self) {
         let until = tokio::time::Instant::now() + Duration::from_secs(10);
-        while self.secrets.running() > 0 {
+        while self.running() > 0 {
             assert!(
                 tokio::time::Instant::now() < until,
                 "a worker never returned"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    pub(crate) async fn idle(&self) {
+        let until = tokio::time::Instant::now() + Duration::from_secs(10);
+        while self.running() > 0 || self.requests() > 0 {
+            assert!(
+                tokio::time::Instant::now() < until,
+                "a worker or request never ended"
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -268,9 +283,115 @@ async fn a_request_admitted_before_a_reload_never_joins_the_new_page() {
             .as_deref(),
         Some(RETIRED)
     );
-    assert_eq!(f.running(), 0);
+    assert_eq!(f.requests(), 0);
     let (_, now) = f.secrets.admit(&f.identity).unwrap();
     assert!(f.secrets.register(viewer, now, PLUGIN).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_sees_its_retirement_whenever_it_starts_watching() {
+    let f = fixture();
+    let soon = Duration::from_secs(10);
+    let admit = || {
+        let (viewer, page) = f.secrets.admit(&f.identity).unwrap();
+        f.secrets.register(viewer, page, PLUGIN).unwrap()
+    };
+    // Retired before anything watched: a later watch still sees it.
+    let (live, _waiter) = admit();
+    f.secrets.retire(Retire::Plugin(PLUGIN));
+    tokio::time::timeout(soon, live.retired()).await.unwrap();
+    // A watch already waiting wakes, from every way a request is retired.
+    // Each returns the waiter it keeps, so only its own way retires.
+    type Retirement = Box<dyn Fn(&Fixture, Waiter) -> Option<Waiter>>;
+    let retirements: Vec<(&str, Retirement)> = vec![
+        (
+            "caller stopped waiting",
+            Box::new(|_, waiter| {
+                drop(waiter);
+                None
+            }),
+        ),
+        (
+            "caller timed out",
+            Box::new(|_, waiter| {
+                assert!(!waiter.settle());
+                Some(waiter)
+            }),
+        ),
+        (
+            "new main document",
+            Box::new(|f, waiter| {
+                f.secrets.page_load();
+                Some(waiter)
+            }),
+        ),
+    ];
+    for (case, retire) in retirements {
+        let (live, waiter) = admit();
+        // Subscribed here, before the retirement.
+        let watching = tokio::spawn(live.retired());
+        tokio::task::yield_now().await;
+        let _kept = retire(&f, waiter);
+        tokio::time::timeout(soon, watching)
+            .await
+            .expect(case)
+            .unwrap();
+        drop(live);
+    }
+    // Another plugin's retirement leaves it running.
+    let (live, _waiter) = admit();
+    f.secrets.retire(Retire::Plugin("example.other"));
+    assert!(!live.ticket.is_retired());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn clear_waits_for_the_requests_it_retires_and_no_others() {
+    let f = fixture();
+    f.vault
+        .save(&f.viewer, &f.namespace, PLUGIN, &f.slot, b"value")
+        .unwrap();
+    let (viewer, page) = f.secrets.admit(&f.identity).unwrap();
+    let unrelated = f
+        .secrets
+        .register(viewer.clone(), page, "example.other")
+        .unwrap();
+    let (live, _waiter) = f.secrets.register(viewer, page, PLUGIN).unwrap();
+    assert!(!f.secrets.retiring(PLUGIN) && !f.secrets.retiring("example.other"));
+    // Every worker is stuck, so a Clear that didn't wait would be Busy at once.
+    f.keys.hold(true);
+    let stuck: Vec<_> = (0..WORKERS).map(|_| f.status_task()).collect();
+    f.key_waits(WORKERS).await;
+    let clear = {
+        let (secrets, manager, identity, revision) = (
+            f.secrets.clone(),
+            f.manager.clone(),
+            f.identity.clone(),
+            f.revision.clone(),
+        );
+        tokio::spawn(async move {
+            secrets
+                .clear(manager, &identity, PLUGIN.into(), revision, "api".into())
+                .await
+        })
+    };
+    // Clear retired this plugin's request, and waits for it before clearing.
+    let until = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !live.ticket.is_retired() {
+        assert!(tokio::time::Instant::now() < until, "never retired");
+        tokio::task::yield_now().await;
+    }
+    assert!(f.secrets.retiring(PLUGIN));
+    f.keys.hold(false);
+    for status in stuck {
+        assert!(status.await.unwrap().is_ok());
+    }
+    f.idle_workers().await;
+    drop(live);
+    assert!(!f.secrets.retiring(PLUGIN));
+    clear.await.unwrap().unwrap();
+    assert!(f.saved().is_none());
+    // The unrelated request was never retired or waited for.
+    assert!(!unrelated.0.ticket.is_retired());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

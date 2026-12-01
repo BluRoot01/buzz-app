@@ -109,10 +109,12 @@ any key; that metadata is only checked for shape until a row is decrypted.
   plugin removes its saved values before the change applies. Changing only a
   label keeps them. While a credential is in use, including during its whole
   request, plugin management, Clear and Reset report that it's busy, even for an
-  unrelated plugin. A few requests at once can make other credential work busy.
-- A plugin change, page reload, sign-out or Reset before a request is handed to
-  the network stops it, and nothing is sent. After that, its response is
-  discarded and its outcome is unknown; nothing is undone.
+  unrelated plugin. At most four requests run at once; a request waiting on the
+  network doesn't hold up Settings.
+- A plugin change, page reload, sign-out, Clear or Reset before a request is
+  handed to the network stops it, and nothing is sent. After that, Buzz stops
+  waiting for the response and discards it, so the credential is free again; the
+  outcome is unknown and nothing is undone.
 - Sign out removes the departing identity's key and vault on the next launch
   from the same app storage, before the rest of sign-out; other identities are
   left alone. Sign out and erase removes every identity's vault in that build.

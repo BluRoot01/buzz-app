@@ -487,45 +487,50 @@ async fn retirement_before_the_handoff_sends_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn retirement_after_the_handoff_discards_the_answer_and_holds_the_locks() {
+async fn retirement_after_the_handoff_stops_receiving_and_releases_the_locks() {
     let mut server = server().await;
     let f = plugin(&server.origin);
-    let running = start(
-        &f,
-        "main",
-        input(format!("{}/v1/items", server.origin), "GET", "api"),
-        None,
-    );
-    // The server has the request: it was sent and can't be recalled.
-    let request = server.next().await;
-    let clear = f.secrets.clear(
-        f.manager.clone(),
-        &f.identity,
-        PLUGIN.into(),
-        f.revision.clone(),
-        "api".into(),
-    );
-    // Clear retires the request, then finds its credential still in use.
-    assert!(clear.await.unwrap_err().contains("in use"));
-    assert_eq!(f.running(), 1);
-    request.reply.send(json(r#"{"ok":true}"#)).unwrap();
-    let error = running.await.unwrap().unwrap_err();
-    assert!(
-        error.contains("discarded") && error.ends_with("outcome unknown"),
-        "{error}"
-    );
-    f.idle().await;
-    // With the request over, Clear goes through.
-    f.secrets
-        .clear(
+    let url = format!("{}/v1/items", server.origin);
+    let clear = || {
+        f.secrets.clear(
             f.manager.clone(),
             &f.identity,
             PLUGIN.into(),
             f.revision.clone(),
             "api".into(),
         )
-        .await
+    };
+    let running = start(&f, "main", input(url.clone(), "GET", "api"), None);
+    // The server has the request: it was sent and can't be recalled. It
+    // holds its answer throughout.
+    let held = server.next().await;
+    assert_eq!((f.running(), f.requests()), (0, 1));
+    // Clear retires the request, which stops receiving and gives back the
+    // credential's locks, so Clear goes through.
+    clear().await.unwrap();
+    let error = running.await.unwrap().unwrap_err();
+    assert!(
+        error.contains("discarded") && error.ends_with("outcome unknown"),
+        "{error}"
+    );
+    assert_eq!(f.requests(), 0);
+    assert!(f.saved().is_none());
+    drop(held);
+
+    // Sign-out's pause does the same, so its wait ends with nothing running.
+    f.vault
+        .save(&f.viewer, &f.namespace, PLUGIN, &f.slot, VALUE.as_bytes())
         .unwrap();
+    let running = start(&f, "main", input(url, "GET", "api"), None);
+    let held = server.next().await;
+    let paused = f.secrets.pause().await;
+    assert_eq!((f.running(), f.requests()), (0, 0));
+    assert!(running
+        .await
+        .unwrap()
+        .unwrap_err()
+        .ends_with("outcome unknown"));
+    drop((paused, held));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -541,13 +546,13 @@ async fn a_caller_that_stops_waiting_leaves_the_work_owned_until_it_ends() {
         send(&f, quick).await.unwrap_err(),
         crate::host_secrets::LATE_REQUEST
     );
-    assert_eq!(f.running(), 1);
+    assert_eq!((f.running(), f.requests()), (1, 1));
     // A caller dropped during the key read.
     let dropped = start(&f, "main", input(url.clone(), "GET", "api"), None);
     f.key_waits(2).await;
     dropped.abort();
     assert!(dropped.await.unwrap_err().is_cancelled());
-    assert_eq!(f.running(), 2);
+    assert_eq!((f.running(), f.requests()), (2, 2));
     f.keys.hold(false);
     f.idle().await;
     assert!(server.untouched());
@@ -620,4 +625,55 @@ async fn four_running_requests_make_a_fifth_busy() {
     let again = start(&f, "main", input(url, "GET", "api"), None);
     server.next().await.reply.send(json("{}")).unwrap();
     assert!(again.await.unwrap().is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn requests_waiting_on_the_network_hold_no_worker() {
+    let mut server = server().await;
+    let f = plugin(&server.origin);
+    let url = format!("{}/v1/items", server.origin);
+    let running: Vec<_> = (0..4)
+        .map(|_| start(&f, "main", input(url.clone(), "GET", "api"), None))
+        .collect();
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        held.push(server.next().await);
+    }
+    assert_eq!((f.running(), f.requests()), (0, 4));
+    // Settings still gets its answer; a fifth request is refused at once.
+    assert_eq!(
+        f.status().await,
+        Ok(buzzodz_plugins::secret_vault::SlotState::Saved)
+    );
+    assert!(send(&f, input(url.clone(), "GET", "api"))
+        .await
+        .unwrap_err()
+        .contains("in use"));
+    for request in held {
+        request.reply.send(json("{}")).unwrap();
+    }
+    for request in running {
+        assert!(request.await.unwrap().is_ok());
+    }
+    f.idle().await;
+
+    // Checking a response needs a worker; with none free the response is
+    // dropped, its outcome unknown, rather than queued.
+    let running = start(&f, "main", input(url, "GET", "api"), None);
+    let request = server.next().await;
+    f.keys.hold(true);
+    let stuck: Vec<_> = (0..4).map(|_| f.status_task()).collect();
+    f.key_waits(4).await;
+    request.reply.send(json("{}")).unwrap();
+    let error = running.await.unwrap().unwrap_err();
+    assert!(
+        error.contains("too busy") && error.ends_with("outcome unknown"),
+        "{error}"
+    );
+    assert_eq!(f.requests(), 0);
+    f.keys.hold(false);
+    for status in stuck {
+        assert!(status.await.unwrap().is_ok());
+    }
+    f.idle().await;
 }
