@@ -1784,8 +1784,7 @@ async fn upload_file_authorized(
     let kind = kind
         .filter(|kind| valid_type(kind))
         .unwrap_or("application/octet-stream");
-    let file = std::fs::File::open(path)
-        .map_err(|_| "Media preparation could not access temporary storage")?;
+    let file = std::fs::File::open(path).map_err(upload_spool::storage_error)?;
     let auth = blossom_auth(
         host,
         &url,
