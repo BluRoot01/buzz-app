@@ -5,6 +5,17 @@ implementation details. This is an overview, not a complete feature list. Use
 current app context and available tools to check anything it does not cover,
 and use only the options the app actually shows; don't invent a sequence.
 
+## Software updates
+
+On desktop, open **Settings → Software updates** to check for a new version.
+Some distributors offer **Update channel** there. Buzz saves that choice on
+this device. Changing channel does not install or restart Buzz. It clears any
+update ready from the old channel. Check again, or wait for the next automatic
+check. Buzz keeps your current version until a newer one is available on the
+selected channel, including when you leave a beta channel. You cannot change
+channel during download or installation. Builds with one fixed feed have no
+channel choice.
+
 ## What Buzz is
 
 Buzz is an open-source workspace for collaborating with humans and agents. People
@@ -64,9 +75,12 @@ if that desktop app is up and running.
   **Main pane**. A thread opened from the side pane, as from a link in a thread
   or canvas there or from **Pinned messages**, opens as a tab in its channel's
   side pane, not as a sheet, and a sheet already open stays. Calls, canvases
-  and apps always open as tabs on the right. You can scroll the exposed chat
-  history while a message's **Show more** sheet is open, including to bring
-  the latest message above the sheet.
+  and apps always open as tabs on the right.
+- **Longer agent messages**: an agent can send a longer write-up, which shows
+  as its opening summary; **Show more** expands it in place and **Show less**
+  folds it. The latest one from your own agent in a channel or thread opens in
+  full. To keep it collapsed like the others, set **Settings → Appearance →
+  Your agent’s latest message** to **Collapsed**.
 - **Left Sidebar**: **Activity** and other pinned pages at the top, then workspaces
   which organize groups of channels/chats/dms. It includes "new" buttons for creating
   more of the same.
@@ -96,9 +110,25 @@ if that desktop app is up and running.
 
 ## Getting started
 
-- **First launch.** Sign in with an account, or use **Other options** to join
-  a community by its address or an invite link, or to bring an existing key.
-  Someone who used an older Buzz on this computer can bring that identity over.
+- **First launch.** Buzz first asks whether you're new. **I’m new to Buzz**
+  creates an account. **I’ve used Buzz before** opens **Let’s find your
+  account**: continue with an older Buzz identity on this computer, sign in
+  with your account, or enter your private key. None of these create a new
+  identity, and a sign-in to an account with no identity yet asks before making
+  one. **Join with an invite link** joins a community by its invite link or
+  address.
+- **Find an old identity on your Mac.** If Buzz has not found the old app, choose
+  **Find my Buzz identity on this Mac**. Buzz checks only when you click and uses
+  the identity it finds to sign you in. Your Mac may ask you to allow access.
+  This also works when the old app’s data folder has been deleted.
+- **Signed in as.** Join screens and an empty community list show which
+  identity you're signed in as. Communities you expected missing? You may be
+  signed in with a different identity: **Check your identity** opens
+  **Settings → Buzz → Identity**.
+- **Two identities.** When your account uses a different identity than this
+  computer, Buzz asks whether to keep this computer's identity or switch to
+  your account's. Switching restarts Buzz, and communities tied to this
+  computer's identity stop showing until you bring its private key back.
 - **Keep a copy of your key.** Your identity is a private key. Buzz shows
   whether it's backed up in **Settings → Buzz → Identity**, and **Copy private key**
   makes a copy for a password manager. Without a copy, a lost key means a lost
@@ -145,6 +175,13 @@ if that desktop app is up and running.
 - **Chats** are **Ongoing** or **Temporary**, which archive after a while
   without messages. The model picker beside Send changes the model for that
   chat. Sharing a chat with a channel shares its whole history.
+- **Link a PR to a chat.** With the GitHub plugin on, open a PR message's
+  **More message actions (⋯)** in a writable Solo chat you own, then choose
+  **Link PR to chat**. A message with several distinct PRs lists them in a
+  **Pull requests** submenu. Its status replaces the sidebar chat icon; reopen
+  the menu to unlink it. Repeated links to the same PR count once. This
+  works with **Open GitHub links in Buzz** off. A chat links one PR; choosing
+  another replaces it.
 - **Channels** are open (anyone can find and join them) or private (invite
   only). The member avatars in the header manage members, access and roles.
   Archived channels are read-only, and owners and admins can unarchive them.
@@ -159,6 +196,8 @@ if that desktop app is up and running.
   These labels describe the draft. They do not set its destination.
   Open **Chat settings and draft location** to read the full path.
 - **Activity** collects your mentions, DMs, chat replies and reactions.
+  Each conversation shows its latest message and who sent its other unread
+  messages.
   **Mute** on a conversation silences everything but mentions.
 - **Search** supports `from:`, `in:#channel`, `in:@person`, `after:`,
   `before:`, `"exact phrase"` and `-word`; type `?` for the full list. `ask:`
@@ -398,6 +437,10 @@ computer running Buzz, then select **Retry upload**.
   stay readable meanwhile.
 - **Refused by a community**: the notice says what to do, such as sign in,
   switch accounts, or ask an admin for access.
+- **Asked to sign in again after a wake or a short outage**: if Buzz couldn't
+  check a saved sign-in, it keeps it and tries again, and the notice says when
+  secure storage or the clock needs attention. The first **Sign in again**
+  checks the saved sign-in once more before it opens the browser.
 
 ### A conversation change didn't send
 

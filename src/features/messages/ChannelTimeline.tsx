@@ -1,4 +1,5 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: The history region must support keyboard scrolling.
+import type { DetailsState } from "./DetailsMessage";
 import { AgentConnectionSetup } from "../agents/AgentConnectionSetup";
 import { detailsSheetOverlap, useComposerScope } from "./composer-overlay";
 import { TypingIndicator, useLiveConversationAgents } from "./TypingIndicator";
@@ -1118,6 +1119,55 @@ function Timeline({
   // reader input. Its own end alignment and Virtua's offset corrections can
   // scroll upward before rows re-measure; only reader input may cancel follow.
   const layoutCorrection = useRef(false);
+  // Opening details in place is reading intent: stop following the latest
+  // message, so what opened stays where the reader is looking.
+  const expandDetails = useCallback(() => {
+    intent.current++;
+    follow.current = false;
+    userScrolled.current = true;
+    restoredAnchor.current = undefined;
+  }, []);
+  // The latest message, when it is details that drew themselves expanded.
+  const autoOpened = useRef<string | undefined>(undefined);
+  const latestPublicId = useRef<string | undefined>(undefined);
+  latestPublicId.current = lastPublicMessage?.id;
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const openedDetails = useCallback((id: string) => {
+    autoOpened.current = id;
+  }, []);
+  // Rows the list unmounts come back expanded or folded as they were left.
+  const [detailsState] = useState(() => new Map<string, DetailsState>());
+  /** The row of the latest message when it is details that opened on their
+   * own taller than the view, which a follower reads from its start instead
+   * of its end; -1 otherwise. Once found, the reader stops following. */
+  const tallOpenedIndex = () => {
+    const id = autoOpened.current;
+    const element = scroller.current;
+    if (!id || !element) return -1;
+    if (id !== latestPublicId.current) {
+      autoOpened.current = undefined;
+      return -1;
+    }
+    const row = element.querySelector<HTMLElement>(
+      `[data-message-id="${CSS.escape(id)}"]`,
+    );
+    if (
+      !row ||
+      row.getBoundingClientRect().height <=
+        element.clientHeight - size.edgeHeight
+    )
+      return -1;
+    const index = rowsRef.current.findIndex((each) => each.id === id);
+    if (index < 0) return -1;
+    autoOpened.current = undefined;
+    follow.current = false;
+    userScrolled.current = true;
+    restoredAnchor.current = undefined;
+    return index;
+  };
+  const tallOpenedRef = useRef(tallOpenedIndex);
+  tallOpenedRef.current = tallOpenedIndex;
   // A following reader's distance from the end of a Show more sheet's extra
   // room, while they keep the latest messages above the sheet.
   const roomGap = useRef<number | undefined>(undefined);
@@ -1595,6 +1645,11 @@ function Timeline({
       // A reader who has left the end is the reader hold's to keep.
       if (!follow.current || !settled.current || !handle.current) return;
       layoutCorrection.current = true;
+      const tall = tallOpenedRef.current();
+      if (tall >= 0) {
+        handle.current.scrollToIndex(tall, { align: "start" });
+        return;
+      }
       const tailHeight =
         (activityTail.current?.getBoundingClientRect().height ?? 0) +
         restSpaceHeight() +
@@ -2126,6 +2181,11 @@ function Timeline({
         follow.current = false;
       } else if (follow.current) {
         layoutCorrection.current = true;
+        const tall = revealIndex >= 0 ? -1 : tallOpenedRef.current();
+        if (tall >= 0) {
+          handle.current.scrollToIndex(tall, { align: "start" });
+          return;
+        }
         const tailHeight =
           endIndex === rows.length - 1
             ? (activityTail.current?.getBoundingClientRect().height ?? 0) +
@@ -2650,7 +2710,10 @@ function Timeline({
               heldReader.current?.intent !== intent.current
             )
               // A size change refreshes geometry, never bottom-follow intent.
-              savedPosition.current = { ...positionAt(element), bottom: false };
+              savedPosition.current = {
+                ...positionAt(element),
+                bottom: false,
+              };
           }}
           as="ol"
           item="li"
@@ -2737,6 +2800,10 @@ function Timeline({
                   {...(onOpenMediaReview ? { onOpenMediaReview } : {})}
                   retry={queries.outbox?.retry}
                   keepMounted={keepRowMounted}
+                  onExpandDetails={expandDetails}
+                  onAutoOpenDetails={openedDetails}
+                  detailsState={detailsState}
+                  latest={!inside && row.id === lastPublicMessage?.id}
                   day={!inside && day && !disclosure}
                 />
               );

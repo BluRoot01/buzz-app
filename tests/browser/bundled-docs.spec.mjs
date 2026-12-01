@@ -434,16 +434,17 @@ test("focuses the start of the document without changing its scroll position", a
   await expect(contents).toHaveJSProperty("scrollTop", 64);
 });
 
-test("opens a doc beside the conversation and preserves host history and live edits", async ({
+test("opens a previously shared Doc beside the conversation and preserves history and live edits", async ({
   page,
 }) => {
   const errors = watchPageErrors(page);
-  await page.goto("/tests/fixtures/bundled-docs.html");
+  await page.goto("/tests/fixtures/bundled-docs.html?old-link");
   await page.getByRole("button", { name: "Conversation", exact: true }).click();
   const reference = page.getByRole("link", {
     name: "Connected docs plan",
     exact: true,
   });
+  await expect(reference).toHaveAttribute("href", /id=com\.squareup\.docs&/);
   await reference.focus();
   await reference.press("Enter");
   const article = page.getByRole("article", {

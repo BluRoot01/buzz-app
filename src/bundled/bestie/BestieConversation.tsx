@@ -358,14 +358,17 @@ export function BestieConversation({
   const composes = composesIn(channel, readingOnly);
   const appliedVisit = useRef<string>(undefined);
   useLayoutEffect(() => {
+    if (!navigation) return;
+    // Keyed like the visit it enters, so a thread address the page resolves
+    // in place to an inline one still enters the conversation.
+    const visit = `${navigation.entryId}:${routed ? "thread" : detail ? "detail" : "channel"}`;
     if (
-      !navigation ||
       !ownsCurrentVisit() ||
       (addressed?.channelId && addressed.channelId !== channel.id) ||
-      appliedVisit.current === navigation.entryId
+      appliedVisit.current === visit
     )
       return;
-    appliedVisit.current = navigation.entryId;
+    appliedVisit.current = visit;
     setLayer(undefined);
     // A thread's address, as from a link or history, reads inline as its row
     // does. The page settles its visit before the conversation is found, so
@@ -398,7 +401,7 @@ export function BestieConversation({
       return;
     }
     state.enterVisit(
-      `${navigation.entryId}:${routed ? "thread" : detail ? "detail" : "channel"}`,
+      visit,
       routed && {
         channelId: channel.id,
         messageId: routed.messageId,

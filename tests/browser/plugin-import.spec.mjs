@@ -1313,7 +1313,8 @@ test("folder/Git preview selects the exact subfolder and preserves enabled state
   await expect(button(page, "Close plugin details")).toBeFocused();
   await button(page, "Close plugin details").click();
   await expect(button(page, "View Example two details")).toBeFocused();
-  await button(page, "View Example two details").click();
+  await page.keyboard.press("Enter");
+  await expect(pane).toBeVisible();
   await button(page, "More plugin actions").click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await page

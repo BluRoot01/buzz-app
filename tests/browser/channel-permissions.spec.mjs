@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { test, expect } from "./fixture.mjs";
 import { openPage } from "./navigation.mjs";
 import { hoverMessage } from "./message-actions.mjs";
@@ -177,6 +178,7 @@ test.describe("Guest-default permalinks", () => {
 test("a joined guest can read and leave without receiving a composer or Join prompt", async ({
   page,
   app,
+  context,
 }) => {
   await page.goto(app.origin);
   await openPage(page, "Messages");
@@ -204,6 +206,50 @@ test("a joined guest can read and leave without receiving a composer or Join pro
   await expect(
     page.getByText("Start the conversation below.", { exact: true }),
   ).toHaveCount(0);
+  // With no composer, a details message still expands in place, and media
+  // opened from it closes on Escape.
+  await context.route("**/api/relay/primary/media?**", (route) =>
+    route.fulfill({
+      path: fileURLToPath(
+        new URL("../../public/shell-gradient.png", import.meta.url),
+      ),
+      contentType: "image/png",
+    }),
+  );
+  app.append(
+    "primary",
+    readerChannelId,
+    `Guest findings\n\n${"More of it follows here. ".repeat(30)}`,
+    true,
+    false,
+    undefined,
+    undefined,
+    [
+      ["audience", "details"],
+      ["imeta", "url https://primary.example/media/photo.png", "m image/png"],
+    ],
+  );
+  const findings = page
+    .locator("[data-message-id]")
+    .filter({ hasText: "Guest findings" });
+  await findings
+    .getByRole("button", { name: "Show more", exact: true })
+    .click();
+  await expect(
+    findings.getByRole("button", { name: "Show less", exact: true }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await findings
+    .getByRole("link", { name: "Open image attachment", exact: true })
+    .click();
+  const closeViewer = page.getByRole("button", {
+    name: "Close fullscreen viewer",
+    exact: true,
+  });
+  await expect(closeViewer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(closeViewer).toHaveCount(0);
+  await expect(findings).toBeVisible();
   await page
     .getByRole("button", { name: "Channel actions", exact: true })
     .click();

@@ -2,7 +2,12 @@ import { viewerMember } from "./membership";
 import type { ProfileQueries } from "./profile-directory";
 import { workflowOwner } from "./workflow-attribution";
 import { agentAudience, detailsBrief, messageAudience } from "./audience";
-import type { InboxItem, InboxSnapshot } from "./inbox";
+import {
+  senderKey,
+  type InboxItem,
+  type InboxSender,
+  type InboxSnapshot,
+} from "./inbox";
 import type { ChannelMessage, ChannelQueries } from "./contracts";
 import type { RelayEvent } from "./events";
 import {
@@ -640,6 +645,14 @@ export function createUnread({
   let indexed = false;
   // Rows folded from the indexed events, so read marks reuse them.
   const foldedRows = new Map<string, readonly ChannelMessage[]>();
+  /** A message's sender as its byline names it. A workflow keeps the key
+   * that signed it, which its owner's attribution replaces. */
+  function inboxSender(event: RelayEvent): InboxSender {
+    const owner = workflowOwner(event, workflowAuthority);
+    return owner
+      ? { authorId: event.pubkey, workflowOwnerId: owner }
+      : { authorId: messageAuthor(event, signingAuthority) };
+  }
   function folded(channelId: string) {
     let rows = foldedRows.get(channelId);
     if (!rows) {
@@ -1400,15 +1413,15 @@ export function createUnread({
     const grouped = new Map<string, ThreadActivityItem>();
     const mentions: MentionActivityItem[] = [];
     // Only unread activity is presented; most publishes have none.
-    let presented: Map<string, string> | undefined;
+    let rowsById: Map<string, ChannelMessage> | undefined;
     const previewOf = (event: RelayEvent) => {
-      presented ??= new Map(
-        folded(channelId).map((message) => [message.id, previewText(message)]),
+      rowsById ??= new Map(
+        folded(channelId).map((message) => [message.id, message]),
       );
-      return (
-        presented.get(event.id) ??
-        previewBody(event.content, messageAudience(event))
-      );
+      const row = rowsById.get(event.id);
+      return row
+        ? previewText(row)
+        : previewBody(event.content, messageAudience(event));
     };
     for (const evidence of byChannel.get(channelId) ?? []) {
       const { event, rootId } = evidence;
@@ -1687,26 +1700,31 @@ export function createUnread({
         }
         if (!groups.size) continue;
         const rows = folded(channel.id);
-        const content = new Map(rows.map((row) => [row.id, previewText(row)]));
+        const rowsById = new Map(rows.map((row) => [row.id, row]));
+        const previewOfRow = (event: RelayEvent) => {
+          const row = rowsById.get(event.id);
+          return row
+            ? previewText(row)
+            : previewBody(event.content, messageAudience(event));
+        };
         // Only what a preview binds, so other changes to the message keep
         // the snapshot equal.
-        const previewRows = new Map(
-          rows.map((row) => [
-            row.id,
-            {
-              content: row.content,
-              // A patch shows as raw text, so it binds no one.
-              mentions: row.diff ? [] : row.mentions,
-              ...(row.mentionReferences && !row.diff
-                ? { mentionReferences: row.mentionReferences }
-                : {}),
-              ...(row.edited ? { edited: true as const } : {}),
-              ...(row.attachmentSeams
-                ? { attachmentSeams: row.attachmentSeams }
-                : {}),
-            },
-          ]),
-        );
+        const previewMentionsOf = (id: string) => {
+          const row = rowsById.get(id);
+          if (!row) return noMentions;
+          return {
+            content: row.content,
+            // A patch shows as raw text, so it binds no one.
+            mentions: row.diff ? [] : row.mentions,
+            ...(row.mentionReferences && !row.diff
+              ? { mentionReferences: row.mentionReferences }
+              : {}),
+            ...(row.edited ? { edited: true as const } : {}),
+            ...(row.attachmentSeams
+              ? { attachmentSeams: row.attachmentSeams }
+              : {}),
+          };
+        };
         // A session's top-level row shows its newest message from someone
         // else, unless that message is the root of its own thread row. This
         // mostly matches its newest evidence, but follows a relay-signed row's
@@ -1742,6 +1760,21 @@ export function createUnread({
             const unread = entries.filter((entry) =>
               isUnread(entry, state, dm),
             );
+            const more = unread.filter((entry) => entry.event.id !== shown.id);
+            // Senders with the most unread messages first; ties, the newest.
+            // A workflow stays apart from its owner's own messages.
+            const moreSenders = new Map<
+              string,
+              { sender: InboxSender; count: number }
+            >();
+            for (const { event } of [...more].reverse()) {
+              const sender = inboxSender(event);
+              const key = senderKey(sender);
+              const known = moreSenders.get(key);
+              if (known) known.count++;
+              else moreSenders.set(key, { sender, count: 1 });
+            }
+            const shownSender = inboxSender(shown);
             const representative = unread[0] ?? latest;
             const replies = entries.filter(
               (entry) => entry.rootId !== undefined,
@@ -1805,14 +1838,24 @@ export function createUnread({
               unread.every((entry) => entry.rootId === representative.rootId)
                 ? { threadOnly: true as const }
                 : {}),
-              authorId: shown.pubkey,
-              workflowOwnerId: workflowOwner(shown, workflowAuthority),
-              preview:
-                content.get(shown.id) ??
-                previewBody(shown.content, messageAudience(shown)),
+              authorId: shownSender.authorId,
+              workflowOwnerId: shownSender.workflowOwnerId,
+              preview: previewOfRow(shown),
               previewMessageId: shown.id,
-              previewMentions: previewRows.get(shown.id) ?? noMentions,
+              previewMentions: previewMentionsOf(shown.id),
               createdAt: shown.created_at,
+              ...(more.length
+                ? {
+                    moreUnread: Object.freeze({
+                      count: more.length,
+                      senders: Object.freeze(
+                        [...moreSenders.values()]
+                          .sort((a, b) => b.count - a.count)
+                          .map(({ sender }) => Object.freeze(sender)),
+                      ),
+                    }),
+                  }
+                : {}),
               mentioned: entries.some((entry) => entry.mentioned),
               messages: Object.freeze(
                 entries.map(({ event, mentioned }) =>
