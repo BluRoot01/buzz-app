@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { finalizeEvent } from "nostr-tools/pure";
-import { bytesToHex } from "nostr-tools/utils";
+import { bytesToHex, hexToBytes } from "nostr-tools/utils";
+import {
+  fallbackTablesChannel,
+  tableChannelSeed,
+} from "../features/tables/channel";
 import { newTableKey, sealTable, TABLE_FILE } from "../features/tables/file";
 import { keypair } from "../features/relay/testing";
 import type { BuzzEvent } from "./client";
@@ -31,7 +35,16 @@ function relay() {
   >();
   const revisions = new Map<string, BuzzEvent[]>();
   const published: BuzzEvent[] = [];
+  /** Deleted channel ids, which the relay never gives out again. */
+  const reserved = new Set<string>();
   const state = {
+    /** Channels whose roster the relay has not published yet. */
+    hiddenRosters: new Set<string>(),
+    /** Deletes a channel; a deleted id stays taken unless `reserve` is false. */
+    drop(h: string, reserve = true) {
+      channels.delete(h);
+      if (reserve) reserved.add(h);
+    },
     published,
     info: {} as Record<string, unknown>,
     /** Stores an event and then fails its reply, as a lost acknowledgement. */
@@ -56,7 +69,8 @@ function relay() {
     published.push(event);
     const h = tag(event, "h");
     if (event.kind === 9007) {
-      if (h && channels.has(h)) return reply(409, "duplicate: channel exists");
+      if (h && (channels.has(h) || reserved.has(h)))
+        return reply(409, "duplicate: channel exists");
       state.channel(
         h as string,
         { [event.pubkey]: "owner" },
@@ -82,6 +96,7 @@ function relay() {
     if (filter.kinds?.[0] === 39000 || filter.kinds?.[0] === 39002) {
       const channel = d && channels.get(d);
       if (!channel) return [];
+      if (filter.kinds[0] === 39002 && state.hiddenRosters.has(d)) return [];
       const tags =
         filter.kinds[0] === 39000
           ? [["d", d], ...(channel.private ? [["private"]] : [])]
@@ -278,18 +293,120 @@ it("refuses SQL that would attach another database, so no file outlives a call",
   ).rejects.toThrow(/cannot attach other databases/);
 });
 
-it("refuses to create a table when its tables channel is not private to the agent, publishing nothing", async () => {
+it("moves to a channel only its key names when its usual one is taken, and keeps using it", async () => {
   // Someone else made the channel this agent's tables would use first.
   const squatter = keypair();
-  fake.channel(await tablesChannelOf(a), {
-    [squatter.pubkey]: "owner",
-    [a.pubkey]: "member",
-  });
+  const usual = await tablesChannelOf(a);
+  const fallback = await fallbackTablesChannel(tableChannelSeed(a.secret));
+  fake.channel(usual, { [squatter.pubkey]: "owner", [a.pubkey]: "member" });
+  expect(
+    await create(
+      a,
+      "goals",
+      "CREATE TABLE goals(title TEXT); INSERT INTO goals VALUES ('ship')",
+    ),
+  ).toMatch(/^created/);
+  const [{ table } = { table: "" }] = await listed(a);
+  const { version } = await query(a, table, "SELECT * FROM goals");
+  expect(
+    await run(a, "table_save", {
+      table,
+      version,
+      sql: "INSERT INTO goals VALUES ('plan')",
+    }),
+  ).toMatch(/^saved/);
+
+  // The usual channel becomes free again: fresh sessions keep the fallback.
+  fake.drop(usual, false);
+  expect(
+    (await query(a, table, "SELECT title FROM goals ORDER BY rowid")).rows,
+  ).toEqual([{ title: "ship" }, { title: "plan" }]);
+  expect(await create(a, "notes", "CREATE TABLE notes(v TEXT)")).toMatch(
+    /^created/,
+  );
+  expect((await listed(a)).map((t) => t.name).sort()).toEqual([
+    "goals",
+    "notes",
+  ]);
+  const tables = fake.published.filter((event) => event.kind === 45010);
+  expect(new Set(tables.map((event) => tag(event, "h")))).toEqual(
+    new Set([fallback]),
+  );
+  // Nothing was ever sent to the channel someone else holds.
+  expect(fake.published.filter((event) => tag(event, "h") === usual)).toEqual(
+    [],
+  );
+});
+
+it("concurrent first creations behind a taken channel share one fallback", async () => {
+  const squatter = keypair();
+  fake.channel(await tablesChannelOf(a), { [squatter.pubkey]: "owner" });
+  const fallback = await fallbackTablesChannel(tableChannelSeed(a.secret));
+  const made = await Promise.all([
+    create(a, "goals", "CREATE TABLE goals(v TEXT)"),
+    create(a, "notes", "CREATE TABLE notes(v TEXT)"),
+  ]);
+  expect(made).toEqual([
+    expect.stringMatching(/^created/),
+    expect.stringMatching(/^created/),
+  ]);
+  expect((await listed(a)).map((t) => t.name).sort()).toEqual([
+    "goals",
+    "notes",
+  ]);
+  expect(
+    fake.published
+      .filter((event) => event.kind === 45010)
+      .every((event) => tag(event, "h") === fallback),
+  ).toBe(true);
+});
+
+it("moves only on proof the usual channel is taken, not on a lost or unreadable answer", async () => {
+  const usual = await tablesChannelOf(a);
+  // The relay makes the channel but its reply is lost: the agent finds it
+  // is its own and stays.
+  fake.loseReply = (event) => event.kind === 9007;
+  expect(await create(a, "goals", "CREATE TABLE goals(v TEXT)")).toMatch(
+    /^created/,
+  );
+  fake.loseReply = undefined;
+  expect(
+    fake.published
+      .filter((event) => event.kind === 45010)
+      .every((event) => tag(event, "h") === usual),
+  ).toBe(true);
+
+  // A channel whose members cannot be read settles nothing.
+  const other = keypair();
+  fake.channel(await tablesChannelOf(other), { [other.pubkey]: "owner" });
+  fake.hiddenRosters.add(await tablesChannelOf(other));
+  const before = fake.published.length;
   await expect(
-    create(a, "goals", "CREATE TABLE goals(title TEXT)"),
-  ).rejects.toThrow(/not private to you.*No table data was published/);
-  expect(fake.published).toEqual([]);
-}, 10_000);
+    create(other, "goals", "CREATE TABLE goals(v TEXT)"),
+  ).rejects.toThrow(/members could not be read/);
+  expect(fake.published.length).toBe(before);
+}, 20_000);
+
+it("a deleted usual channel's reserved id sends new tables to the fallback", async () => {
+  fake.drop(await tablesChannelOf(a));
+  const fallback = await fallbackTablesChannel(tableChannelSeed(a.secret));
+  expect(await create(a, "goals", "CREATE TABLE goals(v TEXT)")).toMatch(
+    /^created/,
+  );
+  expect((await listed(a)).map((t) => t.name)).toEqual(["goals"]);
+  expect(
+    fake.published
+      .filter((event) => event.kind === 45010)
+      .map((event) => tag(event, "h")),
+  ).toEqual([fallback, fallback]);
+}, 20_000);
+
+it("names the same fallback channel as the desktop host for a key", () => {
+  // The vector in agent-controller's secret.rs.
+  expect(tableChannelSeed(hexToBytes("01".repeat(32)))).toBe(
+    "34affc3b1462b9136ec66de1a881d3d720106cff958235df20c81f50c0c28288",
+  );
+});
 
 it("refuses a table larger than the relay accepts before anything is published", async () => {
   fake.info = { limitation: { max_message_length: 30_000 } };

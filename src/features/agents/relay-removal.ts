@@ -2,7 +2,7 @@ import {
   channelProblem,
   channelState,
   type ReadEvents,
-  tablesChannel,
+  tablesChannels,
 } from "../tables/channel";
 import type { EventData } from "../relay/events";
 import type { LocalEvents, Outbox } from "../relay/outbox";
@@ -202,9 +202,29 @@ export async function deleteAgentTables(
   session: Pick<RelaySession, "outbox">,
   read: ReadEvents,
   pubkey: string,
+  seed: () => Promise<string>,
   signal: AbortSignal,
 ): Promise<"deleted" | "kept" | "none"> {
-  const h = await tablesChannel(pubkey);
+  const channels = await tablesChannels(pubkey, seed);
+  const outcomes = [];
+  // Its usual channel and its fallback, each deleted only when it is the
+  // agent's alone.
+  for (const h of [channels.usual, await channels.fallback()])
+    outcomes.push(await deleteTablesChannel(session, read, pubkey, h, signal));
+  return outcomes.includes("deleted")
+    ? "deleted"
+    : outcomes.includes("kept")
+      ? "kept"
+      : "none";
+}
+
+async function deleteTablesChannel(
+  session: Pick<RelaySession, "outbox">,
+  read: ReadEvents,
+  pubkey: string,
+  h: string,
+  signal: AbortSignal,
+): Promise<"deleted" | "kept" | "none"> {
   const state = await channelState(read, h);
   signal.throwIfAborted();
   if (!state.exists) return "none";

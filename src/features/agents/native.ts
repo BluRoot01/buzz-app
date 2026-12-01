@@ -232,6 +232,8 @@ export type AgentsNative = {
   tableKeySeal(member: Membership, key: string): Promise<string>;
   /** A table key the agent sealed to itself; nothing else opens. */
   tableKeyOpen(member: Membership, sealed: string): Promise<string>;
+  /** The seed of the agent's fallback tables channel. */
+  tableChannelSeed(member: Membership): Promise<string>;
   /** Publishes its name and picture as its profile in one community unless
    * that community already has it. */
   /** `force` republishes it even when unchanged. */
@@ -368,6 +370,8 @@ export const nativeAgents = (): AgentsNative | undefined =>
           invoke("app_agent_table_key_seal", { pubkey, relay, key }),
         tableKeyOpen: ({ pubkey, relay }, sealed) =>
           invoke("app_agent_table_key_open", { pubkey, relay, sealed }),
+        tableChannelSeed: ({ pubkey, relay }) =>
+          invoke("app_agent_table_channel_seed", { pubkey, relay }),
         publishProfile: ({ pubkey, relay }, force) =>
           invoke("app_agent_publish_profile", { pubkey, relay, force }),
         claim: (pubkey, revision) =>

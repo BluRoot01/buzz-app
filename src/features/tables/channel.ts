@@ -1,3 +1,7 @@
+import { hmac } from "@noble/hashes/hmac.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { getConversationKey } from "nostr-tools/nip44";
+import { getPublicKey } from "nostr-tools/pure";
 import { bytesToHex } from "nostr-tools/utils";
 
 type ChannelEvent = Readonly<{
@@ -53,4 +57,69 @@ export function channelProblem(state: ChannelState, agent: string) {
     state.members[0] === `${agent}:owner`
     ? undefined
     : `private: ${state.private}; members: ${state.members.join(", ") || "unknown"}`;
+}
+
+/** The seed of an agent's fallback tables channel: an HMAC under its own
+ * conversation key, as the desktop host computes it for a key it holds. */
+export function tableChannelSeed(secret: Uint8Array) {
+  return bytesToHex(
+    hmac(
+      sha256,
+      getConversationKey(secret, getPublicKey(secret)),
+      new TextEncoder().encode("buzz-tables/v1/channel\0"),
+    ),
+  );
+}
+
+/** The channel an agent's tables move to when its usual one is someone
+ * else's. Only its key can name it, so nobody can take it first, and every
+ * session names the same one. */
+export const fallbackTablesChannel = (seed: string) =>
+  digestId(`buzz.tables:fallback:${seed}`);
+
+export type TablesChannels = Readonly<{
+  usual: string;
+  fallback: () => Promise<string>;
+}>;
+
+export const tablesChannels = async (
+  agent: string,
+  seed: () => Promise<string>,
+): Promise<TablesChannels> => ({
+  usual: await tablesChannel(agent),
+  fallback: async () => fallbackTablesChannel(await seed()),
+});
+
+/** Where an agent's tables are now: its usual channel when that is its own,
+ * else its fallback when that is. `undefined` when neither is yet; a channel
+ * whose roster cannot be read stops the search, as it settles nothing. */
+export async function findTablesChannel(
+  read: ReadEvents,
+  agent: string,
+  channels: TablesChannels,
+) {
+  for (const h of [channels.usual, await channels.fallback()]) {
+    const state = await settledState(read, h);
+    if (state.exists && !state.rosterKnown)
+      throw new Error(
+        `Your tables channel ${h}'s members could not be read. Try again.`,
+      );
+    if (!channelProblem(state, agent)) return h;
+  }
+  return undefined;
+}
+
+/** The channel's state once its roster is readable: a channel another
+ * session is creating publishes its metadata before its roster. */
+export async function settledState(read: ReadEvents, h: string) {
+  let state = await channelState(read, h);
+  for (
+    let attempt = 0;
+    attempt < 9 && state.exists && !state.rosterKnown;
+    attempt++
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    state = await channelState(read, h);
+  }
+  return state;
 }

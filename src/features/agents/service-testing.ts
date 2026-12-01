@@ -599,6 +599,7 @@ export function fakeNative(identities: AgentIdentity[] = []) {
     gitAuth: vi.fn(async () => ({ url: "", header: "" })),
     tableKeySeal: vi.fn(async () => ""),
     tableKeyOpen: vi.fn(async () => ""),
+    tableChannelSeed: vi.fn(async () => "0".repeat(64)),
     remember: vi.fn(async ({ pubkey }: Membership) =>
       event(`m${++published}`, { pubkey }),
     ),

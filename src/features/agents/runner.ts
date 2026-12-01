@@ -818,6 +818,7 @@ export type RunnerHost = {
         | "remember"
         | "tableKeySeal"
         | "tableKeyOpen"
+        | "tableChannelSeed"
       >
     | undefined;
   /** This device's view of each agent's work. */
@@ -4215,6 +4216,10 @@ export class AgentRunners {
           open: async (sealed: string) => {
             lifetime.throwIfAborted();
             return hexToBytes(await this.require().tableKeyOpen(agent, sealed));
+          },
+          channelSeed: async () => {
+            lifetime.throwIfAborted();
+            return this.require().tableChannelSeed(agent);
           },
         },
         relayInfo: async () => {

@@ -6,10 +6,14 @@ import {
   TABLE_KEY,
 } from "../features/tables/file";
 import {
+  type ChannelState,
   channelProblem,
   channelState,
   digestId,
-  tablesChannel,
+  findTablesChannel,
+  type ReadEvents,
+  type TablesChannels,
+  tablesChannels,
 } from "../features/tables/channel";
 import {
   MAX_ROWS,
@@ -87,34 +91,44 @@ export const TABLE_HANDLERS: Readonly<
     const keys = client.tableKeys;
     if (!keys) throw new Error("Tables are not available on this host.");
     const me = client.pubkey;
-    const h = await tablesChannel(me);
+    const channels = await channelsOf(client, keys);
     // The same request always names the same table, so a retry resumes an
     // interrupted creation, and the relay accepts only one creation of it
     // however many attempts overlap.
     const d = await digestId(`buzz.table:file:${me}:${request}`);
     const [head] = await client.query([{ artifact: "head", "#d": [d] }]);
-    if (head) return alreadyCreated(client, head, h, me);
+    if (head) return alreadyCreated(client, head, channels);
 
-    // A fresh key gets its own grant, even beside grants that would not
-    // open, so the file is never published with a key no grant holds.
-    const recovered = await recoverKey(keys, await grantsFor(client, h, d, me));
-    const key = recovered ?? newTableKey();
-    const grant = recovered ? undefined : await keyGrant(keys, h, d, me, key);
-    const file = artifact(
-      [
-        ["d", d],
-        ["h", h],
-        ["type", TABLE_FILE],
-        ["title", name],
-        ["op", "create"],
-      ],
-      sealTable(key, (await tableSql(client, { op: "build", sql }, "")).bytes),
-    );
+    const bytes = (await tableSql(client, { op: "build", sql }, "")).bytes;
     const relay = await client.relayInfo?.();
-    for (const event of grant ? [file, grant] : [file])
-      fits(event, relay, "Nothing was created.");
-
-    await ensureChannel(client, h, me);
+    const prepare = async (h: string) => {
+      // A fresh key gets its own grant, even beside grants that would not
+      // open, so the file is never published with a key no grant holds.
+      const recovered = await recoverKey(
+        keys,
+        await grantsFor(client, h, d, me),
+      );
+      const key = recovered ?? newTableKey();
+      const grant = recovered ? undefined : await keyGrant(keys, h, d, me, key);
+      const file = artifact(
+        [
+          ["d", d],
+          ["h", h],
+          ["type", TABLE_FILE],
+          ["title", name],
+          ["op", "create"],
+        ],
+        sealTable(key, bytes),
+      );
+      for (const event of grant ? [file, grant] : [file])
+        fits(event, relay, "Nothing was created.");
+      return { h, file, grant };
+    };
+    // Everything is checked against the channel it should land in before
+    // any channel is made.
+    const planned = await prepare(await plannedChannel(client, me, channels));
+    const h = await claimTablesChannel(client, me, channels);
+    const { file, grant } = h === planned.h ? planned : await prepare(h);
     // The key first: a file is only published once this agent can open it,
     // so an interruption never leaves a table nobody can read.
     if (grant) await client.publish(grant);
@@ -128,21 +142,21 @@ export const TABLE_HANDLERS: Readonly<
         throw new Error(
           `This request's table id ${d} is already used elsewhere. Use a different request.`,
         );
-      return alreadyCreated(client, taken, h, me);
+      return alreadyCreated(client, taken, channels);
     }
     return `created private table ${d}`;
   },
 
   async table_list(client) {
     const me = client.pubkey;
-    const h = await tablesChannel(me);
-    const state = await channelState((filters) => client.query(filters), h);
-    if (!state.exists) return "[]";
-    const problem = channelProblem(state, me);
-    if (problem)
-      throw new Error(
-        `Your tables channel ${h} is not private to you (${problem}).`,
-      );
+    const keys = client.tableKeys;
+    if (!keys) throw new Error("Tables are not available on this host.");
+    const h = await findTablesChannel(
+      reader(client),
+      me,
+      await channelsOf(client, keys),
+    );
+    if (!h) return "[]";
     const tables: BuzzEvent[] = [];
     for (let offset = 0; ; offset += PAGE) {
       const beyond = offset >= MAX_TABLES;
@@ -242,17 +256,20 @@ export async function openTableFor(client: BuzzClient, d: string) {
   const keys = client.tableKeys;
   if (!keys) throw new Error("Tables are not available on this host.");
   const me = client.pubkey;
-  const h = await tablesChannel(me);
   const [file] = await client.query([{ artifact: "head", "#d": [d] }]);
+  const h =
+    file &&
+    (await findTablesChannel(
+      reader(client),
+      me,
+      await channelsOf(client, keys),
+    ));
   if (
     !file ||
+    !h ||
     file.pubkey !== me ||
     tag(file, "type") !== TABLE_FILE ||
-    tag(file, "h") !== h ||
-    channelProblem(
-      await channelState((filters) => client.query(filters), h),
-      me,
-    )
+    tag(file, "h") !== h
   )
     throw new Error(`You have no table ${d}.`);
   for (const grant of await grantsFor(client, h, d, me)) {
@@ -346,53 +363,102 @@ function required(value: unknown, name: string) {
 async function alreadyCreated(
   client: BuzzClient,
   head: BuzzEvent,
-  h: string,
-  me: string,
+  channels: TablesChannels,
 ) {
   const d = tag(head, "d") ?? "";
-  if (
-    tag(head, "type") !== TABLE_FILE ||
-    tag(head, "h") !== h ||
-    channelProblem(
-      await channelState((filters) => client.query(filters), h),
-      me,
-    )
-  )
+  const h = await findTablesChannel(reader(client), client.pubkey, channels);
+  if (tag(head, "type") !== TABLE_FILE || !h || tag(head, "h") !== h)
     throw new Error(
       `Table ${d} exists but is not your private table. Use a different request.`,
     );
   return `already created private table ${d}`;
 }
 
-/** Creates this agent's tables channel if it does not exist yet, then
- * checks it is private with this agent as its only member. */
-async function ensureChannel(client: BuzzClient, h: string, me: string) {
-  if (!(await channelState((filters) => client.query(filters), h)).exists)
-    // Another session may be creating it too; the check below decides.
-    await client
-      .publish({
-        kind: 9007,
-        content: "",
-        tags: [
-          ["h", h],
-          ["name", "Tables"],
-          ["visibility", "private"],
-          ["channel_type", "stream"],
-        ],
-      })
-      .catch(() => undefined);
+const reader =
+  (client: BuzzClient): ReadEvents =>
+  (filters) =>
+    client.query(filters);
+
+const channelsOf = (client: BuzzClient, keys: TableKeys) =>
+  tablesChannels(client.pubkey, () => keys.channelSeed());
+
+/** The channel a new table should land in, read without making any: the
+ * agent's own channel, else its usual one while nobody has it, else its
+ * fallback. */
+async function plannedChannel(
+  client: BuzzClient,
+  me: string,
+  channels: TablesChannels,
+) {
+  const read = reader(client);
+  return (
+    (await findTablesChannel(read, me, channels)) ??
+    ((await channelState(read, channels.usual)).exists
+      ? await channels.fallback()
+      : channels.usual)
+  );
+}
+
+/** This agent's tables channel, made if it has none. It moves to its
+ * fallback only on positive evidence that its usual channel is someone
+ * else's: a roster without it as sole owner, or the relay refusing that id
+ * as taken. Anything less certain fails, so a retry decides again. */
+async function claimTablesChannel(
+  client: BuzzClient,
+  me: string,
+  channels: TablesChannels,
+) {
+  const read = reader(client);
+  const found = await findTablesChannel(read, me, channels);
+  if (found) return found;
+  if (
+    !(await channelState(read, channels.usual)).exists &&
+    (await createTablesChannel(client, channels.usual, me)) === "ours"
+  )
+    return channels.usual;
+  const fallback = await channels.fallback();
+  if ((await createTablesChannel(client, fallback, me)) === "ours")
+    return fallback;
+  throw new Error(
+    "Both of your tables channels belong to someone else. No table data was published.",
+  );
+}
+
+/** Creates channel `h` for this agent and waits until it reads as private
+ * with the agent as its only owner. "taken" only when that is shown to be
+ * impossible; an unconfirmed result throws instead. */
+async function createTablesChannel(
+  client: BuzzClient,
+  h: string,
+  me: string,
+): Promise<"ours" | "taken"> {
+  let refusal = "";
+  // Another session may be creating it too; the reads below decide.
+  await client
+    .publish({
+      kind: 9007,
+      content: "",
+      tags: [
+        ["h", h],
+        ["name", "Tables"],
+        ["visibility", "private"],
+        ["channel_type", "stream"],
+      ],
+    })
+    .catch((error: unknown) => {
+      refusal = errorText(error);
+    });
   // The relay publishes the channel's metadata and roster after creating it.
-  let problem: string | undefined;
+  let state: ChannelState | undefined;
   for (let attempt = 0; attempt < 10; attempt++) {
     if (attempt) await new Promise((resolve) => setTimeout(resolve, 300));
-    problem = channelProblem(
-      await channelState((filters) => client.query(filters), h),
-      me,
-    );
-    if (!problem) return;
+    state = await channelState(reader(client), h);
+    if (!channelProblem(state, me)) return "ours";
+    if (state.rosterKnown && state.members.length) return "taken";
   }
+  if (refusal.includes("duplicate:") && !state?.exists) return "taken";
   throw new Error(
-    `Your tables channel ${h} is not private to you (${problem}). No table data was published.`,
+    `Your tables channel ${h} could not be confirmed (${refusal || "no members yet"}). No table data was published; try again.`,
   );
 }
 

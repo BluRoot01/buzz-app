@@ -277,6 +277,17 @@ impl Secret {
         }
         Ok(key)
     }
+    /// The seed of this key's fallback tables channel: an HMAC under its own
+    /// conversation key, so only this key can name the channel. It reveals
+    /// nothing else about the key.
+    pub fn table_channel_seed(&self) -> Result<String> {
+        use hmac::{Hmac, Mac};
+        let conversation = self.conversation(self.pubkey())?;
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(conversation.as_bytes())
+            .map_err(|_| "Invalid table channel")?;
+        mac.update(b"buzz-tables/v1/channel\0");
+        Ok(format!("{:x}", mac.finalize().into_bytes()))
+    }
     fn conversation(&self, peer: &str) -> Result<nostr::nips::nip44::v2::ConversationKey> {
         use nostr::key::{PublicKey as NostrPublicKey, SecretKey as NostrSecretKey};
         let private =
@@ -468,6 +479,24 @@ mod memory_tests {
         assert!(agent.table_key_seal("a secret").is_err());
         let message = agent.nip44_encrypt(agent.pubkey(), "a message").unwrap();
         assert!(agent.table_key_open(&message).is_err());
+    }
+
+    #[test]
+    fn table_channel_seed_is_this_keys_alone_and_matches_the_tools() {
+        let agent = Secret::parse(
+            &"01".repeat(32),
+            "1b84c5567b126440995d3ed5aaba0565d71e1834604819ff9c17f5e9d5dd078f",
+        )
+        .unwrap();
+        // The seed the MCP tools compute for this key (tables/channel.test.ts).
+        assert_eq!(
+            agent.table_channel_seed().unwrap(),
+            "34affc3b1462b9136ec66de1a881d3d720106cff958235df20c81f50c0c28288"
+        );
+        assert_ne!(
+            agent.table_channel_seed().unwrap(),
+            Secret::generate().unwrap().table_channel_seed().unwrap()
+        );
     }
 
     #[test]

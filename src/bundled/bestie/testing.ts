@@ -391,6 +391,7 @@ export async function bestieFixture(
       gitAuth: vi.fn(),
       tableKeySeal: vi.fn(),
       tableKeyOpen: vi.fn(),
+      tableChannelSeed: vi.fn(),
       claim: async () => true,
       release: vi.fn(),
       join: vi.fn(),

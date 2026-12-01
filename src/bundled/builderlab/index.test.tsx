@@ -152,6 +152,7 @@ function provideAgents(
     gitAuth: vi.fn(),
     tableKeySeal: vi.fn(),
     tableKeyOpen: vi.fn(),
+    tableChannelSeed: vi.fn(),
     remember: vi.fn(),
     claim: async () => true,
     release: vi.fn(),

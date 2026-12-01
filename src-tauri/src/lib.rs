@@ -940,6 +940,7 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         app_agents::app_agent_remember,
         app_agents::app_agent_table_key_seal,
         app_agents::app_agent_table_key_open,
+        app_agents::app_agent_table_channel_seed,
         app_agents::app_agent_claim,
         app_agents::app_agent_release,
         agent_env::agent_env_status,

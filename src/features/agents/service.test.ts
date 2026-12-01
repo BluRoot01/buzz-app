@@ -9918,6 +9918,7 @@ it("stops it first, and deletes its key only after it left its channels and was 
     expect.anything(),
     expect.any(Function),
     bot,
+    expect.any(Function),
     expect.any(AbortSignal),
   );
   expect(service.snapshot().agents).toEqual([]);

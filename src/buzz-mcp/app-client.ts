@@ -48,6 +48,10 @@ function tableAccess(agent: AgentHandle, check: () => void) {
           check();
           return tableKeys.open(sealed);
         },
+        channelSeed: () => {
+          check();
+          return tableKeys.channelSeed();
+        },
       },
     }),
     ...(relayInfo && {

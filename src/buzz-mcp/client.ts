@@ -164,6 +164,8 @@ export interface BuzzClient {
   readonly tableKeys?: Readonly<{
     seal(key: Uint8Array): Promise<string>;
     open(sealed: string): Promise<Uint8Array>;
+    /** The seed of its fallback tables channel, which only its key names. */
+    channelSeed(): Promise<string>;
   }>;
   /** Starts a worker for one table call's SQL, which a deadline can stop.
    * Without it, table SQL runs in the caller. */

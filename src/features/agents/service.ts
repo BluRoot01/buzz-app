@@ -776,6 +776,7 @@ export type AgentHandle = Readonly<{
   tableKeys?: Readonly<{
     seal(key: Uint8Array): Promise<string>;
     open(sealed: string): Promise<Uint8Array>;
+    channelSeed(): Promise<string>;
   }>;
   /** Its community's advertised extensions and message size limit. */
   relayInfo?(): Promise<RelayInfo>;
@@ -7787,6 +7788,7 @@ export class AgentsService extends Service implements Agents {
             binding.session,
             (filters) => native.query(member, filters),
             pubkey,
+            () => native.tableChannelSeed(member),
             signal,
           );
         // Only an owner proves ownership with a proof issued now; its key,

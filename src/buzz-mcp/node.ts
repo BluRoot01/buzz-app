@@ -16,6 +16,7 @@ import { hexToBytes } from "nostr-tools/utils";
 import { CANVAS_MAX_EVENT_BYTES } from "../features/channel-templates/canvas-limits.ts";
 import { eventsDto } from "../features/relay/events";
 import { openKey, sealKey } from "../features/tables/file";
+import { tableChannelSeed } from "../features/tables/channel";
 import type { TableWorker } from "../features/tables/run";
 import {
   effectiveEditDto,
@@ -211,6 +212,7 @@ export function nodeClient(
     tableKeys: {
       seal: async (key) => sealKey(secret, key),
       open: async (sealed) => openKey(secret, sealed),
+      channelSeed: async () => tableChannelSeed(secret),
     },
     publish(event) {
       const tags = event.tags.filter(

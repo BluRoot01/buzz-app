@@ -83,6 +83,7 @@ it("carries a verified mention through host handover into all three scopes witho
     gitAuth: vi.fn(),
     tableKeySeal: vi.fn(),
     tableKeyOpen: vi.fn(),
+    tableChannelSeed: vi.fn(),
     create: vi.fn(),
     rename: vi.fn(),
     holdRemoval: vi.fn(),

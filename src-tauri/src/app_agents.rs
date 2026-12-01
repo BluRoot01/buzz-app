@@ -1537,6 +1537,17 @@ pub(crate) async fn app_agent_table_key_seal(
     secret.table_key_seal(&key)
 }
 
+/// The seed of the agent's fallback tables channel, which only its key names.
+#[tauri::command]
+pub(crate) async fn app_agent_table_channel_seed(
+    state: tauri::State<'_, AppAgentHost>,
+    pubkey: String,
+    relay: String,
+) -> Result<String, String> {
+    let (_, secret) = state.caller_key(pubkey, relay).await?;
+    secret.table_channel_seed()
+}
+
 /// A table key the agent sealed to itself; anything else stays sealed.
 #[tauri::command]
 pub(crate) async fn app_agent_table_key_open(

@@ -218,6 +218,7 @@ fn native_command_permissions_isolate_webviews() {
         "app_agent_remember",
         "app_agent_table_key_seal",
         "app_agent_table_key_open",
+        "app_agent_table_channel_seed",
         "app_agent_claim",
         "app_agent_release",
         "claude_api_key_status",

@@ -6,7 +6,7 @@ import { UnattestedProfile } from "../relay/identity-archives";
 import { PublishRejected } from "../relay/outbox";
 import { createRelaySession } from "../relay/session";
 import { archiveRelay, keypair, signed, type Key } from "../relay/testing";
-import { tablesChannel } from "../tables/channel";
+import { fallbackTablesChannel, tablesChannel } from "../tables/channel";
 import {
   deleteAgentTables,
   type OwnerConsent,
@@ -460,16 +460,24 @@ it("keeps the settings and tags of the record it replaces", async () => {
 
 /** The agent's tables channel as the agent reads it: present while the
  * relay fixture still has it, private or not, with these roles. */
+const SEED = "5e".repeat(32);
+
+/** The agent's tables channel, its usual one or its fallback, as the agent
+ * reads it: present while the relay fixture still has it. */
 async function tables(
   roles: Record<string, string>,
   isPrivate = true,
   rosterReadable = true,
+  fallback = false,
 ) {
-  const h = await tablesChannel(agent.pubkey);
+  const h = fallback
+    ? await fallbackTablesChannel(SEED)
+    : await tablesChannel(agent.pubkey);
   const { fixture, instance } = setup(viewer, { [h]: Object.keys(roles) });
   const read = async (filters: readonly Readonly<Record<string, unknown>>[]) =>
     filters.flatMap((filter) => {
-      if (!(h in fixture.channels)) return [];
+      if (!(h in fixture.channels) || (filter["#d"] as string[])[0] !== h)
+        return [];
       const kind = (filter.kinds as number[])[0] ?? 0;
       if (kind === 39002 && !rosterReadable) return [];
       return [
@@ -496,32 +504,47 @@ async function tables(
       instance.session,
       read,
       agent.pubkey,
+      async () => SEED,
       new AbortController().signal,
     );
   return { fixture, h, retire };
 }
 
-it("deletes the tables channel only the retiring agent owns, as its owner", async () => {
-  const { fixture, h, retire } = await tables({ [agent.pubkey]: "owner" });
-  expect(await retire()).toBe("deleted");
-  expect(fixture.published).toEqual([
-    expect.objectContaining({ kind: 9008, pubkey: viewer.pubkey }),
-  ]);
-  expect(fixture.published[0]?.tags).toContainEqual(["h", h]);
-  expect(h in fixture.channels).toBe(false);
-  expect(await retire()).toBe("none");
-});
+it.each(["usual", "fallback"])(
+  "deletes the %s tables channel only the retiring agent owns, as its owner",
+  async (where) => {
+    const { fixture, h, retire } = await tables(
+      { [agent.pubkey]: "owner" },
+      true,
+      true,
+      where === "fallback",
+    );
+    expect(await retire()).toBe("deleted");
+    expect(fixture.published).toEqual([
+      expect.objectContaining({ kind: 9008, pubkey: viewer.pubkey }),
+    ]);
+    expect(fixture.published[0]?.tags).toContainEqual(["h", h]);
+    expect(h in fixture.channels).toBe(false);
+    expect(await retire()).toBe("none");
+  },
+);
 
 it("keeps a tables channel that is shared or is not the agent's", async () => {
   for (const [roles, isPrivate] of [
     [{ [agent.pubkey]: "owner", [stranger.pubkey]: "owner" }, true],
     [{ [stranger.pubkey]: "owner", [agent.pubkey]: "member" }, true],
     [{ [agent.pubkey]: "owner" }, false],
-  ] as const) {
-    const { fixture, retire } = await tables(roles, isPrivate);
-    expect(await retire()).toBe("kept");
-    expect(fixture.published).toEqual([]);
-  }
+  ] as const)
+    for (const fallback of [false, true]) {
+      const { fixture, retire } = await tables(
+        roles,
+        isPrivate,
+        true,
+        fallback,
+      );
+      expect(await retire()).toBe("kept");
+      expect(fixture.published).toEqual([]);
+    }
 });
 
 it("a refused deletion keeps the tables and a retry deletes them", async () => {
