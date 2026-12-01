@@ -204,11 +204,20 @@ test("an unchanged sidebar refresh recovers preferences cleared by another conne
       starred: [],
       muted: [],
     };
+    let saving;
+    const { writeStartup, restoreMissingPreferences } = persistence;
+    persistence.writeStartup = (patch) => (saving = writeStartup(patch));
+    persistence.restoreMissingPreferences = (preferences) =>
+      (saving = restoreMissingPreferences(preferences));
     const live = createSidebarPreferencesStore({
       available: true,
       read: async () => structuredClone(data),
       persistence,
     });
+    const refresh = async () => {
+      await live.queries.refresh();
+      await saving;
+    };
     let legacy;
     const startup = (mode, run) =>
       new Promise((resolve, reject) => {
@@ -236,8 +245,7 @@ test("an unchanged sidebar refresh recovers preferences cleared by another conne
         };
       }
       try {
-        await live.queries.refresh();
-        await startup("readonly", (store) => store.getKey(scope));
+        await refresh();
         return { reads, writes };
       } finally {
         for (const [index, method] of methods.entries())
@@ -245,7 +253,7 @@ test("an unchanged sidebar refresh recovers preferences cleared by another conne
       }
     };
     try {
-      await live.queries.refresh();
+      await refresh();
       const before = (await peer.readStartup())?.preferences;
       legacy = await new Promise((resolve, reject) => {
         const request = indexedDB.open("buzz-channel-heads-v1", 2);
@@ -274,38 +282,61 @@ test("an unchanged sidebar refresh recovers preferences cleared by another conne
       const afterLegacyWrite = (await peer.readStartup())?.preferences;
 
       await peer.clear();
-      await live.queries.refresh();
+      await refresh();
       const afterClear = (await peer.readStartup())?.preferences?.data
         .assignments;
 
       await peer.clear();
       await peer.writeStartup({ verifiedProfiles: null });
-      await live.queries.refresh();
+      await refresh();
       const afterRecreate = await peer.readStartup();
 
-      const { promise: lockHeld, resolve: signalLockHeld } =
-        Promise.withResolvers();
-      const { promise: release, resolve: releaseLock } =
-        Promise.withResolvers();
-      const lock = navigator.locks.request(
-        `buzz-channel-roster:${scope}`,
-        () => {
-          signalLockHeld();
-          return release;
-        },
-      );
-      await lockHeld;
-      const clearing = persistence.clear();
+      const refreshDuringClear = async (cache) => {
+        const { promise: held, resolve: signalHeld } = Promise.withResolvers();
+        const { promise: release, resolve: releaseLock } =
+          Promise.withResolvers();
+        const lock = navigator.locks.request(
+          `buzz-channel-roster:${scope}`,
+          () => {
+            signalHeld();
+            return release;
+          },
+        );
+        await held;
+        const clearing = cache.clear().then(
+          () => undefined,
+          (error) => error.message,
+        );
+        try {
+          await live.queries.refresh();
+          // Allow a misplaced startup transaction to finish while clear waits.
+          await peer.readStartup();
+        } finally {
+          releaseLock();
+          await lock;
+        }
+        const error = await clearing;
+        await saving;
+        const restored = (await peer.readStartup())?.preferences?.data
+          .assignments;
+        return { error, restored };
+      };
+      const afterQueuedPeerClear = await refreshDuringClear(peer);
+      const afterQueuedLocalClear = await refreshDuringClear(persistence);
+
+      const transaction = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = function (...args) {
+        const [, mode] = args;
+        if (this.name === "buzz-channel-roster-v1" && mode === "readwrite")
+          throw new Error("Roster write unavailable");
+        return transaction.apply(this, args);
+      };
+      let afterFailedErase;
       try {
-        await live.queries.refresh();
-        // Drain startup transactions that were queued before the roster lock opens.
-        await peer.readStartup();
+        afterFailedErase = await refreshDuringClear(persistence);
       } finally {
-        releaseLock();
-        await Promise.all([lock, clearing]);
+        IDBDatabase.prototype.transaction = transaction;
       }
-      const afterQueuedClear = (await peer.readStartup())?.preferences?.data
-        .assignments;
       return {
         before: before.data.assignments,
         healthy,
@@ -314,7 +345,9 @@ test("an unchanged sidebar refresh recovers preferences cleared by another conne
         newer: newer.preferences,
         afterClear,
         afterRecreate,
-        afterQueuedClear,
+        afterQueuedPeerClear,
+        afterQueuedLocalClear,
+        afterFailedErase,
       };
     } finally {
       legacy?.close();
@@ -332,7 +365,12 @@ test("an unchanged sidebar refresh recovers preferences cleared by another conne
     verifiedProfiles: null,
     preferences: { data: { assignments: { alpha: "work" } } },
   });
-  expect(result.afterQueuedClear).toEqual({ alpha: "work" });
+  expect(result.afterQueuedPeerClear).toEqual({ restored: { alpha: "work" } });
+  expect(result.afterQueuedLocalClear).toEqual({ restored: { alpha: "work" } });
+  expect(result.afterFailedErase).toEqual({
+    error: "Roster write unavailable",
+    restored: { alpha: "work" },
+  });
 });
 
 test("cached heads preserve the budget through an aborted save and version 2 cleanup", async ({

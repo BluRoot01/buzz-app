@@ -188,6 +188,22 @@ test("roster migration releases space in the startup cache budget", async ({
   });
 });
 
+test("the first roster marker fits within the startup cache budget", async ({
+  caches: { current, reopen, author, at, alpha },
+}) => {
+  const mirrorBytes = await current.evaluate(async (cache) => {
+    const { MAX_BYTES } = await import("/src/features/relay/persistence.ts");
+    await cache.writeProfiles(["x".repeat(MAX_BYTES - 4)]);
+    return cache.usage();
+  });
+  expect(mirrorBytes).toBe(8 * 1024 * 1024);
+
+  await liveWrite(current, author, at, [alpha]);
+
+  expect(await current.evaluate((cache) => cache.readProfiles())).toEqual([]);
+  expect(await restored(await reopen(), author, at)).toEqual(["alpha"]);
+});
+
 test("fresh evidence can repopulate an already-open candidate after legacy clear", async ({
   caches: { legacy, current, reopen, author, at, alpha, beta, gamma },
 }) => {
