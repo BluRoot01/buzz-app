@@ -1,4 +1,5 @@
 import { byteSize } from "./budget";
+import type { ConfirmedRoster } from "./channel-roster-persistence";
 import {
   channelJoinRole,
   channelTtl,
@@ -133,6 +134,7 @@ export class DiscoveryState {
   /** A scan that drops evidence cannot certify completeness. */
   overflowRevision = 0;
   private rosters = new CountedMap<string, RelayEvent>(this.changed);
+  private rosterObservations = new Map<string, number>();
   private metadata = new CountedMap<string, RelayEvent>(this.changed);
   private creations = new CountedMap<string, RelayEvent>(this.changed);
   /** Solo chats this device started whose signed metadata and roster have not
@@ -180,7 +182,7 @@ export class DiscoveryState {
     );
   }
   /** Returns whether visible state changed. Events from other authors are ignored, not trusted. */
-  accept(event: RelayEvent, cached = false): boolean {
+  accept(event: RelayEvent, cached = false, observedAt?: number): boolean {
     if (event.kind === 9007) {
       const id = tag(event, "h");
       const metadata = id && this.metadata.get(id);
@@ -223,6 +225,18 @@ export class DiscoveryState {
       !cached &&
       (next !== previous || event.id === previous?.id) &&
       this.cached.delete(id);
+    if (
+      event.kind === 39002 &&
+      !cached &&
+      next.id === event.id &&
+      observedAt !== undefined
+    ) {
+      if (hasTag(event, "p", this.viewer)) {
+        const prior =
+          next === previous ? (this.rosterObservations.get(id) ?? 0) : 0;
+        this.rosterObservations.set(id, Math.max(prior, observedAt));
+      } else this.rosterObservations.delete(id);
+    }
     if (next === previous) return confirmed;
     if (event.kind === 39000 && !this.open(id))
       this.confirmedPreviews.delete(id);
@@ -440,6 +454,9 @@ export class DiscoveryState {
     const roster = this.rosters.get(id);
     return !this.denied.has(id) && !!roster && this.parse(roster).member;
   }
+  rosterVersion(id: string): RelayEvent | undefined {
+    return this.rosters.get(id);
+  }
   metadataVersion(id: string): RelayEvent | undefined {
     return this.metadata.get(id);
   }
@@ -599,6 +616,7 @@ export class DiscoveryState {
     for (const id of this.cached) {
       this.deny(id);
       this.invalidateSummary(id);
+      this.rosterObservations.delete(id);
       // Clearing must allow a fresh identical signed roster to regrant access.
       for (const map of [this.rosters, this.metadata, this.creations]) {
         const event = map.get(id);
@@ -608,8 +626,8 @@ export class DiscoveryState {
     }
     this.cached.clear();
   }
-  savedChannels(): ReadonlyMap<string, RelayEvent[]> {
-    const channels = new Map<string, RelayEvent[]>();
+  savedChannels(): ReadonlyMap<string, ConfirmedRoster> {
+    const channels = new Map<string, ConfirmedRoster>();
     for (const [id, roster] of this.rosters) {
       if (!this.authorized(id) || this.cached.has(id)) continue;
       const events = [roster];
@@ -619,12 +637,13 @@ export class DiscoveryState {
         events.push(metadata);
         if (creation) events.push(creation);
       }
-      channels.set(id, events);
+      const observedAt = this.rosterObservations.get(id) ?? 0;
+      channels.set(id, { events, observedAt });
     }
     return channels;
   }
   savedEvents(): RelayEvent[] {
-    return [...this.savedChannels().values()].flat();
+    return [...this.savedChannels().values()].flatMap(({ events }) => events);
   }
   /** Every roster channel get() serves, system channels included. Membership,
    * not listing, decides what the device may keep.

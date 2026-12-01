@@ -41,9 +41,14 @@ async function cached(page) {
     }
     const [[heads, startup], [roster, manifest]] = await Promise.all([
       read("buzz-channel-heads-v1", 2, ["heads", "startup"]),
-      read("buzz-channel-roster-v1", 1, ["channels", "manifest"]),
+      read("buzz-channel-roster-v1", 2, ["channels", "manifest"]),
     ]);
-    return { heads, startup, roster, manifest };
+    return {
+      heads,
+      startup,
+      roster: roster.filter(({ events }) => events),
+      manifest,
+    };
   });
 }
 async function openLegacyCachePage(page, origin) {
@@ -989,7 +994,12 @@ test.describe("startup roster writes", () => {
     await expect
       .poll(() => page.evaluate(() => window.rosterProbe.commits.at(-1)))
       .toEqual([
-        { store: "channels", method: "delete", channel: "alpha", bytes: 0 },
+        {
+          store: "channels",
+          method: "put",
+          channel: "alpha",
+          bytes: expect.any(Number),
+        },
         {
           store: "manifest",
           method: "put",

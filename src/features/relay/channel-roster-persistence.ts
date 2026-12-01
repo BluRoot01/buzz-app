@@ -4,6 +4,7 @@ import { eventDto, newer, tag, type RelayEvent } from "./events";
 
 const CHANNELS = "channels";
 const MANIFEST = "manifest";
+const OBSERVED = "observed";
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_AGE = 24 * 60 * 60 * 1000;
 const REFRESH = 10 * 60 * 1000;
@@ -25,21 +26,36 @@ type Manifest = Source & {
   epoch: string;
   bytes: number;
   count: number;
+  checkedAt?: number;
 };
 
-type Channel = {
+type Version = Pick<RelayEvent, "id" | "created_at">;
+export type ConfirmedRoster = {
+  events: readonly RelayEvent[];
+  observedAt: number;
+};
+export type RosterRemoval = { observedAt: number; version?: Version };
+export type CompleteRoster = { ids: ReadonlySet<string>; startedAt: number };
+
+type Channel = ConfirmedRoster & {
   scope: string;
   channelId: string;
-  events: readonly RelayEvent[];
   bytes: number;
 };
+type RemovalFence = { version?: Version; through?: number };
+type Tombstone = Pick<Channel, "scope" | "channelId"> & {
+  removed: RemovalFence;
+};
+type Row = Channel | Tombstone;
+
+function fresh(savedAt: number, now: number) {
+  return Number.isFinite(savedAt) && savedAt <= now && now - savedAt <= MAX_AGE;
+}
 
 function usable(saved: Manifest | undefined, now: number): saved is Manifest {
   return (
     !!saved &&
-    Number.isFinite(saved.savedAt) &&
-    saved.savedAt <= now &&
-    now - saved.savedAt <= MAX_AGE &&
+    fresh(saved.savedAt, now) &&
     Number.isSafeInteger(saved.bytes) &&
     saved.bytes >= 0 &&
     saved.bytes <= MAX_BYTES
@@ -49,7 +65,7 @@ function usable(saved: Manifest | undefined, now: number): saved is Manifest {
 function legacyChannels(saved: SavedDiscovery) {
   const channels = new Map<string, RelayEvent[]>();
   if (!Array.isArray(saved.events) || byteSize(saved) > MAX_BYTES)
-    return channels;
+    return new Map<string, ConfirmedRoster>();
   for (const value of saved.events) {
     const event = value as RelayEvent;
     if (!Array.isArray(event?.tags)) continue;
@@ -64,7 +80,12 @@ function legacyChannels(saved: SavedDiscovery) {
     else if (event.kind === 39000 || event.kind === 9007) events?.push(event);
   }
   // Restore still verifies every record before it can authorize a cache hit.
-  return channels;
+  return new Map(
+    [...channels].map(([id, events]) => [
+      id,
+      { events, observedAt: saved.savedAt },
+    ]),
+  );
 }
 
 function mergeEvents(
@@ -104,15 +125,28 @@ export function createChannelRosterPersistence(
     mark(previous: LegacyRoster | undefined, epoch: string): Promise<boolean>;
   },
 ) {
-  const database = createCacheDatabase("buzz-channel-roster-v1", 1, (db) => {
-    db.createObjectStore(CHANNELS, { keyPath: ["scope", "channelId"] });
+  const database = createCacheDatabase("buzz-channel-roster-v1", 2, (db) => {
+    // The unreleased format has no per-record observation to use as a fence.
+    for (const name of [CHANNELS, MANIFEST])
+      if (db.objectStoreNames.contains(name)) db.deleteObjectStore(name);
+    const channels = db.createObjectStore(CHANNELS, {
+      keyPath: ["scope", "channelId"],
+    });
+    // Omission can release the exact bytes without cloning any signed events.
+    channels.createIndex(OBSERVED, [
+      "scope",
+      "observedAt",
+      "channelId",
+      "bytes",
+    ]);
     db.createObjectStore(MANIFEST, { keyPath: "scope" });
   });
-  // A string second key always sorts before an array second key.
+  // A scalar second key always sorts before an array second key.
   const range = (key: string) => IDBKeyRange.bound([key], [key, []]);
   type State = { epoch: string | undefined; manifest: Manifest | undefined };
   let state: State | undefined;
-  let previous: Map<string, string> | undefined;
+  type Baseline = { signature: string; observedAt: number; blocked?: boolean };
+  let previous: Map<string, Baseline> | undefined;
   let tail = Promise.resolve();
   const signatures = (events: readonly RelayEvent[]) =>
     events.map((event) => event?.id).join();
@@ -149,84 +183,144 @@ export function createChannelRosterPersistence(
   function commit(
     epoch: string,
     source: Source,
-    changes: ReadonlyMap<string, readonly RelayEvent[]>,
-    removals: ReadonlySet<string>,
+    changes: ReadonlyMap<string, ConfirmedRoster>,
+    removals: ReadonlyMap<string, RosterRemoval>,
     expected?: Manifest,
+    complete?: CompleteRoster,
     replace = false,
   ) {
-    return database.transact<{ manifest: Manifest; skipped: string[] }>(
-      "readwrite",
-      [MANIFEST, CHANNELS],
-      (tx, done, then) => {
-        const manifests = tx.objectStore(MANIFEST);
-        const channels = tx.objectStore(CHANNELS);
-        then(manifests.get(scope), (current: Manifest | undefined) => {
+    return database.transact<{
+      manifest: Manifest;
+      skipped: string[];
+      blocked: string[];
+    }>("readwrite", [MANIFEST, CHANNELS], (tx, done, then) => {
+      const manifests = tx.objectStore(MANIFEST);
+      const channels = tx.objectStore(CHANNELS);
+      then(manifests.get(scope), (current: Manifest | undefined) => {
+        if (
+          !replace &&
+          (current
+            ? current.epoch !== epoch ||
+              (expected && current.relayAuthor !== expected.relayAuthor)
+            : expected)
+        ) {
+          tx.abort();
+          return;
+        }
+        const reset = replace || current?.relayAuthor !== source.relayAuthor;
+        if (reset && current) channels.delete(range(scope));
+        let bytes = reset ? 0 : (current?.bytes ?? 0);
+        let count = reset ? 0 : (current?.count ?? 0);
+        const checkedAt = Math.max(
+          (reset ? undefined : current?.checkedAt) ?? 0,
+          complete?.startedAt ?? 0,
+        );
+        const growth: { row: Channel; delta: number; added: boolean }[] = [];
+        const blocked: string[] = [];
+        const finish = () => {
+          // Deletions and shrinking rows release room before any growth.
+          const skipped: string[] = [];
+          for (const { row, delta, added } of growth.sort(
+            (a, b) => Number(a.added) - Number(b.added),
+          )) {
+            if (bytes + delta > MAX_BYTES) {
+              skipped.push(row.channelId);
+              continue;
+            }
+            channels.put(row);
+            bytes += delta;
+            if (added) count++;
+          }
+          const next = {
+            scope,
+            ...source,
+            savedAt: Math.max(
+              source.savedAt,
+              (reset ? undefined : current?.savedAt) ?? 0,
+            ),
+            epoch,
+            bytes,
+            count,
+            checkedAt,
+          };
+          manifests.put(next);
+          if (bytes > (current?.bytes ?? 0))
+            then(manifests.getAll(), (rows: Manifest[]) => {
+              let total = rows.reduce((sum, row) => sum + row.bytes, 0);
+              for (const row of rows.sort((a, b) => a.savedAt - b.savedAt)) {
+                if (total <= MAX_BYTES) break;
+                if (row.scope === scope) continue;
+                manifests.delete(row.scope);
+                channels.delete(range(row.scope));
+                total -= row.bytes;
+              }
+            });
+          done({ manifest: next, skipped, blocked });
+        };
+        const setChannel = (channelId: string, existing: Row | undefined) => {
+          let old = existing && "events" in existing ? existing : undefined;
+          const prior =
+            existing && "removed" in existing ? existing.removed : undefined;
+          let removed = prior;
+          const removal = removals.get(channelId);
+          if (removal?.version) {
+            const version = old?.events[0] ?? removed?.version;
+            if (newer(version, removal.version) === removal.version) {
+              const { id, created_at } = removal.version;
+              removed = { ...removed, version: { id, created_at } };
+            }
+          }
+          const through = Math.max(
+            removal && !removal.version ? removal.observedAt : 0,
+            complete && !complete.ids.has(channelId) ? complete.startedAt : 0,
+          );
           if (
-            !replace &&
-            (current
-              ? current.epoch !== epoch ||
-                (expected && current.relayAuthor !== expected.relayAuthor)
-              : expected)
+            through > (removed?.through ?? 0) &&
+            (!old || old.observedAt < through)
+          )
+            removed = { ...removed, through };
+          if (removed && removed !== prior) {
+            channels.put({ scope, channelId, removed } satisfies Tombstone);
+            if (old) {
+              bytes -= old.bytes;
+              count--;
+              old = undefined;
+            }
+          }
+          const incoming = changes.get(channelId);
+          if (!incoming) return;
+          const roster = incoming.events[0];
+          if (
+            !roster ||
+            !fresh(incoming.observedAt, source.savedAt) ||
+            // An older queued grant may not have been on disk when the scan ran.
+            (!old && incoming.observedAt < checkedAt) ||
+            (removed?.through !== undefined &&
+              incoming.observedAt <= removed.through) ||
+            (removed?.version && newer(removed.version, roster) !== roster)
           ) {
-            tx.abort();
+            blocked.push(channelId);
             return;
           }
-          const reset = replace || current?.relayAuthor !== source.relayAuthor;
-          if (reset && current) channels.delete(range(scope));
-          let bytes = reset ? 0 : (current?.bytes ?? 0);
-          let count = reset ? 0 : (current?.count ?? 0);
-          const added: Channel[] = [];
-          const finish = () => {
-            // Apply size changes to existing rows before admitting new ones.
-            const skipped: string[] = [];
-            for (const row of added) {
-              if (bytes + row.bytes > MAX_BYTES) {
-                skipped.push(row.channelId);
-                continue;
-              }
-              channels.put(row);
-              bytes += row.bytes;
-              count++;
-            }
-            const next = { scope, ...source, epoch, bytes, count };
-            manifests.put(next);
-            const priorBytes = current?.bytes ?? 0;
-            // Evicting other scopes cannot bring an oversized scope under budget.
-            if (
-              bytes <= MAX_BYTES &&
-              (bytes > priorBytes || priorBytes > MAX_BYTES)
-            )
-              then(manifests.getAll(), (rows: Manifest[]) => {
-                let total = rows.reduce((sum, row) => sum + row.bytes, 0);
-                for (const row of rows.sort((a, b) => a.savedAt - b.savedAt)) {
-                  if (total <= MAX_BYTES) break;
-                  if (row.scope === scope) continue;
-                  manifests.delete(row.scope);
-                  channels.delete(range(row.scope));
-                  total -= row.bytes;
-                }
-              });
-            done({ manifest: next, skipped });
-          };
-          const setChannel = (channelId: string, old: Channel | undefined) => {
-            const events = changes.get(channelId);
-            if (!events) {
-              if (old) {
-                channels.delete([scope, channelId]);
-                bytes -= old.bytes;
-                count--;
-              }
-              return;
-            }
-            const merged = mergeEvents(events, old, source.relayAuthor);
-            const row = { scope, channelId, events: merged };
-            const entry = { ...row, bytes: byteSize(row) };
-            if (old) {
-              channels.put(entry);
-              bytes += entry.bytes - old.bytes;
-            } else added.push(entry);
-          };
-          const ids = new Set([...removals, ...changes.keys()]);
+          const events = mergeEvents(incoming.events, old, source.relayAuthor);
+          const observedAt =
+            events[0]?.id === roster.id
+              ? Math.max(
+                  incoming.observedAt,
+                  old?.events[0]?.id === roster.id ? old.observedAt : 0,
+                )
+              : (old?.observedAt ?? incoming.observedAt);
+          const data = { scope, channelId, events, observedAt };
+          const row = { ...data, bytes: byteSize(data) };
+          const delta = row.bytes - (old?.bytes ?? 0);
+          if (delta > 0 || !old) growth.push({ row, delta, added: !old });
+          else {
+            channels.put(row);
+            bytes += delta;
+          }
+        };
+        const ids = new Set([...removals.keys(), ...changes.keys()]);
+        const writeChanges = () => {
           if (reset) {
             for (const id of ids) setChannel(id, undefined);
             finish();
@@ -235,13 +329,46 @@ export function createChannelRosterPersistence(
           let pending = ids.size;
           if (!pending) finish();
           for (const id of ids)
-            then(channels.get([scope, id]), (old: Channel | undefined) => {
+            then(channels.get([scope, id]), (old: Row | undefined) => {
               setChannel(id, old);
               if (!--pending) finish();
             });
+        };
+        if (!complete || reset) {
+          writeChanges();
+          return;
+        }
+        // The shorter upper key excludes observations from the scan start on.
+        // Use the disk's keys, including rows this window has never seen.
+        const older = IDBKeyRange.bound([scope], [scope, complete.startedAt]);
+        then(channels.index(OBSERVED).openKeyCursor(older), (cursor) => {
+          if (!cursor) {
+            writeChanges();
+            return;
+          }
+          const [, , channelId, size] = cursor.key as [
+            string,
+            number,
+            string,
+            number,
+          ];
+          // A signed removal still needs the row's signed version for comparison.
+          if (
+            !complete.ids.has(channelId) &&
+            !removals.get(channelId)?.version
+          ) {
+            channels.put({
+              scope,
+              channelId,
+              removed: { through: complete.startedAt },
+            } satisfies Tombstone);
+            bytes -= size;
+            count--;
+          }
+          cursor.continue();
         });
-      },
-    );
+      });
+    });
   }
   async function prepare(forWrite = false): Promise<State> {
     if (state && (!forWrite || state.epoch)) return state;
@@ -252,12 +379,17 @@ export function createChannelRosterPersistence(
         const epoch = crypto.randomUUID();
         const saved = data.discovery;
         let manifest: Manifest | undefined;
-        if (saved && typeof saved.relayAuthor === "string") {
+        if (
+          saved &&
+          typeof saved.relayAuthor === "string" &&
+          fresh(saved.savedAt, Date.now())
+        ) {
           ({ manifest } = await commit(
             epoch,
             { relayAuthor: saved.relayAuthor, savedAt: saved.savedAt },
             legacyChannels(saved),
-            new Set(),
+            new Map(),
+            undefined,
             undefined,
             true,
           ));
@@ -290,7 +422,11 @@ export function createChannelRosterPersistence(
             if (saved?.epoch !== epoch || saved.relayAuthor !== relayAuthor)
               return;
             if (!usable(saved, now)) return;
-            then(tx.objectStore(CHANNELS).getAll(range(scope)), done);
+            then(
+              tx.objectStore(CHANNELS).index(OBSERVED).getAll(range(scope)),
+              (rows: Channel[]) =>
+                done(rows.filter((row) => fresh(row.observedAt, now))),
+            );
           },
         ),
     );
@@ -317,7 +453,10 @@ export function createChannelRosterPersistence(
         const rows = await readChannels(epoch, relayAuthor, now);
         if (!rows) return;
         previous = new Map(
-          rows.map(({ channelId, events }) => [channelId, signatures(events)]),
+          rows.map(({ channelId, events, observedAt }) => [
+            channelId,
+            { signature: signatures(events), observedAt },
+          ]),
         );
         return rows.flatMap(({ events }) => events);
       }),
@@ -326,59 +465,43 @@ export function createChannelRosterPersistence(
     },
     write: (
       source: Source,
-      snapshot: ReadonlyMap<string, readonly RelayEvent[]>,
-      removed: readonly string[],
+      snapshot: ReadonlyMap<string, ConfirmedRoster>,
+      removals: ReadonlyMap<string, RosterRemoval> = new Map(),
+      complete?: CompleteRoster,
     ) =>
       enqueue(async () => {
         try {
           const { epoch, manifest } = await prepare(true);
           if (!epoch) throw new Error("Missing roster epoch");
-          // A reload may skip hydration. Its first save needs only the
-          // saved keys to identify deletions.
-          if (!previous && manifest?.relayAuthor === source.relayAuthor)
-            previous = await database.transact<Map<string, string>>(
-              "readonly",
-              CHANNELS,
-              (tx, done, then) =>
-                then(
-                  tx.objectStore(CHANNELS).getAllKeys(range(scope)),
-                  (keys) =>
-                    done(
-                      new Map(
-                        keys.map((key) => [(key as [string, string])[1], ""]),
-                      ),
-                    ),
-                ),
-            );
-          const next = new Map<string, string>();
-          const changes = new Map<string, readonly RelayEvent[]>();
-          for (const [id, events] of snapshot) {
-            const signature = signatures(events);
-            next.set(id, signature);
-            if (previous?.get(id) !== signature) changes.set(id, events);
+          const next = new Map<string, Baseline>();
+          const changes = new Map<string, ConfirmedRoster>();
+          for (const [id, entry] of snapshot) {
+            const signature = signatures(entry.events);
+            const old = previous?.get(id);
+            if (
+              old?.signature === signature &&
+              entry.observedAt - old.observedAt < (old.blocked ? 1 : REFRESH)
+            ) {
+              next.set(id, old);
+              continue;
+            }
+            next.set(id, { signature, observedAt: entry.observedAt });
+            changes.set(id, entry);
           }
-          const removals = new Set(
-            [...(previous?.keys() ?? []), ...removed].filter(
-              (id) => !next.has(id),
-            ),
-          );
-          const age = source.savedAt - (manifest?.savedAt ?? 0);
-          if (
-            !changes.size &&
-            !removals.size &&
-            previous &&
-            age >= 0 &&
-            age < REFRESH
-          )
-            return;
+          if (!changes.size && !removals.size && !complete && manifest) return;
           const saved = await commit(
             epoch,
             source,
             changes,
             removals,
             manifest,
+            complete,
           );
           for (const id of saved.skipped) next.delete(id);
+          for (const id of saved.blocked) {
+            const entry = next.get(id);
+            if (entry) entry.blocked = true;
+          }
           previous = next;
           state = { epoch, manifest: saved.manifest };
         } catch (error) {

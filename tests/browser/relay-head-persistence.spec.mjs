@@ -593,17 +593,21 @@ test("startup roster saves keep newer peer events and apply changes at the byte 
         content,
         tags: [["d", channel], ...tags],
       });
-    const channel = (id, version, bytes = 0) => [
+    const channelEvents = (id, version, bytes = 0) => [
       event(id, 39002, 1, "", [["p", viewer]]),
       event(id, 39000, version, "x".repeat(bytes), [["name", id]]),
     ];
+    const channel = (id, version, bytes) => ({
+      events: channelEvents(id, version, bytes),
+      observedAt: source.savedAt,
+    });
     const alpha = channel("alpha", 1);
     const beta = channel("beta", 1, 4_000_000);
     const gamma = channel("gamma", 1, 3_000_000);
     await first.writeStartup({
       discovery: {
         ...source,
-        events: [...alpha, ...beta, ...gamma],
+        events: [...alpha.events, ...beta.events, ...gamma.events],
       },
       preferences: {
         savedAt: source.savedAt,
@@ -623,14 +627,24 @@ test("startup roster saves keep newer peer events and apply changes at the byte 
       entries.set("alpha", channel("alpha", 3));
       entries.set("beta", beta);
       entries.set("gamma", gamma);
-      await first.roster.write(source, entries, []);
+      await first.roster.write(source, entries);
 
       const stale = new Map(entries);
       stale.set("alpha", channel("alpha", 2));
       stale.set("beta", channel("beta", 2, 7_800_000));
       stale.delete("gamma");
       stale.set("delta", channel("delta", 1, 1_000_000));
-      await peer.roster.write(source, stale, ["gamma"]);
+      const remove = (id) =>
+        new Map([
+          [
+            id,
+            {
+              version: event(id, 39002, 2, "", []),
+              observedAt: source.savedAt,
+            },
+          ],
+        ]);
+      await peer.roster.write(source, stale, remove("gamma"));
       const restored = await reopened.roster.read(
         source.relayAuthor,
         source.savedAt,
@@ -642,9 +656,20 @@ test("startup roster saves keep newer peer events and apply changes at the byte 
           version: event.created_at,
           bytes: event.content.length,
         }));
+      stale.delete("alpha");
+      stale.set("beta", channel("beta", 3, 8_390_000));
+      stale.delete("delta");
+      await peer.roster.write(source, stale, remove("alpha"));
+      const afterOversizedUpdate = await reopened.roster.read(
+        source.relayAuthor,
+        source.savedAt,
+      );
       await peer.clear();
       return {
         sizes,
+        afterOversizedUpdate: afterOversizedUpdate
+          ?.filter(({ kind }) => kind === 39000)
+          .map((event) => [event.tags[0][1], event.created_at]),
         migrated:
           legacy?.rosterEpoch === undefined
             ? undefined
@@ -663,7 +688,133 @@ test("startup roster saves keep newer peer events and apply changes at the byte 
       { channel: "alpha", version: 3, bytes: 0 },
       { channel: "beta", version: 2, bytes: 7_800_000 },
     ],
+    afterOversizedUpdate: [["beta", 2]],
     migrated: { hasDiscovery: false, preferences: [] },
     cleared: true,
+  });
+});
+
+test("peer roster saves respect signed removals and complete-scan omissions", async ({
+  page,
+  context,
+  sourceOrigin,
+}) => {
+  const url = `${sourceOrigin}/relay-roster-persistence-test`;
+  await context.route(url, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+  );
+  await page.goto(url);
+  const result = await page.evaluate(async () => {
+    const { createHeadPersistence } = await import(
+      "/src/features/relay/persistence.ts"
+    );
+    const { keypair, signed } = await import("/src/features/relay/testing.ts");
+    const key = keypair();
+    const viewer = "1".repeat(64);
+    const open = () => createHeadPersistence(viewer, "https://example.org");
+    const first = open();
+    const peer = open();
+    const reopened = open();
+    const start = Date.now();
+    const source = (savedAt) => ({ relayAuthor: key.pubkey, savedAt });
+    const roster = (id, created_at, joined = true) =>
+      signed(key, {
+        kind: 39002,
+        created_at,
+        content: "",
+        tags: [["d", id], ...(joined ? [["p", viewer]] : [])],
+      });
+    const save = (event, observedAt, name) => {
+      const id = event.tags[0][1];
+      const events = [event];
+      if (name)
+        events.push(
+          signed(key, {
+            kind: 39000,
+            created_at: event.created_at + 1,
+            content: "",
+            tags: [
+              ["d", id],
+              ["name", name],
+            ],
+          }),
+        );
+      return [id, { events, observedAt }];
+    };
+    const restored = async (at) =>
+      (await reopened.roster.read(key.pubkey, at))
+        ?.filter(({ kind }) => kind === 39002)
+        .map(({ tags, created_at }) => [tags[0][1], created_at]);
+    const signedGrant = roster("signed", 1);
+    const signedRemoval = new Map([
+      [
+        "signed",
+        { version: roster("signed", 2, false), observedAt: start + 1 },
+      ],
+    ]);
+    const rejoin = roster("signed", 3);
+    const kept = roster("kept", 1);
+    const omitted = roster("omitted", 1);
+    const newer = roster("newer-peer", 1);
+    try {
+      await first.roster.write(
+        source(start),
+        new Map([save(signedGrant, start)]),
+      );
+      await peer.roster.read(key.pubkey, start);
+      await first.roster.write(source(start + 1), new Map(), signedRemoval);
+      await peer.roster.write(
+        source(start + 2),
+        new Map([save(signedGrant, start, "stale rename")]),
+      );
+      const afterStaleRename = await restored(start + 2);
+      await first.roster.write(
+        source(start + 3),
+        new Map([save(rejoin, start + 3)]),
+      );
+      await peer.roster.write(source(start + 4), new Map(), signedRemoval);
+      const afterDelayedRemoval = await restored(start + 4);
+
+      await peer.roster.write(
+        source(start + 5),
+        new Map([save(kept, start + 5)]),
+      );
+      await first.roster.write(
+        source(start + 8),
+        new Map([save(omitted, start + 6), save(newer, start + 8)]),
+      );
+      const retained = new Map([save(kept, start + 7)]);
+      await peer.roster.write(source(start + 9), retained, undefined, {
+        ids: new Set(["kept"]),
+        startedAt: start + 7,
+      });
+      await first.roster.write(
+        source(start + 10),
+        new Map([save(omitted, start + 6, "stale rename")]),
+      );
+      const afterCompleteScan = await restored(start + 10);
+      const afterDay = start + 86_400_000 + 12;
+      await first.roster.write(
+        source(afterDay),
+        new Map([save(newer, afterDay, "fresh evidence")]),
+      );
+      return {
+        afterStaleRename,
+        afterDelayedRemoval,
+        afterCompleteScan,
+        afterExpiry: await restored(afterDay),
+      };
+    } finally {
+      for (const cache of [first, peer, reopened]) cache.close();
+    }
+  });
+  expect(result).toEqual({
+    afterStaleRename: [],
+    afterDelayedRemoval: [["signed", 3]],
+    afterCompleteScan: [
+      ["kept", 1],
+      ["newer-peer", 1],
+    ],
+    afterExpiry: [["newer-peer", 1]],
   });
 });
