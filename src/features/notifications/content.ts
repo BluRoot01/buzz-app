@@ -1,9 +1,10 @@
 import { workflowLabel } from "../relay/workflow-attribution";
 import type { ChannelSummary, Profile } from "../relay/contracts";
 import type { IncomingMessage } from "../relay/incoming";
+import { ByteLru } from "../relay/budget";
 import { scanMarkdown, visibleHtmlSource } from "../relay/message-content";
 import type { NotificationCategory } from "./preferences";
-import { prepareMarkdown } from "../messages/markdown-preparation";
+import { preparedMarkdown } from "../messages/markdown-preparation";
 import { remarkSpoilers } from "../messages/remark-spoilers";
 import { messageLinkParts } from "../messages/message-link-parts";
 import { placeholderCharacters } from "../messages/placeholder-characters";
@@ -14,17 +15,24 @@ export type NotificationText = Readonly<{ title: string; body: string }>;
 const loneSurrogate =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
-function shortText(value: string, limit: number) {
-  const points = Array.from(
-    value
-      .replace(loneSurrogate, "\uFFFD")
-      .replace(/[\p{Cc}\p{Bidi_Control}]/gu, " ")
-      .replace(/\s+/gu, " ")
-      .trim(),
-  );
+function normalizeText(value: string) {
+  return value
+    .replace(loneSurrogate, "\uFFFD")
+    .replace(/[\p{Cc}\p{Bidi_Control}]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function truncatePoints(normalized: string, limit: number) {
+  if (!Number.isFinite(limit)) return normalized;
+  const points = Array.from(normalized);
   return points.length > limit
     ? `${points.slice(0, limit - 1).join("")}…`
-    : points.join("");
+    : normalized;
+}
+
+function shortText(value: string, limit: number) {
+  return truncatePoints(normalizeText(value), limit);
 }
 
 type TextNode = {
@@ -94,9 +102,28 @@ type PreviewOptions = Readonly<{
   limit?: number;
 }>;
 
+/** Text that contains no CommonMark syntax, spoilers, or BOM that could alter
+ * flattened plain text. Allows `:`, `@`, `www.`, single `|`, and mid-line `=`
+ * (which only matter to GFM or message rendering, not CommonMark flattening). */
+const isPlainCommonMark = (content: string) =>
+  !/(?![\n\r])\p{Cc}|[*_`[\]<>#\\&!~\ufeff]|\|\||^ *(?:[-+=]|\d+[.)])|^ {4}/mu.test(
+    content,
+  );
+
+// Flattened normalized prose before limit truncation, so callers with different
+// limits (e.g. 200 for inbox/notifications, 4000 for Finder/search) share work.
+const plainTextCache = new ByteLru<string>(2_000, 2 * 1024 * 1024);
+
+function cloneTextTree(node: TextNode): TextNode {
+  return node.children
+    ? { ...node, children: node.children.map(cloneTextTree) }
+    : node;
+}
+
 /** Flattened, bounded prose; empty when nothing displayable remains.
  * Stored previews have lost code/escape provenance and may have been cut. */
 export function plainText(content: string, options: PreviewOptions = {}) {
+  const limit = options.limit ?? 200;
   // Cut the source on a whole code point, never between a surrogate pair.
   const end = /[\uD800-\uDBFF]/.test(content.charAt(4095)) ? 4095 : 4096;
   let bounded = content.slice(0, end);
@@ -105,31 +132,53 @@ export function plainText(content: string, options: PreviewOptions = {}) {
   // possible opener; newly saved redacted previews contain no such delimiter.
   const opener = options.storedPreview ? bounded.indexOf("||") : -1;
   if (opener >= 0) bounded = `${bounded.slice(0, opener)}[Spoiler]`;
+  // Plain CommonMark prose has no syntax, links, HTML or spoilers; skip parsing.
+  if (isPlainCommonMark(bounded)) return shortText(bounded, limit);
+  const truncated = content.length > end && bounded.includes("||");
+  const cacheKey = `${truncated ? "1" : "0"}\0${bounded}`;
+  const cached = plainTextCache.get(cacheKey);
+  if (cached !== undefined) return truncatePoints(cached, limit);
   // Read the body as its conversation renders it, wrapped links repaired.
   let scan: ReturnType<typeof scanMarkdown> | undefined;
-  const prepared = prepareMarkdown(bounded, (made) => {
+  const prepared = preparedMarkdown(bounded, (made) => {
     scan = made;
   });
-  if (prepared.kind === "plain") return "";
-  const original = scan ?? scanMarkdown(prepared.content);
-  if (original.tooDeep) return "";
-  if (!prepared.content.includes("||"))
-    return shortText(prose(original.tree), options.limit ?? 200);
-  // Protect only authored spoiler delimiters, using the renderer's source
-  // rules. A collision-free text token survives Markdown decoding without
-  // turning escaped pipes, code or table grammar into hidden content.
-  // Preserve the renderer's punctuation flanking around emphasis delimiters.
-  let delimiter = "<\uE000>";
-  const decoded = JSON.stringify(original.tree);
-  while (prepared.content.includes(delimiter) || decoded.includes(delimiter))
-    delimiter = `<${delimiter}>`;
-  let source = prepared.content;
-  for (const offset of [...prepared.spoilerDelimiters].reverse())
-    source = source.slice(0, offset) + delimiter + source.slice(offset + 2);
-  return spoilerText(source, delimiter, {
-    truncated: content.length > end,
-    limit: options.limit,
-  });
+  let normalized: string;
+  if (prepared.kind === "plain") {
+    normalized = "";
+  } else {
+    const original = scan ?? scanMarkdown(prepared.content);
+    if (original.tooDeep) {
+      normalized = "";
+    } else if (!prepared.content.includes("||")) {
+      normalized = normalizeText(prose(original.tree));
+    } else {
+      // Protect only authored spoiler delimiters, using the renderer's source
+      // rules. A collision-free text token survives Markdown decoding without
+      // turning escaped pipes, code or table grammar into hidden content.
+      // Preserve the renderer's punctuation flanking around emphasis delimiters.
+      let delimiter = "<\uE000>";
+      const decoded = JSON.stringify(original.tree);
+      while (
+        prepared.content.includes(delimiter) ||
+        decoded.includes(delimiter)
+      )
+        delimiter = `<${delimiter}>`;
+      let source = prepared.content;
+      for (const offset of [...prepared.spoilerDelimiters].reverse())
+        source = source.slice(0, offset) + delimiter + source.slice(offset + 2);
+      normalized = spoilerText(source, delimiter, {
+        truncated,
+        limit: Number.POSITIVE_INFINITY,
+      });
+    }
+  }
+  plainTextCache.set(
+    cacheKey,
+    normalized,
+    100 + cacheKey.length + normalized.length,
+  );
+  return truncatePoints(normalized, limit);
 }
 
 /** Flattened, bounded prose of `source`, where `delimiter` stands for each
@@ -147,8 +196,12 @@ export function spoilerText(
 ) {
   const { tree, tooDeep } = scanMarkdown(source);
   if (tooDeep) return "";
-  remarkSpoilers(delimiter, options.truncated ?? false)(tree);
-  return shortText(prose(tree, options.link), options.limit ?? 200);
+  if (!source.includes(delimiter))
+    return shortText(prose(tree, options.link), options.limit ?? 200);
+  // Never mutate the shared scanMarkdown tree in place.
+  const mutable = cloneTextTree(tree);
+  remarkSpoilers(delimiter, options.truncated ?? false)(mutable);
+  return shortText(prose(mutable, options.link), options.limit ?? 200);
 }
 
 /** Bounded CommonMark text, not rendered HTML or a fetch of linked/attached content. */
