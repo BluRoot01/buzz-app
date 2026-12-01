@@ -9948,42 +9948,47 @@ it.each([
   },
 );
 
-it("Mac recovery from an account's key screen rejects a different key, then imports the expected key and backs it up", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  const imported = vi
-    .fn()
-    .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce(viewer);
-  const backUp = vi.fn(async () => {});
-  const { identity } = legacyLaunch(
-    Promise.resolve(false),
-    imported,
-    async () => credential,
-    linkedTo(viewer, [], { backUp }),
-  );
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: RETURNING }));
-  await user.click(await screen.findByRole("button", { name: CONNECT_ROW }));
-  await user.click(await screen.findByRole("button", { name: /^Saved key,/ }));
-  await user.click(
-    await screen.findByRole("button", { name: /Don’t have it/ }),
-  );
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "found a different identity",
-  );
-  expect(invoke).toHaveBeenCalledWith("identity_import_legacy", {
-    expected: viewer,
-  });
-  expect(identity.snapshot()).toEqual({ status: "missing", busy: false });
-  expect(backUp).not.toHaveBeenCalled();
-  expect(
-    screen.getByRole("button", { name: "Try another email" }),
-  ).toBeEnabled();
-  await user.click(screen.getByRole("button", { name: "Try again" }));
-  expect(
-    await screen.findByRole("heading", { name: "Connect to a community" }),
-  ).toBeVisible();
-  expect(identity.snapshot()).toEqual({ status: "ready", viewer });
-  expect(backUp).toHaveBeenCalledWith(viewer);
-  identity.dispose();
-});
+it.each([false, true])(
+  "Mac recovery from an account's key screen (folder present: %s) rejects a different key, then imports the expected key and backs it up",
+  async (folder) => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const imported = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(viewer);
+    const backUp = vi.fn(async () => {});
+    const { identity } = legacyLaunch(
+      Promise.resolve(folder),
+      imported,
+      async () => credential,
+      linkedTo(viewer, [], { backUp }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: RETURNING }));
+    await user.click(await screen.findByRole("button", { name: CONNECT_ROW }));
+    await user.click(
+      await screen.findByRole("button", { name: /^Saved key,/ }),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: /Don’t have it/ }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "found a different identity",
+    );
+    expect(invoke).toHaveBeenCalledWith("identity_import_legacy", {
+      expected: viewer,
+    });
+    expect(identity.snapshot()).toEqual({ status: "missing", busy: false });
+    expect(backUp).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Try another email" }),
+    ).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByRole("heading", { name: "Connect to a community" }),
+    ).toBeVisible();
+    expect(identity.snapshot()).toEqual({ status: "ready", viewer });
+    expect(backUp).toHaveBeenCalledWith(viewer);
+    identity.dispose();
+  },
+);

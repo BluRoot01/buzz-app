@@ -1079,11 +1079,10 @@ export function Welcome({
           <KeyImport
             expectedPubkey={linked}
             automaticBackup={!!current && (backedUp ? "kept" : true)}
-            onFindLegacy={
-              canFindOnMac && legacyAvailable === false
-                ? recoverLegacy
-                : undefined
-            }
+            // Offered whether or not old Buzz's folder is still here: a
+            // linked account's key screen is reached without the automatic
+            // pickup, so the folder's presence says nothing about this key.
+            onFindLegacy={canFindOnMac ? recoverLegacy : undefined}
             recoverySignInLabel={
               current ? "Try another email" : "Sign in with Builderlab"
             }
