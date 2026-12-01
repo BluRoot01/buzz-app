@@ -1,5 +1,6 @@
 //! A presentation-only companion. Microphone, identity and call ownership stay in main.
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{ipc::Channel, Manager, WebviewWindow};
 
@@ -175,7 +176,10 @@ struct Session {
     view: View,
     actions: Channel<Control>,
     updates: Option<Channel<Update>>,
+    /// Which `huddle_window_open` stored it (see `owns_window`).
+    open: u64,
 }
+static OPENS: AtomicU64 = AtomicU64::new(1);
 #[derive(Default)]
 pub(crate) struct HuddleWindow(Mutex<Option<Session>>);
 impl HuddleWindow {
@@ -329,6 +333,7 @@ pub(crate) async fn huddle_window_open<R: tauri::Runtime>(
     let raise = raise(&view.phase, requested);
     let id = view.id.clone();
     let on_closed = closed_notice(actions.clone(), id.clone());
+    let open = OPENS.fetch_add(1, Ordering::Relaxed);
     {
         let mut slot = host.0.lock().map_err(|_| "Huddle window unavailable")?;
         let updates = slot.as_mut().and_then(|s| s.updates.take());
@@ -339,6 +344,7 @@ pub(crate) async fn huddle_window_open<R: tauri::Runtime>(
             view,
             actions,
             updates,
+            open,
         });
     }
     let app = window.app_handle();
@@ -362,6 +368,7 @@ pub(crate) async fn huddle_window_open<R: tauri::Runtime>(
         .map_err(|e| e.to_string())?,
     };
     companion.on_window_event(on_closed);
+    owns_window(app, open)?;
     // Call completion may race native window creation. It retires the session;
     // this post-build check also removes a window created after that retirement.
     if !incoming && !app.state::<crate::relay::Huddles>().contains(&id) {
@@ -376,11 +383,15 @@ pub(crate) async fn huddle_window_open<R: tauri::Runtime>(
             // The builder already ordered a new window front without making it
             // key. `show()` would make it key (macOS `makeKeyAndOrderFront`) and
             // take typing from Buzz's own main window too.
-            if reused && !companion.is_visible().unwrap_or(true) {
+            let showing = reused && companion.is_visible().unwrap_or(false);
+            if reused && !showing {
                 order_front_without_focus(&companion)?;
             }
-            // Best effort: the ring sound and the floating window already announce it.
-            let _ = companion.request_user_attention(Some(tauri::UserAttentionType::Informational));
+            if announces(showing) {
+                // Best effort: the ring sound and the floating window already announce it.
+                let _ =
+                    companion.request_user_attention(Some(tauri::UserAttentionType::Informational));
+            }
             Ok(())
         }
         Raise::Focus => {
@@ -405,6 +416,47 @@ fn raise(phase: &str, requested: bool) -> Raise {
         Raise::Ring
     } else {
         Raise::Focus
+    }
+}
+/// A ring asks for attention (Dock bounce, taskbar flash) only when its window
+/// wasn't already on screen. Another ring into a showing window would just
+/// bounce again; its sound and the window already announce it.
+fn announces(showing: bool) -> bool {
+    !showing
+}
+/// `build()` runs with the session lock released. A renderer reload
+/// (`reset_incoming`) or a retirement in that gap clears the slot while there is
+/// no window yet to destroy, so this open's window would be left with no
+/// session, owner or expiry behind it, and a ring's would float over other apps
+/// until closed by hand. Destroy it then. A newer open owns the slot and the
+/// window, so leave both to it.
+fn owns_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, open: u64) -> Result<()> {
+    let host = app.state::<HuddleWindow>();
+    let slot = host.0.lock().map_err(|_| "Huddle window unavailable")?;
+    match ownership(&slot, open) {
+        Ownership::Owns => Ok(()),
+        Ownership::Replaced => Err("A newer Huddle window replaced this one".into()),
+        Ownership::Orphaned => {
+            if let Some(window) = app.get_webview_window(LABEL) {
+                let _ = window.destroy();
+            }
+            Err("This Huddle has ended".into())
+        }
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+enum Ownership {
+    Owns,
+    /// A newer open stored its own session; the window is its now.
+    Replaced,
+    /// Nothing is behind the window: destroy it.
+    Orphaned,
+}
+fn ownership(slot: &Option<Session>, open: u64) -> Ownership {
+    match slot {
+        Some(session) if session.open == open => Ownership::Owns,
+        Some(_) => Ownership::Replaced,
+        None => Ownership::Orphaned,
     }
 }
 /// Join keeps the ring window and only updates it, so the float set for the
@@ -627,6 +679,51 @@ mod tests {
         assert!(leaves_ring("incoming", "connecting"));
         assert!(!leaves_ring("incoming", "incoming"));
         assert!(!leaves_ring("connecting", "connected"));
+        // A ring asks for attention only when its window wasn't already showing.
+        assert!(announces(false));
+        assert!(!announces(true));
+    }
+    #[test]
+    fn an_open_keeps_its_window_only_while_it_owns_the_session() {
+        let app = tauri::test::mock_builder()
+            .manage(HuddleWindow::default())
+            .build(crate::app_context())
+            .unwrap();
+        let id = "00000000-0000-4000-8000-000000000001";
+        let host = app.state::<HuddleWindow>();
+        let store = |open| {
+            let mut ring = view(id);
+            ring.phase = "incoming".into();
+            *host.0.lock().unwrap() = Some(Session {
+                view: ring,
+                actions: Channel::new(|_| Ok(())),
+                updates: None,
+                open,
+            });
+        };
+        let after_build = |open| ownership(&host.0.lock().unwrap(), open);
+        // Nothing happened during build(): the open keeps its window.
+        store(1);
+        assert_eq!(after_build(1), Ownership::Owns);
+        // A newer open stored its session during build(): the window is its now.
+        store(2);
+        assert_eq!(after_build(1), Ownership::Replaced);
+        // A renderer reload retired the ring during build(), before there was a
+        // window to destroy: nothing is behind the new window.
+        store(3);
+        reset_incoming(app.handle());
+        assert_eq!(after_build(3), Ownership::Orphaned);
+        // So is a call that ended (retired) during build().
+        store(4);
+        retire(app.handle(), id);
+        assert_eq!(after_build(4), Ownership::Orphaned);
+        // The post-build check fails the orphaned open before it can float.
+        tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::default())
+            .build()
+            .unwrap();
+        assert!(owns_window(app.handle(), 4).is_err());
+        store(5);
+        assert!(owns_window(app.handle(), 5).is_ok());
     }
     fn view(id: &str) -> View {
         View {
@@ -750,6 +847,7 @@ mod tests {
             view: presentation.clone(),
             actions: Channel::new(|_| Ok(())),
             updates: None,
+            open: 0,
         });
         assert!(host.permits_download(source, "photo.png"));
         assert!(!host.permits_download(source, "other.png"));
@@ -809,6 +907,7 @@ mod tests {
             view: view(current),
             actions: Channel::new(|_| Ok(())),
             updates: None,
+            open: 0,
         });
         retire(app.handle(), "old-call");
         assert!(host.0.lock().unwrap().is_some());
@@ -828,6 +927,7 @@ mod tests {
             view: view(id),
             actions: Channel::new(|_| Ok(())),
             updates: None,
+            open: 0,
         });
         reset_incoming(app.handle());
         assert!(host.0.lock().unwrap().is_some());
@@ -839,6 +939,7 @@ mod tests {
                 view: request,
                 actions: Channel::new(|_| Ok(())),
                 updates: None,
+                open: 0,
             });
             reset_incoming(app.handle());
             assert!(host.0.lock().unwrap().is_none());
@@ -865,6 +966,7 @@ mod tests {
             view: view(id),
             actions: Channel::new(|_| Ok(())),
             updates: Some(updates),
+            open: 0,
         });
         crate::saved_downloads::changed(app.handle());
         assert_eq!(receiver.try_recv().unwrap(), r#""savedDownloads""#);
