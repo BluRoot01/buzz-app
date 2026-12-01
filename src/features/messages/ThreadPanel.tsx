@@ -2233,10 +2233,12 @@ function ThreadMessages({
             : publicMessageNeighbor(siblings, index, -1),
           row,
         );
-      // A collapsed branch breaks bubble grouping, not calendar continuity.
+      // Day dividers mark only the top level. A branch's replies can be later
+      // than the next top-level reply, so dividers inside one would read out of
+      // order; the top level compares with its own previous row.
       const currentDay = new Date(row.createdAt * 1000).toDateString();
-      const day = previousDay !== currentDay;
-      previousDay = currentDay;
+      const day = depth === 0 && previousDay !== currentDay;
+      if (depth === 0) previousDay = currentDay;
       previousReply =
         children?.length && !expanded.has(row.id) ? undefined : row;
       previousParent = parent;
