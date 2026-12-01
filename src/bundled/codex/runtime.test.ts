@@ -406,7 +406,40 @@ function fixture(
   const soloChannels = new Set<string>();
   const huddleChannels = new Set<string>();
   const hiddenChannels = new Set<string>();
-  const channelListeners = new Set<() => void>();
+  const relayListeners = new Set<() => void>();
+  let lastActivityAt = 0;
+  const channelView = () => {
+    const listeners = new Set<() => void>();
+    const summary = () => ({
+      id: "channel",
+      name: "test",
+      ...(lastActivityAt > 0 && { lastActivityAt }),
+      ...(huddleChannels.has("channel")
+        ? {
+            description: huddleDescription(
+              "00000000-0000-0000-0000-000000000001",
+            ),
+          }
+        : {}),
+      channelType: soloChannels.has("channel") ? "solo" : "stream",
+    });
+    return {
+      notify: () => {
+        for (const listener of listeners) listener();
+      },
+      queries: {
+        subscribeList: (listener: () => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        list: () => ({
+          status: "ready",
+          channels: hiddenChannels.has("channel") ? [] : [summary()],
+        }),
+      },
+    };
+  };
+  let channels = channelView();
   const snapshot = {
     status: "ready",
     scope: scope as string | undefined,
@@ -423,29 +456,7 @@ function fixture(
       },
       read,
       agentMemories: { open: memoryOpen, read: memoryRead },
-      channels: {
-        subscribeList: (listener: () => void) => {
-          channelListeners.add(listener);
-          return () => channelListeners.delete(listener);
-        },
-        list: () => ({
-          status: "ready",
-          channels: [
-            {
-              id: "channel",
-              name: "test",
-              ...(huddleChannels.has("channel")
-                ? {
-                    description: huddleDescription(
-                      "00000000-0000-0000-0000-000000000001",
-                    ),
-                  }
-                : {}),
-              channelType: soloChannels.has("channel") ? "solo" : "stream",
-            },
-          ].filter(({ id }) => !hiddenChannels.has(id)),
-        }),
-      },
+      channels: channels.queries,
       channelWrites: { startingCanvas: () => undefined },
       canvas: {
         available: false,
@@ -463,7 +474,10 @@ function fixture(
   };
   const relay = {
     snapshot: () => snapshot,
-    subscribe: () => () => {},
+    subscribe: (listener: () => void) => {
+      relayListeners.add(listener);
+      return () => relayListeners.delete(listener);
+    },
   } as unknown as RelayData;
   const local = {
     get length() {
@@ -796,8 +810,17 @@ function fixture(
     snapshot,
     pluginSessions,
     hiddenChannels,
-    notifyChannels: () => {
-      for (const listener of channelListeners) listener();
+    notifyChannels: () => channels.notify(),
+    recordChannelActivity: () => {
+      lastActivityAt++;
+      channels.notify();
+    },
+    replaceChannelSession: () => {
+      const previous = channels;
+      channels = channelView();
+      snapshot.session = { ...snapshot.session, channels: channels.queries };
+      for (const listener of relayListeners) listener();
+      return previous.notify;
     },
     soloChannels,
     huddleChannels,
@@ -5770,43 +5793,56 @@ it.each([false, true])(
   },
 );
 
-it("delivers command notices to activity without rebuilding the session list", async () => {
-  const f = fixture();
-  const acknowledged = vi.fn();
-  await f.runtime.run({ ...f.delivery("first"), acknowledged });
-  await vi.waitFor(() => expect(acknowledged).toHaveBeenCalledOnce());
-  await vi.waitFor(() =>
-    expect(f.runtime.sessions(pubkey).at(-1)?.status).toBe("Working"),
-  );
-  const started = f.starts()[0];
-  if (!started) throw new Error("Expected started turn");
-  const threadId = (started.params as { threadId: string }).threadId;
-  const step = (command: string) =>
-    f.emit({
-      method: "item/started",
-      params: { threadId, item: { type: "commandExecution", command } },
+it.each(["local", "target"])(
+  "delivers %s command notices to activity without rebuilding the session list",
+  async (location) => {
+    const guest = location === "target" ? fixture() : undefined;
+    const f = fixture(
+      [],
+      undefined,
+      false,
+      {},
+      undefined,
+      undefined,
+      guest && (async () => guestTarget(guest)),
+    );
+    const process = guest ?? f;
+    const acknowledged = vi.fn();
+    await f.runtime.run({ ...f.delivery("first"), acknowledged });
+    await vi.waitFor(() => expect(acknowledged).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(f.runtime.sessions(pubkey).at(-1)?.status).toBe("Working"),
+    );
+    const started = process.starts()[0];
+    if (!started) throw new Error("Expected started turn");
+    const threadId = (started.params as { threadId: string }).threadId;
+    const step = (command: string) =>
+      process.emit({
+        method: "item/started",
+        params: { threadId, item: { type: "commandExecution", command } },
+      });
+    const notified = vi.fn();
+    const listed = vi.fn();
+    f.runtime.subscribe(notified);
+    f.runtime.subscribeSessions(listed);
+    step("ls");
+    expect(notified).toHaveBeenCalledOnce();
+    expect(f.runtime.sessions(pubkey).at(-1)).toMatchObject({
+      status: "Working",
+      detail: "ls",
     });
-  const notified = vi.fn();
-  const listed = vi.fn();
-  f.runtime.subscribe(notified);
-  f.runtime.subscribeSessions(listed);
-  step("ls");
-  expect(notified).toHaveBeenCalledOnce();
-  expect(f.runtime.sessions(pubkey).at(-1)).toMatchObject({
-    status: "Working",
-    detail: "ls",
-  });
-  step("pwd");
-  expect(notified).toHaveBeenCalledTimes(2);
-  expect(f.runtime.sessions(pubkey).at(-1)?.detail).toBe("pwd");
-  // A listing shows statuses and saved conversations, not details.
-  expect(listed).not.toHaveBeenCalled();
-  await f.complete(0, "done");
-  await vi.waitFor(() =>
-    expect(f.runtime.sessions(pubkey).at(-1)?.status).not.toBe("Working"),
-  );
-  expect(listed).toHaveBeenCalled();
-});
+    step("pwd");
+    expect(notified).toHaveBeenCalledTimes(2);
+    expect(f.runtime.sessions(pubkey).at(-1)?.detail).toBe("pwd");
+    // A listing shows statuses and saved conversations, not details.
+    expect(listed).not.toHaveBeenCalled();
+    await process.complete(0, "done");
+    await vi.waitFor(() =>
+      expect(f.runtime.sessions(pubkey).at(-1)?.status).not.toBe("Working"),
+    );
+    expect(listed).toHaveBeenCalled();
+  },
+);
 
 it.each([
   { outcome: "accepted", dm: false },
@@ -6280,7 +6316,7 @@ it("lists readable saved conversations newest first from storage, and moves a st
   await f.complete();
 });
 
-it("updates subscribed sessions when the owner loses and regains channel access", () => {
+it("updates subscribed sessions for channel access changes and ignores message activity", () => {
   const f = fixture([], undefined, true);
   const sessions = f.pluginSessions;
   if (!sessions) throw new Error("Expected Codex session registration");
@@ -6298,13 +6334,21 @@ it("updates subscribed sessions when the owner loses and regains channel access"
     expect(sessions.list(pubkey)).toEqual(visible);
     const observed = vi.fn(() => sessions.list(pubkey));
     sessions.subscribe(observed);
+    f.recordChannelActivity();
+    expect(observed).not.toHaveBeenCalled();
     f.hiddenChannels.add("channel");
     f.notifyChannels();
     expect(observed).toHaveReturnedWith([]);
     observed.mockClear();
     f.hiddenChannels.delete("channel");
-    f.notifyChannels();
+    const notifyOldSession = f.replaceChannelSession();
     expect(observed).toHaveReturnedWith(visible);
+    observed.mockClear();
+    f.hiddenChannels.add("channel");
+    notifyOldSession();
+    expect(observed).not.toHaveBeenCalled();
+    f.notifyChannels();
+    expect(observed).toHaveReturnedWith([]);
   } finally {
     f.pluginDispose();
   }

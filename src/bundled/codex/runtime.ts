@@ -46,11 +46,7 @@ import { type Facts, LAYOUT } from "../../features/agent-harness/sections";
 import { pubkeyOf, type AgentKey } from "../../features/agents/membership";
 import { hasOwnEnv } from "../agents/agent-env";
 import { type AgentReads, workflowMarked } from "../../features/agents/reads";
-import {
-  ownerLabel,
-  ownerRows,
-  ownerTurns,
-} from "../../features/agents/owner-view";
+import { ownerLabel, ownerTurns } from "../../features/agents/owner-view";
 import type { TranscriptTurn } from "../../features/agents/activity-transcript";
 import {
   EACH_TURN,
@@ -1865,12 +1861,15 @@ export class CodexRuntime {
   conversationVersion = (agent: AgentKey) =>
     this.inventoryVersions.get(agent) ?? 0;
   /** The last observed bindings, most recently used first. */
-  conversations(agent: AgentKey): SavedConversation[] {
+  conversations(
+    agent: AgentKey,
+    observed?: Map<string, boolean>,
+  ): SavedConversation[] {
     if (this.inventories.has(agent)) {
       const rows = this.inventories.get(agent);
       return rows
-        ? this.withHeldConversations(agent, rows)
-        : this.localConversations(agent);
+        ? this.withHeldConversations(agent, rows, observed)
+        : this.localConversations(agent, observed);
     }
     if (this.execution) {
       const scope = this.reads(agent)?.scope;
@@ -1890,23 +1889,28 @@ export class CodexRuntime {
             );
           })
           .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-        const conversations = this.withHeldConversations(agent, remote);
+        const conversations = this.withHeldConversations(
+          agent,
+          remote,
+          observed,
+        );
         if (conversations.length) return conversations;
       }
     }
-    return this.localConversations(agent);
+    return this.localConversations(agent, observed);
   }
   private withHeldConversations(
     agent: AgentKey,
     saved: readonly SavedConversation[],
+    observed?: Map<string, boolean>,
   ) {
     const held = [...this.remote.values()]
       .filter((entry) => entry.agent === agent)
-      .flatMap((entry) => entry.runtime.conversations(agent));
+      .flatMap((entry) => entry.runtime.conversations(agent, observed));
     const rows = [
       ...new Map([...saved, ...held].map((row) => [row.key, row])).values(),
     ].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-    return this.visibleRows(agent, rows);
+    return this.visibleRows(agent, rows, observed);
   }
   mayRestartForBaseInstructions(agent: AgentKey, scope: string) {
     return Object.values(this.localBindings(agent, scope)).some(
@@ -1920,18 +1924,27 @@ export class CodexRuntime {
       (scope === undefined ? {} : this.load(this.storageKey(scope, agent)))
     );
   }
-  private localConversations(agent: AgentKey) {
+  private localConversations(agent: AgentKey, observed?: Map<string, boolean>) {
     return this.visibleRows(
       agent,
       this.savedRows(agent, this.localBindings(agent)),
+      observed,
     );
   }
-  private visibleRows(agent: AgentKey, rows: readonly SavedConversation[]) {
+  private visibleRows(
+    agent: AgentKey,
+    rows: readonly SavedConversation[],
+    observed?: Map<string, boolean>,
+  ) {
     const reads = this.reads(agent);
-    return ownerRows(rows, reads).map((row) => ({
-      ...row,
-      ...ownerLabel(reads, row.channelId),
-    }));
+    return rows.flatMap((row) => {
+      const readable =
+        observed?.get(row.channelId) ??
+        reads?.ownerReadable(row.channelId) === true;
+      if (!row.community) observed?.set(row.channelId, readable);
+      if (!readable && !row.community) return [];
+      return [{ ...row, ...(readable && reads?.channelLabel(row.channelId)) }];
+    });
   }
   private savedRows(agent: AgentKey, saved: Record<string, Saved>) {
     return Object.entries(saved)
