@@ -175,8 +175,16 @@ export function WorkingDocsCommunity({
     [destination],
   );
   const searchRef = useRef<HTMLElement>(null);
-  const { collection, loading, error, showRefresh, load, changed, remove } =
-    useDocsCollection(workspace);
+  const {
+    collection,
+    loading,
+    error,
+    showRefresh,
+    load,
+    changed,
+    remove,
+    indexedDoc,
+  } = useDocsCollection(workspace);
   const [query, setQuery] = useState(destination?.query ?? "");
   const [trash, setTrash] = useState(destination?.trash ?? false);
   const trashTitles = useTrashTitles(workspace, collection.docs, trash);
@@ -206,19 +214,19 @@ export function WorkingDocsCommunity({
   const drafts = useRef(new Map<string, NewDraft>());
   const createdDrafts = useRef(new Map<string, DocAddress>());
   const newDocHandoffs = useRef(new Map<string, CreatedDoc>());
-  const [opened, setOpened] = useState<DocAddress[]>(() =>
-    initial ? [initial] : [],
-  );
+  const [opened, setOpened] = useState<
+    (DocAddress & { fromIndex?: boolean })[]
+  >(() => (initial ? [initial] : []));
   const [selected, setSelected] = useState(
     initial ? docKey(initial) : "browse",
   );
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
-  const reveal = useCallback((address: DocAddress) => {
+  const reveal = useCallback((address: DocAddress, fromIndex = false) => {
     setOpened((old) =>
       old.some((item) => docKey(item) === docKey(address))
         ? old
-        : [...old, { id: address.id, channel: address.channel }],
+        : [...old, { ...docAddress(address), fromIndex }],
     );
     setSelected(docKey(address));
   }, []);
@@ -242,8 +250,11 @@ export function WorkingDocsCommunity({
     },
     [navigator, request],
   );
-  const open = (address: DocAddress, replace = false) => {
-    reveal(address);
+  const open = (
+    address: DocAddress,
+    { replace = false, fromIndex = false } = {},
+  ) => {
+    reveal(address, fromIndex);
     visit(
       {
         view: "doc",
@@ -346,7 +357,7 @@ export function WorkingDocsCommunity({
         },
         browse,
         entries: visible,
-        open,
+        open: (doc) => open(doc, { fromIndex: true }),
         items: [
           ...opened.map((address) => {
             const key = docKey(address);
@@ -358,6 +369,7 @@ export function WorkingDocsCommunity({
                 <DocDocument
                   address={address}
                   created={newDocHandoffs.current.get(key)}
+                  indexedDoc={address.fromIndex ? indexedDoc : undefined}
                   workspace={workspace}
                   active={selected === key}
                   view={
@@ -412,7 +424,7 @@ export function WorkingDocsCommunity({
                   changed(doc);
                   if (selectedRef.current === `new:${draft.id}`) {
                     newDocHandoffs.current.set(docKey(doc), created);
-                    open(doc, true);
+                    open(doc, { replace: true });
                   }
                 }}
               />

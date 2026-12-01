@@ -14,6 +14,7 @@ import {
   docTag,
   parseDoc,
   type Doc,
+  type DocAddress,
 } from "./model";
 import type { DocsPage, DocsWorkspace } from "./workspace";
 import { useLiveUpdatesInterrupted } from "./live-updates";
@@ -244,7 +245,32 @@ export function useDocsCollection(workspace: DocsWorkspace) {
     !error &&
     (needsRefresh ||
       (liveInterrupted && (!loading || collection.docs.length > 0)));
-  return { collection, loading, error, showRefresh, load, changed, remove };
+  const indexedDoc = (address: DocAddress) => {
+    // A live hint may have arrived before the reader subscribed. Let its
+    // initial read catch up if the index is still reconciling or missed updates.
+    if (
+      loading ||
+      error ||
+      needsRefresh ||
+      liveInterrupted ||
+      reading.current ||
+      queued.current.has(address.channel) ||
+      revoked.current.has(address.channel) ||
+      !workspace.session.channels.get?.(address.channel)
+    )
+      return;
+    return current.current.docs.find((doc) => docKey(doc) === docKey(address));
+  };
+  return {
+    collection,
+    loading,
+    error,
+    showRefresh,
+    load,
+    changed,
+    remove,
+    indexedDoc,
+  };
 }
 
 /** Resolve retained titles only when browsing Trash, in batches of exact revision IDs. */

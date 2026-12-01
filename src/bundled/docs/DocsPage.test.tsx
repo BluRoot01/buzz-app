@@ -2,10 +2,14 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { composerDOMFixture } from "../../features/messages/composer-testing";
 import { ReadError } from "../../features/relay/errors";
 import { eventDto } from "../../features/relay/events";
+import { DOC_KIND } from "./model";
 import { advance, gate, render, workspaceFixture } from "./ui-testing";
 import { WorkingDocsCommunity } from "./WorkingDocsPage";
+
+composerDOMFixture();
 
 it.each([false, true])(
   "keeps New doc available while loading the collection (slow: %s)",
@@ -111,12 +115,46 @@ it("quietly offers refresh when a live doc update cannot be read", async () => {
   expect(refresh()).toBeNull();
 });
 
-it("lists all readable docs together with last-editor attribution and searches across creators", async () => {
-  const f = await workspaceFixture();
+it("opens the current revision while the index is reconciling a live edit", async () => {
+  const f = await workspaceFixture({ live: true });
+  const doc = f.seed("Research plan", "Original body");
+  render(<WorkingDocsCommunity workspace={f.workspace} />);
+  const row = await screen.findByRole("link", { name: doc.title });
+  const updated = await f.edit(f.carl, doc, {
+    title: "Revised plan",
+    markdown: "Updated body",
+  });
+  const pending = gate();
+  const reconcile = f.workspace.reconcile;
+  vi.spyOn(f.workspace, "reconcile").mockImplementationOnce(async (...args) => {
+    await pending.promise;
+    return reconcile(...args);
+  });
+  try {
+    await act(async () => f.deliver(eventDto(updated)));
+    fireEvent.click(row);
+    expect(
+      await screen.findByRole("article", { name: "Revised plan" }),
+    ).toBeVisible();
+  } finally {
+    await act(async () => pending.release());
+  }
+});
+
+it("lists and searches readable docs across creators and opens them without re-reading the body", async () => {
+  const authority = gate();
+  const f = await workspaceFixture({ live: true }, (session) => ({
+    ...session,
+    snapshotRead: async (filters, options) => {
+      if (filters.some((filter) => filter.kinds?.includes(39001)))
+        await authority.promise;
+      return session.snapshotRead?.(filters, options) ?? [];
+    },
+  }));
   const mine = f.seed("My plan", "Updated by my agent");
   await f.edit(f.carl, mine, { title: mine.title, markdown: mine.markdown });
   const agent = f.seed("Agent outline", "Updated by a human");
-  const other = f.seed("Research plan", "A shared document");
+  const other = f.seed("Research plan", "## A shared document");
   const privateDoc = f.seed("Private plan", "Private content");
   const agentStorage = f.channels.get(agent.channel);
   const sharedStorage = f.channels.get(other.channel);
@@ -148,13 +186,33 @@ it("lists all readable docs together with last-editor attribution and searches a
   expect(list.getByRole("link", { name: other.title })).toBeVisible();
   expect(list.queryByRole("link", { name: agent.title })).toBeNull();
 
-  fireEvent.click(list.getByRole("link", { name: other.title }));
-  const article = await screen.findByRole("article", { name: other.title });
-  const mode = await within(article).findByRole("combobox", {
-    name: "Doc mode",
-  });
+  const queryCount = f.queries.length;
+  try {
+    fireEvent.click(list.getByRole("link", { name: other.title }));
+    const article = screen.getByRole("article", { name: other.title });
+    expect(
+      within(article).getByRole("heading", { name: "A shared document" }),
+    ).toBeVisible();
+    expect(
+      within(article).getByRole("combobox", { name: "Doc mode" }),
+    ).toBeDisabled();
+  } finally {
+    await act(async () => authority.release());
+  }
+  const article = within(screen.getByRole("article", { name: other.title }));
+  const mode = article.getByRole("combobox", { name: "Doc mode" });
   expect(mode).toBeDisabled();
   expect(mode).toHaveTextContent("Viewing");
+  expect(article.getByRole("group", { name: "Doc mode" })).toHaveAttribute(
+    "aria-description",
+    "You have read-only access.",
+  );
+  expect(
+    f.queries
+      .slice(queryCount)
+      .flat()
+      .some((filter) => filter.kinds?.includes(DOC_KIND)),
+  ).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Back to docs" }));
   expect(screen.getByRole("searchbox")).toHaveValue("plan");
 });
