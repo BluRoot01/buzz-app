@@ -287,4 +287,14 @@ export function revealSetting(entry: SettingSearchEntry) {
   );
   if (!control) row.tabIndex = -1;
   (control ?? row).focus({ preventScroll: true });
+  // Mark where a pointer selection landed; keyboard focus may not show a ring.
+  if (!target) return;
+  row.classList.remove("settings-search-highlight");
+  void row.offsetWidth;
+  row.classList.add("settings-search-highlight");
+  row.addEventListener(
+    "animationend",
+    () => row.classList.remove("settings-search-highlight"),
+    { once: true },
+  );
 }

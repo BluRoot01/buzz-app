@@ -2001,6 +2001,7 @@ export function Settings({
                 groups={groups}
                 shortcutBindings={shortcutBindings}
                 onSection={(id) => {
+                  setSearchLanding(undefined);
                   if (onSection) onSection(id);
                   else setSelected(id);
                 }}
@@ -2037,6 +2038,7 @@ export function Settings({
                         aria-current={selected === id ? "page" : undefined}
                         onClick={(event) => {
                           event.currentTarget.focus();
+                          setSearchLanding(undefined);
                           if (onSection) onSection(id);
                           else setSelected(id);
                         }}

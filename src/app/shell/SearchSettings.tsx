@@ -5,6 +5,7 @@ import type { AppServices } from "../services";
 import type { SearchDestination, SearchGroup } from "./SearchChoices";
 import { MatchRank, matchName, matchRank } from "../../features/search/match";
 import { settingsSections } from "../settings-sections";
+import { revealSetting, settingSearchEntries } from "../settings-search";
 import { PreferenceRow } from "../../shared/design-system/ui/PreferenceRow";
 import { SwitchPreferenceRow } from "../../shared/design-system/ui/SwitchPreferenceRow";
 import { Switch } from "../../shared/design-system/ui/Switch";
@@ -181,30 +182,10 @@ export function useSearchSettings({
           void navigation
             .open({ version: 1, kind: "settings", section })
             .then((result) => {
-              if (result.status !== "opened") return;
-              const target = document.getElementById(`setting-${entry.id}`);
-              const row =
-                target?.closest<HTMLElement>(".buzz-preference-row") ??
-                document.getElementById("setting-delivery");
-              if (
-                !row ||
-                row.closest('[hidden], [inert], [aria-hidden="true"]')
-              )
-                return;
-              row.scrollIntoView({ block: "center", behavior: "instant" });
-              const control = row.querySelector<HTMLElement>(
-                '[role="switch"]:not([aria-disabled="true"]), [role="combobox"]:not([aria-disabled="true"]), button:not(:disabled), input:not(:disabled)',
+              const setting = settingSearchEntries.find(
+                ({ id }) => id === `setting-${entry.id}`,
               );
-              if (!control) row.tabIndex = -1;
-              (control ?? row).focus({ preventScroll: true });
-              row.classList.remove("settings-search-highlight");
-              void row.offsetWidth;
-              row.classList.add("settings-search-highlight");
-              row.addEventListener(
-                "animationend",
-                () => row.classList.remove("settings-search-highlight"),
-                { once: true },
-              );
+              if (result.status === "opened" && setting) revealSetting(setting);
             });
         },
       },
