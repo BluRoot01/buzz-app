@@ -288,7 +288,9 @@ test("a deletion removes its message, now and from pages read later, only by del
   const moderated = message(author, "crew", "Moderated quartz", now - 10);
   const kept = message(author, "lab", "Kept quartz", now - 10);
   const older = message(author, "crew", "Older quartz", 1_700_000_000);
+  const removed = message(author, "crew", "Removed quartz", now - 10);
   const stranger = keypair();
+  const moderator = keypair();
   const deletions = [
     signed(author, {
       kind: 5,
@@ -320,6 +322,16 @@ test("a deletion removes its message, now and from pages read later, only by del
         ["e", moderated.id],
       ],
     }),
+    // A moderator's removal, which the relay authorized for its channel.
+    signed(moderator, {
+      kind: 9005,
+      content: "",
+      created_at: now,
+      tags: [
+        ["h", "crew"],
+        ["e", removed.id],
+      ],
+    }),
     // Neither the author's nor naming a message kind: it removes nothing.
     signed(stranger, {
       kind: 5,
@@ -336,6 +348,7 @@ test("a deletion removes its message, now and from pages read later, only by del
     moderated,
     kept,
     older,
+    removed,
     ...deletions,
   ]);
   const found = () =>
@@ -351,11 +364,11 @@ test("a deletion removes its message, now and from pages read later, only by del
   await owner.session.read([{ kinds: [5, 9005], limit: 10 }]);
   await vi.advanceTimersByTimeAsync(0);
   expect(found()).toEqual(["Kept quartz"]);
-  // The app received the older message with its deletion, then a page of
-  // history brings it again.
+  // The app received the older message and a moderator-removed one with
+  // their deletions, then a page of history brings them again.
   await owner.session.read([
-    { ids: [older.id], limit: 1 },
-    { kinds: [5], "#e": [older.id], limit: 1 },
+    { ids: [older.id, removed.id], limit: 2 },
+    { kinds: [5, 9005], "#e": [older.id, removed.id], limit: 2 },
   ]);
   await vi.advanceTimersByTimeAsync(0);
   expect(found()).toEqual(["Kept quartz"]);
@@ -367,18 +380,18 @@ test("a deletion removes its message, now and from pages read later, only by del
   dispose.push(reader.dispose);
   await vi.advanceTimersByTimeAsync(1000);
   expect(found()).toEqual(["Kept quartz"]);
-  // Nor can a relay search hit held by Finder.
-  sync.remember([
-    {
-      id: older.id,
+  // Nor can a relay search hit held by Finder, even one a moderator removed.
+  sync.remember(
+    [older, removed].map((event) => ({
+      id: event.id,
       channelId: "crew",
       authorId: author.pubkey,
-      createdAt: older.created_at,
+      createdAt: event.created_at,
       author: "Sam",
       place: "#crew",
-      text: older.content,
-    },
-  ]);
+      text: event.content,
+    })),
+  );
   expect(found()).toEqual(["Kept quartz"]);
 });
 

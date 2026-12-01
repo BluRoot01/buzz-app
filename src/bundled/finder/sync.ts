@@ -243,7 +243,8 @@ export function startFinderSync({
     events: ReadonlyMap<string, EventData> = new Map(),
   ) => {
     if (signal.aborted || !added.length) return;
-    // Relay hits carry no event; judge them as their author's message.
+    // Relay hits carry no event; judge them as their author's message in
+    // their channel, so a moderator's removal there applies too.
     const eventOf = (doc: FinderDoc): EventData => {
       const event = events.get(doc.id);
       return {
@@ -252,7 +253,7 @@ export function startFinderSync({
         pubkey: event?.pubkey ?? doc.authorId,
         created_at: doc.createdAt,
         content: "",
-        tags: event?.tags ?? [],
+        tags: event?.tags ?? [["h", doc.channelId]],
       };
     };
     // The search hook has no thread root. Keep fuller observed documents.

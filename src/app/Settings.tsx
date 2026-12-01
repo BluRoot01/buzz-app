@@ -322,7 +322,7 @@ function accessMessage(plugin: PluginInfo, state: AdminAccessState) {
       return "Access is unavailable in this build or on this relay.";
     case "denied":
       return plugin.manifest.id === "buzz.moderation"
-        ? "Select a community where you’re an owner or admin."
+        ? "Select a community where you’re an owner, admin or moderator."
         : "Select a community on a relay where you have staff access.";
   }
 }

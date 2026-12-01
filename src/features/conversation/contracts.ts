@@ -277,6 +277,9 @@ export type MessageAction = Readonly<{
   title: string;
   icon?: ComponentType;
   matches(message: ChannelMessage, session: RelaySession): boolean;
+  /** Hears changes that can flip `matches` for messages already shown, such
+   * as a roster finishing loading, so the host filters its rows again. */
+  subscribe?(listener: () => void): () => void;
   /** `menu` mounts inside the menu. `toolbar` uses a host icon button.
    * Without a placement, the host adds a menu entry that opens the component. */
   placement?: "menu" | "toolbar";
