@@ -167,11 +167,13 @@ function setup({ archived = [] as string[] } = {}) {
       notifyOutbox();
     }),
   };
+  const sidebarPreferences = { setStar: vi.fn(async () => []) };
   const session = {
     viewer: "f".repeat(64),
     directMessages,
     messages,
     outbox,
+    sidebarPreferences,
     channels: {
       list: () => channels,
       subscribeList: () => () => {},
@@ -244,9 +246,15 @@ function setup({ archived = [] as string[] } = {}) {
       signal: new AbortController().signal,
     }),
   });
-  const page = (visit?: PageNavigation, to?: string, at = Date.now()) => (
+  const page = (
+    visit?: PageNavigation,
+    to?: string,
+    at = Date.now(),
+    starred?: boolean,
+  ) => (
     <NewMessage
       intent={to ? { to, at } : undefined}
+      starred={starred}
       channels={channels.channels}
       host={
         {
@@ -268,8 +276,13 @@ function setup({ archived = [] as string[] } = {}) {
       onStarted={onStarted}
     />
   );
-  const mount = (visit?: PageNavigation, to?: string, at?: number) => {
-    const view = render(page(visit, to, at));
+  const mount = (
+    visit?: PageNavigation,
+    to?: string,
+    at?: number,
+    starred?: boolean,
+  ) => {
+    const view = render(page(visit, to, at, starred));
     return {
       ...view,
       readdress: (next: string, nextAt: number) =>
@@ -283,6 +296,7 @@ function setup({ archived = [] as string[] } = {}) {
     directMessages,
     messages,
     outbox,
+    sidebarPreferences,
     onOpenThread,
     onStarted,
     mount,
@@ -648,14 +662,20 @@ it("orders typed matches by exact name, earlier choice, relationship, then usage
   );
 });
 
-it("matches accented names the way the directory finds them", async () => {
+it("matches accented names and handles the way the directory finds them", async () => {
   const t = setup();
   const jose = { pubkey: "a".repeat(64), name: "José" };
   const joseph = { pubkey: "b".repeat(64), name: "Joseph" };
   const paros = { pubkey: "c".repeat(64), name: "ΠΑΡΟΣ" };
   const parosKostas = { pubkey: "d".repeat(64), name: "παρος Κώστας" };
+  // The relay also finds people by their profile handle.
+  const handled = {
+    pubkey: "e".repeat(64),
+    name: "J. S.",
+    username: "josesmith",
+  };
   t.directMessages.people.mockResolvedValue({
-    people: [joseph, jose, parosKostas, paros],
+    people: [joseph, jose, parosKostas, paros, handled],
     hasMore: false,
   });
   t.mount();
@@ -666,7 +686,7 @@ it("matches accented names the way the directory finds them", async () => {
       screen
         .getAllByRole("option")
         .map((row) => row.getAttribute("aria-label")),
-    ).toEqual(["José", "Joseph"]),
+    ).toEqual(["José", "Joseph", "J. S."]),
   );
   expect(
     screen.getByRole("option", { name: "José" }).querySelector("mark"),
@@ -1048,6 +1068,19 @@ it("addresses the draft to the person it was opened from, creating the DM only o
     true,
   );
   expect(t.messages.send).toHaveBeenCalledOnce();
+});
+
+it("files a message begun from Favorites in Favorites once it is delivered", async () => {
+  const t = setup();
+  t.mount(undefined, undefined, undefined, true);
+  await t.user.click(await screen.findByRole("option", { name: "Person 1" }));
+  await t.user.type(screen.getByRole("textbox"), "Hello");
+  await t.user.click(send());
+  await waitFor(() => expect(t.onStarted).toHaveBeenCalledOnce());
+  expect(t.sidebarPreferences.setStar).toHaveBeenCalledExactlyOnceWith(
+    channel,
+    true,
+  );
 });
 
 it("takes each choice of a person once, so returning keeps later recipients", async () => {

@@ -51,6 +51,36 @@ the accessory stays mounted. Keep the Actions menu beside the title on touch.
 When there is no room for a separate New task button, keep New task in the
 menu.
 
+## Inline panel sheets
+
+[LayerReader](../../features/messages/LayerReader.tsx) opens a panel from a
+conversation or thread in the shared [ComposerSheet](../../features/messages/ComposerSheet.tsx)
+when the view has a composer. A view without a composer uses a centered dialog.
+The host owns the outer surface and the sheet's fixed header, including
+**Move to side panel** and **Close**.
+
+- Keep the item's title, metadata, and actions in the scrolling body. Preserve
+  their established order when adding inline support. In Docs, **Share** stays
+  in the editing row. In GitHub, repository metadata comes before the item title.
+- For a built-in panel whose content should scroll under the header, use the
+  [PanelHeading helper](../../features/panels/PanelHeading.tsx) when
+  `usePanelHeading()` returns true. Put the heading and its top inset inside
+  the scroller. Use the panel's regular layout in a tab or centered dialog.
+  The sheet provides the inset and scroll blur. Use `withLabel` to show the
+  registered panel name, such as **Docs** or **GitHub**, in the fixed header.
+  [Docs](../../bundled/docs/DocDocument.tsx) shows an editable heading inside
+  the scroller. [GitHub](../../bundled/github/index.tsx) marks the scroll root
+  because metadata and tabs can precede the heading.
+- For edge-to-edge artwork, follow [ProfilePanel](../../bundled/profiles/ProfilePanel.tsx).
+  Its content uses `data-full-bleed` and `ProfileBackdrop` marks the artwork
+  with `panelArtwork` so the shared header handles the transition as it scrolls.
+- When changing an inline panel, check it before and after scrolling, then use
+  **Move to side panel** and check the tab presentation. Start with
+  [inline-openings.spec.mjs](../../../tests/browser/inline-openings.spec.mjs)
+  and the panel's own tests.
+
+External plugins use the [panel API in the authoring guide](../../../docs/plugin-authoring-guide.md#ui).
+
 ## Colour structure
 
 | Layer | Example | Used by |

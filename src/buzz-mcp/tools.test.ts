@@ -811,6 +811,37 @@ it("tags a member by the names the relay verified, ahead of names people gave th
   expect(published.at(-1)?.tags).toContainEqual(["p", bob]);
 });
 
+it("prints the verified handle a key lookup finds when the host learns the relay's key lazily", async () => {
+  const relay = keypair();
+  const { client } = fake([
+    members,
+    profile(alice, "Alice Canonical"),
+    // Bob, who has no verified username, displays Alice's handle.
+    profile(bob, "asmith"),
+    event({ id: root }),
+    eventDto(
+      signed(relay, {
+        kind: 30382,
+        content: "",
+        created_at: 100,
+        tags: [
+          ["d", alice],
+          ["p", alice],
+          ["active", "true"],
+          ["issuer_label", "Example"],
+          ["verified_at", "100"],
+          ["display_name", "Alice Canonical"],
+          ["username", "asmith"],
+        ],
+      }),
+    ),
+  ]);
+  const lazy = { ...client, relayAuthorLookup: async () => relay.pubkey };
+  expect(await callTool(lazy, {}, "users", { ids: [alice, bob] })).toBe(
+    [`${alice} "Alice Canonical" @asmith`, `${bob} "asmith"`].join("\n"),
+  );
+});
+
 it("replies to a message inside a thread at the thread's root, and posts a file's text and attachments", async () => {
   const { client, published } = fake(community);
   await callTool(client, { channel: "chan", root }, "send", {
@@ -1649,7 +1680,7 @@ it("refuses search arguments it cannot apply, saying how to fix them", async () 
   expect(
     vi
       .mocked(client.query)
-      .mock.calls.flat(2)
+      .mock.calls.flatMap(([filters]) => filters)
       .some((filter) => (filter.kinds as number[]).includes(9)),
   ).toBe(false);
   await expect(search(client, { q: "zebra", in: "c3" })).resolves.toBe(
@@ -4291,9 +4322,13 @@ it("finds a user by a verified full name that differs from their profile name", 
   expect(client.searchProfiles).toHaveBeenCalledWith("jordan rivera", 100);
   expect(found).toBe(
     [
-      `${alice} "Alice Smith" (verified: Jordan Rivera)`,
-      `${carol} (verified: Casey Quinn)`,
+      `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
+      `${carol} (verified: Casey Quinn) @cquinn`,
     ].join("\n"),
+  );
+  // Searching by the handle itself finds its holder's key and handle.
+  expect(await callTool(client, {}, "users", { q: "jrivera" })).toContain(
+    `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
   );
 });
 
@@ -4307,8 +4342,8 @@ it("learns the relay's key only when a people search needs it", async () => {
   const found = await callTool(lazy, {}, "users", { q: "Jordan Rivera" });
   expect(found).toBe(
     [
-      `${alice} "Alice Smith" (verified: Jordan Rivera)`,
-      `${carol} (verified: Casey Quinn)`,
+      `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
+      `${carol} (verified: Casey Quinn) @cquinn`,
     ].join("\n"),
   );
 });
@@ -4400,8 +4435,8 @@ it("keeps the people the search found when reading verified names fails, but nam
   const found = await callTool(client, {}, "users", { q: "Jordan Rivera" });
   expect(found).toBe(
     [
-      `${alice} "Alice Smith" (verified: Jordan Rivera)`,
-      `${carol} (verified: Casey Quinn)`,
+      `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
+      `${carol} (verified: Casey Quinn) @cquinn`,
     ].join("\n"),
   );
   await expect(
@@ -4419,7 +4454,7 @@ it("keeps the community's order for a person it found with no profile", async ()
   ]);
   const found = await callTool(client, {}, "users", { q: "q" });
   expect(found).toBe(
-    `${carol} (verified: Casey Quinn)\n${alice} "Alice Smith" (verified: Jordan Rivera)`,
+    `${carol} (verified: Casey Quinn) @cquinn\n${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
   );
 });
 
@@ -4550,16 +4585,26 @@ it("reads no archive list signed by a contact key alone", async () => {
   ]);
 });
 
-it("goes on without an archive list held open", async () => {
+it("goes on without an archive list or verified names held open", async () => {
   vi.useFakeTimers();
   try {
-    const client = archivedPeople();
-    const query = client.query;
-    client.query = vi.fn((filters: readonly Filter[]) =>
-      (filters[0]?.kinds as number[] | undefined)?.includes(13535)
-        ? new Promise<never>(() => {})
-        : query(filters),
-    );
+    const base = archivedPeople();
+    const query = base.query;
+    const verifiedReads: AbortSignal[] = [];
+    const client = {
+      ...base,
+      relayAuthor: base.signingAuthority,
+      query: vi.fn(
+        (filters: readonly Filter[], options?: { signal?: AbortSignal }) => {
+          const kinds = filters[0]?.kinds as number[] | undefined;
+          if (kinds?.includes(30382) && options?.signal)
+            verifiedReads.push(options.signal);
+          return kinds?.some((kind) => kind === 13535 || kind === 30382)
+            ? new Promise<never>(() => {})
+            : query(filters);
+        },
+      ),
+    };
     const warning =
       "warning: the relay's archive list could not be read, so archived identities are not left out or marked.";
     const byId = callTool(client, {}, "users", { ids: [bob] });
@@ -4569,7 +4614,12 @@ it("goes on without an archive list held open", async () => {
     expect(client.query).toHaveBeenCalledWith([
       { kinds: [0], authors: [bob], limit: 1 },
     ]);
-    await vi.advanceTimersByTimeAsync(5000);
+    // Both lookups start a verified read, and each is stopped at the deadline.
+    expect(verifiedReads).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(verifiedReads.some((read) => read.aborted)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(verifiedReads.every((read) => read.aborted)).toBe(true);
     expect(await byId).toBe(`${bob} "Bob"\n${warning}`);
     expect(await search).toBe(
       `${alice} "Alice Smith"\n${bob} "Bob"\n${warning}`,

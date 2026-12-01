@@ -9,7 +9,10 @@ import { deletionApplies } from "../../features/relay/fold";
 import { readErrorKind } from "../../features/relay/errors";
 import type { RelaySession } from "../../features/relay/session";
 import { threadReference } from "../../features/relay/thread-reference";
-import type { FinderCorpus, FinderDoc } from "./corpus.ts";
+import type {
+  FinderCorpus,
+  FinderDoc,
+} from "../../features/search/fuzzy/corpus.ts";
 
 const KINDS = [9, 40002];
 const DAYS = 90;
@@ -275,9 +278,13 @@ export function startFinderSync({
       if (!KINDS.includes(event.kind) || (!older && event.created_at < since))
         continue;
       if (docs.has(event.id) || deleted(event)) continue;
+      if (event.pubkey === viewer) {
+        const rootId = threadReference(event)?.rootId;
+        if (rootId) roots.add(rootId);
+      }
+      const channelId = event.tags.find(([name]) => name === "h")?.[1] ?? "";
+      if (!relevant(channelId)) continue;
       const doc = docOf(event);
-      if (event.pubkey === viewer && doc.threadRootId)
-        roots.add(doc.threadRootId);
       added.push(doc);
       byId.set(event.id, event);
     }
