@@ -61,12 +61,15 @@ test("table SQL runs in a worker the deadline stops, and the next call still wor
     description: JSON.stringify({
       ...result.ms,
       longestGap: result.longestGap,
+      tickCount: result.tickCount,
     }),
   });
   expect(result.groups).toBe(7);
   expect(result.runaway).toMatch(/ran longer than 5 seconds and was stopped/);
   expect(result.ms.runaway).toBeLessThan(8_000);
-  // A 50 ms timer never waited long behind the SQL.
+  // A 50 ms timer kept firing throughout the SQL's 5 s and never waited
+  // long behind it.
+  expect(result.tickCount).toBeGreaterThan(50);
   expect(result.longestGap).toBeLessThan(500);
   // The saved change, and nothing of the runaway insert.
   expect(result.after).toEqual([{ n: 85 }]);

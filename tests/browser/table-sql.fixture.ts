@@ -37,12 +37,19 @@ async function run() {
   );
   const saved = changed.value.bytes;
   // The page keeps running its own timers while the runaway SQL runs.
+  // Each gap is measured up to the SQL's end too, so a page that froze
+  // throughout shows one long gap rather than none.
   let last = performance.now();
   let longestGap = 0;
-  const ticks = setInterval(() => {
+  let tickCount = 0;
+  const tick = () => {
     const now = performance.now();
     longestGap = Math.max(longestGap, now - last);
     last = now;
+  };
+  const ticks = setInterval(() => {
+    tickCount += 1;
+    tick();
   }, 50);
   const runaway = await timed(() =>
     runTableSql(webTableWorker, {
@@ -54,6 +61,7 @@ async function run() {
       (error: Error) => error.message,
     ),
   );
+  tick();
   clearInterval(ticks);
   const after = await timed(() =>
     runTableSql(webTableWorker, {
@@ -72,6 +80,7 @@ async function run() {
       after: after.ms,
     },
     longestGap: Math.round(longestGap),
+    tickCount,
     groups: queried.value.rows.length,
     runaway: runaway.value,
     after: after.value.rows,
