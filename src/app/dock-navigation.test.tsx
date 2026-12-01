@@ -17,6 +17,7 @@ import { getPublicKey } from "nostr-tools";
 import { App } from "./App";
 import { createServices, type AppServices } from "./services";
 import type { OpenTarget } from "../features/navigation/targets";
+import { HISTORY_CAPACITY } from "../features/navigation/history";
 import { matchesEvent } from "../features/relay/projection";
 import { bounds, message, metadata, roster } from "../features/relay/testing";
 import type { ReadFilter } from "../features/relay/events";
@@ -1069,6 +1070,79 @@ it("closing Settings over Join Community over a plain return's inline thread off
     expect(app.navigation.snapshot().entry.target).toMatchObject(inline),
   );
   expect(app.navigation.snapshot().entry.target.kind).toBe("conversation");
+  expect(claim.seen).toHaveLength(offers);
+  stop();
+});
+
+const personalSettings: OpenTarget = {
+  version: 1,
+  kind: "settings",
+  section: "appearance",
+  scope: null,
+};
+async function closeSettings(app: AppServices) {
+  await screen.findByRole("dialog", { name: "Settings" });
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull(),
+  );
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target.kind).toBe("conversation"),
+  );
+}
+
+it("closing Personal Settings behind a community's returns to a plain return's inline visit", async () => {
+  const { app, offers, inline, stop } = await inlinePlainReturn();
+  const thread = app.navigation.snapshot().entry.id;
+  act(() => {
+    void app.navigation.open(personalSettings, { focus: "preserve" });
+  });
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).toEqual(personalSettings),
+  );
+  act(() => {
+    void app.navigation.open(
+      { ...personalSettings, scope: scope() },
+      { focus: "preserve" },
+    );
+  });
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).toMatchObject({
+      scope: scope(),
+    }),
+  );
+  act(() => app.navigation.back());
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).toEqual(personalSettings),
+  );
+  await closeSettings(app);
+  await opened(app, inline);
+  expect(app.navigation.snapshot().entry.id).toBe(thread);
+  expect(claim.seen).toHaveLength(offers);
+  stop();
+});
+
+it("closing Settings after its sections pushed a plain return's visit out of history shows the thread, offering the link to no page", async () => {
+  const { app, offers, inline, stop } = await inlinePlainReturn();
+  const thread = app.navigation.snapshot().entry.id;
+  act(() => {
+    for (let visit = 0; visit <= HISTORY_CAPACITY; visit++)
+      void app.navigation.open(
+        { ...personalSettings, section: visit % 2 ? "identity" : "appearance" },
+        { focus: "preserve" },
+      );
+  });
+  await waitFor(() =>
+    expect(app.navigation.snapshot().retainedVisits).not.toContain(thread),
+  );
+  await closeSettings(app);
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).toEqual(inline),
+  );
+  expect(app.navigation.snapshot().entry.id).not.toBe(thread);
+  expect(screen.queryByText("Claimed destination")).toBeNull();
   expect(claim.seen).toHaveLength(offers);
   stop();
 });

@@ -60,8 +60,18 @@ export interface NavigationHistory {
   /** Normalize this visit's resolved destination without creating another visit. */
   resolve(target: OpenTarget): void;
   replace(target: OpenTarget): void;
-  /** Explicit dismissal retires visits; traversal alone never retires one. */
-  dismiss(visits: DismissedVisits, fallback: OpenTarget): void;
+  /**
+   * Explicit dismissal retires visits; traversal alone never retires one.
+   * Closing the current visit returns to the first visit that survives
+   * behind it when that is the `fallback` place, or the visit `beneath` names
+   * by ID; otherwise the fallback replaces the current visit. Returns whether
+   * it returns to `beneath`.
+   */
+  dismiss(
+    visits: DismissedVisits,
+    fallback: OpenTarget,
+    beneath?: string,
+  ): boolean;
   back(): void;
   forward(): void;
   returnTo(entryId: string): boolean;
@@ -145,19 +155,26 @@ export function createMemoryHistory(
       entries[index] = navigationEntry(target);
       emit();
     },
-    dismiss(visits, input) {
-      if (disposed || (typeof visits !== "function" && !visits.length)) return;
+    dismiss(visits, input, beneath) {
+      if (disposed || (typeof visits !== "function" && !visits.length))
+        return false;
       const fallback = parseOpenTarget(input);
       const closing = entries.filter(dismissalOf(entries, visits));
       for (const entry of closing) dismissed.add(entry.id);
+      let returned = false;
       if (dismissed.has(snapshot.current.id)) {
         const previous = adjacent(-1);
         const entry = entries[previous];
-        if (entry && targetKey(entry.target) === targetKey(fallback))
+        returned = !!beneath && entry?.id === beneath;
+        if (
+          entry &&
+          (returned || targetKey(entry.target) === targetKey(fallback))
+        )
           index = previous;
         else entries[index] = navigationEntry(fallback);
       }
       emit();
+      return returned;
     },
     back() {
       const next = adjacent(-1);

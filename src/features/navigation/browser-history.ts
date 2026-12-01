@@ -418,8 +418,9 @@ export function createBrowserHistory(host: Window): NavigationHistory {
     push: (target) => write(target, false),
     resolve: (target) => write(target, true, true),
     replace: (target) => write(target, true),
-    dismiss(visits, input) {
-      if (disposed || (typeof visits !== "function" && !visits.length)) return;
+    dismiss(visits, input, beneath) {
+      if (disposed || (typeof visits !== "function" && !visits.length))
+        return false;
       const fallback = parseOpenTarget(input);
       // A copied opener's target may be out of date, so only its ID names it.
       const observed = [...known].filter(([index]) => !copied.has(index));
@@ -437,20 +438,25 @@ export function createBrowserHistory(host: Window): NavigationHistory {
       if (dismissed.has(stamp.index)) {
         const previous = adjacent(stamp.index, -1);
         const entry = known.get(previous);
-        if (entry && targetKey(entry.target) === targetKey(fallback)) {
+        const named = !!beneath && entry?.id === beneath;
+        if (
+          entry &&
+          (named || targetKey(entry.target) === targetKey(fallback))
+        ) {
           // Retirement can keep changing while this native return is pending.
           // Its pop handler will skip any newly retired destination in turn.
-          if (returning) return;
+          if (returning) return returning === beneath;
           returning = entry.id;
           host.history.go(previous - stamp.index);
-          return;
+          return named;
         }
         // A cold/deep-linked thread has no channel visit beneath it. Replace
         // it with that channel rather than navigating to an unrelated page.
         write(fallback, true);
-        return;
+        return false;
       }
       publish();
+      return false;
     },
     back() {
       const next = adjacent(stamp.index, -1);

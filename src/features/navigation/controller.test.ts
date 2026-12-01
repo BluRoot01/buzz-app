@@ -1178,8 +1178,8 @@ describe("an open's attempt observer", () => {
       messageId: "a".repeat(64),
     };
     const link: OpenTarget = { ...address, messageLink: true };
-    function plainReturn() {
-      const t = setup();
+    function plainReturn(capacity?: number) {
+      const t = setup(capacity);
       void t.navigation.open(link);
       const opener = t.navigation.snapshot().entry;
       void t.navigation.open(draft);
@@ -1330,6 +1330,60 @@ describe("an open's attempt observer", () => {
       expect(history.snapshot().current.target).not.toMatchObject({
         messageLink: true,
       });
+    });
+
+    function inlineReturn(capacity?: number) {
+      const t = plainReturn(capacity);
+      const { messageId: _messageId, ...channel } = address as Extract<
+        OpenTarget,
+        { kind: "conversation" }
+      >;
+      const inline: OpenTarget = {
+        ...channel,
+        inline: "b".repeat(64),
+        inlineMessage: "a".repeat(64),
+      };
+      expect(t.host.resolve(t.navigation.snapshot().attempt, inline)).toBe(
+        true,
+      );
+      return { ...t, inline };
+    }
+
+    it("returns to its visit when a Settings visit ahead of the closing one survives", () => {
+      const { navigation: nav, history, opener, inline } = inlineReturn();
+      // Personal Settings, then a community's, then Back to Personal.
+      void nav.open(settings);
+      void nav.open({
+        ...settings,
+        scope: {
+          viewer: "a".repeat(64),
+          communityOrigin: "https://relay.example",
+        },
+      });
+      nav.back();
+      expect(nav.snapshot().entry.target).toEqual(settings);
+      // As the shell closes Personal Settings only.
+      nav.dismiss(
+        (target) => target.kind === "settings" && target.scope === null,
+        inline,
+      );
+      expect(history.snapshot().current).toBe(opener);
+      expect(nav.snapshot().attempt).toMatchObject({
+        entry: opener,
+        plain: true,
+      });
+    });
+
+    it("closes Settings to its shown place, offering no link, once history no longer holds its visit", () => {
+      const { navigation: nav, history, opener, inline } = inlineReturn(3);
+      // Section switches push the plain return's visit out of the window.
+      for (const section of ["appearance", "identity", "notifications"])
+        void nav.open({ ...settings, section });
+      expect(history.snapshot().retainedVisits).not.toContain(opener.id);
+      nav.dismiss((target) => target.kind === "settings", inline);
+      expect(history.snapshot().current.id).not.toBe(opener.id);
+      expect(history.snapshot().current.target).toEqual(inline);
+      expect(nav.snapshot().attempt.plain).toBeUndefined();
     });
 
     it("closes its inline thread by the thread's own Close", () => {

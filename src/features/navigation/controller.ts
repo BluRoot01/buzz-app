@@ -6,11 +6,10 @@ import {
   withoutJoin,
   type OpenTarget,
 } from "./targets";
-import {
-  dismissalOf,
-  type DismissedVisits,
-  type NavigationEntry,
-  type NavigationHistory,
+import type {
+  DismissedVisits,
+  NavigationEntry,
+  NavigationHistory,
 } from "./history";
 
 /**
@@ -156,15 +155,10 @@ export function createNavigationController(
   // up: background work never replaces content already shown.
   let shown: string | undefined;
   // The plain return on screen, or under Settings and the join dialog. History
-  // holds its link for Back and Forward to replay; it shows `shown`. Closing
-  // the surfaces `over` it returns to the same visit, still plain.
+  // holds its link for Back and Forward to replay; it shows `shown`. A
+  // dismissal that history resolves to this very visit returns there plainly.
   let plainVisit:
-    | {
-        entryId: string;
-        address: OpenTarget;
-        shown: OpenTarget;
-        over: readonly NavigationEntry[];
-      }
+    | { entryId: string; address: OpenTarget; shown: OpenTarget }
     | undefined;
   let ingressRetry: (() => Promise<OpenResult>) | undefined;
   // Visits whose page currently reports nothing worth returning to.
@@ -324,7 +318,6 @@ export function createNavigationController(
         entryId: state.current.id,
         address: state.current.target,
         shown: state.current.target,
-        over: [],
       };
     else if (
       plainVisit &&
@@ -332,14 +325,6 @@ export function createNavigationController(
         !coversWorkspace(state.current.target))
     )
       plainVisit = undefined;
-    else if (plainVisit)
-      plainVisit = {
-        ...plainVisit,
-        over: [
-          ...plainVisit.over.filter(({ id }) => id !== state.current.id),
-          state.current,
-        ],
-      };
     const attempt: OpenAttempt = Object.freeze({
       id: crypto.randomUUID(),
       entry: state.current,
@@ -725,21 +710,17 @@ export function createNavigationController(
             ? (target, id) =>
                 visits(id === covered.entryId ? covered.shown : target, id)
             : visits;
-        const { current } = history.snapshot();
-        const closes = dismissalOf(covered.over, named);
-        if (
-          covered.over.some(({ id }) => id === current.id) &&
-          covered.over.every(closes) &&
-          targetKey(parseOpenTarget(fallback)) === targetKey(covered.shown)
-        ) {
-          // Every surface over the plain return closes back to the place it
-          // showed, so the driver returns to that very visit by the link it
-          // holds. Set before dismissing: a driver may land inside dismiss().
-          returning = { entryId: covered.entryId, plain: true };
-          history.dismiss(named, covered.address);
+        if (targetKey(parseOpenTarget(fallback)) !== targetKey(covered.shown)) {
+          history.dismiss(named, fallback);
           return;
         }
-        history.dismiss(named, fallback);
+        // Closing back to the place the plain return shows. When history
+        // returns to that very visit, its landing stays plain; any other
+        // visit, or the fallback in its place, is an ordinary landing.
+        // Set before dismissing: a driver may land inside dismiss().
+        returning = { entryId: covered.entryId, plain: true };
+        if (!history.dismiss(named, fallback, covered.entryId))
+          returning = undefined;
       });
     },
     retry() {
