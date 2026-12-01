@@ -137,7 +137,7 @@ export async function docsFixture(options: { live?: boolean } = {}) {
             ["name", channel.name],
             [channel.visibility ?? "private"],
             ["join_role", channel.joinRole ?? "member"],
-            ...(channel.type === "system" ? [["hidden"]] : []),
+            ...(channel.type === "dm" ? [["hidden"]] : []),
           ],
         }),
         signed(relay, {

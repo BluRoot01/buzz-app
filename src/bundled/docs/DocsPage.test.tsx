@@ -326,9 +326,9 @@ it("keeps the current revision when a live edit arrives as the reader subscribes
   expect(screen.getByRole("article", { name: "Live plan" })).toBeVisible();
 });
 
-it.each([false, true])(
-  "hides a cached private Doc after losing its membership (channel state returned: %s)",
-  async (returnsState) => {
+it.each(["membership omitted", "membership returned", "made private"] as const)(
+  "hides a cached Doc after losing read access (%s)",
+  async (accessChange) => {
     let sharingAsOwner: NonNullable<RelaySession["snapshotRead"]> | undefined;
     const f = await workspaceFixture({ live: true }, (session) => ({
       ...session,
@@ -345,12 +345,17 @@ it.each([false, true])(
     const storage = f.channels.get(doc.channel);
     if (!storage) throw new Error("Missing fixture storage");
     storage.creator = f.sam.pubkey;
-    storage.roles = { [f.sam.pubkey]: "owner", [f.viewer.pubkey]: "guest" };
+    storage.roles = { [f.sam.pubkey]: "owner" };
+    if (accessChange === "made private") {
+      storage.visibility = "public";
+      storage.joinRole = "guest";
+    } else storage.roles[f.viewer.pubkey] = "guest";
     render(<WorkingDocsCommunity workspace={f.workspace} />);
     const row = await screen.findByRole("link", { name: doc.title });
-    delete storage.roles[f.viewer.pubkey];
+    if (accessChange === "made private") storage.visibility = "private";
+    else delete storage.roles[f.viewer.pubkey];
     storage.updated++;
-    if (returnsState)
+    if (accessChange !== "membership omitted")
       sharingAsOwner = async (filters) =>
         (await f.client(f.sam).query(filters)).map(eventDto);
     fireEvent.click(row);
