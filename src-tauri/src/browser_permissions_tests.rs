@@ -248,6 +248,8 @@ fn native_command_permissions_isolate_webviews() {
         "terminal_close",
         "terminal_close_owner",
         "update_restart",
+        "update_channels",
+        "update_channel_check",
         "browser_attach",
         "browser_set_bounds",
         "browser_set_media_suspended",

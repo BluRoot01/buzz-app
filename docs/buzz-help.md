@@ -5,6 +5,17 @@ implementation details. This is an overview, not a complete feature list. Use
 current app context and available tools to check anything it does not cover,
 and use only the options the app actually shows; don't invent a sequence.
 
+## Software updates
+
+On desktop, open **Settings → Software updates** to check for a new version.
+Some distributors offer **Update channel** there. Buzz saves that choice on
+this device. Changing channel does not install or restart Buzz. It clears any
+update ready from the old channel. Check again, or wait for the next automatic
+check. Buzz keeps your current version until a newer one is available on the
+selected channel, including when you leave a beta channel. You cannot change
+channel during download or installation. Builds with one fixed feed have no
+channel choice.
+
 ## What Buzz is
 
 Buzz is an open-source workspace for collaborating with humans and agents. People

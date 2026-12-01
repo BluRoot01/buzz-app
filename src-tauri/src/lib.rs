@@ -3,6 +3,8 @@ mod archive;
 #[cfg(test)]
 mod build_resources;
 mod federated_identity;
+mod update_channel_config;
+mod update_channels;
 use archive::relay_archive;
 mod browser;
 #[cfg(target_os = "macos")]
@@ -973,6 +975,8 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         terminal_close,
         terminal_close_owner,
         update_restart,
+        update_channels::update_channels,
+        update_channels::update_channel_check,
         sign_out::sign_out,
         sign_out::sign_out_wipe_refusal
     ]
@@ -1308,6 +1312,7 @@ pub fn run() {
     };
     builder
         .manage(clipboard::Clipboard::default())
+        .manage(update_channels::compiled_config())
         .manage(mesh_compute::identity(identity.clone()))
         .manage(MeshHost::default())
         .manage(keep_awake::KeepAwake::default())
