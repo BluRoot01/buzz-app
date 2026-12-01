@@ -81,6 +81,7 @@ declare global {
     fixtureNotify?: (input: NotificationInput) => Promise<boolean>;
     /** Adds or removes the reader's aside in place; undefined follows the route. */
     fixtureAside?: (size: AsideSize | null | undefined) => void;
+    fixtureReplyHold?: (held: boolean) => void;
     fixturePageBroken?: boolean;
     fixtureSidebarWorkIconThrows?: boolean;
     fixtureSidebarRecovery?: boolean;
@@ -593,8 +594,20 @@ export const fixturePlugins: readonly BundledPlugin[] = [
               ? (route.route?.params as PageTabTarget & {
                   trailing?: "none" | "short" | "long";
                   aside?: AsideSize;
+                  hold?: boolean;
                 })
               : undefined;
+          // A page confirming its target holds replies until it releases them.
+          const [replyHold, setReplyHold] = useState<boolean>();
+          useEffect(() => {
+            window.fixtureReplyHold = setReplyHold;
+            return () => {
+              delete window.fixtureReplyHold;
+            };
+          }, []);
+          const held =
+            ctx.conversation.workspaceSlots?.replyHold === true &&
+            (replyHold ?? !!params?.hold);
           const trailing = params?.trailing;
           // A plugin adds or removes its aside in place, as its content arrives.
           const [shownAside, setShownAside] = useState<AsideSize | null>();
@@ -614,7 +627,7 @@ export const fixturePlugins: readonly BundledPlugin[] = [
           // The route's own target, kept stable across renders.
           const target = useMemo(() => {
             if (!params) return undefined;
-            const { trailing: _, aside: __, ...target } = params;
+            const { trailing: _, aside: __, hold: ___, ...target } = params;
             return target;
           }, [params]);
           // Approving removes the card in place, as a plugin's decision does.
@@ -672,6 +685,7 @@ export const fixturePlugins: readonly BundledPlugin[] = [
                   scope={connection.scope}
                   label="Transcript fixture"
                   target={target as PageTabTarget}
+                  {...(held ? { replyHold: true } : {})}
                   {...(card ? { trailing: card } : {})}
                   {...(asideSize
                     ? {

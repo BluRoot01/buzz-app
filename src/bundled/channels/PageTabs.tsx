@@ -53,6 +53,7 @@ import { Panel } from "../../shared/design-system/ui/Panel";
 import styles from "./Channels.module.css";
 import { BOARD_MAIN_MIN_REM } from "./panel-split";
 import { WorkspaceRow } from "./WorkspaceRow";
+import { ReplyHoldContext } from "../../features/messages/reply-hold";
 
 export type { PageTabOptions, PageTabsProps, PageTabTarget };
 
@@ -68,9 +69,11 @@ export function ConversationWorkspace(
   props: ConversationWorkspaceProps & HostProps,
 ) {
   return (
-    <PageTabs {...props} workspace={props}>
-      {() => null}
-    </PageTabs>
+    <ReplyHoldContext value={!!props.replyHold}>
+      <PageTabs {...props} workspace={props}>
+        {() => null}
+      </PageTabs>
+    </ReplyHoldContext>
   );
 }
 

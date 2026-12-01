@@ -157,6 +157,15 @@ reader, reporting each change. Without that control a floating aside stays
 closed. `onAsideFloatingChange` tells you whether it floats, for example to
 close it after a pick. Messages under the overlay are not marked read.
 
+Check `ctx.conversation.workspaceSlots?.replyHold === true` before passing
+`replyHold` to `ui.Workspace`. Use it while your page confirms that `target` is
+still the right destination, for example after opening from a saved copy. The
+history loads and scrolls as usual, but no composer in the workspace mounts, so
+nothing can send, upload, or change a draft. Clear it once you confirm the
+target, with the confirmed `target` in the same render if it changed. Each
+composer then mounts in place with its saved draft, and the history stays. On
+an older host, wait to mount the workspace until you confirm the target.
+
 For `ctx.agents.ui.Transcript`, give each turn a unique `turnId` that stays the same across reads. Return a new turn when it changes. Leave previously returned turns and their items untouched.
 
 ### Installed plugin artifact hash

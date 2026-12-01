@@ -535,6 +535,7 @@ export type WorkspaceSlots = Readonly<{
   headerActions?: true;
   trailing?: true;
   aside?: true;
+  replyHold?: true;
 }>;
 /** A page-owned conversation with the host's reader, composer, and side pane. */
 export type ConversationWorkspaceProps = {
@@ -588,6 +589,12 @@ export type ConversationWorkspaceProps = {
   actions?: readonly { label: string; run(): void }[];
   /** Select this panel on entry. Closing it keeps the main conversation. */
   detail?: { target: string; rootId?: string };
+  /** While true, the history loads and scrolls as usual, but no composer in
+   * the workspace mounts: nothing sends, uploads, or reads or writes a draft.
+   * Set it while the page confirms `target`. Clearing it mounts each composer
+   * in place with its saved draft, and keeps the history. Setting it again
+   * unmounts them, as leaving would, after their drafts save. */
+  replyHold?: boolean;
 };
 /** `keep` opens a tab beside the others instead of in place of the last.
  * `markRead: false` keeps a conversation tab from marking what it shows read,

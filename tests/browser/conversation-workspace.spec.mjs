@@ -768,3 +768,70 @@ test.describe("trailing card", () => {
     });
   });
 });
+
+test.describe("reply hold", () => {
+  // Sending signs in the broker.
+  test.use({ productionBroker: true });
+
+  test("a held workspace loads its history but takes no reply until the page releases it", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    await page
+      .getByRole("textbox", { name: "Message #Alpha", exact: true })
+      .fill("Saved reply");
+    const region = history(page);
+    const held = page.locator("[data-reply-hold]");
+    const alpha = page.getByRole("textbox", {
+      name: "Message #Alpha",
+      exact: true,
+    });
+    const reply = page.getByRole("textbox", { name: /reply/i });
+
+    await select(page, { channelId: "alpha", hold: true });
+    await expect(held).toHaveText("Checking where replies go…");
+    await expect(region.locator("[data-message-id]").first()).toBeVisible();
+    await expect(alpha).toHaveCount(0);
+    // Keys reach no composer while held.
+    await page.keyboard.type("x");
+    await page.keyboard.press("Enter");
+    // A thread the page opens beside it is held too.
+    await openReplyTab(app, region);
+    await expect(held).toHaveCount(2);
+    await expect(reply).toHaveCount(0);
+    await region.evaluate((element) => {
+      element.dataset.heldReader = "";
+    });
+
+    await page.evaluate(() => window.fixtureReplyHold(false));
+    await expect(held).toHaveCount(0);
+    await expect(reply).toBeVisible();
+    await page
+      .getByRole("tab", { name: "Transcript fixture", exact: true })
+      .click();
+    await expect(alpha).toHaveJSProperty("value", "Saved reply");
+    // The same reader stays, with the history it loaded.
+    await expect(history(page)).toHaveAttribute("data-held-reader", "");
+    await alpha.press("Enter");
+    await expect(region.getByText("Saved reply")).toBeInViewport();
+
+    // A new destination opens held, as a page opening it would.
+    await page.evaluate(() => window.fixtureReplyHold(true));
+    await expect(held).not.toHaveCount(0);
+    await select(page, { channelId: "beta" });
+    await expect(
+      page.getByRole("textbox", { name: "Message #Beta", exact: true }),
+    ).toHaveCount(0);
+    await page.evaluate(() => window.fixtureReplyHold(false));
+    await expect(
+      page.getByRole("textbox", { name: "Message #Beta", exact: true }),
+    ).toHaveJSProperty("value", "");
+
+    // A page that never holds keeps its composer from the start.
+    await page.evaluate(() => window.fixtureReplyHold(undefined));
+    await select(page, { channelId: "alpha" });
+    await expect(alpha).toBeVisible();
+    await expect(held).toHaveCount(0);
+  });
+});

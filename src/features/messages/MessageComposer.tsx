@@ -217,6 +217,8 @@ import { followUpQueue } from "./follow-up-queue";
 import { followUpMessage } from "./follow-up-message";
 import { heldBySendGate } from "./outgoing-message";
 import { QueuedFollowUps } from "./QueuedFollowUps";
+import { useReplyHold } from "./reply-hold";
+import { ShimmerText } from "../../shared/design-system/ui/ShimmerText";
 
 const noChannels: ReturnType<ComposerSession["channels"]["list"]> = {
   status: "idle",
@@ -456,6 +458,9 @@ export function MessageComposer({
   ...props
 }: MessageComposerProps & { evidenceOwner?: typeof hostComposerProvenance }) {
   const ownerProvenance = evidenceOwner === hostComposerProvenance;
+  // A held page mounts no composer, so nothing can send, upload, or read or
+  // write a draft until it confirms the destination.
+  if (useReplyHold()) return <HeldComposer />;
   const key = `${props.submission?.draftKey ?? ""}:${messageViewKey(
     props.session,
     props.scope,
@@ -472,6 +477,20 @@ export function MessageComposer({
         )}
       </TargetOpenerProvider>
     </TypingPresentation>
+  );
+}
+
+/** Where the composer goes while its page confirms where replies go. */
+function HeldComposer() {
+  return (
+    <div
+      className={`${styles.composer} ${styles.heldComposer}`}
+      data-composer-surface=""
+      data-reply-hold=""
+      role="status"
+    >
+      <ShimmerText>Checking where replies go…</ShimmerText>
+    </div>
   );
 }
 
