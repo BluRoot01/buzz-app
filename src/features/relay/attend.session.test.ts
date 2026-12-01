@@ -1163,6 +1163,11 @@ it("keeps the agents-only mark another agents' read set on a channel whose queue
 it("counts a public preview's metadata as only saved from a stream drop until discovery reads it again, though the viewer has not joined", async () => {
   const h = harness();
   const summary = () => h.owner.session.channels.get?.(OPEN);
+  const workerAccess = h.owner.session.artifacts.workerAccess;
+  const discovery: string[] = [];
+  const stopDiscovery = workerAccess.subscribeDiscovery((ids) =>
+    discovery.push(...ids),
+  );
   const lookup = () =>
     h.wire.pending.findIndex(
       (entry) => !entry.signal?.aborted && asks(entry.filters, OPEN),
@@ -1175,10 +1180,47 @@ it("counts a public preview's metadata as only saved from a stream drop until di
     ?.respond(channel(OPEN, "public") as RelayEvent[]);
   await vi.waitFor(() => expect(summary()?.visibility).toBe("public"));
   expect(summary()?.metadataCached).toBeUndefined();
+  expect(workerAccess.canRead(OPEN)).toBe(true);
+  expect(discovery).toContain(OPEN);
+
+  h.receive([
+    channel(CLOSED, "public")[0],
+    signed(relay, {
+      kind: 39002,
+      content: "",
+      created_at: 10,
+      tags: [
+        ["d", CLOSED],
+        ["p", viewer.pubkey],
+      ],
+    }),
+  ] as RelayEvent[]);
+  await vi.waitFor(() => expect(workerAccess.canRead(CLOSED)).toBe(true));
+  discovery.length = 0;
+  h.receive([
+    signed(viewer, {
+      kind: 9,
+      content: "New preview",
+      created_at: 11,
+      tags: [["h", CLOSED]],
+    }),
+  ] as RelayEvent[]);
+  await vi.waitFor(() =>
+    expect(
+      h.owner.session.channels.list().channels.find(({ id }) => id === CLOSED)
+        ?.preview,
+    ).toBe("New preview"),
+  );
+  expect(discovery).toEqual([]);
+  const accessAtExpiry: boolean[] = [];
+  const stopExpiry = workerAccess.subscribeRevocations(() =>
+    accessAtExpiry.push(workerAccess.canRead(OPEN)),
+  );
   // It may turn private while the stream is down, with the viewer added, so
   // the owner's catch-up can return its new messages before a read decides.
   h.state({ status: "retrying", routes: [] });
   expect(summary()?.metadataCached).toBe(true);
+  expect(accessAtExpiry).toEqual([false]);
   // Discovery's roster read never returns a channel the viewer has not
   // joined, so its metadata step reads this one by itself.
   await h.reconnect();
@@ -1188,6 +1230,8 @@ it("counts a public preview's metadata as only saved from a stream drop until di
     .splice(lookup(), 1)[0]
     ?.respond([channel(OPEN, "private", 11)[0]] as RelayEvent[]);
   await vi.waitFor(() => expect(summary()?.visibility).not.toBe("public"));
+  stopDiscovery();
+  stopExpiry();
   stop();
 });
 

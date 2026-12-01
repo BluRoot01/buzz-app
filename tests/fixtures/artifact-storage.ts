@@ -51,7 +51,7 @@ async function setupWorker() {
   let generation = 1;
   const granted = new Set(["allowed"]);
   const scopes = new Set<() => void>();
-  const discovery = new Set<() => void>();
+  const discovery = new Set<(ids: readonly string[]) => void>();
   const revocations = new Set<(ids: readonly string[]) => void>();
   const session = {
     artifacts: {
@@ -62,7 +62,7 @@ async function setupWorker() {
           revocations.add(listener);
           return () => revocations.delete(listener);
         },
-        subscribeDiscovery(listener: () => void) {
+        subscribeDiscovery(listener: (ids: readonly string[]) => void) {
           discovery.add(listener);
           return () => discovery.delete(listener);
         },
@@ -166,7 +166,7 @@ async function setupWorker() {
     },
     grant(id: string) {
       granted.add(id);
-      for (const listener of discovery) listener();
+      for (const listener of discovery) listener([id]);
     },
     revoke(id: string) {
       granted.delete(id);

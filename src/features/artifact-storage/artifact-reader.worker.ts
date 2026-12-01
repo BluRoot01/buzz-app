@@ -86,7 +86,7 @@ async function start({
     }
   >();
   let nextCursor = 0;
-  const startup = plugin.start({
+  await plugin.start({
     artifacts: {
       scope: Object.freeze(collection.scope),
       async page(query: ArtifactWorkerPageQuery) {
@@ -146,7 +146,6 @@ async function start({
   });
   started = true;
   send({ kind: "ready" });
-  void Promise.resolve(startup).catch(fail);
   for (const value of pendingMessages.splice(0))
     for (const listener of messages) listener(value);
 }

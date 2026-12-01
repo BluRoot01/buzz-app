@@ -43,6 +43,20 @@ test("runs scoped artifact reads and committed hints in a revocable plugin worke
     await new Promise((resolve) =>
       broken.signal.addEventListener("abort", resolve, { once: true }),
     );
+    const asyncWorker = fixture.launch(
+      undefined,
+      undefined,
+      `
+      export async function start({ artifacts, postMessage, subscribe }) {
+        const [entry] = await artifacts.getMany(["b"]);
+        subscribe((query) => postMessage({ query, id: entry?.record.id }));
+      }
+    `,
+    );
+    const duringStartup = fixture.receive(asyncWorker);
+    asyncWorker.postMessage("first query");
+    const startup = await duringStartup;
+    asyncWorker.close();
     const worker = fixture.launch();
     const error = (operation) => {
       try {
@@ -93,6 +107,7 @@ test("runs scoped artifact reads and committed hints in a revocable plugin worke
 
     return {
       loadFailure: broken.signal.reason.message,
+      startup,
       otherPlugin,
       duplicate,
       first,
@@ -115,6 +130,7 @@ test("runs scoped artifact reads and committed hints in a revocable plugin worke
     };
   });
   expect(result.loadFailure).toContain("export start(context)");
+  expect(result.startup).toEqual({ query: "first query", id: "b" });
   expect(result.otherPlugin).toContain("owned by this plugin");
   expect(result.duplicate).toContain("already open");
   expect(result.first).toEqual({

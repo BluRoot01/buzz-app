@@ -477,6 +477,16 @@ export function createChannelStore(
   let dropped = true;
   const accessVersions = new Map<string, number>();
   const listListeners = new Set<Listener>();
+  const artifactDiscoveryListeners = new Set<
+    (ids: readonly string[]) => void
+  >();
+  function notifyArtifactDiscovery(ids: readonly string[]) {
+    if (!ids.length) return;
+    for (const listener of artifactDiscoveryListeners)
+      notifyListener(() => {
+        if (artifactDiscoveryListeners.has(listener)) listener(ids);
+      });
+  }
   /** Directory pages and finished reads, for browsing. */
   const directoryListeners = new Set<Listener>();
   const windowListeners = new Map<string, Set<Listener>>();
@@ -2355,8 +2365,22 @@ export function createChannelStore(
       discovery.isPending(id),
     );
     let discoveryChanged = false;
+    // Artifact workers retry denied reads only for channels with new access
+    // evidence. The channel list also changes for unrelated message previews.
+    const artifactIds =
+      !cached && artifactDiscoveryListeners.size
+        ? new Set<string>()
+        : undefined;
     for (const event of events) {
       discoveryChanged = discovery.accept(event, cached) || discoveryChanged;
+      if (
+        artifactIds &&
+        event.pubkey === transport.relayAuthor &&
+        (event.kind === 39000 || event.kind === 39002)
+      ) {
+        const id = tag(event, "d");
+        if (id) artifactIds.add(id);
+      }
       if (event.kind === 39000) {
         const id = tag(event, "d");
         if (id && discovery.metadataVersion(id)?.id === event.id) {
@@ -2385,6 +2409,8 @@ export function createChannelStore(
     // A system channel never lists but stays readable: its saved history is
     // kept and restored like any other channel's.
     const nextAllowed = new Set(readable.map((channel) => channel.id));
+    if (complete && artifactIds)
+      for (const id of nextAllowed) if (!allowed?.has(id)) artifactIds.add(id);
     const known = new Set([
       ...(allowed ?? []),
       ...windows.keys(),
@@ -2425,6 +2451,7 @@ export function createChannelStore(
         // the viewer has not joined, publishes nothing.
         discoveryChanged || !!complete || cached || revoked,
       );
+      if (artifactIds?.size) notifyArtifactDiscovery([...artifactIds]);
     };
     // Commit the final channel list before any projection subscriber runs.
     // A session-only generic view can retain channels unknown to this store.
@@ -2818,8 +2845,12 @@ export function createChannelStore(
           { signal: controller.signal },
         );
         if (disposed || generation !== epoch) return;
+        const checked = artifactDiscoveryListeners.size
+          ? batch.filter((id) => metadataPending(id))
+          : [];
         for (const id of batch) checkedMetadata.add(id);
         applyDiscovery(metadata);
+        notifyArtifactDiscovery(checked);
         for (const id of batch)
           if (
             !discovery.authorized(id) &&
@@ -3040,6 +3071,9 @@ export function createChannelStore(
           resumed.push(id);
       }
     }
+    const checked = artifactDiscoveryListeners.size
+      ? ids.filter((id) => metadataPending(id))
+      : [];
     for (const id of ids) checkedMetadata.add(id);
     // A bounded exact roster fills omissions from capped discovery. Apply grants
     // before private metadata so a newly resolved member never transiently loses access.
@@ -3084,6 +3118,7 @@ export function createChannelStore(
       } else if (!discovery.named(id))
         throw new Error("Channel metadata capacity unavailable");
     }
+    notifyArtifactDiscovery([...resumed, ...checked]);
     if (unreadable.some(authorized)) transport.previewAccessRestored?.();
     if (settings?.viewerLookup) transport.resolved?.(ids);
     if (settings?.consistency === "strong")
@@ -4941,6 +4976,12 @@ export function createChannelStore(
   }
   return {
     queries,
+    subscribeArtifactDiscovery(listener: (ids: readonly string[]) => void) {
+      artifactDiscoveryListeners.add(listener);
+      return () => {
+        artifactDiscoveryListeners.delete(listener);
+      };
+    },
     roster: () => rosterRefresh,
     /** A full roster read is still due: the last one did not verify, a
      * retired exact confirmation left a strong read owed, or a metadata
@@ -4984,7 +5025,7 @@ export function createChannelStore(
      * can arrive before a read asks again. Until a fresh read, the metadata
      * counts as only saved (`metadataCached`), and the next discovery or
      * `confirmMetadata` reads it again. */
-    staleMetadata() {
+    staleMetadata(onStale: () => void) {
       if (disposed || !transport || !discovery) return;
       let changed = false;
       for (const id of discovery.metadataIds())
@@ -4992,7 +5033,10 @@ export function createChannelStore(
           pendingMetadata.add(id);
           changed = true;
         }
-      if (changed) setList(list, true);
+      if (changed) {
+        onStale();
+        setList(list, true);
+      }
     },
     /** Reads again the metadata still unconfirmed, as after a continuous
      * resume that skips the roster read and so the discovery that would. In

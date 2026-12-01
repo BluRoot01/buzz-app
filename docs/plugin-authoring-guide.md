@@ -163,8 +163,10 @@ using the collection API and the existing view.
 
 `start` receives `artifacts`, `postMessage`, and `subscribe`. Register
 subscriptions before the first asynchronous read. The app and worker
-exchange structured-clone messages. Use the messages for visible results and
-queries. The worker can read up to 100 rows at a time with `artifacts.page`
+exchange structured-clone messages. Buzz queues incoming messages and change
+hints until `start` returns or its promise resolves. Startup has a 10-second
+limit. Use the messages for visible results and queries. The worker can read
+up to 100 rows at a time with `artifacts.page`
 or look up 100 IDs with `artifacts.getMany`. A page can be empty after
 access filtering and still have a `next` cursor. Cursors apply to the same
 index and value in that worker. Unavailable and deleted rows return only
@@ -181,7 +183,7 @@ trusted plugin code under the existing plugin trust model.
 Share the worker handle across consumers of the collection. Unsubscribe when
 a view closes. Clear visible and retained data when the handle's `signal`
 aborts. Buzz stops the worker when the binding or the collection ends, or
-when the session loses access to a channel whose records it released.
+when access to a channel whose records it released is revoked or goes stale.
 
 ### Installed plugin artifact hash
 

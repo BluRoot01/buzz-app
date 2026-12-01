@@ -3482,7 +3482,7 @@ export function createRelaySession(
             artifactAccessListeners.delete(listener);
           };
         },
-        subscribeDiscovery: channels.queries.subscribeList,
+        subscribeDiscovery: channels.subscribeArtifactDiscovery,
       },
       sync(filter: unknown): ArtifactSyncView {
         if (closed || artifactSyncs.size >= ARTIFACT_SYNC_MAX_VIEWS)
@@ -4323,7 +4323,7 @@ export function createRelaySession(
         workflows.interrupt();
         streamDropped = true;
         channels.staleHeads();
-        channels.staleMetadata();
+        channels.staleMetadata(artifactAccessChanged);
         for (const thread of threads) thread.stale();
         unread.stale();
         inboxFeed.stale();

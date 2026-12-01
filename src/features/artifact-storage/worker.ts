@@ -156,11 +156,11 @@ export function startArtifactWorker<ToWorker, FromWorker>({
     cleanup.push(subscribeScope(checked));
     cleanup.push(access.subscribeRevocations(expireAccess));
     cleanup.push(
-      access.subscribeDiscovery(() => {
+      access.subscribeDiscovery((ids) => {
         if (!checked() || !withheld.size) return;
         let gained = false;
-        for (const id of withheld) {
-          if (access.canRead(id)) {
+        for (const id of ids) {
+          if (withheld.has(id) && access.canRead(id)) {
             withheld.delete(id);
             gained = true;
           }

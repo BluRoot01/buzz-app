@@ -86,6 +86,7 @@ export type ArtifactWorkerContext<
   postMessage(message: ToHost): void;
   subscribe(listener: (message: FromHost) => void): () => void;
 }>;
+/** Attach handlers before returning. The host queues input until startup settles. */
 export type ArtifactWorkerStart<FromHost = unknown, ToHost = unknown> = (
   context: ArtifactWorkerContext<FromHost, ToHost>,
 ) => void | Promise<void>;

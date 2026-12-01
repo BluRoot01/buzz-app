@@ -30,5 +30,5 @@ export type ArtifactWorkerAccess = {
   active(): boolean;
   canRead(id: string): boolean;
   subscribeRevocations(listener: (ids?: readonly string[]) => void): () => void;
-  subscribeDiscovery(listener: () => void): () => void;
+  subscribeDiscovery(listener: (ids: readonly string[]) => void): () => void;
 };
