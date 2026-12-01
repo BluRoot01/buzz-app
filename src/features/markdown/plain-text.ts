@@ -4,6 +4,7 @@ import { preparedMarkdown } from "../messages/markdown-preparation";
 import { remarkSpoilers } from "../messages/remark-spoilers";
 import { messageLinkParts } from "../messages/message-link-parts";
 import { placeholderCharacters } from "../messages/placeholder-characters";
+import { parseGfm } from "./parse-cache";
 
 // An isolated surrogate is not valid Unicode; native JSON rejects it.
 const loneSurrogate =
@@ -80,6 +81,8 @@ function prose(node: TextNode, link?: LinkText): string {
     "heading",
     "emphasis",
     "strong",
+    "delete",
+    "tableCell",
     "link",
     "linkReference",
   ].includes(node.type)
@@ -92,6 +95,8 @@ function prose(node: TextNode, link?: LinkText): string {
 
 export type PlainTextOptions = Readonly<{
   storedPreview?: boolean;
+  /** Project GitHub Flavored Markdown the way document previews read it. */
+  gfm?: boolean;
   /** The most characters kept; 200 unless given. */
   limit?: number;
 }>;
@@ -118,6 +123,7 @@ function cloneTextTree(node: TextNode): TextNode {
  * Stored previews have lost code/escape provenance and may have been cut. */
 export function plainText(content: string, options: PlainTextOptions = {}) {
   const limit = options.limit ?? 200;
+  const gfm = options.gfm ?? false;
   // Cut the source on a whole code point, never between a surrogate pair.
   const end = /[\uD800-\uDBFF]/.test(content.charAt(4095)) ? 4095 : 4096;
   let bounded = content.slice(0, end);
@@ -126,10 +132,11 @@ export function plainText(content: string, options: PlainTextOptions = {}) {
   // possible opener; newly saved redacted previews contain no such delimiter.
   const opener = options.storedPreview ? bounded.indexOf("||") : -1;
   if (opener >= 0) bounded = `${bounded.slice(0, opener)}[Spoiler]`;
-  // Plain CommonMark prose has no syntax, links, HTML or spoilers; skip parsing.
-  if (isPlainCommonMark(bounded)) return shortText(bounded, limit);
+  // A single pipe can be table syntax in GFM.
+  if (isPlainCommonMark(bounded) && (!gfm || !bounded.includes("|")))
+    return shortText(bounded, limit);
   const truncated = content.length > end && bounded.includes("||");
-  const cacheKey = `${truncated ? "1" : "0"}\0${bounded}`;
+  const cacheKey = `${gfm ? "gfm" : ""}${truncated ? "1" : "0"}\0${bounded}`;
   const cached = plainTextCache.get(cacheKey);
   if (cached !== undefined) return truncatePoints(cached, limit);
   // Read the body as its conversation renders it, wrapped links repaired.
@@ -141,17 +148,20 @@ export function plainText(content: string, options: PlainTextOptions = {}) {
   if (prepared.kind === "plain") {
     normalized = "";
   } else {
-    const original = scan ?? scanMarkdown(prepared.content);
-    if (original.tooDeep) {
+    const common = scan ?? scanMarkdown(prepared.content);
+    const extended = gfm ? parseGfm(prepared.content) : undefined;
+    const projection = extended ?? common;
+    if (projection.tooDeep) {
       normalized = "";
     } else if (!prepared.spoilerDelimiters.length) {
-      normalized = normalizeText(prose(original.tree));
+      normalized = normalizeText(prose(projection.tree));
     } else {
       normalized = redactSpoilers(
         prepared.content,
-        original.tree,
+        common.tree,
         prepared.spoilerDelimiters,
         truncated,
+        extended?.tree,
       );
     }
   }
@@ -168,6 +178,7 @@ function redactSpoilers(
   tree: TextNode,
   offsets: readonly number[],
   truncated: boolean,
+  gfmTree?: TextNode,
 ) {
   // Protect only authored spoiler delimiters, using the renderer's source
   // rules. A collision-free text token survives Markdown decoding without
@@ -175,7 +186,9 @@ function redactSpoilers(
   // The fixed-width nonce keeps expansion bounded, and angle brackets
   // preserve punctuation flanking around emphasis delimiters.
   const used = new Set<number>();
-  for (const input of [content, JSON.stringify(tree)]) {
+  const inputs = [content, JSON.stringify(tree)];
+  if (gfmTree) inputs.push(JSON.stringify(gfmTree));
+  for (const input of inputs) {
     for (const [, digits] of input.matchAll(/<\uE000([0-9a-f]{4})>/g))
       used.add(Number.parseInt(digits ?? "", 16));
   }
@@ -190,10 +203,72 @@ function redactSpoilers(
     at = offset + 2;
   }
   pieces.push(content.slice(at));
-  return spoilerText(pieces.join(""), delimiter, {
+  const source = pieces.join("");
+  if (gfmTree) {
+    const common = scanMarkdown(source);
+    const extended = parseGfm(source);
+    if (common.tooDeep || extended.tooDeep) return "";
+    const scopes = spoilerScopes(
+      common.tree,
+      delimiter,
+      offsets.length,
+      truncated,
+    );
+    const sameScopes =
+      scopes ===
+      spoilerScopes(extended.tree, delimiter, offsets.length, truncated);
+    const tree = scopes && sameScopes ? extended.tree : common.tree;
+    return normalizeText(redactedProse(tree, delimiter, truncated));
+  }
+  return spoilerText(source, delimiter, {
     truncated,
     limit: Number.POSITIVE_INFINITY,
   });
+}
+
+/** Spoilers pair delimiters that share a parent. Compare the groups of
+ * delimiters in source order before letting GFM split or wrap their text.
+ * On a cut source, an unmatched delimiter hides through its parent's end,
+ * which can move even when the group of delimiters is the same. */
+function spoilerScopes(
+  tree: TextNode,
+  delimiter: string,
+  expected: number,
+  truncated: boolean,
+) {
+  const scopes: number[][] = [];
+  let next = 0;
+  const visit = (node: TextNode) => {
+    const scope: number[] = [];
+    for (const child of node.children ?? []) {
+      if (child.type !== "text") {
+        visit(child);
+        continue;
+      }
+      const count = (child.value?.split(delimiter).length ?? 1) - 1;
+      if (count > 0 && scope.length === 0) scopes.push(scope);
+      for (let index = 0; index < count; index++) scope.push(next++);
+    }
+  };
+  visit(tree);
+  if (
+    next !== expected ||
+    (truncated && scopes.some((scope) => scope.length % 2))
+  )
+    return undefined;
+  return JSON.stringify(scopes);
+}
+
+function redactedProse(
+  tree: TextNode,
+  delimiter: string,
+  truncated: boolean,
+  link?: LinkText,
+) {
+  // Never mutate the shared scanMarkdown or GFM tree in place.
+  const mutable = cloneTextTree(tree);
+  remarkSpoilers(delimiter, truncated)(mutable);
+  return prose(mutable, link);
 }
 
 /** Flattened, bounded prose of `source`, where `delimiter` stands for each
@@ -213,8 +288,8 @@ export function spoilerText(
   if (tooDeep) return "";
   if (!source.includes(delimiter))
     return shortText(prose(tree, options.link), options.limit ?? 200);
-  // Never mutate the shared scanMarkdown tree in place.
-  const mutable = cloneTextTree(tree);
-  remarkSpoilers(delimiter, options.truncated ?? false)(mutable);
-  return shortText(prose(mutable, options.link), options.limit ?? 200);
+  return shortText(
+    redactedProse(tree, delimiter, options.truncated ?? false, options.link),
+    options.limit ?? 200,
+  );
 }

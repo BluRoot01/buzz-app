@@ -121,6 +121,13 @@ it("reads a wrapped link as its conversation renders it", () => {
     "see docs now",
   );
 });
+
+it("keeps GFM thumbnail text out of the notification preview cache", () => {
+  const markdown = "- [ ] Ship ~~v1~~ v2";
+  expect(messagePreview(markdown)).toBe("[ ] Ship ~~v1~~ v2");
+  expect(plainText(markdown, { gfm: true })).toBe("Ship v1 v2");
+  expect(messagePreview(markdown)).toBe("[ ] Ship ~~v1~~ v2");
+});
 it("bounds source, Unicode output and nesting, with a nonempty fallback", () => {
   expect(messagePreview("😀".repeat(400))).toBe(`${"😀".repeat(199)}…`);
   expect(messagePreview(`${" ".repeat(4096)}not parsed`)).toBe("New message");

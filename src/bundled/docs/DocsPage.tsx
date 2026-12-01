@@ -36,7 +36,7 @@ const excerpts = new WeakMap<Doc, string>();
 function previewExcerpt(doc: Doc): string {
   const cached = excerpts.get(doc);
   if (cached !== undefined) return cached;
-  const excerpt = plainText(doc.markdown, { limit: 320 });
+  const excerpt = plainText(doc.markdown, { limit: 320, gfm: true });
   excerpts.set(doc, excerpt);
   return excerpt;
 }
