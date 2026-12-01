@@ -141,6 +141,18 @@ it("does not chip a name the message does not mention, or an edited body", () =>
   expect(edited).toHaveTextContent("hey @tomb");
 });
 
+it("does not chip a body that its conversation shows as text past the table budget", () => {
+  const table = (columns: number) =>
+    `|${"h|".repeat(columns)}\n|${"-|".repeat(columns)}\n${"|x|\n".repeat(60)}`;
+  // GFM pads the 60 one-cell rows to the header's 200 columns: 12,200 cells.
+  const over = preview(`hey @tomb\n\n${table(200)}`, { mentions: [tomb] });
+  expect(chips(over)).toEqual([]);
+  expect(over).toHaveTextContent("hey @tomb");
+  expect(
+    chips(preview(`hey @tomb\n\n${table(16)}`, { mentions: [tomb] })),
+  ).toEqual(["tomb"]);
+});
+
 it("keeps a mention a search snippet cuts beside as a chip", () => {
   const body = `needle ${"foo ".repeat(42)}@tomb ${"bar ".repeat(30)}`;
   const full = messagePreview(body, { limit: 4000 });

@@ -203,3 +203,19 @@ it("renders wrapped source instead of blank when an unguarded MarkdownDocument e
   expect(code).not.toBeNull();
   expect(code?.textContent).toBe(nestedTildes);
 });
+
+/** A header and `rows` body rows, each padded to the header's columns. */
+const table = (columns: number, rows: number) =>
+  `|${"h|".repeat(columns)}\n|${"-|".repeat(columns)}\n${"|x|\n".repeat(rows)}`;
+
+it("counts the cell budget exactly, including a table without pipes", () => {
+  const limits = { chars: 1_000_000, cells: DOCUMENT_RENDER_CELLS };
+  const fits = (content: string) =>
+    guardDocument(content, DOCUMENT_PROFILE, limits);
+  expect(fits(table(100, 99))).toBe(true);
+  expect(fits(`${table(100, 99)}\n|h|\n|-|\n`)).toBe(false);
+  expect(fits(table(1, 10_000))).toBe(false);
+  // With no pipes, a colon in the delimiter row still makes a table.
+  expect(fits(`h\n:-\n${"x\n".repeat(9_999)}`)).toBe(true);
+  expect(fits(`h\n:-\n${"x\n".repeat(10_000)}`)).toBe(false);
+});

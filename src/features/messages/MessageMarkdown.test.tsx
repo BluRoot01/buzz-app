@@ -27,7 +27,8 @@ import { profileKey, profileTarget } from "../profiles/target";
 import { parseBuzzLink } from "../navigation/buzz-links";
 import styles from "./Messages.module.css";
 import { LinkLabel } from "../../bundled/links/InlineLink";
-import { MessageMarkdown } from "./MessageMarkdown";
+import { parseGfm, peekGfm } from "../markdown/parse-cache";
+import { fitsMessageBudget, MessageMarkdown } from "./MessageMarkdown";
 import { plainText } from "../notifications/content";
 import { detailsBrief } from "../relay/audience";
 import { serializeSelection } from "./selection-copy";
@@ -40,6 +41,7 @@ import {
   MAX_MARKDOWN_LENGTH,
   safeLinkUrl,
   safeMessageUrl,
+  scanMarkdown,
 } from "../relay/message-content";
 import type { ChannelMessage, Profile } from "../relay/contracts";
 
@@ -111,6 +113,20 @@ function props(
 }
 function render(content: string, options: RenderOptions = {}) {
   return renderToStaticMarkup(<MessageMarkdown {...props(content, options)} />);
+}
+/** A GFM table of `columns × (rows + 1)` cells once rows are padded. */
+const table = (columns: number, rows: number) =>
+  `|${"h|".repeat(columns)}\n|${"-|".repeat(columns)}\n${"|x|\n".repeat(rows)}`;
+/** `levels` of strikethrough nested by alternating `~~` and `~`. */
+function strikethrough(levels: number) {
+  let open = "";
+  let close = "";
+  for (let level = 0; level < levels; level++) {
+    const run = level % 2 ? "~" : "~~";
+    open += `${run}a `;
+    close = ` a${run}${close}`;
+  }
+  return `${open}x${close}`;
 }
 afterEach(() => {
   cleanup();
@@ -362,6 +378,108 @@ second
     expect(html).toContain("**not parsed**");
     expect(html).not.toContain("<strong>");
   });
+
+  it("falls back to literal text before sparse tables expand past the cell budget", () => {
+    // 9,604 bytes that GFM pads to 1,441,200 cells.
+    const sparse = render(table(1_200, 1_200));
+    expect(sparse).toContain(`|${"h|".repeat(1_200)}\n|${"-|".repeat(1_200)}`);
+    expect(sparse).not.toContain("<table");
+    expect(render(table(16, 16))).toContain("<table");
+    // Exactly 10,000 cells render; one more cell anywhere does not.
+    expect(render(table(100, 99))).toContain("<table");
+    expect(render(`${table(100, 99)}\n|h|\n|-|\n`)).not.toContain("<table");
+    expect(render(table(1, 10_000))).not.toContain("<table");
+    // The budget is for the whole body: 6,000 cells twice, or in a footnote.
+    for (const content of [
+      `${table(100, 59)}\n${table(100, 59)}`,
+      `a[^1]\n\n[^1]: ${table(200, 60).replaceAll("\n", "\n    ")}`,
+      // Spoiler pipes become placeholders before the parse, which leaves a
+      // 200-column header that the signed text does not have.
+      `|x||x|${"h|".repeat(199)}\n|${"-|".repeat(200)}\n${"|x|\n".repeat(60)}`,
+    ])
+      expect(render(content)).not.toContain("<table");
+  });
+
+  it("holds a cached GFM parse to the table cell budget", () => {
+    // Another view of the same text, such as a details brief, cached its
+    // parse, so the conversation renders that tree. Empty cells keep the
+    // tree small enough for the shared cache.
+    const empty = (columns: number, rows: number) =>
+      `|${" |".repeat(columns)}\n|${"-|".repeat(columns)}\n${"|\n".repeat(rows)}`;
+    const over = empty(101, 99);
+    expect(parseGfm(over).tableCells).toBe(10_100);
+    expect(peekGfm(over)).toBeDefined();
+    expect(render(over)).not.toContain("<table");
+    const under = empty(100, 99);
+    expect(parseGfm(under).tableCells).toBe(10_000);
+    expect(peekGfm(under)).toBeDefined();
+    expect(render(under)).toContain("<table");
+  });
+
+  it("falls back to literal text past the depth limit in nesting that only GFM parses", () => {
+    for (const deep of [
+      `[^1]\n\n[^1]: ${"> ".repeat(150)}x **marker**`,
+      `[^1]: ${"- ".repeat(150)}x **marker**`,
+      `${strikethrough(150)} **marker**`,
+      // These overflowed the stack in GFM's autolink transform, as a
+      // RangeError and as a SyntaxError.
+      `[^1]\n\n[^1]: ${"> ".repeat(20_000)}x **marker**`,
+      `[^1]: ${"- ".repeat(2_700)}x **marker**`,
+    ]) {
+      const html = render(deep);
+      expect(html).toContain("**marker**");
+      expect(html).not.toMatch(/<(blockquote|li|del|strong)>/);
+    }
+    expect(render(`${strikethrough(3)} **marker**`)).toContain("<del>");
+  });
+
+  it("gives previews the verdict of the conversation's render", () => {
+    for (const content of [
+      table(100, 99),
+      `${table(100, 99)}\n|h|\n|-|\n`,
+      `h\n:-\n${"x\n".repeat(10_000)}`,
+      `[^1]\n\n[^1]: ${"> ".repeat(150)}x`,
+      `[^1]: ${"- ".repeat(150)}x`,
+      // In CommonMark, these are one paragraph. In GFM, the second nests one
+      // level past the limit.
+      `[^1]: ${"> ".repeat(97)}x`,
+      `[^1]: ${"> ".repeat(98)}x`,
+      strikethrough(150),
+      strikethrough(3),
+      "a[^1]\n\n[^1]: > ~~b~~",
+      `${"> ".repeat(150)}x`,
+      `${"> ".repeat(50)}x`,
+    ]) {
+      const body = `${content}\n\n**marker**`;
+      expect(fitsMessageBudget(body)).toBe(
+        render(body).includes("<strong>marker</strong>"),
+      );
+    }
+    expect(fitsMessageBudget("plain words")).toBe(true);
+  });
+
+  it("bounds the depth of the text that protection binds, not only the signed text", () => {
+    const star = "d".repeat(64);
+    const options = {
+      participantProfiles: new Map([[star, { name: "*" }]]),
+      patch: { mentions: [star] },
+    };
+    const nest = (levels: number) => {
+      let text = "x";
+      for (let level = 0; level < levels; level++) text = `*a @* ${text} a*`;
+      return `${text} **marker**`;
+    };
+    // Each bound name takes its star from the signed text's emphasis, so
+    // emphasis that nests 3 deep in the signed text nests 200 deep here.
+    expect(scanMarkdown(nest(200)).tooDeep).toBe(false);
+    const html = render(nest(200), options);
+    expect(html).toContain("**marker**");
+    expect(html).not.toMatch(/<(em|strong)>|data-mention-kind/);
+    const control = render(nest(3), options);
+    expect(control).toContain("<strong>marker</strong>");
+    expect(control.match(/<em>/g)).toHaveLength(3);
+    expect(control.match(/data-mention-name="\*"/g)).toHaveLength(3);
+  });
 });
 
 describe("mounted Markdown preparation", () => {
@@ -581,6 +699,20 @@ describe("mounted Markdown preparation", () => {
 
     view.rerender(<MessageMarkdown {...props("**parsed again**")} />);
     expect(screen.getByText("parsed again").tagName).toBe("STRONG");
+  });
+
+  it("crosses the table cell budget both ways after mount", () => {
+    const view = renderDom(<MessageMarkdown {...props(table(16, 16))} />);
+    expect(view.container.querySelector("table")).not.toBeNull();
+
+    // 101 columns × 100 rows: 10,100 cells.
+    const over = table(101, 99);
+    view.rerender(<MessageMarkdown {...props(over)} />);
+    expect(view.container.querySelector("table")).toBeNull();
+    expect(view.container).toHaveTextContent(over.slice(0, 40));
+
+    view.rerender(<MessageMarkdown {...props(table(16, 16))} />);
+    expect(view.container.querySelector("table")).not.toBeNull();
   });
 });
 

@@ -44,6 +44,12 @@ export function isMarkdownTooDeep(error: unknown): boolean {
   return error === TOO_DEEP;
 }
 
+const TOO_MANY_CELLS = Symbol("tooManyCells");
+
+export function isOverCellBudget(error: unknown): boolean {
+  return error === TOO_MANY_CELLS;
+}
+
 /** Abort before recursive GFM transforms (such as `mdast-util-gfm-autolink-literal`'s
  * `findAndReplace` / `visitParents`) can overflow the stack on deeply nested input. */
 function abortIfTooDeep(tree: Root): Root {
@@ -153,42 +159,29 @@ export function parseCommonMark(content: string): CommonMarkScan {
   return scan;
 }
 
-/** Parse full GFM once, computing depth and expanded table cells iteratively.
- * Returned trees are shared and must be cloned before mutation. */
-export function parseGfm(content: string): GfmParse {
-  const cached = gfmCache.get(content);
-  if (cached) return cached;
-  let tree: Root;
-  try {
-    tree = fromMarkdown(content, GFM_OPTIONS);
-  } catch (error) {
-    if (error === TOO_DEEP) {
-      const deep: GfmParse = Object.freeze({
-        tree: EMPTY_ROOT,
-        tooDeep: true,
-        tableCells: 0,
-      });
-      const weight = 100 + content.length;
-      if (weight <= MAX_CACHE_ENTRY_BYTES) gfmCache.set(content, deep, weight);
-      return deep;
-    }
-    throw error;
-  }
+const TOO_DEEP_GFM: GfmParse = Object.freeze({
+  tree: EMPTY_ROOT,
+  tooDeep: true,
+  tableCells: 0,
+});
+
+/** Walk a GFM tree iteratively: its node count and the cells its tables
+ * render once every row is padded to its header's width, or `undefined` past
+ * `MAX_MARKDOWN_DEPTH`. Tables anywhere count, including in footnotes. */
+function measureTree(
+  tree: Root,
+): Readonly<{ nodes: number; tableCells: number }> | undefined {
   let tableCells = 0;
   let nodes = 0;
   const pending: { node: MarkdownNode; depth: number }[] = [
     { node: tree as unknown as MarkdownNode, depth: 0 },
   ];
-  let tooDeep = false;
   while (pending.length) {
     const current = pending.pop();
     if (!current) continue;
     nodes++;
     const { node, depth } = current;
-    if (depth > MAX_MARKDOWN_DEPTH) {
-      tooDeep = true;
-      break;
-    }
+    if (depth > MAX_MARKDOWN_DEPTH) return undefined;
     if (node.type === "table") {
       tableCells +=
         (node.children?.[0]?.children?.length ?? 0) *
@@ -199,24 +192,42 @@ export function parseGfm(content: string): GfmParse {
       if (child) pending.push({ node: child, depth: depth + 1 });
     }
   }
-  if (tooDeep) {
-    const deep: GfmParse = Object.freeze({
-      tree: EMPTY_ROOT,
-      tooDeep: true,
-      tableCells: 0,
-    });
-    const weight = 100 + content.length;
-    if (weight <= MAX_CACHE_ENTRY_BYTES) gfmCache.set(content, deep, weight);
-    return deep;
+  return { nodes, tableCells };
+}
+
+/** Parse full GFM, with the parse's weight in the cache. */
+function measuredGfm(content: string): [GfmParse, number] {
+  let tree: Root;
+  try {
+    tree = fromMarkdown(content, GFM_OPTIONS);
+  } catch (error) {
+    if (error === TOO_DEEP) return [TOO_DEEP_GFM, 100 + content.length];
+    throw error;
   }
+  const measured = measureTree(tree);
+  if (!measured) return [TOO_DEEP_GFM, 100 + content.length];
   const parsed: GfmParse = Object.freeze({
     tree,
     tooDeep: false,
-    tableCells,
+    tableCells: measured.tableCells,
   });
-  const weight = astWeight(content.length, nodes);
+  return [parsed, astWeight(content.length, measured.nodes)];
+}
+
+/** Parse full GFM once, computing depth and expanded table cells iteratively.
+ * Returned trees are shared and must be cloned before mutation. */
+export function parseGfm(content: string): GfmParse {
+  const cached = gfmCache.get(content);
+  if (cached) return cached;
+  const [parsed, weight] = measuredGfm(content);
   if (weight <= MAX_CACHE_ENTRY_BYTES) gfmCache.set(content, parsed, weight);
   return parsed;
+}
+
+/** `parseGfm` that does not keep its result, for text that only its caller
+ * reads, such as placeholder-rewritten message bodies. */
+export function measureGfm(content: string): GfmParse {
+  return gfmCache.get(content) ?? measuredGfm(content)[0];
 }
 
 /** Peek the GFM cache without parsing. */
@@ -227,10 +238,14 @@ export function peekGfm(content: string): GfmParse | undefined {
 /** Parse full GFM using singleton extensions without retaining ephemeral text
  * (such as placeholder-rewritten message bodies) in the shared raw cache.
  * Throws `TOO_DEEP` (matched by `isMarkdownTooDeep`) if nesting exceeds
- * `MAX_MARKDOWN_DEPTH`, either before or after GFM transforms. */
-function parseGfmEphemeral(content: string): Root {
+ * `MAX_MARKDOWN_DEPTH`, either before or after GFM transforms, and
+ * `TOO_MANY_CELLS` (matched by `isOverCellBudget`) if its tables render more
+ * than `cells` cells. */
+function parseGfmEphemeral(content: string, cells: number): Root {
   const tree = fromMarkdown(content, GFM_OPTIONS);
-  abortIfTooDeep(tree);
+  const measured = measureTree(tree);
+  if (!measured) throw TOO_DEEP;
+  if (measured.tableCells > cells) throw TOO_MANY_CELLS;
   return tree;
 }
 
@@ -295,7 +310,12 @@ export function remarkCachedTree(this: { parser?: unknown }, tree: Root) {
 
 /** Remark plugin that parses GFM with module-singleton extensions without
  * cloning or populating the raw-document AST cache (used when the caller
- * already caches its final React output and no cached GFM tree exists). */
-export function remarkSingletonGfm(this: { parser?: unknown }) {
-  this.parser = (content: string) => parseGfmEphemeral(content);
+ * already caches its final React output and no cached GFM tree exists).
+ * `options.cells` is a table cell budget for the parse. */
+export function remarkSingletonGfm(
+  this: { parser?: unknown },
+  options: Readonly<{ cells?: number }> = {},
+) {
+  const cells = options.cells ?? Number.POSITIVE_INFINITY;
+  this.parser = (content: string) => parseGfmEphemeral(content, cells);
 }

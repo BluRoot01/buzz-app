@@ -35,8 +35,11 @@ import {
   observeTableOverflow,
   observeTableOverflowBatched,
 } from "../markdown/code-blocks";
+import { DOCUMENT_RENDER_CELLS } from "../markdown/document-profile";
 import {
   isMarkdownTooDeep,
+  isOverCellBudget,
+  measureGfm,
   peekGfm,
   remarkCachedTree,
   remarkSingletonGfm,
@@ -992,10 +995,39 @@ function renderPlainFallback(
   return nodes;
 }
 
+/** GFM builds a table only on a delimiter row, which has a `-` and a `|` or,
+ * with no pipes, a `:`. A footnote definition needs `[^`, and strikethrough a
+ * `~`. Without them, GFM's tree is CommonMark's with at most a literal
+ * autolink added, one level. */
+const mayNestOrTabulate = (content: string) =>
+  (content.includes("-") && (content.includes("|") || content.includes(":"))) ||
+  content.includes("[^") ||
+  content.includes("~");
+
+// A verdict keeps its key, the protected body: ~1M characters (~2 MB) in
+// all, enough for the largest body that protection can make.
+const messageBudgets = recentResults<boolean>(
+  1_000_000,
+  (content) => 100 + content.length,
+);
+/** Whether `parsedMarkdownBody` renders a protected body as Markdown, not as
+ * text, without rendering it: for previews, which must not chip a body that
+ * the conversation shows as text. Without GFM syntax, a CommonMark depth
+ * scan decides; a preview's flatten reads that same scan. */
+export const fitsMessageBudget = (content: string) =>
+  isPlainProse(content) ||
+  messageBudgets(content, () => {
+    if (!mayNestOrTabulate(content)) return !scanMarkdown(content).tooDeep;
+    const parsed = measureGfm(content);
+    return !parsed.tooDeep && parsed.tableCells <= DOCUMENT_RENDER_CELLS;
+  });
+
 /** Single GFM depth boundary for message rendering: returns `null` when GFM
  * nesting exceeds `MAX_MARKDOWN_DEPTH` (either from a cached `parseGfm` result
  * or a `TOO_DEEP` throw from `remarkSingletonGfm`), and caches that decision
- * so repeated renders do not re-parse. */
+ * so repeated renders do not re-parse. The same parse holds tables to
+ * `DOCUMENT_RENDER_CELLS`: GFM pads every row to its header's width, so a
+ * short sparse table can expand to millions of cells. */
 function parsedMarkdownBody(
   protectedContent: ProtectedContent,
 ): ReactElement | null {
@@ -1014,10 +1046,14 @@ function parsedMarkdownBody(
         !protectedContent.content.includes(placeholder.start)
           ? peekGfm(protectedContent.content)
           : undefined;
-      if (cachedGfm?.tooDeep) return null;
+      if (
+        cachedGfm &&
+        (cachedGfm.tooDeep || cachedGfm.tableCells > DOCUMENT_RENDER_CELLS)
+      )
+        return null;
       const parserPlugin = cachedGfm
         ? [remarkCachedTree, cachedGfm.tree]
-        : remarkSingletonGfm;
+        : [remarkSingletonGfm, { cells: DOCUMENT_RENDER_CELLS }];
       try {
         return Markdown({
           remarkPlugins: [
@@ -1040,7 +1076,7 @@ function parsedMarkdownBody(
           children: protectedContent.content,
         });
       } catch (error) {
-        if (isMarkdownTooDeep(error)) return null;
+        if (isMarkdownTooDeep(error) || isOverCellBudget(error)) return null;
         throw error;
       }
     },
