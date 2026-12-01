@@ -431,7 +431,7 @@ export const TOOLS: readonly Tool[] = [
   ),
   tool(
     "users",
-    "Profiles by pubkey or name: each row's quoted profile name, then, for a name search, (verified: …) when the relay verified a different name, then the quoted about text, then archived for an identity the relay archived. A name search leaves archived identities out unless include_archived is true; ids always returns them.",
+    "Profiles by pubkey or name: each row's quoted profile name, then (verified: …) when the relay verified a different name, then @username, the handle to mention them by, when the relay verified one, then the quoted about text, then archived for an identity the relay archived. A name search leaves archived identities out unless include_archived is true; ids always returns them.",
     { ids: strs, q: str, include_archived: { type: "boolean" } },
   ),
   tool(
@@ -1375,11 +1375,12 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     // One deadline bounds the key both the search and the archive check use.
     const deadline = archiveDeadline();
     const relay = tools.relayKey(deadline);
-    const [people, byId, archived] = await Promise.all([
-      ids.length ? undefined : tools.searchPeople(q ?? "", relay),
+    const [people, byId, verifiedById, archived] = await Promise.all([
+      ids.length ? undefined : tools.searchPeople(q ?? "", relay, deadline),
       ids.length
         ? client.query([{ kinds: [0], authors: ids, limit: ids.length }])
         : undefined,
+      ids.length ? tools.verifiedNames(ids, deadline, relay) : undefined,
       // The standalone lookup serves both the search and the archive list.
       tools.archivedIdentities(deadline, client.relayAuthorLookup && relay),
     ]);
@@ -1390,11 +1391,13 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
       key !== client.pubkey &&
       !!archived?.has(key);
     const profiles = people?.profiles ?? byId ?? [];
-    const verified = people?.verified ?? new Map<string, VerifiedProfile>();
+    const verified =
+      people?.verified ?? verifiedById ?? new Map<string, VerifiedProfile>();
     const shown = (pubkey: string, name: string) => {
       const found = verified.get(pubkey);
-      const label = found && (found.fullName ?? found.displayName);
-      return label && label !== name ? ` (verified: ${label})` : "";
+      if (!found) return "";
+      const label = found.fullName ?? found.displayName;
+      return `${label !== name ? ` (verified: ${label})` : ""} @${found.username}`;
     };
     const byKey = new Map<string, { aliases: readonly string[]; row: string }>([
       ...newest(profiles).map((event) => {
@@ -2841,7 +2844,9 @@ class Tools {
     );
   }
 
-  async searchPeople(q: string, key = this.relayKey()) {
+  /** People matching `q`. With `deadline`, a verified-name read still open
+   * then is stopped and the search goes on with the verification it found. */
+  async searchPeople(q: string, key = this.relayKey(), deadline?: number) {
     let unknownKey = false;
     const [named, relay] = await Promise.all([
       [...q].length <= PROFILE_SEARCH_QUERY_MAX
@@ -2869,11 +2874,25 @@ class Tools {
       ),
     ];
     const heads = named?.filter((event) => event.kind !== 0) ?? [];
-    const { names: verified, failed } = await this.verifiedNamesBy(
-      authority,
-      order,
-      heads,
-    );
+    const stop = new AbortController();
+    const read = this.verifiedNamesBy(authority, order, heads, stop.signal);
+    const { names: verified, failed } = await (deadline === undefined
+      ? read
+      : within(deadline, read, undefined)
+          .then(
+            async (found) =>
+              found ?? {
+                ...(await this.verifiedNamesBy(
+                  authority,
+                  order,
+                  heads,
+                  undefined,
+                  false,
+                )),
+                failed: true,
+              },
+          )
+          .finally(() => stop.abort()));
     return {
       searched: !!named,
       profiles,
@@ -2954,7 +2973,11 @@ class Tools {
       add(event.pubkey, profile.display_name, NAME_WEIGHT.displayName);
       add(event.pubkey, profile.name, NAME_WEIGHT.name);
     }
-    for (const [pubkey, verified] of await this.verifiedNames(wanted)) {
+    const { names: verifiedNames } = await this.verifiedNamesBy(
+      relayAuthorityOf(this.client.relayAuthor),
+      wanted,
+    );
+    for (const [pubkey, verified] of verifiedNames) {
       add(pubkey, verified.displayName, NAME_WEIGHT.verifiedDisplayName);
       add(pubkey, verified.username, NAME_WEIGHT.verifiedUsername);
       add(pubkey, verified.fullName, NAME_WEIGHT.verifiedFullName);
@@ -2964,27 +2987,45 @@ class Tools {
 
   /** The relay's verified names (kind 30382) for `pubkeys`, read as the app
    * reads them, so `send` and the app agree on who is verified. None without
-   * the connection's relay key. */
-  async verifiedNames(pubkeys: readonly string[]) {
-    return (
-      await this.verifiedNamesBy(
-        relayAuthorityOf(this.client.relayAuthor),
-        pubkeys,
+   * the relay's key, and none when the key or the names can't be read by
+   * `deadline`, so a stalled read leaves callers the names people gave
+   * themselves. */
+  async verifiedNames(
+    pubkeys: readonly string[],
+    deadline = archiveDeadline(),
+    key = this.relayKey(deadline),
+  ) {
+    const none = new Map<string, VerifiedProfile>();
+    const stop = new AbortController();
+    const read = key
+      .then((relay) =>
+        this.verifiedNamesBy(relayAuthorityOf(relay), pubkeys, [], stop.signal),
       )
-    ).names;
+      .then(
+        ({ names }) => names,
+        () => none,
+      );
+    try {
+      return await within(deadline, read, none);
+    } finally {
+      // A read still open past the deadline is no longer wanted.
+      stop.abort();
+    }
   }
 
   private async verifiedNamesBy(
     authority: VerifiedProfileAuthority | undefined,
     pubkeys: readonly string[],
     known: readonly unknown[] = [],
+    signal?: AbortSignal,
+    read = true,
   ) {
     const names = new Map<string, VerifiedProfile>();
     let failed = false;
     if (!authority) return { names, failed };
     const subjects = [...new Set(pubkeys)].filter((key) => HEX_KEY.test(key));
     const batches: string[][] = [];
-    for (let at = 0; at < subjects.length; at += VERIFIED_PROFILE_BATCH)
+    for (let at = 0; read && at < subjects.length; at += VERIFIED_PROFILE_BATCH)
       batches.push(subjects.slice(at, at + VERIFIED_PROFILE_BATCH));
     const found = [
       ...known,
@@ -2992,7 +3033,9 @@ class Tools {
         await Promise.all(
           batches.map((batch) =>
             this.client
-              .query([verifiedProfileFilter(authority.pubkey, batch)])
+              .query([verifiedProfileFilter(authority.pubkey, batch)], {
+                signal,
+              })
               .catch(() => {
                 failed = true;
                 return [];
