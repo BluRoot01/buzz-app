@@ -228,17 +228,27 @@ const leftovers = (feature: Feature) =>
     "g",
   );
 
+/** Stands in for each whole section while the markers left around them are
+ * found, so a fragment is judged on its line as the owner wrote it: next to
+ * a section's marker it is the owner's words, not a marker alone. */
+const HOLE = "\u0000";
+
 /** The feature's markers in `text`, whole or damaged: each fragment the
  * pattern finds that still has a comment's `<!--` or `-->`, or is alone on
- * its line. The name, even with a version, inside a sentence is the
- * owner's words, not a marker. */
+ * its line with some of the owner's text on another line for it to mark.
+ * The name, even with a version, inside a sentence, or as the only text
+ * there is besides whole sections, is the owner's words, not a marker. */
 function markers(text: string, feature: Feature) {
   return [...text.matchAll(leftovers(feature))].filter((match) => {
     const [whole, opening] = match;
+    if (opening || whole.endsWith("-->")) return true;
     const start = text.lastIndexOf("\n", match.index - 1) + 1;
     const end = text.indexOf("\n", match.index + whole.length);
     const line = text.slice(start, end === -1 ? undefined : end);
-    return !!opening || whole.endsWith("-->") || line.trim() === whole.trim();
+    if (line.trim() !== whole.trim()) return false;
+    const others =
+      text.slice(0, start) + text.slice(end === -1 ? text.length : end);
+    return others.replaceAll(HOLE, "").trim() !== "";
   });
 }
 
@@ -247,34 +257,30 @@ function markers(text: string, feature: Feature) {
  * or after it when it comes first. Such a line can only be the owner's words
  * from a marker's line, which a marker taken out left alone. */
 export function withWordsKept(text: string, feature: Feature) {
-  const lines = text.split("\n");
-  const alone = (line: string) =>
-    markers(line, feature).some(
+  let out = text;
+  // Each join leaves one line fewer, so this ends.
+  for (;;) {
+    const bare = markers(out, feature).find(
       ([whole, opening]) => !opening && !whole.endsWith("-->"),
     );
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index] ?? "";
-    if (!alone(line)) continue;
+    if (!bare) return out;
+    const lines = out.split("\n");
+    const index = out.slice(0, bare.index).split("\n").length - 1;
     const near = (step: number) => {
       let at = index + step;
       while (at >= 0 && at < lines.length && !lines[at]?.trim()) at += step;
       return at >= 0 && at < lines.length ? at : -1;
     };
+    const line = (lines[index] ?? "").trim();
     const before = near(-1);
-    const after = before === -1 ? near(1) : -1;
-    if (before !== -1) {
-      lines.splice(
-        before,
-        index - before + 1,
-        `${lines[before]} ${line.trim()}`,
-      );
-      index = before;
-    } else if (after !== -1) {
-      lines.splice(index, after - index + 1, `${line.trim()} ${lines[after]}`);
-      index--;
-    }
+    const after = near(1);
+    if (before !== -1)
+      lines.splice(before, index - before + 1, `${lines[before]} ${line}`);
+    else if (after !== -1)
+      lines.splice(index, after - index + 1, `${line} ${lines[after]}`);
+    else return out;
+    out = lines.join("\n");
   }
-  return lines.join("\n");
 }
 
 /** Takes each match out of `text` with the spaces around it, leaving one
@@ -315,11 +321,6 @@ function newestMarker(text: string, feature: Feature) {
     ...markers(text, feature).map(([, , , version]) => Number(version ?? 0)),
   );
 }
-
-/** Stands in for each whole section while the markers left around them are
- * found, so a fragment is judged on its line as the owner wrote it: next to
- * a section's marker it is the owner's words, not a marker alone. */
-const HOLE = "\u0000";
 
 /** Whether `instructions` hold the feature's section: `on` for one or more
  * whole sections, `edited` when a marker of it was changed, removed or added
@@ -365,7 +366,11 @@ export function withFeature(
       : `${block(feature)}\n`;
   }
   const parts = instructions.split(sections(feature));
-  return parts.length === 1 ? instructions : joined(parts);
+  // Words on a marker's line stay beside the owner's text, so that alone
+  // they don't read as what is left of a marker.
+  return parts.length === 1
+    ? instructions
+    : withWordsKept(joined(parts), feature);
 }
 
 /** The text around the sections taken out, `parts`, joined again: each blank

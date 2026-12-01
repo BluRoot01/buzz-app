@@ -6,7 +6,14 @@ import {
 } from "../../features/agents/attention";
 import type { Agent, AgentChange, Agents } from "../../features/agents/service";
 import { type AgentRecord, setAttention } from "../../features/agents/store";
-import { dream, interestState, memory, notes, withFeature } from "./features";
+import {
+  dream,
+  featureState,
+  interestState,
+  memory,
+  notes,
+  withFeature,
+} from "./features";
 import {
   cannotEdit,
   featureOn,
@@ -220,6 +227,38 @@ it("turns Nightly review on and off without Hourly notes, and memory off takes b
     "watch/bestie-notes",
   ]);
   expect(save.mock.calls[1]?.[1].config).toEqual({ instructions: "Be brief." });
+});
+
+it("turns memory off and on again with the owner's reference on a marker's line, keeping it", async () => {
+  const name = "buzz:bestie/memory";
+  const section = withFeature("", memory, true).trimEnd();
+  const cases = [
+    // After the closing comment, before the opening one, and alone.
+    [`Be brief.\n\n${section} ${name}`, `Be brief. ${name}`],
+    [`Be brief.\n\n${name} ${section}`, `Be brief. ${name}`],
+    [`${section} ${name}`, name],
+    [`${name} ${section}\n`, `${name}\n`],
+  ] as const;
+  for (const [instructions, off] of cases) {
+    const saves: string[] = [];
+    const agents = {
+      save: vi.fn<Agents["save"]>(async (_key, change) => {
+        const config = change.config as { instructions?: string } | undefined;
+        if (config?.instructions !== undefined) saves.push(config.instructions);
+      }),
+      types: () => [],
+    };
+    expect(featureState(instructions, memory)).toBe("on");
+    await saveFeature(agents, ada({}, instructions), memory, false);
+    expect(saves).toEqual([off]);
+    // Off reads as off, the reference is the owner's, and On works again.
+    expect(featureState(off, memory)).toBe("off");
+    await saveFeature(agents, ada({}, off), memory, true);
+    const on = saves[1] ?? "";
+    expect(on).toContain(name);
+    expect(featureState(on, memory)).toBe("on");
+    expect(withFeature(on, memory, false)).toBe(off);
+  }
 });
 
 it("reads a check-in as off unless its Interest and its timer are both there", () => {

@@ -460,6 +460,38 @@ it("turns a hosted Bestie's memory on and off through its provider, and never to
   ).toHaveLength(2);
 });
 
+it("keeps the Remembers you switch through Off and On with the owner's reference on its marker's line", async () => {
+  const user = userEvent.setup();
+  const { relay } = community(ada.pubkey);
+  const on = `${withFeature("Be brief.", memory, true).trimEnd()} buzz:bestie/memory`;
+  const { remote, agents, set } = hostedBestie(on);
+  const Tab = bestieTab(relay, agents, navigation, settingsCards).component;
+  await act(async () => {
+    render(<Tab agent={remote} />);
+  });
+  const remembers = await screen.findByRole("switch", {
+    name: "Remembers you",
+  });
+  expect(remembers).toBeChecked();
+  await user.click(remembers);
+  await vi.waitFor(() => expect(set).toHaveBeenCalledTimes(1));
+  expect(set.mock.calls[0]?.[0]).toBe("Be brief. buzz:bestie/memory");
+  // Its own save reads as off, not as a section edited by hand.
+  await vi.waitFor(() =>
+    expect(
+      screen.getByRole("switch", { name: "Remembers you" }),
+    ).not.toBeChecked(),
+  );
+  expect(screen.queryByText(/edited where it starts or ends/)).toBeNull();
+  await user.click(screen.getByRole("switch", { name: "Remembers you" }));
+  await vi.waitFor(() =>
+    expect(screen.getByRole("switch", { name: "Remembers you" })).toBeChecked(),
+  );
+  expect(set.mock.calls[1]?.[0]).toBe(
+    withFeature("Be brief. buzz:bestie/memory", memory, true),
+  );
+});
+
 it("never replaces a hosted Bestie's instructions edited elsewhere since the tab read them", async () => {
   const user = userEvent.setup();
   const { relay } = community(ada.pubkey);
