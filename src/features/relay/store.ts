@@ -496,6 +496,7 @@ export function createChannelStore(
   let discoveryObserved = false;
   // Catch-up bursts rewrite the whole startup record; save at most once per 500ms.
   let discoverySave: ReturnType<typeof setTimeout> | undefined;
+  let pendingCompleteRoster: CompleteRoster | undefined;
   // The roster last written and when; undefined when the disk copy is unknown.
   let savedDiscovery: { key: string; at: number } | undefined;
   // Directory bursts rewrite the whole profile mirror; save at most once per second.
@@ -2021,12 +2022,11 @@ export function createChannelStore(
       await yieldToHost();
     }
   }
-  function saveDiscovery(
-    removed?: ReadonlyMap<string, RosterRemoval>,
-    complete?: CompleteRoster,
-  ) {
+  function saveDiscovery(removed?: ReadonlyMap<string, RosterRemoval>) {
     clearTimeout(discoverySave);
     discoverySave = undefined;
+    const complete = pendingCompleteRoster;
+    pendingCompleteRoster = undefined;
     if (!persistence || !discovery || !transport || disposed) return;
     if (persistence.roster) {
       const changes = discovery.takeSavedChannelChanges();
@@ -2516,14 +2516,18 @@ export function createChannelStore(
     if (!cached) {
       // Catch-up delivers many batches: coalesce them into one snapshot write,
       // except revocation, which must not leave denied content on disk.
-      if (revoked || removals.size || (complete && persistence?.roster)) {
+      if (
+        complete &&
+        persistence?.roster &&
+        (!pendingCompleteRoster ||
+          observedAt >= pendingCompleteRoster.startedAt)
+      )
+        pendingCompleteRoster = { ids: complete, startedAt: observedAt };
+      if (revoked || removals.size) {
         for (const id of lost)
           if (!removals.has(id) && (!complete || complete.has(id)))
             removals.set(id, { observedAt });
-        saveDiscovery(
-          removals,
-          complete && { ids: complete, startedAt: observedAt },
-        );
+        saveDiscovery(removals);
       } else discoverySave ??= setTimeout(saveDiscovery, 500);
       for (const channel of confirmed) {
         // Disk rows were display-only during hydration. Fresh membership now
@@ -2936,6 +2940,7 @@ export function createChannelStore(
           tails.clear();
           clearTimeout(discoverySave);
           discoverySave = undefined;
+          pendingCompleteRoster = undefined;
           // The kept directory is saved again after the clear.
           mirrored = undefined;
           savedAuthority = undefined;
@@ -4039,6 +4044,7 @@ export function createChannelStore(
     resetReferences();
     clearTimeout(discoverySave);
     discoverySave = undefined;
+    pendingCompleteRoster = undefined;
     clearTimeout(profileSave);
     profileSave = undefined;
     mirrored = undefined;

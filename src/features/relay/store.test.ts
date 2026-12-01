@@ -2165,6 +2165,56 @@ it("writes one startup snapshot with the final content after a burst of discover
     owner.dispose();
   }
 });
+it("delays a complete roster save unless it removes a channel", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+  const savedRosters: string[][] = [];
+  const owner = createRelaySession(wire.transport, {
+    prepared: true,
+    persistence: {
+      read: async () => [],
+      write: async () => {},
+      remove: async () => {},
+      retain: async () => {},
+      clear: async () => {},
+      close: () => {},
+      roster: {
+        author: async () => undefined,
+        read: async () => undefined,
+        async write(_source, _changes, _removals, complete) {
+          if (complete) savedRosters.push([...complete.ids].sort());
+        },
+        forgetBaseline() {},
+      },
+    },
+  });
+  const channels = owner.session.channels;
+  const alpha = [
+    roster(relay, "a", [viewer.pubkey]),
+    metadata(relay, "a", "Alpha"),
+  ];
+  const beta = [
+    roster(relay, "b", [viewer.pubkey]),
+    metadata(relay, "b", "Beta"),
+  ];
+  try {
+    channels.ensureList();
+    wire.next().respond([...alpha, ...beta]);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(channels.list().rosterAsOf).toBeDefined();
+    expect(savedRosters).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(savedRosters).toEqual([["a", "b"]]);
+
+    channels.refreshList?.();
+    wire.next().respond(alpha);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(savedRosters).toEqual([["a", "b"], ["a"]]);
+  } finally {
+    owner.dispose();
+    vi.useRealTimers();
+  }
+});
 it("rewrites the startup snapshot only when its roster changes or ages", () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
