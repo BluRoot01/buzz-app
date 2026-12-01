@@ -685,6 +685,9 @@ export function createChannelRosterPersistence(
           const next = new Map<string, Baseline>();
           const changes = new Map<string, ConfirmedRoster>();
           for (const [id, entry] of entries) {
+            // A lazy rebuild can see evidence received after this save began.
+            // Let the save that owns that evidence record it in the baseline.
+            if (!fresh(entry.observedAt, source.savedAt)) continue;
             const signature = signatures(entry.events);
             const old = previous?.get(id);
             if (

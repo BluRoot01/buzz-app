@@ -48,6 +48,7 @@ const test = sourceTest.extend({
           at: Date.now() - 60_000,
           alpha: roster("alpha", 1, [viewer]),
           beta: roster("beta", 1, [viewer]),
+          gamma: roster("gamma", 1, [viewer]),
           rejoinAlpha: roster("alpha", 3, [viewer]),
           removeAlpha: roster("alpha", 2, []),
         };
@@ -144,18 +145,36 @@ function restored(cache, relayAuthor, savedAt) {
 }
 
 test("fresh evidence can repopulate an already-open candidate after legacy clear", async ({
-  caches: { legacy, current, reopen, author, at, alpha, beta },
+  caches: { legacy, current, reopen, author, at, alpha, beta, gamma },
 }) => {
   await liveWrite(current, author, at, [alpha]);
   expect(await restored(current, author, at)).toEqual(["alpha"]);
 
   await legacy.evaluate((cache) => cache.clear());
   expect(await startup(legacy)).toBeUndefined();
-  await liveWrite(current, author, at + 1, [beta], [], [[alpha, at]]);
+  // The rebuild can see evidence from another save queued after this one.
+  await liveWrite(
+    current,
+    author,
+    at + 1,
+    [beta],
+    [],
+    [
+      [alpha, at],
+      [gamma, at + 3],
+    ],
+  );
 
   expect(await restored(await reopen(), author, at + 2)).toEqual([
     "alpha",
     "beta",
+  ]);
+
+  await liveWrite(current, author, at + 3, [gamma], [], []);
+  expect(await restored(await reopen(), author, at + 4)).toEqual([
+    "alpha",
+    "beta",
+    "gamma",
   ]);
 });
 
