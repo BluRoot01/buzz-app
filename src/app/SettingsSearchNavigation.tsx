@@ -93,22 +93,30 @@ export function SettingsSearchNavigation({
           }}
         />
       </div>
+      {/* Mounted while idle so screen readers announce the first count. */}
+      <p
+        role="status"
+        className={
+          searching ? "m-0 w-full text-body-sm text-subtle" : "sr-only"
+        }
+      >
+        {!searching
+          ? ""
+          : results.length
+            ? `${results.length} ${results.length === 1 ? "result" : "results"}`
+            : "No settings found. Try another search."}
+      </p>
       {searching ? (
         <>
-          <p role="status" className="m-0 w-full text-body-sm text-subtle">
-            {results.length
-              ? `${results.length} ${results.length === 1 ? "result" : "results"}`
-              : "No settings found. Try another search."}
-          </p>
           {groups.flatMap((group) =>
             group.sections.map((section) => {
-              const matches = results.filter(
+              const found = results.filter(
                 (result) => result.section === section.id,
               );
-              if (!matches.length) return null;
+              if (!found.length) return null;
               return (
                 <NavigationSection key={section.id} label={section.label}>
-                  {matches.map((result) => (
+                  {found.map((result) => (
                     <NavigationItem
                       key={result.setting?.id ?? section.id}
                       multiline

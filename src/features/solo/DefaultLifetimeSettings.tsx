@@ -15,7 +15,7 @@ export function DefaultLifetimeSettings({ scope }: { scope: string }) {
   return (
     <SettingsGroup>
       <Select
-        id="setting-solo-lifetime"
+        rowId="setting-solo-lifetime"
         variant="preference"
         label="New Solo chats"
         description="Chats you start with New chat in this community begin with this lifetime. You can change it in a chat’s settings."

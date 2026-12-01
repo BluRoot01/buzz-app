@@ -27,7 +27,7 @@ export type SelectGroup = {
 
 /** A compact, labelled single-choice control with accessible option groups. */
 export function Select({
-  id,
+  rowId,
   label,
   value,
   groups,
@@ -49,8 +49,8 @@ export function Select({
   appearance = "outlined",
   describedBy,
 }: {
-  /** Row id for `variant="preference"`, so Settings search can find it. */
-  id?: string;
+  /** The row's id with `variant="preference"`; other variants have no row. */
+  rowId?: string;
   label: string;
   description?: ReactNode;
   error?: ReactNode;
@@ -299,7 +299,7 @@ export function Select({
       <>
         {/* The row names the setting; the trigger carries unavailability. */}
         <PreferenceRow
-          {...(id ? { id } : {})}
+          {...(rowId ? { id: rowId } : {})}
           title={label}
           subtitle={description}
           trailing={control}

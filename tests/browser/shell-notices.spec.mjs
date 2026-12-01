@@ -76,6 +76,14 @@ async function returnedFocus(page) {
     const focused = document.activeElement;
     // Shared text fields draw focus as a border stroke on their group, not a ring.
     const field = focused.closest(".buzz-input-group");
+    const focusStroke = (group) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--interaction-border)";
+      group.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    };
     const style = getComputedStyle(field ?? focused);
     const ring = field
       ? 0
@@ -92,7 +100,9 @@ async function returnedFocus(page) {
       closeUnderToast: meets(close.getBoundingClientRect(), 4) > 0,
       inSettings: settings.contains(focused),
       ring: field
-        ? `stroke ${style.borderStyle} ${style.borderWidth}`
+        ? `stroke ${style.borderStyle} ${style.borderWidth} ${
+            style.borderColor === focusStroke(field) ? "focus" : "rest"
+          }`
         : `${style.outlineStyle} ${style.outlineWidth} ${style.outlineOffset}`,
       toastsOverRing: meets(box, ring),
       centreOnFocus: focused.contains(
@@ -112,7 +122,7 @@ async function returnedFocus(page) {
 const visibleInSettings = {
   closeUnderToast: true,
   inSettings: true,
-  ring: "stroke solid 1px",
+  ring: "stroke solid 1px focus",
   toastsOverRing: 0,
   centreOnFocus: true,
   ringCornersOnToast: 0,

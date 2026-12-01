@@ -194,7 +194,7 @@ export function DecisionsSettings({
             <div className="w-full">
               <SettingsGroup>
                 <Select
-                  id="setting-decisions-provider"
+                  rowId="setting-decisions-provider"
                   label="Decision provider"
                   leading={
                     shown?.key === builderlab.key ? (
