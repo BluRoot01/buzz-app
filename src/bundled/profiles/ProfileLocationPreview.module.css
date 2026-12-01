@@ -160,3 +160,57 @@
   border-radius: 50%;
   object-fit: cover;
 }
+
+.captionMap {
+  display: grid;
+  isolation: isolate;
+  position: relative;
+  grid-template-rows: 1fr auto auto;
+  overflow: hidden;
+  border-radius: var(--radius-container);
+  corner-shape: squircle;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 7%, transparent);
+  background: var(--surface-panel);
+}
+.captionMap > .worldMap {
+  grid-area: 1 / 1 / 4 / 2;
+  align-self: stretch;
+  margin: 0;
+}
+.captionMap .worldMap > svg {
+  min-height: 12rem;
+}
+.mapCaption,
+.mapTime {
+  grid-column: 1;
+  z-index: 1;
+  pointer-events: none;
+  padding-inline: var(--space-4);
+  text-shadow: 0 0 4px var(--surface-panel);
+}
+.mapCaption {
+  grid-row: 2;
+  display: grid;
+  gap: var(--space-1);
+}
+.captionMap:has(.mapTime) .mapCaption {
+  padding-bottom: var(--space-1);
+}
+.captionMap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at bottom left,
+    color-mix(in srgb, var(--surface-panel) 86%, transparent),
+    transparent 62%
+  );
+}
+.mapCaption strong {
+  font-size: 1.375rem;
+}
+.mapTime {
+  grid-row: 3;
+  padding-bottom: var(--space-4);
+}

@@ -1,7 +1,10 @@
 import { ProfileHeaderTime } from "../../features/profiles/ProfileHeaderTime";
 import { createPortal } from "react-dom";
 import { ProfileInfoBento } from "./ProfileInfoBento";
-import { ProfileLocationPreview } from "./ProfileLocationPreview";
+import {
+  ProfileLocationPreview,
+  ProfileTimeRows,
+} from "./ProfileLocationPreview";
 import type { ManagedProfile } from "../../features/profiles/managed-profile";
 import { ProviderProfileRow } from "./ProviderProfileRow";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
@@ -922,9 +925,17 @@ function ProfileDetails({
                         {!displayAgent && (
                           <section
                             className="grid gap-3"
-                            aria-label="Personal info"
+                            aria-label={
+                              profile?.tz && !providerLocation
+                                ? "About"
+                                : "Personal info"
+                            }
                           >
-                            <h3 className="m-0 text-label">Personal info</h3>
+                            <h3 className="m-0 text-label">
+                              {profile?.tz && !providerLocation
+                                ? "About"
+                                : "Personal info"}
+                            </h3>
                             <SettingsGroup>
                               {(profile?.verified?.username ||
                                 profile?.username) && (
@@ -938,6 +949,9 @@ function ProfileDetails({
                                 />
                               )}
                               {providerFields("personal")}
+                              {!providerLocation && (
+                                <ProfileTimeRows timeZone={profile?.tz} />
+                              )}
                               {profile?.about && (
                                 <PreferenceRow
                                   title="About"
@@ -957,9 +971,9 @@ function ProfileDetails({
                             <SettingsGroup>{providerTeam}</SettingsGroup>
                           </section>
                         )}
-                        {(profile?.tz ||
-                          managed?.timezone ||
-                          providerLocation) && (
+                        {(providerLocation ||
+                          (displayAgent &&
+                            (profile?.tz || managed?.timezone))) && (
                           <section className="grid gap-3" aria-label="Location">
                             <h3 className="m-0 text-label">Location</h3>
                             <ProfileLocationPreview
@@ -990,7 +1004,7 @@ function ProfileDetails({
                       </div>
                     )}
                     {(displayAgent || !managed) && (
-                      <div className={styles.publicKey}>
+                      <div hidden>
                         <SettingsGroup>
                           <PreferenceRow
                             title="Public key"

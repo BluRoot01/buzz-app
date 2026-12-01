@@ -1282,11 +1282,11 @@ it("composes Info in place while preserving the native header, focus region and 
     region.focus();
     expect(region).toHaveFocus();
     expect(
-      within(screen.getByRole("region", { name: "Extended Info" })).getByRole(
+      within(screen.getByRole("region", { name: "Extended Info" })).queryByRole(
         "button",
         { name: "Copy npub" },
       ),
-    ).toBeTruthy();
+    ).toBeNull();
     const user = userEvent.setup();
     await user.click(screen.getByRole("tab", { name: "Channels" }));
     expect(screen.queryByRole("region", { name: "Extended Info" })).toBeNull();
@@ -1327,7 +1327,7 @@ it("leaves an agent-hinted profile outside person Info composition", () => {
         renderPersonInfo={renderPersonInfo}
       />,
     );
-    expect(screen.getByRole("button", { name: "Copy npub" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy npub" })).toBeNull();
     expect(renderPersonInfo).not.toHaveBeenCalled();
   } finally {
     owner.dispose();

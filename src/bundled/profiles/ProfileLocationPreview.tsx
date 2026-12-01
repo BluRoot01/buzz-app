@@ -1,9 +1,43 @@
 import { useId, useState, type ReactNode } from "react";
 import { solarElevation } from "./solar-position";
-import { GlobeIcon } from "../../shared/design-system/icons";
+import { GlobeIcon, ClockIcon } from "../../shared/design-system/icons";
 import { ProfileLocalTime } from "../../features/profiles/ProfileLocalTime";
 import worldLand from "./world-land.json";
 import styles from "./ProfileLocationPreview.module.css";
+
+import { profileTimeZone } from "../../features/profiles/local-time";
+import facts from "./ProfileInfoBento.module.css";
+
+export function ProfileTimeRows({
+  timeZone,
+}: {
+  timeZone: string | undefined;
+}) {
+  const zone = profileTimeZone(timeZone);
+  if (!zone) return null;
+  return (
+    <>
+      <div className={facts.tile}>
+        <span className={facts.icon} aria-hidden="true">
+          <GlobeIcon size={24} />
+        </span>
+        <span className="sr-only">Time zone</span>
+        <span className="text-body-sm">{zone.replaceAll("_", " ")}</span>
+      </div>
+      <div className={facts.tile}>
+        <span className={facts.icon} aria-hidden="true">
+          <ClockIcon size={24} />
+        </span>
+        <span className="sr-only">Local time</span>
+        <ProfileLocalTime
+          timeZone={zone}
+          className="text-body-sm"
+          inlineDetails
+        />
+      </div>
+    </>
+  );
+}
 
 function mapLocation(location: string) {
   return location
@@ -23,14 +57,52 @@ export function ProfileLocationPreview({
   location,
   timeZone,
   fallback,
+  mapCaption = false,
+  city,
 }: {
   coordinates?: Readonly<{ latitude: number; longitude: number }> | undefined;
   location: string | undefined;
   timeZone: string | undefined;
   fallback?: ReactNode;
+  city?: string | undefined;
+  mapCaption?: boolean;
   picture?: string | undefined;
 }) {
   if (!location && !timeZone && !fallback) return null;
+  if (mapCaption && coordinates && location) {
+    const parts = location.split(",").map((part) => part.trim());
+    const region = parts.length > 1 ? parts.at(-1) : undefined;
+    const country =
+      region && /^[A-Z]{2}$/.test(region)
+        ? new Intl.DisplayNames(["en"], { type: "region" }).of(region)
+        : region;
+    const map = (now: Date) => (
+      <DaylightMap
+        coordinates={coordinates}
+        picture={picture}
+        now={now}
+        location={location}
+      />
+    );
+    return (
+      <section className={styles.captionMap} aria-label="Location and time">
+        <div className={styles.mapCaption}>
+          <strong className="text-title">{city || parts[0]}</strong>
+          {country && <span className="text-body">{country}</span>}
+        </div>
+        {profileTimeZone(timeZone) ? (
+          <ProfileLocalTime
+            timeZone={timeZone}
+            className={styles.mapTime ?? ""}
+            inlineDetails
+            visual={map}
+          />
+        ) : (
+          map(new Date())
+        )}
+      </section>
+    );
+  }
   return (
     <section className={styles.card} aria-label="Location and time">
       {!location && fallback && <div className={styles.card}>{fallback}</div>}

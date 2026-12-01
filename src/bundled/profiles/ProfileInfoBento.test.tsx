@@ -73,10 +73,10 @@ it("preserves provider labels and additional fields in each declared section", (
         open={vi.fn()}
       />,
     );
-    const personal = within(
-      screen.getByRole("region", { name: "Personal info" }),
-    );
-    expect(personal.getByText("Username")).toBeVisible();
+    const personal = within(screen.getByRole("region", { name: "About" }));
+    expect(
+      personal.getByRole("button", { name: "Copy username" }),
+    ).toBeVisible();
     expect(personal.queryByText("LDAP")).toBeNull();
     expect(personal.getByText("Pronouns")).toBeVisible();
     expect(personal.getByText("they/them")).toBeVisible();
@@ -218,3 +218,85 @@ it("updates the lead photo from the shared profile and respects photo removal an
     owner.dispose();
   }
 });
+
+it.each(["", "Remote, Tennessee, US"])(
+  "shows zone and clock in About for a profile without an office (%s)",
+  (location) => {
+    const owner = createRelaySession(null);
+    try {
+      render(
+        <ProfileInfoBento
+          managed={{
+            version: 1,
+            source_label: "Directory",
+            source_url: "",
+            timezone: "Europe/London",
+            fields: location
+              ? [
+                  {
+                    key: "location",
+                    section: "location",
+                    label: "Office location",
+                    value: location,
+                  },
+                ]
+              : [],
+          }}
+          picture={undefined}
+          username={undefined}
+          about={undefined}
+          timeZone={undefined}
+          npub="npub1example"
+          session={owner.session}
+          open={undefined}
+        />,
+      );
+      const about = within(screen.getByRole("region", { name: "About" }));
+      expect(about.getByText("Europe/London")).toBeVisible();
+      expect(about.getByText("Local time")).toHaveClass("sr-only");
+      expect(about.getByText("Time zone")).toHaveClass("sr-only");
+      expect(about.getByText(/\d+:\d{2}/)).toBeVisible();
+      expect(screen.queryByRole("region", { name: "Location" })).toBeNull();
+    } finally {
+      owner.dispose();
+    }
+  },
+);
+
+it.each(["Southern CA (Remote), US", "Southern California, US"])(
+  "maps the directory region %s without supplied coordinates",
+  (location) => {
+    const owner = createRelaySession(null);
+    try {
+      render(
+        <ProfileInfoBento
+          managed={{
+            version: 1,
+            source_label: "Directory",
+            source_url: "",
+            fields: [
+              {
+                key: "location",
+                section: "location",
+                label: "Office location",
+                value: location,
+              },
+            ],
+          }}
+          picture={undefined}
+          username={undefined}
+          about={undefined}
+          timeZone={undefined}
+          npub="npub1example"
+          session={owner.session}
+          open={undefined}
+        />,
+      );
+      expect(
+        screen.getByRole("img", { name: /Map highlighting Southern/ }),
+      ).toBeVisible();
+    } finally {
+      owner.dispose();
+    }
+  },
+);

@@ -10,6 +10,7 @@ export type ManagedProfile = Readonly<{
     value: string;
     username?: string;
   }>[];
+  region_coordinates?: Readonly<{ latitude: number; longitude: number }>;
   coordinates?: Readonly<{ latitude: number; longitude: number }>;
   city?: string;
   timezone?: string;
