@@ -164,9 +164,53 @@ describe("containersTooCostly", () => {
   it("counts 8 for each item that the indentation of a line continues", () => {
     // Each item needs 2 columns, and a tab counts as 4.
     const indented = (lines: number) =>
-      `${"- ".repeat(50)}x\n${`${"\t".repeat(25)}y\n`.repeat(lines)}`;
-    expect(containersTooCostly(indented(625))).toBe(false);
-    expect(containersTooCostly(indented(626))).toBe(true);
+      `${"- ".repeat(6)}x\n${"\t\t\ty\n".repeat(lines)}`;
+    expect(containersTooCostly(indented(5_208))).toBe(false);
+    expect(containersTooCostly(indented(5_209))).toBe(true);
+  });
+
+  it("counts 1 for each 16 columns at the start of a line, for each item that it checks", () => {
+    // Each check reads all the spaces and tabs again, also when text comes
+    // after them. A blank line checks each item.
+    const items = `${"- ".repeat(49)}x\n`;
+    expect(containersTooCostly(`${items}${"\t".repeat(20_375)}\n`)).toBe(false);
+    expect(containersTooCostly(`${items}${"\t".repeat(20_376)}\n`)).toBe(true);
+    // Also when it has fewer columns than the items need.
+    const blanks = (lines: number) =>
+      containersTooCostly(`${items}${`${" ".repeat(64)}\n`.repeat(lines)}`);
+    expect(blanks(499)).toBe(false);
+    expect(blanks(500)).toBe(true);
+    expect(containersTooCostly(`${items}${" ".repeat(81_519)}y`)).toBe(false);
+    expect(containersTooCostly(`${items}${" ".repeat(81_520)}y`)).toBe(true);
+    // Another line checks the items that it continues, and the first one that
+    // it does not.
+    const short = (lines: number) =>
+      containersTooCostly(
+        `${"- ".repeat(50)}x\n${`${" ".repeat(96)}y\n`.repeat(lines)}`,
+      );
+    expect(short(368)).toBe(false);
+    expect(short(369)).toBe(true);
+    // Each nested footnote checks them too.
+    const footnotes = (count: number) =>
+      `[^0]: x\n${"    [^1]:\n".repeat(count - 1)}`;
+    expect(
+      containersTooCostly(`${footnotes(100)}${"\t".repeat(8_383)}\nend`),
+    ).toBe(false);
+    expect(
+      containersTooCostly(`${footnotes(100)}${"\t".repeat(8_384)}\nend`),
+    ).toBe(true);
+    expect(containersTooCostly(`${footnotes(100)}${"\t".repeat(8_387)}x`)).toBe(
+      false,
+    );
+    expect(containersTooCostly(`${footnotes(100)}${"\t".repeat(8_388)}x`)).toBe(
+      true,
+    );
+    expect(
+      containersTooCostly(`${footnotes(249)}${"\t".repeat(96_000)}\nend`),
+    ).toBe(true);
+    expect(
+      containersTooCostly(`${footnotes(1)}${"\t".repeat(96_000)}\nend`),
+    ).toBe(false);
   });
 });
 

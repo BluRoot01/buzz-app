@@ -150,6 +150,11 @@ export const MAX_CONTAINER_WORK = 250_000;
 /** Per list item that it continues, indentation costs about 8 times as much
  * to parse as a blank line. */
 const INDENT_WORK = 8;
+/** Each list item and footnote that the parse checks reads the spaces and
+ * tabs at the start of the line again, at about 12 to 14 ns for each column
+ * in Node. So 16 columns for each check count 1, as each item that a blank
+ * line continues does. */
+const COLUMN_WORK_SHIFT = 4;
 
 /** Whether the lines of the text continue more list items and footnotes than
  * `MAX_CONTAINER_WORK`. A blank line continues each one open around it, and
@@ -162,7 +167,10 @@ const INDENT_WORK = 8;
  * footnote in the last indentation that it read. So when 4 columns continue
  * a footnote, the footnotes directly in it continue with no more columns:
  * 90 nested footnotes with 60,000 blank lines took 1.4 s, and 4,000 lines
- * that each nest one more took 12 s.
+ * that each nest one more took 12 s. Each check also reads all the spaces and
+ * tabs at the start of the line again before it finds whether the line is
+ * blank, also when text comes after them: 249 nested footnotes and one line
+ * of 96,000 tabs took 1.1 s. So each check counts the columns of these too.
  *
  * It counts the items that can be open, and the footnotes of them. After a
  * line, they are the ones that its indentation continues and its markers
@@ -215,7 +223,13 @@ export function containersTooCostly(content: string) {
       (columns >> 1) + (columns >= 4 ? footnotes : 0),
     );
     const empty = blank && !opened;
-    work += (empty ? open : 0) + INDENT_WORK * continued;
+    // A blank line checks every one, and another line each one that it
+    // continues and the first one that it does not.
+    const checks = empty ? open : Math.min(open, continued + 1);
+    work +=
+      (empty ? open : 0) +
+      INDENT_WORK * continued +
+      checks * (columns >> COLUMN_WORK_SHIFT);
     if (work > MAX_CONTAINER_WORK) return true;
     if (empty) text &&= indentedQuote;
     else {

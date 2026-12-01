@@ -249,6 +249,10 @@ it("does not parse a line whose container prefix holds more levels than the dept
     `[^1]: ${"- ".repeat(48)}x\n${"\n".repeat(63_890)}`,
     // So does each footnote directly in one that a line continues.
     `[^0]: x\n${"    [^1]:\n".repeat(89)}${"\n".repeat(60_000)}`,
+    // Each item and footnote that a line continues reads the spaces and tabs
+    // at its start again.
+    `[^0]: x\n${"    [^1]:\n".repeat(248)}${"\t".repeat(96_000)}\nend`,
+    `${"- ".repeat(49)}x\n${"\t".repeat(96_000)}y`,
   ])
     expect(fits(deep)).toBe(false);
   expect(fromMarkdown).not.toHaveBeenCalled();

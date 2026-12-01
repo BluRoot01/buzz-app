@@ -87,6 +87,15 @@ describe("prepareMarkdown", () => {
             `${"- ".repeat(47)}x${end}${indent}>${end}y${end.repeat(60_000)}end`,
           ).kind,
         ).toBe("plain");
+    // Each footnote that a line continues reads the spaces and tabs at its
+    // start again, also when text comes after them: 1.1 s each here.
+    const footnotes = `[^0]: x\n${"    [^1]:\n".repeat(248)}`;
+    const tabs = performance.now();
+    for (const end of ["\nend", "x"])
+      expect(
+        prepareMarkdown(`${footnotes}${"\t".repeat(96_000)}${end}`).kind,
+      ).toBe("plain");
+    expect(performance.now() - tabs).toBeLessThan(500);
   });
 
   it("parses lazy lines in linear time", () => {
