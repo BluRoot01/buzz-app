@@ -155,11 +155,16 @@ export function createNavigationController(
   // same-target open, a reopen after sign-in) that times out leaves that page
   // up: background work never replaces content already shown.
   let shown: string | undefined;
-  // The plain return Settings or the join dialog may cover. Closing that
-  // surface returns to the same visit, still plain, while Back and Forward
-  // replay the link that history holds for it.
+  // The plain return on screen, or under Settings and the join dialog. History
+  // holds its link for Back and Forward to replay; it shows `shown`. Closing
+  // the surfaces `over` it returns to the same visit, still plain.
   let plainVisit:
-    | { entryId: string; address: OpenTarget; shown: string }
+    | {
+        entryId: string;
+        address: OpenTarget;
+        shown: OpenTarget;
+        over: readonly NavigationEntry[];
+      }
     | undefined;
   let ingressRetry: (() => Promise<OpenResult>) | undefined;
   // Visits whose page currently reports nothing worth returning to.
@@ -318,7 +323,8 @@ export function createNavigationController(
       plainVisit = {
         entryId: state.current.id,
         address: state.current.target,
-        shown: targetKey(state.current.target),
+        shown: state.current.target,
+        over: [],
       };
     else if (
       plainVisit &&
@@ -326,6 +332,14 @@ export function createNavigationController(
         !coversWorkspace(state.current.target))
     )
       plainVisit = undefined;
+    else if (plainVisit)
+      plainVisit = {
+        ...plainVisit,
+        over: [
+          ...plainVisit.over.filter(({ id }) => id !== state.current.id),
+          state.current,
+        ],
+      };
     const attempt: OpenAttempt = Object.freeze({
       id: crypto.randomUUID(),
       entry: state.current,
@@ -401,7 +415,7 @@ export function createNavigationController(
     // Keep the deadline and caller. Rotate the token to revoke the old presenter.
     const state = history.snapshot();
     if (active.attempt.plain && plainVisit?.entryId === entry.id)
-      plainVisit = { ...plainVisit, shown: targetKey(entry.target) };
+      plainVisit = { ...plainVisit, shown: entry.target };
     active.address = state.current;
     const { address: _address, ...attempt } = active.attempt;
     active.attempt = Object.freeze({
@@ -700,22 +714,32 @@ export function createNavigationController(
       transaction(() => {
         if (disposed) return;
         const covered = plainVisit;
-        const { current } = history.snapshot();
-        if (
-          covered &&
-          current.id !== covered.entryId &&
-          coversWorkspace(current.target) &&
-          dismissalOf([current], visits)(current) &&
-          targetKey(parseOpenTarget(fallback)) === covered.shown
-        ) {
-          // The fallback is the place a plain return showed, which history
-          // may hold as its link. Return there by that link, and plainly.
-          // Set before dismissing: a driver may land inside dismiss().
-          returning = { entryId: covered.entryId, plain: true };
-          history.dismiss(visits, covered.address);
+        if (!covered) {
+          history.dismiss(visits, fallback);
           return;
         }
-        history.dismiss(visits, fallback);
+        // A dismissal names what is on screen: the plain return's place, not
+        // the link history holds for it.
+        const named: DismissedVisits =
+          typeof visits === "function"
+            ? (target, id) =>
+                visits(id === covered.entryId ? covered.shown : target, id)
+            : visits;
+        const { current } = history.snapshot();
+        const closes = dismissalOf(covered.over, named);
+        if (
+          covered.over.some(({ id }) => id === current.id) &&
+          covered.over.every(closes) &&
+          targetKey(parseOpenTarget(fallback)) === targetKey(covered.shown)
+        ) {
+          // Every surface over the plain return closes back to the place it
+          // showed, so the driver returns to that very visit by the link it
+          // holds. Set before dismissing: a driver may land inside dismiss().
+          returning = { entryId: covered.entryId, plain: true };
+          history.dismiss(named, covered.address);
+          return;
+        }
+        history.dismiss(named, fallback);
       });
     },
     retry() {

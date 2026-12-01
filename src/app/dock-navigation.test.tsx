@@ -1009,6 +1009,70 @@ it("closing Settings over a plain return's inline thread returns to that visit w
   expect(claim.seen).toHaveLength(offers + 1);
 });
 
+/** A plain dock return to a declined link, with Channels placing its thread
+ * inline on each plain attempt. */
+async function inlinePlainReturn() {
+  const app = dockFixture({ channel: true });
+  claim.mode = "decline";
+  act(() => {
+    void app.navigation.open(claimedLink, { focus: "preserve" });
+  });
+  await opened(app, claimedLink);
+  await visit(app, passPage);
+  await screen.findByText("Empty draft");
+  const offers = claim.seen.length;
+  claim.mode = "match";
+  const {
+    messageId: _messageId,
+    messageLink: _messageLink,
+    ...channel
+  } = claimedLink as Extract<OpenTarget, { kind: "conversation" }>;
+  const inline: OpenTarget = { ...channel, inline: root.id };
+  const placed = new Set<string>();
+  const stop = app.navigation.subscribe(() => {
+    const now = app.navigation.snapshot();
+    if (
+      now.status !== "opening" ||
+      !now.attempt.plain ||
+      placed.has(now.attempt.id)
+    )
+      return;
+    if (app.navigationHost.resolve(now.attempt, inline))
+      placed.add(now.attempt.id);
+  });
+  await userEvent.click(messagesTab());
+  await opened(app, inline);
+  expect(claim.seen).toHaveLength(offers);
+  return { app, offers, inline, stop };
+}
+
+it("closing Settings over Join Community over a plain return's inline thread offers the link to no page", async () => {
+  const { app, offers, inline, stop } = await inlinePlainReturn();
+  act(() => app.invites.start(viewer));
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target.join).toBeDefined(),
+  );
+  act(() => {
+    void app.navigation.open(
+      { version: 1, kind: "settings", section: "appearance", scope: null },
+      { focus: "preserve" },
+    );
+  });
+  await screen.findByRole("dialog", { name: "Settings" });
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull(),
+  );
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).toMatchObject(inline),
+  );
+  expect(app.navigation.snapshot().entry.target.kind).toBe("conversation");
+  expect(claim.seen).toHaveLength(offers);
+  stop();
+});
+
 it("trying a timed-out Messages return again still offers the link to no page", async () => {
   const app = dockFixture({ channel: true });
   claim.mode = "decline";

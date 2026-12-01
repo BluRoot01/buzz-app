@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { inlineDismissal } from "../../bundled/channels/inline-address";
 import {
   createNavigationController,
   NAVIGATION_ABORTED,
@@ -1302,6 +1303,54 @@ describe("an open's attempt observer", () => {
         entry: opener,
         plain: true,
       });
+    });
+
+    it("keeps the link out of a Settings close that cannot return to its visit", () => {
+      const { host, navigation: nav, history, opener } = plainReturn();
+      const { messageId: _messageId, ...channel } = address as Extract<
+        OpenTarget,
+        { kind: "conversation" }
+      >;
+      const inline: OpenTarget = {
+        ...channel,
+        inline: "b".repeat(64),
+        inlineMessage: "a".repeat(64),
+      };
+      expect(host.resolve(nav.snapshot().attempt, inline)).toBe(true);
+      // Join Community over the thread, then Settings over Join.
+      const join: OpenTarget = {
+        ...inline,
+        join: { viewer: "c".repeat(64), visit: "join" },
+      };
+      void nav.open(join);
+      closeSettings(nav);
+      // The shell closes Settings to the place beneath Join, without it.
+      nav.dismiss((target) => target.kind === "settings", inline);
+      expect(history.snapshot().current.id).not.toBe(opener.id);
+      expect(history.snapshot().current.target).not.toMatchObject({
+        messageLink: true,
+      });
+    });
+
+    it("closes its inline thread by the thread's own Close", () => {
+      const { host, navigation: nav, opener } = plainReturn();
+      const { messageId: _messageId, ...channel } = address as Extract<
+        OpenTarget,
+        { kind: "conversation" }
+      >;
+      const root = "b".repeat(64);
+      const inline: OpenTarget = {
+        ...channel,
+        inline: root,
+        inlineMessage: "a".repeat(64),
+      };
+      expect(host.resolve(nav.snapshot().attempt, inline)).toBe(true);
+      // As Channels' Close on the inline thread (closeInline).
+      const close = inlineDismissal(nav.snapshot().entry.target, root);
+      if (!close) throw new Error("No inline thread to close");
+      nav.dismiss(close.visits, close.fallback);
+      expect(nav.snapshot().entry.target).toEqual(channel);
+      expect(nav.snapshot().entry.id).not.toBe(opener.id);
     });
 
     it("lets a replay of its link end the plain return Settings covers", () => {
