@@ -2,7 +2,7 @@
 //! namespace this profile saves into, the plugin and slot a form is for, and
 //! a way to tell the form when management takes that authority away.
 use crate::{
-    bundled_manifests_for, enabled_by_default, err, hash, read_file_limited, secret_slots,
+    bundled_enabled, bundled_manifests_for, err, hash, read_file_limited, secret_slots,
     secret_vault, valid_id, Manager, Registry, Result,
 };
 use cap_fs_ext::MetadataExt as _;
@@ -105,12 +105,7 @@ impl Manager {
         valid_id(slot)?;
         let (registry, seen) = self.registry_seen()?;
         let manifest = if revision == "bundled" {
-            let enabled = id == "buzz.channels"
-                || registry
-                    .bundled_overrides
-                    .get(id)
-                    .copied()
-                    .unwrap_or_else(|| enabled_by_default(id));
+            let enabled = bundled_enabled(&registry, id);
             bundled_manifests_for(self.gateway)
                 .into_iter()
                 .find(|manifest| manifest.id == id && enabled)
@@ -189,6 +184,34 @@ impl Manager {
                 Err(std::fs::TryLockError::WouldBlock) => return Err(BUSY.into()),
                 Err(std::fs::TryLockError::Error(error)) => return Err(err(error)),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Incarnation;
+    use crate::Manager;
+    use std::fs;
+
+    // No platform gate: a held look keeps `registry.json` open, and replacing
+    // it, as every registry save does, must still succeed on Windows too.
+    #[test]
+    fn a_held_registry_look_never_blocks_replacement_and_never_matches_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let manager = Manager::open(Some(temp.path().into()), "test", false).unwrap();
+        let path = manager.root.join("registry.json");
+        let registry = manager.read().unwrap();
+        manager.save(&registry).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let (_, held) = manager.registry_seen().unwrap();
+        assert!(held.same(&Incarnation::of(&path).unwrap()));
+        for _ in 0..2 {
+            manager.save(&registry).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            let now = Incarnation::of(&path).unwrap();
+            assert!(!held.same(&now));
+            assert!(now.same(&Incarnation::of(&path).unwrap()));
         }
     }
 }
