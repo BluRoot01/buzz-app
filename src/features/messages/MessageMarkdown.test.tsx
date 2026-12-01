@@ -416,6 +416,35 @@ second
     expect(render(under)).toContain("<table");
   });
 
+  it("falls back to literal text past the strikethrough work limit", () => {
+    const html = render(`${"~a~".repeat(3_000)} **marker**`);
+    expect(html).toContain("**marker**");
+    expect(html).not.toMatch(/<(del|strong)>/);
+    // Escapes in nested spans cost more for each character than words do.
+    const nested = `${"~a ".repeat(50)}${"\\! ".repeat(21_000)}${" a~".repeat(50)}`;
+    expect(render(`${nested} **marker**`)).not.toMatch(/<(del|strong)>/);
+    expect(render(`${"~a~".repeat(10)} **marker**`)).toContain("<del>");
+    const items = Array.from({ length: 300 }, (_, i) => `- ~~item ${i}~~`);
+    expect(render(items.join("\n")).match(/<del>/g)).toHaveLength(300);
+  });
+
+  it("renders ordinary struck lists, tables and code past the estimate", () => {
+    const numbered = Array.from(
+      { length: 120 },
+      (_, i) => `${i + 1}. ~~struck~~ entry number ${i} of the list`,
+    ).join("\n");
+    expect(render(numbered).match(/<del>/g)).toHaveLength(120);
+    const table = `| old | new |\n| - | - |\n${Array.from({ length: 150 }, (_, i) => `| ~~old ${i}~~ new | x |`).join("\n")}`;
+    const cells = render(table);
+    expect(cells).toContain("<table");
+    expect(cells.match(/<del>/g)).toHaveLength(150);
+    const code = `\`\`\`sh\n${Array.from({ length: 400 }, (_, i) => `git rebase -i HEAD~${(i % 9) + 1} # step ${i}`).join("\n")}\n\`\`\`\n\n**marker**`;
+    expect(render(code)).toContain("<strong>marker</strong>");
+    // 55 pairs of `~~w~~` in one 5,000-character paragraph.
+    const pairs = `${"~~w~~ ".repeat(55)}${"a".repeat(5_000 - 6 * 55)}`;
+    expect(render(pairs).match(/<del>/g)).toHaveLength(55);
+  });
+
   it("falls back to literal text past the depth limit in nesting that only GFM parses", () => {
     for (const deep of [
       `[^1]\n\n[^1]: ${"> ".repeat(150)}x **marker**`,

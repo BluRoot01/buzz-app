@@ -153,6 +153,15 @@ it("does not chip a body that its conversation shows as text past the table budg
   ).toEqual(["tomb"]);
 });
 
+it("does not chip a body that its conversation shows as text past the depth limit", () => {
+  // A footnote whose one line opens 5,000 list items.
+  const deep = preview(`hey @tomb\n\n[^1]: ${"- ".repeat(5_000)}x`, {
+    mentions: [tomb],
+  });
+  expect(chips(deep)).toEqual([]);
+  expect(deep).toHaveTextContent("hey @tomb");
+});
+
 it("keeps a mention a search snippet cuts beside as a chip", () => {
   const body = `needle ${"foo ".repeat(42)}@tomb ${"bar ".repeat(30)}`;
   const full = messagePreview(body, { limit: 4000 });

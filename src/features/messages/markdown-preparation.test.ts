@@ -43,4 +43,25 @@ describe("prepareMarkdown", () => {
     );
     expect(prepareMarkdown(`${"> ".repeat(20_000)}deep`).kind).toBe("plain");
   });
+
+  it("falls back before a line of nested list items, whose parse is quadratic", () => {
+    // Each item would check the rest of the line for a thematic break, so
+    // parsing this would take minutes.
+    expect(prepareMarkdown(`${"- ".repeat(49_000)}x`).kind).toBe("plain");
+    expect(prepareMarkdown(`${"* ".repeat(51)}x`).kind).toBe("plain");
+    // A thematic break opens no level, here after 49 items (98 levels).
+    expect(prepareMarkdown("- ".repeat(60)).kind).toBe("markdown");
+    expect(prepareMarkdown(`${"* ".repeat(49)}- - -`).kind).toBe("markdown");
+  });
+
+  it("falls back before lists that nest deeper on each line", () => {
+    // Each list goes back through all the events nested in it: 2.5 s here.
+    const deeper = Array.from(
+      { length: 45 },
+      (_, line) => `${" ".repeat(96 * line)}${"- ".repeat(48)}x`,
+    ).join("\n");
+    const started = performance.now();
+    expect(prepareMarkdown(deeper).kind).toBe("plain");
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });

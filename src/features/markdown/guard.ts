@@ -1,7 +1,12 @@
 import { fromMarkdown, type Options } from "mdast-util-from-markdown";
 import type { Root } from "mdast";
 import { scanMarkdown } from "../relay/message-content";
-import { isGfmOnlySyntax, parseGfm } from "./parse-cache";
+import {
+  hasGfmSyntax,
+  isGfmOnlySyntax,
+  parseGfm,
+  parseTooCostly,
+} from "./parse-cache";
 import type { MarkdownProfile } from "./profiles";
 
 type Node = { type: string; children?: Node[] };
@@ -59,6 +64,9 @@ export function guardDocument(
     return limits.cells === undefined || parsed.tableCells <= limits.cells;
   }
   if (scanMarkdown(content).tooDeep) return false;
+  // GFM with options or with other syntax parses here and in the renderer.
+  if (hasGfmSyntax(profile.syntax) && parseTooCostly(content, true))
+    return false;
   return (
     limits.cells === undefined ||
     tableCells(parseForGuard(content, profile)) <= limits.cells

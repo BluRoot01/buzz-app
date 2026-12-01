@@ -6,6 +6,7 @@ import { gfm } from "micromark-extension-gfm";
 import { gfmTable } from "micromark-extension-gfm-table";
 import remarkGfm from "remark-gfm";
 import { ByteLru } from "../relay/budget.ts";
+import { lineNestsTooDeep, strikethroughTooCostly } from "./parse-cost.ts";
 
 export const MAX_MARKDOWN_DEPTH = 100;
 
@@ -28,6 +29,8 @@ export type CommonMarkScan = Readonly<{
   links: MarkdownNode[];
 }>;
 
+/** `tooDeep` also marks text whose parse would take time that grows with the
+ * square of its length; that text is not parsed. */
 export type GfmParse = Readonly<{
   tree: Root;
   tooDeep: boolean;
@@ -108,11 +111,27 @@ function astWeight(contentLength: number, nodes: number): number {
   return Math.max(100 + contentLength, nodes * BYTES_PER_AST_NODE);
 }
 
+/** Whether a parse would take time that grows with the square of the text:
+ * a line that nests past the depth limit, or, in GFM, too much strikethrough
+ * work. */
+export const parseTooCostly = (content: string, gfm: boolean) =>
+  lineNestsTooDeep(content, MAX_MARKDOWN_DEPTH) ||
+  (gfm && strikethroughTooCostly(content));
+
 /** Parse CommonMark once and extract definitions, links, images, and depth.
  * Returned scans are shared across callers and must be treated as read-only. */
 export function parseCommonMark(content: string): CommonMarkScan {
   const cached = commonMarkCache.get(content);
   if (cached) return cached;
+  // Past this, the tree is too deep, and the parse would take quadratic time.
+  if (parseTooCostly(content, false))
+    return Object.freeze({
+      tree: { type: "root", children: [] },
+      tooDeep: true,
+      definitions: new Map(),
+      images: [],
+      links: [],
+    });
   const tree = fromMarkdown(content) as unknown as MarkdownNode;
   const definitions = new Map<string, string>();
   const images: MarkdownNode[] = [];
@@ -197,6 +216,8 @@ function measureTree(
 
 /** Parse full GFM, with the parse's weight in the cache. */
 function measuredGfm(content: string): [GfmParse, number] {
+  if (parseTooCostly(content, true))
+    return [TOO_DEEP_GFM, 100 + content.length];
   let tree: Root;
   try {
     tree = fromMarkdown(content, GFM_OPTIONS);
@@ -238,10 +259,12 @@ export function peekGfm(content: string): GfmParse | undefined {
 /** Parse full GFM using singleton extensions without retaining ephemeral text
  * (such as placeholder-rewritten message bodies) in the shared raw cache.
  * Throws `TOO_DEEP` (matched by `isMarkdownTooDeep`) if nesting exceeds
- * `MAX_MARKDOWN_DEPTH`, either before or after GFM transforms, and
+ * `MAX_MARKDOWN_DEPTH`, either before or after GFM transforms, or the parse
+ * would take quadratic time, and
  * `TOO_MANY_CELLS` (matched by `isOverCellBudget`) if its tables render more
  * than `cells` cells. */
 function parseGfmEphemeral(content: string, cells: number): Root {
+  if (parseTooCostly(content, true)) throw TOO_DEEP;
   const tree = fromMarkdown(content, GFM_OPTIONS);
   const measured = measureTree(tree);
   if (!measured) throw TOO_DEEP;
@@ -301,6 +324,15 @@ function cloneMdast<T extends { children?: unknown[]; data?: unknown }>(
 export function isGfmOnlySyntax(syntax: readonly unknown[]): boolean {
   return syntax.length === 1 && syntax[0] === remarkGfm;
 }
+
+/** Whether a profile's syntax plugins include `remarkGfm`, alone or with
+ * options. */
+export const hasGfmSyntax = (syntax: readonly unknown[]) =>
+  syntax.some(
+    (plugin) =>
+      plugin === remarkGfm ||
+      (Array.isArray(plugin) && plugin[0] === remarkGfm),
+  );
 
 /** Remark plugin that supplies a pre-parsed mdast tree to `react-markdown`,
  * skipping `micromark` tokenization and `fromMarkdown` on cache hits. */

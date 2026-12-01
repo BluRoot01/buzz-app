@@ -73,6 +73,14 @@ describe("markdown parse cache", () => {
     expect(first.tooDeep).toBe(true);
     expect(first.tableCells).toBe(0);
     expect(parseGfm(deep)).toBe(first);
+    // The line check rejects this nesting before the parse.
+    expect(fromMarkdown).toHaveBeenCalledTimes(0);
+
+    // Inline nesting passes the line check, so the parse runs once.
+    const inline = `${"*a ".repeat(150)}x${" a*".repeat(150)}`;
+    const parsed = parseGfm(inline);
+    expect(parsed.tooDeep).toBe(true);
+    expect(parseGfm(inline)).toBe(parsed);
     expect(fromMarkdown).toHaveBeenCalledTimes(1);
   });
 
@@ -134,7 +142,9 @@ describe("markdown parse cache", () => {
     // Too-deep CommonMark scans stop descending at MAX_MARKDOWN_DEPTH and must
     // never be cached, even when their unwalked subtree holds thousands of nodes
     // while source length stays well under the 64 KiB cache cap.
-    const deepDense = `${">".repeat(102)}${"*a* ".repeat(500)}`;
+    // 99 quotes pass the line check, and the paragraph's children are past
+    // the depth limit.
+    const deepDense = `${">".repeat(99)}${"*a* ".repeat(500)}`;
     expect(deepDense.length).toBeLessThan(4_000);
     const firstDeep = parseCommonMark(deepDense);
     expect(firstDeep.tooDeep).toBe(true);
