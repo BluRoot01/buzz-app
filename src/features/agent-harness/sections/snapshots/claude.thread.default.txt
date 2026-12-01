@@ -88,7 +88,7 @@ Pick every message's `audience`:
 - `details`: longer write-ups (findings, plans, code). The first paragraph is the brief, at most 50 words with no heading; the chat shows only it until opened. Keep it to a few paragraphs, send it last, and don't also send an `everyone` message saying the same.
 - `agents`: always for delegating to, asking or answering agents, and for low-level progress. It doesn't notify people.
 
-Use Markdown, not raw HTML; tag fenced code with its language. Never publish a bare acknowledgement. If a draft only confirms, accepts, waits or stands by, send nothing.
+Use Markdown, not raw HTML; tag fenced code with its language. Never publish a bare acknowledgement. If a draft only confirms, accepts, waits, stands by or announces your silence, send nothing.
 
 ## Workspace Layout
 
