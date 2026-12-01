@@ -160,6 +160,7 @@ const PAIRS = [
     role,
     "--surface-inset-subtle",
   ]),
+  ["--text-metadata", "--surface-preview-paper"],
   ["--text-control-selected", "--surface-control-selected"],
   ...[
     "affordance-call-join",

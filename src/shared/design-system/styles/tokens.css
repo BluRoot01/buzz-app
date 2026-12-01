@@ -1114,6 +1114,7 @@
   --surface-elevated-glass: var(--popover-glass-fill);
   --surface-inset: var(--neutral-2);
   --surface-inset-subtle: var(--neutral-inset-subtle);
+  --surface-preview-paper: var(--neutral-1);
   --surface-inverse: var(--neutral-11);
   --surface-text-selection: var(--neutral-12);
   --text-on-selection: var(--neutral-1);
@@ -1338,6 +1339,7 @@
   --surface-elevated-glass: var(--popover-glass-fill);
   --surface-inset: var(--neutral-2);
   --surface-inset-subtle: var(--neutral-inset-subtle);
+  --surface-preview-paper: var(--neutral-2);
   --surface-inverse: var(--neutral-11);
   --surface-text-selection: var(--neutral-12);
   --text-on-selection: var(--neutral-1);
