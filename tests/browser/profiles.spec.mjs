@@ -76,10 +76,7 @@ test("specialized profile panels preserve Back/Forward, explicit Close and reope
   });
   await expect(extra).toBeVisible();
   await extra.focus();
-  await page.keyboard.press("Tab");
-  await expect(
-    page.getByRole("button", { name: "Copy npub", exact: true }),
-  ).toBeFocused();
+  await expect(extra).toBeFocused();
   const mic = await view("Mic");
   const tabs = page.getByRole("tablist", { name: "Panel tabs" });
   await expect(tabs.getByRole("tab")).toHaveCount(1);
@@ -585,34 +582,8 @@ test("profile plumbing: exact avatar/mention targets, thread enrichment, lifecyc
     await page.evaluate(() => window.profilesFixture.report.media),
   ).toContainEqual(["https://images.test/avatar.png", "small"]);
   await expect(panel.getByText("Human profile", { exact: true })).toBeVisible();
-  // Stub clipboard at the browser boundary: test the UI's exact key and
-  // recovery, without relying on OS permission/pasteboard behavior in CI.
-  await page.evaluate(() => {
-    window.profileCopies = [];
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: async (value) => window.profileCopies.push(value) },
-    });
-  });
-  await panel.getByRole("button", { name: "Copy npub" }).click();
-  await expect(panel.getByRole("button", { name: "Copy npub" })).toHaveText(
-    "Copied",
-  );
-  expect(await page.evaluate(() => window.profileCopies)).toEqual([
-    npubs.viewer,
-  ]);
-  await page.evaluate(() => {
-    navigator.clipboard.writeText = async () => {
-      throw new Error("denied");
-    };
-  });
-  await panel.getByRole("button", { name: "Copy npub" }).click();
-  await expect(
-    page.getByText("Could not copy the public key. Try again.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(key).toHaveAttribute("title", npubs.viewer);
+  await expect(key).toBeHidden();
+  await expect(panel.getByRole("button", { name: "Copy npub" })).toHaveCount(0);
   await page.clock.install();
   await page.getByRole("region", { name: "Profile details" }).press("Escape");
   await expect(panel).toHaveCount(0);
@@ -736,8 +707,11 @@ test("profile plumbing: exact avatar/mention targets, thread enrichment, lifecyc
   await expect(nip05).toBeFocused();
   await expect(nip05).toBeVisible();
   await page.evaluate(() => {
-    navigator.clipboard.writeText = async (value) =>
-      window.profileCopies.push(value);
+    window.profileCopies = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (value) => window.profileCopies.push(value) },
+    });
   });
   await nip05.press("Enter");
   await expect(page.getByText("Copied nip-05", { exact: true })).toBeVisible();
@@ -807,19 +781,19 @@ test("profile plumbing: exact avatar/mention targets, thread enrichment, lifecyc
       await page.getByRole("button", { name: "Toggle appearance" }).click();
     for (const width of [1280, 900, 390]) {
       await page.setViewportSize({ width, height: 800 });
-      await expect(key).toBeVisible();
+      await expect(key).toBeHidden();
       const layout = await panel.evaluate((element) => {
         const region = element.querySelector('[aria-label="Profile details"]');
-        const key = element.querySelector("code");
+        const heading = region.querySelector("h2");
         return {
           padding: parseFloat(getComputedStyle(region).paddingLeft),
           overflow: element.scrollWidth > element.clientWidth,
-          keyOverflow: key.scrollWidth > key.clientWidth,
+          headingOverflow: heading.scrollWidth > heading.clientWidth,
         };
       });
       expect(layout.padding).toBeGreaterThanOrEqual(16);
       expect(layout.overflow).toBe(false);
-      expect(layout.keyOverflow).toBe(false);
+      expect(layout.headingOverflow).toBe(false);
       await panel.screenshot({
         path: testInfo.outputPath(`profile-${mode}-${width}.png`),
       });

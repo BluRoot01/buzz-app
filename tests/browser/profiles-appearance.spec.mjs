@@ -38,29 +38,18 @@ test("Profiles keeps controls contained and keyboard reachable across text size 
     exact: true,
   });
   const region = panel.getByRole("region", { name: "Profile details" });
-  const copy = panel.getByRole("button", { name: "Copy npub", exact: true });
-  const key = panel.locator("code");
-  await expect(copy).toBeVisible();
-  // Enlarged text grows the control while keeping its label contained.
+  const heading = region.getByRole("heading", {
+    name: "Fixture Reader",
+    exact: true,
+  });
+  const infoControl = region.getByRole("tab", { name: "Info", exact: true });
+  await expect(panel.getByRole("button", { name: "Copy npub" })).toHaveCount(0);
+  const fontSize = () =>
+    heading.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  const initialSize = await fontSize();
   const modifier = process.platform === "darwin" ? "Meta" : "Control";
   await page.keyboard.press(`${modifier}+=`);
-  await expect
-    .poll(() =>
-      copy.evaluate((element) => {
-        const button = element.getBoundingClientRect();
-        const label = element
-          .querySelector(".buzz-button-label")
-          .getBoundingClientRect();
-        return (
-          button.height > 32 &&
-          label.top >= button.top &&
-          label.bottom <= button.bottom &&
-          label.left >= button.left &&
-          label.right <= button.right
-        );
-      }),
-    )
-    .toBe(true);
+  await expect.poll(fontSize).toBeGreaterThan(initialSize);
   await page.keyboard.press(`${modifier}+0`);
   for (const width of [1280, 900, 390]) {
     await page.setViewportSize({ width, height: 800 });
@@ -74,7 +63,7 @@ test("Profiles keeps controls contained and keyboard reachable across text size 
         "data-sidebar-collapsible",
         "true",
       );
-    await expect(key).toBeVisible();
+    await expect(heading).toBeVisible();
     await expect
       .poll(async () => {
         const bounds = await region.boundingBox();
@@ -85,7 +74,7 @@ test("Profiles keeps controls contained and keyboard reachable across text size 
       .poll(() => region.evaluate((el) => el.scrollWidth > el.clientWidth))
       .toBe(false);
     await expect
-      .poll(() => key.evaluate((el) => el.scrollWidth > el.clientWidth))
+      .poll(() => heading.evaluate((el) => el.scrollWidth > el.clientWidth))
       .toBe(false);
     // The human profile has no Memories tab; keyboard navigation stays
     // confined to the available tabs, including at narrow widths.
@@ -105,8 +94,8 @@ test("Profiles keeps controls contained and keyboard reachable across text size 
     await channels.press("Home");
     await infoTab.press("Enter");
     await expect(infoTab).toHaveAttribute("aria-selected", "true");
-    await copy.scrollIntoViewIfNeeded();
-    await expect(copy).toBeInViewport({ ratio: 1 });
+    await infoControl.scrollIntoViewIfNeeded();
+    await expect(infoControl).toBeInViewport({ ratio: 1 });
     await panel.screenshot({
       path: info.outputPath(`profile-${width}.png`),
     });
