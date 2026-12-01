@@ -33,7 +33,7 @@ test("generated author package exposes shared messages, captured-read Undo, host
       join(dir, "consumer.ts"),
       `
 import { createElement } from "react";
-import type { Context, DocumentEditorProps, DocumentEditorHandle, DocumentEditorSelection, ChannelMembersDialogProps, ChannelGeneralAccessProps, GeneralAccessPolicy, MemberChange, Delivery, HarnessConversation, McpHandler, StandaloneTurn, TurnResult, DecisionResult, Host, HostRequestOnceOptions, AddedTool, AddedToolContext, AddedToolReply, BuzzClient, Media, HostByteUpload, HostByteRequest, HostByteResponse, HostSavedBytes, PluginManifest, NamingPolicy, PagePreviewProps, PageSidebarProps, SidebarSectionContribution, SidebarSections, SidebarRowContribution, SidebarRows, ReadMutationResult, UnreadCapability, Backdrops, PluginUi, OutgoingMessage, SendGate, Seen, Notices } from "@buzz/author";
+import type { Context, DocumentEditorProps, DocumentEditorHandle, DocumentEditorSelection, ChannelMembersDialogProps, ChannelGeneralAccessProps, GeneralAccessPolicy, MemberChange, Delivery, HarnessConversation, McpHandler, StandaloneTurn, TurnResult, DecisionResult, Host, HostRequestOnceOptions, AddedTool, AddedToolContext, AddedToolReply, BuzzClient, Media, HostByteUpload, HostByteRequest, HostByteResponse, HostSavedBytes, WebhookGatewayError, PluginManifest, NamingPolicy, PagePreviewProps, PageSidebarProps, SidebarSectionContribution, SidebarSections, SidebarRowContribution, SidebarRows, ReadMutationResult, UnreadCapability, Backdrops, PluginUi, OutgoingMessage, SendGate, Seen, Notices } from "@buzz/author";
 export const manifest: PluginManifest = {
   id: "example.plugin", name: "Example", apiVersion: 1,
   host: {
@@ -42,6 +42,7 @@ export const manifest: PluginManifest = {
     managedFiles: true,
     publicImages: true,
     publicPages: true,
+    webhookGateway: true,
   },
 };
 const ExampleSidebar = ({ target, children }: PageSidebarProps) => {
@@ -199,6 +200,11 @@ export function apply(ctx: Context) {
       void [saved.path, saved.size, saved.sha256, saved.expiresAt, acknowledged];
     });
   });
+  void host.webhookGateway?.putIntegration("https://example.com", "id", { provider: "x" }).catch((error: WebhookGatewayError) => {
+    void [error.status, error.code];
+  });
+  // @ts-expect-error The plugin never supplies a path or method.
+  host.webhookGateway?.putIntegration("https://example.com", "id", { provider: "x" }, "PUT /v1/x");
   // @ts-expect-error Byte GET has no caller headers.
   host.requestBytes?.({ ...bytes, headers: {} });
   // @ts-expect-error Release policy must be a boolean, not a callback.

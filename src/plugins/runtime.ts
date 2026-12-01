@@ -178,6 +178,7 @@ export class PluginRuntime {
         agentPromptSections: Object.freeze([
           ...(entry.plugin.manifest.host?.agentPromptSections ?? []),
         ]),
+        webhookGateway: entry.plugin.manifest.host?.webhookGateway === true,
       });
       // The loader runs only the host's own module for a bundled source.
       const scope = this.root.extend({
