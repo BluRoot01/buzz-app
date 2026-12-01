@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { MAX_MARKDOWN_DEPTH } from "./parse-cache";
-import { lineNestsTooDeep } from "./parse-cost";
+import {
+  blockStrikethroughWork,
+  lineNestsTooDeep,
+  MAX_STRIKETHROUGH_WORK,
+  strikethroughTooCostly,
+} from "./parse-cost";
 
 const nests = (content: string) =>
   lineNestsTooDeep(content, MAX_MARKDOWN_DEPTH);
@@ -18,6 +23,10 @@ describe("lineNestsTooDeep", () => {
     // Each line counts on its own, and a thematic break opens nothing.
     expect(nests(`${"- ".repeat(50)}x\n`.repeat(100))).toBe(false);
     expect(nests("- ".repeat(200))).toBe(false);
+    // The parse skips one byte order mark at the start, and reads a second
+    // one as text.
+    expect(nests(`\uFEFF${"- ".repeat(51)}x`)).toBe(true);
+    expect(nests(`\uFEFF\uFEFF${"- ".repeat(51)}x`)).toBe(false);
   });
 
   it("counts each column of indentation before a marker as a level", () => {
@@ -46,5 +55,18 @@ describe("lineNestsTooDeep", () => {
     expect(nests(`${" ".repeat(1_000)}x`)).toBe(false);
     expect(nests(`${" ".repeat(1_000)}- - -`)).toBe(false);
     expect(nests(`${" ".repeat(99)}- x`)).toBe(true);
+  });
+});
+
+describe("blockStrikethroughWork", () => {
+  it("reads the positions of the parse after one byte order mark", () => {
+    expect(blockStrikethroughWork("\uFEFF~a~")).toBe(3);
+    // The parse reads a second one as text.
+    expect(blockStrikethroughWork("\uFEFF\uFEFF~a~")).toBe(4);
+    const runs = `${"~a ".repeat(6)}${"\\! ".repeat(27_767)}${" a~".repeat(6)}`;
+    expect(blockStrikethroughWork(runs)).toBeGreaterThan(
+      MAX_STRIKETHROUGH_WORK,
+    );
+    expect(strikethroughTooCostly(`\uFEFF${runs}`)).toBe(true);
   });
 });

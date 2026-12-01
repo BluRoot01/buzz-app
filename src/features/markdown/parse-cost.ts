@@ -10,9 +10,14 @@ import { gfmTable } from "micromark-extension-gfm-table";
 
 const isBlank = (code: number) => code === 9 || code === 32;
 const isDigit = (code: number) => code >= 48 && code <= 57;
+const isLineEnding = (code: number) => code === 10 || code === 13;
 /** A space, a tab, a line ending, or past the end (`NaN`). */
 const endsMarker = (code: number) =>
-  code === 9 || code === 10 || code === 13 || code === 32 || Number.isNaN(code);
+  isBlank(code) || isLineEnding(code) || Number.isNaN(code);
+/** Where the parse starts: micromark skips one byte order mark at the start
+ * of the text, and its positions do not count it. */
+const textStart = (content: string) =>
+  content.charCodeAt(0) === 0xfeff ? 1 : 0;
 
 /** Where a container marker that starts at `at` ends, and the levels that
  * `lineNestsTooDeep` counts for it. `undefined` when no marker starts there. */
@@ -93,9 +98,9 @@ export function lineNestsTooDeep(content: string, limit: number) {
   let lineEnd = -1;
   let dashes = { start: 0, markers: 0 };
   let stars = { start: 0, markers: 0 };
-  for (let index = 0; index < content.length; ) {
+  for (let index = textStart(content); index < content.length; ) {
     const code = content.charCodeAt(index);
-    if (code === 10 || code === 13) {
+    if (isLineEnding(code)) {
       levels = 0;
       indent = 0;
       separator = false;
@@ -182,12 +187,14 @@ const RESOLVES_STRIKETHROUGH = new Set(["paragraph", "heading", "tableCell"]);
 export function blockStrikethroughWork(content: string) {
   let work = 0;
   const pending: Node[] = [fromMarkdown(content, GFM_BLOCKS)];
+  // The positions of the parse.
+  const source = content.slice(textStart(content));
   for (let node = pending.pop(); node; node = pending.pop()) {
     if (RESOLVES_STRIKETHROUGH.has(node.type))
       work += closingWork(
-        content.slice(
+        source.slice(
           node.position?.start.offset ?? 0,
-          node.position?.end.offset ?? content.length,
+          node.position?.end.offset ?? source.length,
         ),
       );
     else if ("children" in node)

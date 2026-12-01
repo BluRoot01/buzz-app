@@ -242,6 +242,8 @@ it("does not parse a line whose container prefix holds more levels than the dept
     `[^1]: ${indented}`,
     `[^1]\n\n[^1]: ${"> ".repeat(150)}x`,
     `${"[^1]: ".repeat(300)}x`,
+    // The parse skips a byte order mark at the start.
+    `\uFEFF${"- ".repeat(6_000)}x`,
   ])
     expect(fits(deep)).toBe(false);
   expect(fromMarkdown).not.toHaveBeenCalled();
