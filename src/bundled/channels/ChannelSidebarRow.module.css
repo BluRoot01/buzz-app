@@ -26,7 +26,7 @@
   z-index: 1;
 }
 /* Keep the menu trigger compact enough for the row. */
-.row:has(:is([data-channel-row-action], [data-solo-row-action])) {
+.row[data-row-action] {
   --solo-row-action-size: calc(var(--space-6) + var(--space-1));
 }
 .row :is([data-channel-row-action], [data-solo-row-action]) {
@@ -44,50 +44,46 @@
   .row [data-channel-row-action] {
     pointer-events: none;
   }
-  .row:hover [data-channel-row-action],
-  .row [data-solo-row-action]:hover,
-  :where(html[data-keyboard-navigation])
-    .row:has(:focus-visible)
+  .row[data-row-action="channel"]:hover [data-channel-row-action],
+  .row[data-row-action="solo"] [data-solo-row-action]:hover,
+  .row[data-action-menu-open]
     :is([data-channel-row-action], [data-solo-row-action]),
-  .row
-    :is(
-      [data-channel-row-action],
-      [data-solo-row-action]
-    )[aria-expanded="true"] {
+  :where(html[data-keyboard-navigation])
+    .row[data-row-action]:has(:focus-visible)
+    :is([data-channel-row-action], [data-solo-row-action]) {
     opacity: 1;
     pointer-events: auto;
   }
   /* Shared keeps its hit area when the menu appears beside it. */
-  .row:has([data-solo-shared])
-  :is([data-channel-row-action], [data-solo-row-action]) {
+  .row[data-row-action="solo"]:has([data-solo-shared]) [data-solo-row-action] {
     inset-inline-end: var(--size-control-sm);
   }
+  /* Keep mask state stable at rest so hover fade triggers no layout pass. */
+  /* biome-ignore lint/correctness/noUnknownPseudoClass: CSS Modules global selector. */
+  :where(.row[data-row-action] .select) :global(.navigation-item-label) {
+    mask-image: linear-gradient(black, black);
+  }
   /* Keep badges in their usual column until the trailing menu appears.
-     Move the badge visually so the title's layout stays fixed. */
-  .row:has(:is([data-channel-row-action], [data-solo-row-action])) {
-    &:is(
-        :hover:has([data-channel-row-action]),
-        :has([data-solo-row-action]:hover),
-        html[data-keyboard-navigation] .row:has(:focus-visible),
-        :has(
-          :is(
-              [data-channel-row-action],
-              [data-solo-row-action]
-            )[aria-expanded="true"]
-        )
-      ) {
-      & .badges {
-        position: relative;
-        inset-inline-end: var(--solo-row-action-size);
-      }
-      /* biome-ignore lint/correctness/noUnknownPseudoClass: CSS Modules global selector; a class selector, not [class~=], because Chromium treats [class~=] as a class-attribute feature and this :has() rule would restyle every classed element in the sidebar on unread changes. */
-      & .select :global(.navigation-item-label) {
-        mask-image: linear-gradient(
-          to left,
-          transparent var(--solo-row-action-size),
-          black calc(var(--solo-row-action-size) + var(--space-2))
-        );
-      }
+     Shift with transform so hover triggers no layout pass. */
+  :is(
+    .row[data-row-action="channel"]:hover,
+    .row[data-row-action="solo"]:has([data-solo-row-action]:hover),
+    html[data-keyboard-navigation] .row[data-row-action]:has(:focus-visible),
+    .row[data-row-action][data-action-menu-open]
+  ) {
+    & .badges {
+      transform: translateX(calc(-1 * var(--solo-row-action-size)));
+    }
+    &:dir(rtl) .badges {
+      transform: translateX(var(--solo-row-action-size));
+    }
+    /* biome-ignore lint/correctness/noUnknownPseudoClass: CSS Modules global selector; a class selector, not [class~=], because Chromium treats [class~=] as a class-attribute feature and this :has() rule would restyle every classed element in the sidebar on unread changes. */
+    & .select :global(.navigation-item-label) {
+      mask-image: linear-gradient(
+        to left,
+        transparent var(--solo-row-action-size),
+        black calc(var(--solo-row-action-size) + var(--space-2))
+      );
     }
   }
 }
@@ -158,6 +154,7 @@
 }
 .badges {
   display: inline-flex;
+  transform: translateX(0);
   align-items: center;
   padding-inline-end: var(--space-1);
   gap: var(--space-2);

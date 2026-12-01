@@ -1,3 +1,4 @@
+import { PAGE_ID, PLUGIN_ID } from "./links";
 import {
   useCallback,
   useEffect,
@@ -477,8 +478,8 @@ function DocPanelContents({
       void navigator.open({
         version: 1,
         kind: "page",
-        pluginId: "com.squareup.docs",
-        pageId: "docs",
+        pluginId: PLUGIN_ID,
+        pageId: PAGE_ID,
         scope: { viewer, communityOrigin },
         route: {
           version: 1,
