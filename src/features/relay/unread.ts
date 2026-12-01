@@ -2030,8 +2030,17 @@ export function createUnread({
     for (const key of localBases.keys())
       if (!live.has(key)) localBases.delete(key);
   }
-  const stopRead = reads.subscribe(publish);
-  const stopLocal = reads.subscribe(endCoveredLocal);
+  // Sync health changes do not invalidate projections. Legacy reminders
+  // without a saved cover can use evidence that arrived since the last check.
+  let readVersion = reads.version();
+  const stopRead = reads.subscribe(() => {
+    const version = reads.version();
+    if (version !== readVersion) {
+      readVersion = version;
+      publish();
+    } else if (!localBases.size) return;
+    endCoveredLocal();
+  });
   const stopProfiles = profiles?.subscribe(() => {
     const owner = profiles.owner;
     if (
@@ -2451,7 +2460,9 @@ export function createUnread({
           if (chosen) witness(lookup, chosen);
         }
         indexed = false;
-        publish(new Set([channelId]));
+        // A background lookup, not a user action: its batches share one
+        // Inbox recompute instead of refolding every channel per batch.
+        publish(new Set([channelId]), true);
         // Live notifications wait on pending replies; let them re-check.
         for (const listener of [...membershipListeners]) listener();
       }
@@ -3929,7 +3940,6 @@ export function createUnread({
       membershipListeners.clear();
       for (const stop of [...handles]) stop();
       stopRead();
-      stopLocal();
       stopProfiles?.();
       stopFollows();
       stopChannels();
