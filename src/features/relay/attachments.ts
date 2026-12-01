@@ -282,8 +282,9 @@ export async function readUploadResponse(response: Response): Promise<unknown> {
     let text = "";
     try {
       text = await boundedText(response);
-    } catch {
-      /* A missing or oversized body is still a size refusal. */
+    } catch (error) {
+      // A missing or oversized body is still a size refusal; aborts propagate.
+      if (!(error instanceof UploadError)) throw error;
     }
     let code: unknown;
     try {

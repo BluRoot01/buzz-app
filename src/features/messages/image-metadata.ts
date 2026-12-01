@@ -25,11 +25,15 @@ export function pngChunks(bytes: Uint8Array): Chunk[] {
   throw invalid();
 }
 /** Canvas size from the leading PNG IHDR or WebP VP8X/VP8L/VP8 chunk, without
- * decoding. Undefined when that chunk is missing or malformed. */
+ * decoding. Undefined when that chunk is missing or malformed, or a side is 0. */
 export function headerDimensions(
   type: "image/png" | "image/webp",
   chunks: Chunk[],
 ): { width: number; height: number } | undefined {
+  const size = leadingSize(type, chunks);
+  return size?.width && size.height ? size : undefined;
+}
+function leadingSize(type: "image/png" | "image/webp", chunks: Chunk[]) {
   const first = chunks[0];
   if (!first) return undefined;
   const b = first.payload;

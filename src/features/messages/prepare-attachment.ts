@@ -37,7 +37,8 @@ export async function animatedImage(file: Blob): Promise<boolean> {
 }
 
 const oversized = (size: { width: number; height: number } | undefined) => {
-  if (!size) throw new Error("Image container is malformed.");
+  if (!size?.width || !size.height)
+    throw new Error("Image container is malformed.");
   return size.width * size.height > IMAGE_MAX_PIXELS;
 };
 

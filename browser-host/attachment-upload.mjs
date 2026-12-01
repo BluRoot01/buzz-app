@@ -159,7 +159,11 @@ async function boundedText(response) {
       parts.push(Buffer.from(value));
     }
   } finally {
-    await reader.cancel();
+    try {
+      await reader.cancel();
+    } catch {
+      // Cleanup failure must not replace the budget or status failure.
+    }
   }
   return Buffer.concat(parts).toString("utf8");
 }

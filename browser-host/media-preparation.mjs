@@ -61,13 +61,14 @@ function run(args, signal, timeout = VIDEO_PREPARATION_MS) {
   });
 }
 
-/** Scale a converted HEIC down to the relay's pixel limit; ffmpeg's automatic
- * grid assembly can't take a -vf filter, so this is a second pass. */
-async function fitJpeg(path, directory, signal) {
+/** The size a converted HEIC must be scaled to for the relay's pixel limit,
+ * or undefined when it fits. */
+async function jpegFit(path) {
   const file = await open(path);
   let header;
   try {
-    header = new Uint8Array(65_536);
+    // Room for an ICC profile segment ahead of the frame header.
+    header = new Uint8Array(1 << 20);
     const { bytesRead } = await file.read(header, 0, header.length, 0);
     header = header.subarray(0, bytesRead);
   } finally {
@@ -75,39 +76,10 @@ async function fitJpeg(path, directory, signal) {
   }
   const size = jpegDimensions(header);
   if (!size) throw new UploadError("image");
-  const { width, height } = fitPixels(size.width, size.height);
-  if (width === size.width && height === size.height) return path;
-  const scaled = join(directory, "scaled.jpg");
-  await run(
-    [
-      "-y",
-      "-nostdin",
-      "-loglevel",
-      "error",
-      "-protocol_whitelist",
-      "file,pipe",
-      "-f",
-      "jpeg_pipe",
-      "-i",
-      path,
-      "-map_metadata",
-      "-1",
-      "-frames:v",
-      "1",
-      "-vf",
-      `scale=${width}:${height}:flags=lanczos`,
-      "-fflags",
-      "+bitexact",
-      "-flags:v",
-      "+bitexact",
-      "-q:v",
-      "2",
-      scaled,
-    ],
-    signal,
-    60_000,
-  );
-  return scaled;
+  const fit = fitPixels(size.width, size.height);
+  return fit.width === size.width && fit.height === size.height
+    ? undefined
+    : fit;
 }
 
 /** Development host only: no signing, relay calls, source paths or shell input. */
@@ -237,7 +209,42 @@ export async function prepareMedia(req, callerSignal, deliver) {
         bounded,
         heic ? 60_000 : VIDEO_PREPARATION_MS,
       );
-      if (heic) output = await fitJpeg(output, spool.directory, bounded);
+      // ffmpeg's automatic HEIC grid assembly can't take a -vf filter, so an
+      // image over the relay's pixel limit is scaled in a second pass.
+      const fit = heic && (await jpegFit(output));
+      if (fit) {
+        const source = output;
+        output = join(spool.directory, "scaled.jpg"); // The monitor follows it.
+        await run(
+          [
+            "-y",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-f",
+            "jpeg_pipe",
+            "-i",
+            source,
+            "-map_metadata",
+            "-1",
+            "-frames:v",
+            "1",
+            "-vf",
+            `scale=${fit.width}:${fit.height}:flags=lanczos`,
+            "-fflags",
+            "+bitexact",
+            "-flags:v",
+            "+bitexact",
+            "-q:v",
+            "2",
+            output,
+          ],
+          bounded,
+          60_000,
+        );
+      }
     } catch (error) {
       signal.throwIfAborted();
       if (outputLimitExceeded) throw new UploadError("size", 413);

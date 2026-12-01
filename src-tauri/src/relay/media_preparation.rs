@@ -159,11 +159,13 @@ fn fit_pixels(width: u32, height: u32) -> Option<(u32, u32)> {
     Some((fit(width), fit(height)))
 }
 
-/// Pixel size from a JPEG's frame header, read before the first scan.
+/// Pixel size from a JPEG's frame header, read before the first scan. None
+/// when the header is malformed or the size is zero.
 fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.get(..2)? != [0xff, 0xd8] {
         return None;
     }
+    let u16_at = |i: usize| Some(u16::from_be_bytes([*bytes.get(i)?, *bytes.get(i + 1)?]));
     let mut i = 2;
     while i + 4 <= bytes.len() {
         if bytes[i] != 0xff {
@@ -171,19 +173,27 @@ fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
         }
         let marker = bytes[i + 1];
         if marker == 0xff {
-            i += 1;
+            i += 1; // Fill byte.
             continue;
         }
-        let length = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
+        // Standalone markers have no length; none belongs before the frame header.
+        if matches!(marker, 0x00 | 0x01 | 0xd0..=0xd9) {
+            return None;
+        }
+        let length = usize::from(u16_at(i + 2)?);
+        if length < 2 || i + 2 + length > bytes.len() {
+            return None;
+        }
         // SOF0-SOF15, except DHT (C4), JPG (C8) and DAC (CC).
         if (0xc0..=0xcf).contains(&marker) && ![0xc4, 0xc8, 0xcc].contains(&marker) {
-            let frame = bytes.get(i + 5..i + 9)?;
-            return Some((
-                u32::from(u16::from_be_bytes([frame[2], frame[3]])),
-                u32::from(u16::from_be_bytes([frame[0], frame[1]])),
-            ));
+            if length < 8 {
+                return None;
+            }
+            let height = u32::from(u16_at(i + 5)?);
+            let width = u32::from(u16_at(i + 7)?);
+            return (width > 0 && height > 0).then_some((width, height));
         }
-        if marker == 0xda || length < 2 {
+        if marker == 0xda {
             return None;
         }
         i += 2 + length;
@@ -204,7 +214,8 @@ async fn fit_jpeg(
     tokio::fs::File::open(&path)
         .await
         .map_err(io_error)?
-        .take(65_536)
+        // Room for an ICC profile segment ahead of the frame header.
+        .take(1 << 20)
         .read_to_end(&mut header)
         .await
         .map_err(io_error)?;
@@ -727,7 +738,54 @@ mod tests {
         let (_sender, mut cancelled) = oneshot::channel();
         let (prepared, mime) = prepare(bytes, "image:mov", &mut cancelled).await.unwrap();
         assert_eq!(mime, "image/jpeg");
-        assert_eq!(jpeg_dimensions(&prepared), Some((5477, 4564)));
+        if media_tool_version("ffprobe").is_none() {
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("prepared.jpg");
+        std::fs::write(&output, prepared).unwrap();
+        // Check with an independent decoder, not the parser under test.
+        let dimensions = std::process::Command::new(crate::host_command::resolve_program(
+            "ffprobe",
+            &crate::host_command::effective_path(),
+        ))
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(output)
+        .output()
+        .expect("conversion tests require ffprobe");
+        assert!(dimensions.status.success());
+        assert_eq!(
+            String::from_utf8(dimensions.stdout).unwrap().trim(),
+            "5477,4564"
+        );
+    }
+
+    #[test]
+    fn reads_jpeg_size_only_from_a_well_formed_frame_header() {
+        // SOF0, 8-bit, height 5000, width 6000, one component.
+        let sof = [0xff, 0xc0, 0, 11, 8, 0x13, 0x88, 0x17, 0x70, 1, 1, 0x11, 0];
+        let jpeg = |segments: &[&[u8]]| [&[0xff, 0xd8][..], &segments.concat()].concat();
+        assert_eq!(jpeg_dimensions(&jpeg(&[&sof])), Some((6000, 5000)));
+        let app2 = [&[0xff, 0xe2, 0, 6][..], b"ICC_"].concat();
+        assert_eq!(jpeg_dimensions(&jpeg(&[&app2, &sof])), Some((6000, 5000)));
+        // A frame header too short to hold a size.
+        assert_eq!(
+            jpeg_dimensions(&jpeg(&[&[0xff, 0xc0, 0, 2, 8, 0x17, 0x70, 0x13, 0x88]])),
+            None
+        );
+        // Zero height, and a standalone EOI read as a segment.
+        let mut zero = sof;
+        zero[5] = 0;
+        zero[6] = 0;
+        assert_eq!(jpeg_dimensions(&jpeg(&[&zero])), None);
+        assert_eq!(jpeg_dimensions(&jpeg(&[&[0xff, 0xd9, 0, 2], &sof])), None);
     }
 
     #[test]

@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { expect, test } from "vitest";
 import { prepareMedia } from "./media-preparation.mjs";
-import { jpegDimensions } from "../src/features/relay/attachment-limits.ts";
 
 // Match block/buzz: real conversion tests return early when optional host tools
 // are absent. Installed tools must still succeed; conversion failures are not skipped.
@@ -72,12 +71,24 @@ test("HEIC preparation scales photos over the relay's pixel limit", async () => 
   );
   const req = Readable.from([bytes]);
   req.headers = { "x-attachment-name": "large.heic" };
+  if (mediaToolVersion("ffprobe") === null) return;
   await prepareMedia(req, new AbortController().signal, async (path, type) => {
     expect(type).toBe("image/jpeg");
-    expect(jpegDimensions(new Uint8Array(await readFile(path)))).toEqual({
-      width: 5477,
-      height: 4564,
-    });
+    // Check with an independent decoder, not the parser under test.
+    const dimensions = execFileSync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=width,height",
+        "-of",
+        "csv=p=0",
+        path,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(dimensions.trim()).toBe("5477,4564");
   });
 }, 30_000);
 

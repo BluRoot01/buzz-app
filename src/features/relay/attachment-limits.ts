@@ -13,32 +13,37 @@ export function fitPixels(width: number, height: number) {
     height: Math.max(1, Math.floor(height * scale)),
   };
 }
-/** Pixel size from a JPEG's frame header, read before the first scan. */
+/** Pixel size from a JPEG's frame header, read before the first scan.
+ * Undefined when the header is malformed or the size is zero. */
 export function jpegDimensions(
   bytes: Uint8Array,
 ): { width: number; height: number } | undefined {
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return undefined;
+  const u16 = (i: number) => ((bytes[i] ?? 0) << 8) | (bytes[i + 1] ?? 0);
   for (let i = 2; i + 4 <= bytes.length; ) {
     if (bytes[i] !== 0xff) return undefined;
     const marker = bytes[i + 1] ?? 0;
     if (marker === 0xff) {
-      i++;
+      i++; // Fill byte.
       continue;
     }
-    const length = ((bytes[i + 2] ?? 0) << 8) | (bytes[i + 3] ?? 0);
+    // Standalone markers have no length; none belongs before the frame header.
+    if (marker === 0 || marker === 1 || (marker >= 0xd0 && marker <= 0xd9))
+      return undefined;
+    const length = u16(i + 2);
+    if (length < 2 || i + 2 + length > bytes.length) return undefined;
     // SOF0-SOF15, except DHT (C4), JPG (C8) and DAC (CC).
     if (
       marker >= 0xc0 &&
       marker <= 0xcf &&
       ![0xc4, 0xc8, 0xcc].includes(marker)
-    )
-      return i + 9 <= bytes.length
-        ? {
-            height: ((bytes[i + 5] ?? 0) << 8) | (bytes[i + 6] ?? 0),
-            width: ((bytes[i + 7] ?? 0) << 8) | (bytes[i + 8] ?? 0),
-          }
-        : undefined;
-    if (marker === 0xda || length < 2) return undefined;
+    ) {
+      if (length < 8) return undefined;
+      const height = u16(i + 5);
+      const width = u16(i + 7);
+      return width && height ? { width, height } : undefined;
+    }
+    if (marker === 0xda) return undefined;
     i += 2 + length;
   }
   return undefined;

@@ -1,5 +1,5 @@
 import { animatedImage, prepareAttachment } from "./prepare-attachment";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   cleanGif,
   cleanPng,
@@ -166,7 +166,7 @@ it("preserves GIF loop, delay and image blocks but drops comment/trailer junk", 
 it("avatar-purpose preparation removes nested snapshot metadata before upload", async () => {
   const bytes = join([
     signature,
-    png("IHDR", new Uint8Array(13)),
+    png("IHDR", ihdr(1, 1)),
     png("tEXt", enc("buzz_agent_snapshot\0NESTED_PRIVATE_MEMORY")),
     png("IDAT", new Uint8Array([1, 2])),
     png("IEND"),
@@ -234,6 +234,11 @@ it("reads image size from the leading header chunk only", () => {
     size(webp([riff("VP8 ", vp8(6000, 5000)), riff("VP8X", vp8x(1, 1))])),
   ).toEqual({ width: 6000, height: 5000 });
   expect(size(webp([riff("VP8L", new Uint8Array())]))).toBeUndefined();
+  const unsigned = vp8l(6000, 5000);
+  unsigned[0] = 0;
+  expect(size(webp([riff("VP8L", unsigned)]))).toBeUndefined();
+  expect(size(still(ihdr(6000, 5000).subarray(0, 12)))).toBeUndefined();
+  expect(size(still(ihdr(6000, 0)))).toBeUndefined();
   const interframe = vp8(6000, 5000);
   interframe[0] = 1;
   expect(size(webp([riff("VP8 ", interframe)]))).toBeUndefined();
@@ -271,4 +276,42 @@ it("refuses oversized images it can't scale with a dimensions error", async () =
   // Exactly 25,000,000 pixels is within the limit.
   await expect(prepare(animatedPng(5000, 5000), "b.png")).resolves.toBeTruthy();
   await expect(prepare(gif(5000, 5000), "b.gif")).resolves.toBeTruthy();
+});
+
+it("redraws oversized still images and refuses unreadable headers before drawing", async () => {
+  const drawn = new Error("drawn on canvas");
+  vi.stubGlobal("createImageBitmap", async () => {
+    throw drawn;
+  });
+  try {
+    const prepare = (bytes: Uint8Array, name: string, strip = false) =>
+      prepareAttachment(
+        new File([bytes], name),
+        new AbortController().signal,
+        strip,
+      );
+    const still = (header: Uint8Array) =>
+      join([signature, png("IHDR", header), png("IDAT"), png("IEND")]);
+    // Oversized still images that would otherwise pass through losslessly.
+    await expect(
+      prepare(webp([riff("VP8 ", vp8(6000, 5000))]), "big.webp"),
+    ).rejects.toBe(drawn);
+    await expect(
+      prepare(still(ihdr(6000, 5000)), "big.png", true),
+    ).rejects.toBe(drawn);
+    await expect(
+      prepare(webp([riff("VP8 ", vp8(5000, 5000))]), "fits.webp"),
+    ).resolves.toBeTruthy();
+    // An unreadable header is malformed, not small.
+    const interframe = vp8(6000, 5000);
+    interframe[0] = 1;
+    for (const [bytes, name] of [
+      [webp([riff("VP8 ", interframe)]), "inter.webp"],
+      [still(ihdr(6000, 5000).subarray(0, 12)), "short.png"],
+      [still(ihdr(0, 5000)), "zero.png"],
+    ] as const)
+      await expect(prepare(bytes, name)).rejects.toThrow(/malformed/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
