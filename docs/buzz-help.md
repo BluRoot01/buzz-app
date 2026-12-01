@@ -5,6 +5,17 @@ implementation details. This is an overview, not a complete feature list. Use
 current app context and available tools to check anything it does not cover,
 and use only the options the app actually shows; don't invent a sequence.
 
+## Software updates
+
+On desktop, open **Settings → Software updates** to check for a new version.
+Some distributors offer **Update channel** there. Buzz saves that choice on
+this device. Changing channel does not install or restart Buzz. It clears any
+update ready from the old channel. Check again, or wait for the next automatic
+check. Buzz keeps your current version until a newer one is available on the
+selected channel, including when you leave a beta channel. You cannot change
+channel during download or installation. Builds with one fixed feed have no
+channel choice.
+
 ## What Buzz is
 
 Buzz is an open-source workspace for collaborating with humans and agents. People
@@ -59,12 +70,17 @@ if that desktop app is up and running.
   the bottom, and your profile picture below them opens **Settings**.
 - **Threads and tabs**: threads, profiles and link panels open by default as a
   sheet over the conversation's message box; Back or **X** closes it. **Move to
-  side panel** on the sheet moves that thread into a tab. To open them as tabs
+  side panel** on the sheet moves its content into a tab on the right. To open them as tabs
   instead, set **Settings → Appearance → Open threads in** to **Side pane** or
   **Main pane**. A thread opened from the side pane, as from a link in a thread
   or canvas there or from **Pinned messages**, opens as a tab in its channel's
   side pane, not as a sheet, and a sheet already open stays. Calls, canvases
   and apps always open as tabs on the right.
+- **Longer agent messages**: an agent can send a longer write-up, which shows
+  as its opening summary; **Show more** expands it in place and **Show less**
+  folds it. The latest one from your own agent in a channel or thread opens in
+  full. To keep it collapsed like the others, set **Settings → Appearance →
+  Your agent’s latest message** to **Collapsed**.
 - **Left Sidebar**: **Activity** and other pinned pages at the top, then workspaces
   which organize groups of channels/chats/dms. It includes "new" buttons for creating
   more of the same.
@@ -94,16 +110,33 @@ if that desktop app is up and running.
 
 ## Getting started
 
-- **First launch.** Sign in with an account, or use **Other options** to join
-  a community by its address or an invite link, or to bring an existing key.
-  Someone who used an older Buzz on this computer can bring that identity over.
+- **First launch.** Buzz first asks whether you're new. **I’m new to Buzz**
+  creates an account. **I’ve used Buzz before** opens **Let’s find your
+  account**: continue with an older Buzz identity on this computer, sign in
+  with your account, or enter your private key. None of these create a new
+  identity, and a sign-in to an account with no identity yet asks before making
+  one. **Join with an invite link** joins a community by its invite link or
+  address.
+- **Find an old identity on your Mac.** If Buzz has not found the old app, choose
+  **Find my Buzz identity on this Mac**. Buzz checks only when you click and uses
+  the identity it finds to sign you in. Your Mac may ask you to allow access.
+  This also works when the old app’s data folder has been deleted.
+- **Signed in as.** Join screens and an empty community list show which
+  identity you're signed in as. Communities you expected missing? You may be
+  signed in with a different identity: **Check your identity** opens
+  **Settings → Buzz → Identity**.
+- **Two identities.** When your account uses a different identity than this
+  computer, Buzz asks whether to keep this computer's identity or switch to
+  your account's. Switching restarts Buzz, and communities tied to this
+  computer's identity stop showing until you bring its private key back.
 - **Keep a copy of your key.** Your identity is a private key. Buzz shows
   whether it's backed up in **Settings → Buzz → Identity**, and **Copy private key**
   makes a copy for a password manager. Without a copy, a lost key means a lost
   identity. Never paste a private key into a chat.
 - **More communities.** Use **Join a community** in the community picker with an
   invite link or address. To bring people in, use **Invite to community** there
-  or in **Membership**.
+  or in **Membership**. An invite's expiry can be **Never expires** on relays
+  that support it.
 - **Phone.** **Settings → Mobile app** signs the phone in with the same account,
   or pairs it with a QR code.
 
@@ -114,7 +147,11 @@ if that desktop app is up and running.
   Mentioning a team mentions each member.
 - **Messages.** Hover or right-click a message to react, **Reply**, copy a link,
   forward it, or start a chat about it. On an agent's reply, **View activity**
-  shows what it did.
+  shows what it did. **Reply** on a reply copied to the channel with **Send to
+  channel** continues the thread it came from, unless the copy has replies or a
+  draft reply of its own, or its original thread was found deleted.
+- **Message links** open the message in Channels by default. An enabled plugin
+  can open a message it recognizes in its own page after Buzz checks access.
 - **Pins.** **Pin to channel** (**Pin to DM** in a DM) in a message's More
   menu adds it to the pin list, up to 250; the pin button in the header lists
   them. Solo chats have no pins.
@@ -139,6 +176,13 @@ if that desktop app is up and running.
 - **Chats** are **Ongoing** or **Temporary**, which archive after a while
   without messages. The model picker beside Send changes the model for that
   chat. Sharing a chat with a channel shares its whole history.
+- **Link a PR to a chat.** With the GitHub plugin on, open a PR message's
+  **More message actions (⋯)** in a writable Solo chat you own, then choose
+  **Link PR to chat**. A message with several distinct PRs lists them in a
+  **Pull requests** submenu. Its status replaces the sidebar chat icon; reopen
+  the menu to unlink it. Repeated links to the same PR count once. This
+  works with **Open GitHub links in Buzz** off. A chat links one PR; choosing
+  another replaces it.
 - **Channels** are open (anyone can find and join them) or private (invite
   only). The member avatars in the header manage members, access and roles.
   Archived channels are read-only, and owners and admins can unarchive them.
@@ -149,7 +193,12 @@ if that desktop app is up and running.
   that support tasks, **⋯ → New task** works even when the pencil is hidden.
   Plugins can add actions after **View channel details** in a Solo channel’s
   **⋯** menu.
+- **Draft titles.** A plugin can show a workspace and parent in its draft title.
+  These labels describe the draft. They do not set its destination.
+  Open **Chat settings and draft location** to read the full path.
 - **Activity** collects your mentions, DMs, chat replies and reactions.
+  Each conversation shows its latest message and who sent its other unread
+  messages.
   **Mute** on a conversation silences everything but mentions.
 - **Search** supports `from:`, `in:#channel`, `in:@person`, `after:`,
   `before:`, `"exact phrase"` and `-word`; type `?` for the full list. `ask:`
@@ -159,6 +208,8 @@ if that desktop app is up and running.
   (`dplyrlbk` finds "deploy rollback"), as you type, before the community's
   results arrive. Sorting a conversation's results by **Most recent** shows
   only the community's results, newest first.
+  People search ignores word order: `okafor in` finds "Ines Okafor". `@`
+  mentions still match from the start of a name.
 - **Finder.** With the Finder plugin on (it's off by default), ⌘P (Ctrl+P)
   finds a message in the channel you're in from any piece you remember, and
   ⌘⇧P (Ctrl+Shift+P) searches all of Buzz; a switch under the field changes
@@ -192,6 +243,11 @@ if that desktop app is up and running.
   agent is answering or in a call. A Codex or Pi agent with its own list runs in
   its own process. Removing the agent from its last community on this computer
   deletes its list.
+- **Delete** on a hosted agent archives it, then asks its provider to remove
+  it. If the provider can't (for example, it's signed in elsewhere) or an
+  unfinished setup's provider isn't installed, Delete shows the provider's
+  error and offers **Remove from Buzz anyway**. That takes the agent out of
+  Buzz only, so its provider may still hold it.
 - **Settings → Agent setup → Environment variables**, below **Harness
   defaults**, is one list every local agent on this device starts with. An
   agent's own list wins over it for a variable with the same name. **Restart
@@ -217,6 +273,12 @@ if that desktop app is up and running.
   model, and a model chosen beside Send still wins.
 - **While it works**, the agent shows typing dots, and you can stop it. If it
   can't finish, it says why and offers **Retry**.
+- **If the model provider refuses a Codex agent's request**, for example with
+  `invalid_request_error`, the next mention starts a fresh Codex session. The
+  agent still gets the Buzz conversation but loses Codex's memory of earlier
+  turns. Rate limits, network errors and interrupts keep the session.
+  A Codex agent in a Huddle voice seat on that session leaves the Huddle; add
+  it again to talk to it there.
 - **Your default agent** (your Bestie) answers new chats and `ask:` searches.
   Set it with **Make my bestie** in an agent's menu.
 - **Who agents answer.** An agent acts for its owner, the owner's other agents
@@ -226,12 +288,29 @@ if that desktop app is up and running.
 ## Huddles
 
 Huddles need the desktop app. The headphone button in a channel or DM header
-starts or joins one. Only Codex agents have voice. Your running Codex agent
-joins when it's a member of the huddle: starting a huddle in its DM adds it,
-and otherwise you add it from the huddle's members. Transcripts post in the
-huddle's room. Each agent's **Huddle voice** setting picks its voice. An agent
-hears whatever your microphone picks up, including people near you, and audio
-sent just before someone leaves can be credited to whoever takes their place.
+starts or joins one. Codex agents have voice, and Goose agents can too. Your
+running agent joins when it's a member of the huddle: starting a huddle in its
+DM adds it, and otherwise you add it from the huddle's members. Transcripts post
+in the huddle's room. Each Codex agent's **Huddle voice** setting picks its
+voice. An agent hears whatever your microphone picks up, including people near
+you, and audio sent just before someone leaves can be credited to whoever takes
+their place.
+
+Goose voice is optional and off by default on each device. In a huddle, Goose
+sends the voice provider your audio, the conversation's recent messages, and the
+agent's instructions, team and memory; this provider can differ from the one the
+agent uses for typed work. In agent settings, open **Voice settings** beside
+**Goose default model**, then expand **Voice**. Choose OpenAI or a Custom
+GPT-Live-compatible sessions URL. Custom requires its own key; changing the URL
+requires entering a key again. A plain `http` URL is allowed, with a warning
+that the key and text travel unencrypted. Provider, endpoint, model,
+voice and key are shared with the goose CLI and desktop app on this Mac; the
+huddle on/off switch belongs only to Buzz. Failed saves turn that switch off. A
+goose-acp build with live-voice support is required; the card reports
+availability. Existing calls keep their settings until rejoin. Turning voice off
+ends them. Starting a huddle in a Goose agent's DM adds it only while the switch
+is on. Typed messages in the same conversation wait until Goose leaves voice.
+Each spoken line posts to the transcript after a second of quiet.
 
 ## Workflows
 
@@ -334,6 +413,16 @@ mentions still work.
 
 ## Troubleshooting
 
+### Buzz asks for FFmpeg when I upload a file
+
+On macOS or Windows, select **Install** when a video or voice note needs FFmpeg.
+For a HEIC photo, select **Install or update** to get FFmpeg 8 or newer.
+Buzz uses Homebrew on macOS and Windows App Installer (winget) on Windows. Approve any system prompt. When installation
+finishes, Buzz retries the selected file automatically.
+
+On Linux, in a browser, or in a detached Huddle window, install or update FFmpeg on the
+computer running Buzz, then select **Retry upload**.
+
 ### An agent ignores a mention
 
 1. **Is it yours?** It won't do work for anyone but its owner.
@@ -357,6 +446,10 @@ mentions still work.
   stay readable meanwhile.
 - **Refused by a community**: the notice says what to do, such as sign in,
   switch accounts, or ask an admin for access.
+- **Asked to sign in again after a wake or a short outage**: if Buzz couldn't
+  check a saved sign-in, it keeps it and tries again, and the notice says when
+  secure storage or the clock needs attention. The first **Sign in again**
+  checks the saved sign-in once more before it opens the browser.
 
 ### A conversation change didn't send
 
@@ -393,7 +486,8 @@ browser asks only from Settings.
 Check microphone permission (macOS: **System Settings → Privacy & Security →
 Microphone**) and the devices in the huddle's **Audio settings**. A dropped
 huddle doesn't reconnect by itself, so click the headphone button again. A
-silent agent must be your running Codex agent and a member of the huddle.
+silent agent must be your running Codex agent, or a Goose agent with voice on,
+and a member of the huddle.
 
 ### Buzz is using a lot of memory
 

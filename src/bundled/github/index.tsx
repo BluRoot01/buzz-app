@@ -25,6 +25,7 @@ import {
 import type { PluginModule } from "../../plugins/api";
 import type { PanelProps } from "../../features/panels/service";
 import { usePanelTabTitle } from "../../features/panels/PanelWorkspace";
+import { usePanelHeading } from "../../features/panels/PanelHeading";
 import { parseGitHubReference, type GitHubReference } from "./references";
 import {
   gitHubCli,
@@ -57,6 +58,10 @@ import { gitHubPulls } from "./service";
 import { isRetryableRead, retryRead } from "../../features/relay/read-retry";
 import { stateIcons } from "./pull-state-view";
 import { GitHubLink } from "./GitHubLink";
+import {
+  ChatPullMessageAction,
+  hasChatPullAction,
+} from "./ChatPullMessageAction";
 import {
   SoloPullIcon,
   SoloPullLink,
@@ -148,6 +153,20 @@ export const apply: PluginModule["apply"] = (ctx) => {
     order: -1,
     className: inlineStyles.link,
     component: ({ url }) => <GitHubLink url={url} states={states} />,
+  });
+  ctx.conversation.registerMessageAction({
+    id: "chat-pull-link",
+    title: "Link PR to chat",
+    placement: "menu",
+    matches: hasChatPullAction,
+    component: ({ message, session }) => (
+      <ChatPullMessageAction
+        message={message}
+        session={session}
+        relay={ctx.relay}
+        pulls={pullsFor(session)}
+      />
+    ),
   });
   ctx.conversation.registerChatMenu(({ session, channelId }) => (
     <SoloPullMenu
@@ -438,6 +457,7 @@ function ObjectPanel({
   retry(): void;
 }) {
   const isPull = reference.kind === "pull";
+  const panelHeading = usePanelHeading();
   const pull = usePullPanel(states, reference.url, isPull);
   const [openFailed, setOpenFailed] = useState(false);
   const [view, setView] = useState(
@@ -490,7 +510,15 @@ function ObjectPanel({
       : undefined;
   const showChanges = !!files && view === "changes";
   const title = (
-    <h2 className={reference.kind === "pull" ? styles.pullTitle : undefined}>
+    <h2
+      className={
+        panelHeading
+          ? `m-0 text-heading break-words ${styles.sheetTitle} ${isPull ? "mt-4 mb-2" : "mb-4"}`
+          : isPull
+            ? styles.pullTitle
+            : undefined
+      }
+    >
       {reference.kind === "pull" ? (
         <a
           className={`${inlineStyles.link} ${styles.titleLink}`}
@@ -511,6 +539,7 @@ function ObjectPanel({
     // biome-ignore lint/a11y/useKeyWithClickEvents: Command-click is a pointer gesture on a link, which keeps its own keyboard behavior.
     <div
       className={styles.root}
+      data-panel-content-heading={panelHeading ? "with-label" : undefined}
       onClick={(event) => {
         const opening = openCommandClickInBrowser(event);
         if (!opening) return;
@@ -610,6 +639,7 @@ function ObjectPanel({
             url={reference.url}
             pull={files}
             diff={files.diff}
+            visible={showChanges}
           />
         </div>
       )}
@@ -625,7 +655,7 @@ function ObjectPanel({
       )}
       {!showChanges && (
         <>
-          {reference.kind === "pull" && typeof result !== "object" && title}
+          {isPull && title}
           {result === undefined ? (
             <p role="status">Loading from GitHub…</p>
           ) : typeof result === "string" ? (
@@ -656,7 +686,6 @@ function ObjectPanel({
             </div>
           ) : (
             <>
-              {reference.kind === "pull" && title}
               <div className={styles.byline}>
                 {result.state && (
                   <span
@@ -689,7 +718,7 @@ function ObjectPanel({
                   </span>
                 )}
               </div>
-              {reference.kind !== "pull" && title}
+              {!isPull && title}
               {(!!result.facts.length || reference.kind === "pull") && (
                 <dl className={styles.facts}>
                   {result.facts.map(([label, value]) => (
