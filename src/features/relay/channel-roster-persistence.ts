@@ -271,14 +271,17 @@ export function createChannelRosterPersistence(
           done({ manifest: current });
           return;
         }
-        const growth: { row: Channel; delta: number; added: boolean }[] = [];
+        const growth = new Map<
+          string,
+          { row: Channel; delta: number; added: boolean }
+        >();
         const disable = (manifest: Manifest) => {
           channels.delete(range(manifest.scope));
           return { ...manifest, bytes: 0, count: 0, disabled: true } as const;
         };
         const finish = () => {
           // Removals and shrinking rows release room before any growth.
-          for (const { row, delta, added } of growth.sort(
+          for (const { row, delta, added } of [...growth.values()].sort(
             (a, b) => Number(a.added) - Number(b.added),
           )) {
             if (bytes + delta > MAX_BYTES) continue;
@@ -323,6 +326,53 @@ export function createChannelRosterPersistence(
           channels.put(row);
           bytes += row.bytes - size;
           return row;
+        };
+        const evict = (skipSigned: boolean) => {
+          then(
+            channels.index(OBSERVED).openKeyCursor(range(scope)),
+            (cursor) => {
+              if (!cursor) {
+                if (skipSigned) evict(false);
+                else finish();
+                return;
+              }
+              const [, , channelId, size, , , signedKey] = cursor.key as [
+                string,
+                number,
+                string,
+                number,
+                number,
+                string,
+                SignedRemovalKey,
+              ];
+              const signed = signedRemoval(signedKey);
+              if (!skipSigned || !signed) {
+                // A pending update was sized against the live row we are evicting.
+                growth.delete(channelId);
+                count--;
+                if (signed)
+                  tombstone(
+                    channelId,
+                    { version: signed.version, signed },
+                    signed.observedAt,
+                    size,
+                  );
+                else {
+                  channels.delete(cursor.primaryKey);
+                  bytes -= size;
+                }
+                if (bytes <= MAX_BYTES) {
+                  finish();
+                  return;
+                }
+              }
+              cursor.continue();
+            },
+          );
+        };
+        const finishChanges = () => {
+          if (bytes > MAX_BYTES) evict(true);
+          else finish();
         };
         const setChannel = (channelId: string, existing: Row | undefined) => {
           let old = existing && "events" in existing ? existing : undefined;
@@ -388,20 +438,20 @@ export function createChannelRosterPersistence(
             if (old) count--;
             old = undefined;
           }
-          const incoming = changes.get(channelId);
-          if (!incoming) {
-            if (old && signed !== priorSigned) {
-              const { bytes: oldBytes, ...data } = old;
-              const updated = {
-                ...data,
-                signedRemoval: signedRemovalKey(signed),
-              };
-              const newBytes = byteSize(updated);
-              channels.put({ ...updated, bytes: newBytes });
-              bytes += newBytes - oldBytes;
-            }
-            return;
+          if (old && signed !== priorSigned) {
+            // Keep the removal evidence even if the incoming channel cannot fit.
+            const { bytes: oldBytes, ...data } = old;
+            const updated = {
+              ...data,
+              signedRemoval: signedRemovalKey(signed),
+            };
+            size = byteSize(updated);
+            old = { ...updated, bytes: size };
+            channels.put(old);
+            bytes += size - oldBytes;
           }
+          const incoming = changes.get(channelId);
+          if (!incoming) return;
           const roster = incoming.events[0];
           if (
             !roster ||
@@ -438,7 +488,8 @@ export function createChannelRosterPersistence(
           };
           const row = { ...data, bytes: byteSize(data) };
           const delta = row.bytes - size;
-          if (delta > 0 || !old) growth.push({ row, delta, added: !old });
+          if (delta > 0 || !old)
+            growth.set(channelId, { row, delta, added: !old });
           else {
             channels.put(row);
             bytes += delta;
@@ -448,15 +499,15 @@ export function createChannelRosterPersistence(
         const writeChanges = () => {
           if (reset) {
             for (const id of ids) setChannel(id, undefined);
-            finish();
+            finishChanges();
             return;
           }
           let pending = ids.size;
-          if (!pending) finish();
+          if (!pending) finishChanges();
           for (const id of ids)
             then(channels.get([scope, id]), (old: Row | undefined) => {
               setChannel(id, old);
-              if (!--pending) finish();
+              if (!--pending) finishChanges();
             });
         };
         const reconcileOmissions = () => {
