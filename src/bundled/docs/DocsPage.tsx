@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { docKey, docUrl, type Doc } from "./model";
-import { plainText } from "../../features/notifications/content";
+import { plainText } from "../../features/markdown/plain-text";
 import {
   ArrowsClockwiseIcon,
   CaretLeftIcon,

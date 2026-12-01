@@ -7,6 +7,18 @@ import { eventDto } from "../../features/relay/events";
 import { advance, gate, render, workspaceFixture } from "./ui-testing";
 import { WorkingDocsCommunity } from "./WorkingDocsPage";
 
+it("shows flattened Markdown with spoilers redacted in the thumbnail", async () => {
+  const f = await workspaceFixture();
+  f.seed("Research plan", "**Start here**. The answer is ||Rosebud||.");
+  render(<WorkingDocsCommunity workspace={f.workspace} />);
+
+  const card = await screen.findByRole("link", { name: "Research plan" });
+  expect(
+    within(card).getByText("Start here. The answer is [Spoiler]."),
+  ).toBeVisible();
+  expect(card).not.toHaveTextContent("Rosebud");
+});
+
 it.each([false, true])(
   "keeps New doc available while loading the collection (slow: %s)",
   async (slow) => {

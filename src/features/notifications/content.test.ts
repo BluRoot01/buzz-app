@@ -1,12 +1,11 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { expect, it, vi } from "vitest";
+import { plainText, spoilerText } from "../markdown/plain-text";
 import { scanMarkdown } from "../relay/message-content";
 import {
   messageNotificationText,
   messagePreview,
-  plainText,
   pluginNotificationText,
-  spoilerText,
 } from "./content";
 
 vi.mock("mdast-util-from-markdown", async (importOriginal) => {

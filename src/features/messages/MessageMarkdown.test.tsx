@@ -28,7 +28,7 @@ import { parseBuzzLink } from "../navigation/buzz-links";
 import styles from "./Messages.module.css";
 import { LinkLabel } from "../../bundled/links/InlineLink";
 import { MessageMarkdown } from "./MessageMarkdown";
-import { plainText } from "../notifications/content";
+import { plainText } from "../markdown/plain-text";
 import { detailsBrief } from "../relay/audience";
 import { serializeSelection } from "./selection-copy";
 import { buzzCopyDocument } from "./composer-clipboard";
