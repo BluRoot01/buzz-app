@@ -514,9 +514,7 @@ export function HostedCommunities({
           {" "}
           <span className="mt-1 block text-caption text-subtle">
             Reference code for support:{" "}
-            <span className="select-all text-mono">
-              {shownError.reference}
-            </span>
+            <span className="select-all text-mono">{shownError.reference}</span>
           </span>
         </>
       )}
