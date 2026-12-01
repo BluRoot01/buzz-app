@@ -228,48 +228,57 @@ const leftovers = (feature: Feature) =>
     "g",
   );
 
-/** Takes each match of `pattern` out of `text` with the spaces around it,
- * leaving one space where it was between two words, so they stay apart. */
-const cut = (text: string, pattern: RegExp) =>
-  text.replace(
-    new RegExp(`[ \\t]*(?:${pattern.source})[ \\t]*`, "g"),
-    (match: string, ...rest: unknown[]) => {
-      const at = rest.at(-2) as number;
-      const before = text[at - 1];
-      const after = text[at + match.length];
-      return before && after && !/\s/.test(before) && !/\s/.test(after)
-        ? " "
-        : "";
-    },
-  );
+/** The feature's markers in `text`, whole or damaged: each fragment the
+ * pattern finds that still has a comment's `<!--` or `-->`, or is alone on
+ * its line. The name, even with a version, inside a sentence is the
+ * owner's words, not a marker. */
+function markers(text: string, feature: Feature) {
+  return [...text.matchAll(leftovers(feature))].filter((match) => {
+    const [whole, opening] = match;
+    const start = text.lastIndexOf("\n", match.index - 1) + 1;
+    const end = text.indexOf("\n", match.index + whole.length);
+    const line = text.slice(start, end === -1 ? undefined : end);
+    return !!opening || whole.endsWith("-->") || line.trim() === whole.trim();
+  });
+}
+
+/** Takes each match out of `text` with the spaces around it, leaving one
+ * space where it was between two words, so they stay apart. */
+function cut(text: string, matches: readonly RegExpMatchArray[]) {
+  let out = text;
+  for (const match of [...matches].reverse()) {
+    let from = match.index ?? 0;
+    let to = from + match[0].length;
+    while (from > 0 && /[ \t]/.test(out[from - 1] ?? "")) from--;
+    while (to < out.length && /[ \t]/.test(out[to] ?? "")) to++;
+    const before = out[from - 1];
+    const after = out[to];
+    const gap =
+      before && after && !/\s/.test(before) && !/\s/.test(after) ? " " : "";
+    out = `${out.slice(0, from)}${gap}${out.slice(to)}`;
+  }
+  return out;
+}
 
 /** `text` with every marker of the feature taken out, whole or damaged,
  * and the marker comments of other Bestie features: only the markers, so
  * the owner's words on the same line stay. A line left empty is blank. */
 export function withoutMarkers(text: string, feature: Feature) {
-  return cut(
-    cut(text, leftovers(feature)),
-    /<!--[ \t]*\/?[ \t]*buzz:bestie\/[^\s>]*(?:[ \t]*v\d+)?[ \t]*-->/,
-  );
+  const own = cut(text, markers(text, feature));
+  return cut(own, [
+    ...own.matchAll(
+      /<!--[ \t]*\/?[ \t]*buzz:bestie\/[^\s>]*(?:[ \t]*v\d+)?[ \t]*-->/g,
+    ),
+  ]);
 }
 
 /** The highest version on a marker of the feature in `text`, whole or
- * damaged, as the damaged-marker check finds them; 0 for none. A fragment
- * counts only if it still has a comment's `<!--` or `-->`, or is alone on
- * its line: the name and a version inside a sentence are the owner's
- * words, not a marker. */
+ * damaged; 0 for none. */
 function newestMarker(text: string, feature: Feature) {
-  const versions = [...text.matchAll(leftovers(feature))].map((match) => {
-    const [whole, opening, , version] = match;
-    if (version === undefined) return 0;
-    const start = text.lastIndexOf("\n", match.index - 1) + 1;
-    const end = text.indexOf("\n", match.index + whole.length);
-    const line = text.slice(start, end === -1 ? undefined : end);
-    return opening || whole.endsWith("-->") || line.trim() === whole.trim()
-      ? Number(version)
-      : 0;
-  });
-  return Math.max(0, ...versions);
+  return Math.max(
+    0,
+    ...markers(text, feature).map(([, , , version]) => Number(version ?? 0)),
+  );
 }
 
 /** Whether `instructions` hold the feature's section: `on` for one or more
@@ -280,7 +289,7 @@ export function featureState(
   feature: Feature,
 ): "on" | "off" | "edited" {
   const rest = instructions.replace(sections(feature), "");
-  if (leftovers(feature).test(rest)) return "edited";
+  if (markers(rest, feature).length > 0) return "edited";
   return rest === instructions ? "off" : "on";
 }
 
@@ -370,7 +379,7 @@ export function upgradedFeature(instructions: string, feature: Feature) {
  * markers and what lies between them are replaced. */
 export function restoredFeature(instructions: string, feature: Feature) {
   const rest = withFeature(instructions, feature, false);
-  const found = [...rest.matchAll(leftovers(feature))];
+  const found = markers(rest, feature);
   const [first, last] = found;
   if (
     found.length !== 2 ||

@@ -605,6 +605,37 @@ it("reads a newer version named in a sentence inside version 3 as the owner's wo
   });
 });
 
+it("keeps a sentence naming a newer version beside the steps whole", async () => {
+  const sentence =
+    "Do not enable buzz:bestie/dream.nightly v4 until I approve it.";
+  // After version 3's closing line, it is a line of the owner's.
+  expect(interestState(`${v3}\n\n${sentence}`, dream)).toEqual({
+    state: "current",
+    version: 3,
+  });
+  // After steps set up by hand, Review keeps it word for word.
+  const text = `${v2}\n\n${sentence}`;
+  expect(interestState(text, dream)).toEqual({
+    state: "untracked",
+    closest: 2,
+  });
+  const { parts } = adoptPlan(text, dream);
+  expect(parts).toEqual([{ kind: "addition", text: sentence, above: false }]);
+  const here = attentionHere(text);
+  await applyInterest(
+    here.agents,
+    here.agent(),
+    dream,
+    { action: "adopt", text: adopted(dream, parts) },
+    receiptsHere(),
+  );
+  expect(here.live()).toBe(`${v3}\n\n${sentence}`);
+  expect(interestState(here.live(), dream)).toEqual({
+    state: "current",
+    version: 3,
+  });
+});
+
 it("saves again with Restore previous text, whose Undo puts back the text from before it", async () => {
   const here = attentionHere(marked(2, v2));
   const receipts = receiptsHere();
