@@ -39,6 +39,7 @@ import {
 import type {
   Agent,
   AgentHandle,
+  AgentSessions,
   AgentVoiceSeat,
   Delivery,
 } from "../../features/agents/service";
@@ -404,6 +405,8 @@ function fixture(
   // The owner's view, with no channel an own Solo chat unless a test does so.
   const soloChannels = new Set<string>();
   const huddleChannels = new Set<string>();
+  const hiddenChannels = new Set<string>();
+  const channelListeners = new Set<() => void>();
   const snapshot = {
     status: "ready",
     scope: scope as string | undefined,
@@ -421,6 +424,10 @@ function fixture(
       read,
       agentMemories: { open: memoryOpen, read: memoryRead },
       channels: {
+        subscribeList: (listener: () => void) => {
+          channelListeners.add(listener);
+          return () => channelListeners.delete(listener);
+        },
         list: () => ({
           status: "ready",
           channels: [
@@ -436,7 +443,7 @@ function fixture(
                 : {}),
               channelType: soloChannels.has("channel") ? "solo" : "stream",
             },
-          ],
+          ].filter(({ id }) => !hiddenChannels.has(id)),
         }),
       },
       channelWrites: { startingCanvas: () => undefined },
@@ -454,7 +461,10 @@ function fixture(
       },
     },
   };
-  const relay = { snapshot: () => snapshot } as unknown as RelayData;
+  const relay = {
+    snapshot: () => snapshot,
+    subscribe: () => () => {},
+  } as unknown as RelayData;
   const local = {
     get length() {
       return storage.size;
@@ -613,6 +623,7 @@ function fixture(
     runtime.run(delivery);
   let pluginDispose = () => {};
   let voicePlugin: ((seat: AgentVoiceSeat) => Promise<unknown>) | undefined;
+  let pluginSessions: AgentSessions | undefined;
   if (plugin) {
     vi.stubGlobal("localStorage", local);
     vi.stubGlobal("navigator", { platform: "MacIntel" });
@@ -634,9 +645,11 @@ function fixture(
         register: (type: {
           run: typeof runPlugin;
           voice: typeof voicePlugin;
+          sessions: AgentSessions;
         }) => {
           runPlugin = type.run;
           voicePlugin = type.voice;
+          pluginSessions = type.sessions;
         },
       },
       effect: (effect: () => () => void) => {
@@ -781,6 +794,11 @@ function fixture(
     complete,
     interrupt,
     snapshot,
+    pluginSessions,
+    hiddenChannels,
+    notifyChannels: () => {
+      for (const listener of channelListeners) listener();
+    },
     soloChannels,
     huddleChannels,
     exits,
@@ -5752,6 +5770,44 @@ it.each([false, true])(
   },
 );
 
+it("delivers command notices to activity without rebuilding the session list", async () => {
+  const f = fixture();
+  const acknowledged = vi.fn();
+  await f.runtime.run({ ...f.delivery("first"), acknowledged });
+  await vi.waitFor(() => expect(acknowledged).toHaveBeenCalledOnce());
+  await vi.waitFor(() =>
+    expect(f.runtime.sessions(pubkey).at(-1)?.status).toBe("Working"),
+  );
+  const started = f.starts()[0];
+  if (!started) throw new Error("Expected started turn");
+  const threadId = (started.params as { threadId: string }).threadId;
+  const step = (command: string) =>
+    f.emit({
+      method: "item/started",
+      params: { threadId, item: { type: "commandExecution", command } },
+    });
+  const notified = vi.fn();
+  const listed = vi.fn();
+  f.runtime.subscribe(notified);
+  f.runtime.subscribeSessions(listed);
+  step("ls");
+  expect(notified).toHaveBeenCalledOnce();
+  expect(f.runtime.sessions(pubkey).at(-1)).toMatchObject({
+    status: "Working",
+    detail: "ls",
+  });
+  step("pwd");
+  expect(notified).toHaveBeenCalledTimes(2);
+  expect(f.runtime.sessions(pubkey).at(-1)?.detail).toBe("pwd");
+  // A listing shows statuses and saved conversations, not details.
+  expect(listed).not.toHaveBeenCalled();
+  await f.complete(0, "done");
+  await vi.waitFor(() =>
+    expect(f.runtime.sessions(pubkey).at(-1)?.status).not.toBe("Working"),
+  );
+  expect(listed).toHaveBeenCalled();
+});
+
 it.each([
   { outcome: "accepted", dm: false },
   { outcome: "rejected", dm: false },
@@ -6222,6 +6278,36 @@ it("lists readable saved conversations newest first from storage, and moves a st
   );
   expect(stored.at(-1)).toBe(latest?.key);
   await f.complete();
+});
+
+it("updates subscribed sessions when the owner loses and regains channel access", () => {
+  const f = fixture([], undefined, true);
+  const sessions = f.pluginSessions;
+  if (!sessions) throw new Error("Expected Codex session registration");
+  f.storage.set(
+    `buzz.codex.sessions.v20:${scope}:${pubkey}`,
+    JSON.stringify({
+      [JSON.stringify(["channel", root])]: {
+        threadId: "saved",
+        workspace: "/w",
+      },
+    }),
+  );
+  const visible = [{ channelId: "channel", root }];
+  try {
+    expect(sessions.list(pubkey)).toEqual(visible);
+    const observed = vi.fn(() => sessions.list(pubkey));
+    sessions.subscribe(observed);
+    f.hiddenChannels.add("channel");
+    f.notifyChannels();
+    expect(observed).toHaveReturnedWith([]);
+    observed.mockClear();
+    f.hiddenChannels.delete("channel");
+    f.notifyChannels();
+    expect(observed).toHaveReturnedWith(visible);
+  } finally {
+    f.pluginDispose();
+  }
 });
 
 it("always offers the attention tools, on search, keeps the thread when attention goes off, and says so in the turn", async () => {
@@ -9248,12 +9334,19 @@ it("gives each conversation a durable target key and rotates only its New sessio
   const first = f.delivery("first");
   const otherRoot = "e".repeat(64);
   expect(await f.runtime.listConversations(pubkey)).toEqual([]);
+  let listed: string[] = [];
+  f.runtime.subscribeSessions(() => {
+    listed = f.runtime.conversations(pubkey).map((row) => row.root ?? "");
+  });
   await f.runtime.run(first);
   await vi.waitFor(() => expect(guests[0]?.starts()).toHaveLength(1));
   await f.runtime.run(f.delivery("second conversation", otherRoot));
   await vi.waitFor(() => expect(guests[1]?.starts()).toHaveLength(1));
   expect(f.runtime.conversations(pubkey).map(({ root }) => root)).toEqual(
     expect.arrayContaining([root, otherRoot]),
+  );
+  await vi.waitFor(() =>
+    expect(listed).toEqual(expect.arrayContaining([root, otherRoot])),
   );
   const calls = execution.mock.calls as unknown as [
     string,
@@ -9289,6 +9382,7 @@ it("gives each conversation a durable target key and rotates only its New sessio
     ),
   );
   await f.runtime.session(agent, { channelId: "channel", root }, "new");
+  expect(listed).toEqual([otherRoot]);
   await f.runtime.run(f.delivery("after new"));
   await vi.waitFor(() => expect(guests[2]?.starts()).toHaveLength(1));
   expect(calls[2]?.[1]).toMatchObject({ intent: "new" });
@@ -9319,7 +9413,16 @@ it("gives each conversation a durable target key and rotates only its New sessio
     undefined,
     execution,
   );
+  expect(await restored.runtime.listConversations(pubkey)).toEqual([]);
+  let restoredRoots: (string | undefined)[] = [];
+  restored.runtime.subscribeSessions(() => {
+    restoredRoots = restored.runtime
+      .conversations(pubkey)
+      .map((row) => row.root);
+  });
   for (const [key, value] of saved) restored.storage.set(key, value);
+  await restored.runtime.listConversations(pubkey);
+  expect(restoredRoots).toEqual(expect.arrayContaining([root, otherRoot]));
   await restored.runtime.run(restored.delivery("after restart"));
   await vi.waitFor(() => expect(guests[3]?.starts()).toHaveLength(1));
   expect(calls[3]?.[1]).toMatchObject({

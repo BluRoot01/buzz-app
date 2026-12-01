@@ -671,7 +671,24 @@ export class CodexRuntime {
     /** The gateway's routes while Codex's gateway mode is on; without
      * them no turn or compaction consults the gateway. */
     private readonly routes?: CodexRoutes,
-  ) {}
+  ) {
+    // Saved bindings and execution pointers are what `sessions` lists. An
+    // `add` can keep another program's value once it settles.
+    const store = this.storage;
+    const written = <T>(write: () => Promise<T>) => {
+      this.listing++;
+      return write().finally(() => this.listing++);
+    };
+    this.storage = Object.freeze({
+      keys: () => store.keys(),
+      get: (key: string) => store.get(key),
+      read: (key: string) => store.read(key),
+      scan: (prefix: string) => store.scan(prefix),
+      set: (key: string, value: string | null) =>
+        written(() => store.set(key, value)),
+      add: (key: string, value: string) => written(() => store.add(key, value)),
+    });
+  }
   /** The folder a plugin gave the conversation, if any. Only the local
    * runtime keeps them; an execution target's conversations refuse one. */
   private folder(
@@ -832,11 +849,12 @@ export class CodexRuntime {
             .filter((entry) => entry.agent === agent)
             .flatMap((entry) => entry.runtime.sessions(agent)),
         );
-        for (const listener of this.listeners) listener();
+        this.announce(runtime.detailOnly);
       };
       runtime.entry(agent, scope, saved);
       runtime.subscribe(update);
       this.remote.set(key, { agent, runtime, execution });
+      this.listing++;
       execution.signal.addEventListener(
         "abort",
         () => {
@@ -1250,13 +1268,44 @@ export class CodexRuntime {
   private status(agent: AgentKey, key: string, status: string, detail = "") {
     // A stopped agent's draining turns don't bring its sessions back.
     if (!this.entries.has(agent)) return;
-    const others = this.sessions(agent).filter((view) => view.key !== key);
-    this.views.set(agent, [
-      ...others.slice(-31),
-      { key, status, detail: detail.slice(0, 4000) },
-    ]);
-    for (const listener of this.listeners) listener();
+    const views = this.sessions(agent);
+    const view = { key, status, detail: detail.slice(0, 4000) };
+    const others = views.filter((other) => other.key !== key);
+    this.views.set(agent, [...others.slice(-31), view]);
+    // The session list uses the order of saved conversations. An existing
+    // view with the same status affects it only if another view is evicted.
+    this.announce(
+      views.length <= 32 &&
+        views.find((other) => other.key === key)?.status === status,
+    );
   }
+  /** Whether the notification under way changes only a session's detail. */
+  private detailOnly = false;
+  /** What `sessions` lists may have changed since this count, on a write to
+   * saved bindings or a change of held runtimes or inventory reads. */
+  private listing = 0;
+  private announce(detailOnly = false) {
+    const prior = this.detailOnly;
+    this.detailOnly = detailOnly;
+    try {
+      for (const listener of this.listeners) listener();
+    } finally {
+      this.detailOnly = prior;
+    }
+  }
+  /** `subscribe` for readers of `sessions`' statuses and saved
+   * conversations, not their details: each listing reads every saved
+   * conversation, so a change of detail alone does not call `listener`. */
+  subscribeSessions = (listener: () => void) => {
+    let heard = this.listing;
+    return this.subscribe(() => {
+      if (this.detailOnly && heard === this.listing) return;
+      heard = this.listing;
+      listener();
+    });
+  };
+  /** The owner's current channel list determines which sessions are visible. */
+  notifySessions = () => this.announce();
   private source(agent: AgentKey, key: string, request: Request) {
     // A standalone wake has no channel to authorize.
     if (request.conversation.channelId === COMMUNITY_SESSION) return;
@@ -1364,7 +1413,10 @@ export class CodexRuntime {
           remote.runtime.dispose();
           await this.disposeExecution(agent, remote.execution);
         }
-        if (this.remote.get(key) === remote) this.remote.delete(key);
+        if (this.remote.get(key) === remote) {
+          this.remote.delete(key);
+          this.listing++;
+        }
       }),
     ]).then(async (results) => {
       const disposed = await Promise.allSettled(
@@ -1793,7 +1845,7 @@ export class CodexRuntime {
           this.sessionRecord(text).key,
         );
         rows.push(
-          ...this.savedConversations(
+          ...this.savedRows(
             agent,
             this.load(key, await this.storage.read(key), true),
           ),
@@ -1801,8 +1853,11 @@ export class CodexRuntime {
       }
       rows.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
     }
-    if (!this.disposed && this.inventoryReads.get(agent) === request)
+    if (!this.disposed && this.inventoryReads.get(agent) === request) {
+      const prior = this.inventories.get(agent) ?? null;
       this.inventories.set(agent, rows);
+      if (JSON.stringify(rows) !== JSON.stringify(prior)) this.announce();
+    }
     return rows
       ? this.withHeldConversations(agent, rows)
       : this.localConversations(agent);
@@ -1827,7 +1882,7 @@ export class CodexRuntime {
           .flatMap((key) => {
             const stored = this.storage.get(key);
             if (!stored) return [];
-            return this.savedConversations(
+            return this.savedRows(
               agent,
               this.load(
                 this.storageKey(scope, agent, this.sessionRecord(stored).key),
@@ -1848,9 +1903,10 @@ export class CodexRuntime {
     const held = [...this.remote.values()]
       .filter((entry) => entry.agent === agent)
       .flatMap((entry) => entry.runtime.conversations(agent));
-    return [
+    const rows = [
       ...new Map([...saved, ...held].map((row) => [row.key, row])).values(),
     ].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+    return this.visibleRows(agent, rows);
   }
   mayRestartForBaseInstructions(agent: AgentKey, scope: string) {
     return Object.values(this.localBindings(agent, scope)).some(
@@ -1865,11 +1921,20 @@ export class CodexRuntime {
     );
   }
   private localConversations(agent: AgentKey) {
-    return this.savedConversations(agent, this.localBindings(agent));
+    return this.visibleRows(
+      agent,
+      this.savedRows(agent, this.localBindings(agent)),
+    );
   }
-  private savedConversations(agent: AgentKey, saved: Record<string, Saved>) {
+  private visibleRows(agent: AgentKey, rows: readonly SavedConversation[]) {
     const reads = this.reads(agent);
-    const rows = Object.entries(saved)
+    return ownerRows(rows, reads).map((row) => ({
+      ...row,
+      ...ownerLabel(reads, row.channelId),
+    }));
+  }
+  private savedRows(agent: AgentKey, saved: Record<string, Saved>) {
+    return Object.entries(saved)
       .reverse()
       .flatMap(([key, { threadId, at }]) => {
         try {
@@ -1888,7 +1953,6 @@ export class CodexRuntime {
               key,
               channelId,
               ...(community ? { community: true as const } : {}),
-              ...ownerLabel(reads, channelId),
               ...(root === "channel" ? {} : { root }),
               threadId,
               ...(at === undefined ? {} : { at }),
@@ -1899,7 +1963,6 @@ export class CodexRuntime {
         }
       })
       .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-    return ownerRows(rows, reads);
   }
   /** A display name for a pubkey in the agent's community, if known. */
   name(agent: AgentKey, pubkey: string) {

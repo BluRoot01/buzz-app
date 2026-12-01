@@ -3,6 +3,7 @@ import { CODEX_HOOK_EVENTS } from "./hook-bridge";
 import { repositoriesContext } from "../../features/communities/repositories";
 import { communityDestination } from "../../features/communities/destination";
 import { relayPartition } from "../../features/relay/partition";
+import type { RelayData } from "../../features/relay/service";
 import { isTauri } from "@tauri-apps/api/core";
 import { pubkeyOf } from "../../features/agents/membership";
 import { ownerReads, readyOwnerReads } from "../../features/agents/reads";
@@ -128,12 +129,45 @@ export const apply: PluginModule["apply"] = (ctx) => {
   /** A Codex agent is running, so Buzz's copy is needed; unknown until the
    * agents have loaded. */
   let needed: boolean | undefined;
+  const relays = new Map<RelayData, () => void>();
+  const watchChannels = (relay: RelayData) => {
+    const channelList = () => {
+      const snapshot = relay.snapshot();
+      return snapshot.status === "ready"
+        ? snapshot.session.channels
+        : undefined;
+    };
+    let channels = channelList();
+    let off = channels?.subscribeList(runtime.notifySessions);
+    const offRelay = relay.subscribe(() => {
+      const next = channelList();
+      if (channels === next) return;
+      off?.();
+      channels = next;
+      off = channels?.subscribeList(runtime.notifySessions);
+      runtime.notifySessions();
+    });
+    return () => {
+      offRelay();
+      off?.();
+    };
+  };
   // Agents that stop running stop their turns, and the last one stops the
   // server; switching communities or a reconnect does not.
   const sync = () => {
     const snapshot = ctx.agents.snapshot();
     if (snapshot.status === "loading") return;
     const running = snapshot.running.filter((agent) => agent.type === typeKey);
+    const currentRelays = new Set(
+      running.map(({ key }) => ctx.agents.relay(key)),
+    );
+    for (const [relay, stop] of relays) {
+      if (currentRelays.has(relay)) continue;
+      stop();
+      relays.delete(relay);
+    }
+    for (const relay of currentRelays)
+      if (relay && !relays.has(relay)) relays.set(relay, watchChannels(relay));
     runtime.sync(running);
     // Once loaded, and when the first Codex agent runs, the copy is brought
     // up to date; that is also when a first copy is downloaded.
@@ -170,6 +204,8 @@ export const apply: PluginModule["apply"] = (ctx) => {
     clearInterval(timer);
     offAgents();
     offProvider();
+    for (const stop of relays.values()) stop();
+    relays.clear();
     providerController.dispose();
     runtime.dispose();
     setup.dispose();
@@ -331,7 +367,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
             };
           });
       },
-      subscribe: runtime.subscribe,
+      subscribe: runtime.subscribeSessions,
     },
     tabs: [
       {
