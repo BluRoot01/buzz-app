@@ -3,6 +3,7 @@ import type { RelaySession } from "../relay/session";
 import type { Profile } from "../relay/contracts";
 import { peopleOrder } from "../profiles/people-order";
 import { matchPerson, peopleSearch } from "../search/person-match";
+import { searchedNames } from "../profiles/useVerifiedNames";
 import { typedPublicKey } from "../../shared/identity/public-key";
 import {
   searchDebounce,
@@ -47,12 +48,14 @@ function empty(session: RelaySession, query: string): PeopleState {
     error: "",
   };
 }
-function matching(people: Recipient[], query: string) {
+function matching(session: RelaySession, people: Recipient[], query: string) {
   const key = typedPublicKey(query);
   return people.filter(
     (person) =>
-      matchPerson(person.name, query, peopleSearch) !== undefined ||
-      person.pubkey === key,
+      person.pubkey === key ||
+      searchedNames(session.profiles, person).some(
+        (name) => matchPerson(name, query, peopleSearch) !== undefined,
+      ),
   );
 }
 export function usePeople(session: RelaySession, query: string) {
@@ -81,7 +84,9 @@ export function usePeople(session: RelaySession, query: string) {
     );
     return {
       ...(resumed ?? empty(session, query)),
-      people: matching([...known.values()], query).sort(peopleOrder(query)),
+      people: matching(session, [...known.values()], query).sort(
+        peopleOrder(query),
+      ),
       loading: !complete && (resumed?.loading ?? true),
       hasMore: !complete && (resumed?.hasMore ?? true),
     };
@@ -122,7 +127,9 @@ export function usePeople(session: RelaySession, query: string) {
             ...new Map(
               [
                 ...owned.people,
-                ...matching(result.people, query).sort(peopleOrder(query)),
+                ...matching(session, result.people, query).sort(
+                  peopleOrder(query),
+                ),
               ].map((person) => [person.pubkey, person]),
             ).values(),
           ],

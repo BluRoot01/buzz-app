@@ -59,6 +59,7 @@ function Layer({ open }: { open: OpenLayer }) {
               leading={avatar}
               description={time}
               finalFocus={opener}
+              scrollBehind={view.rootId === undefined}
             >
               {body}
             </ComposerSheet>

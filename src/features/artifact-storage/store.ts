@@ -585,26 +585,50 @@ export function createArtifactStore(viewer: string, relay: string) {
           const lower = query.after
             ? [...pagePrefix, query.after.order, query.after.id]
             : pagePrefix;
-          const request = tx
-            .objectStore("entries")
-            .openCursor(
-              IDBKeyRange.bound(lower, [...pagePrefix, []], !!query.after),
-            );
-          const entries: ArtifactEntry[] = [];
-          let last: { order: string; id: string } | undefined;
-          then(request, function visit(cursor) {
-            if (!cursor || entries.length === limit) {
-              done({ entries, ...(cursor && last ? { next: last } : {}) });
-              return;
-            }
-            const { id, order } = cursor.value;
-            readEntry(tx, then, id, (entry) => {
-              if (!entry) throw new Error("Artifact index has no record");
-              entries.push(entry);
-              last = { id, order };
-              cursor.continue();
-            });
-          });
+          const range = IDBKeyRange.bound(
+            lower,
+            [...pagePrefix, []],
+            !!query.after,
+          );
+          then(
+            tx.objectStore("entries").getAll(range, limit + 1),
+            (rows: { id: string; order: string }[]) => {
+              const hasMore = rows.length > limit;
+              if (hasMore) rows.pop();
+              const last = rows.at(-1);
+              if (!last) {
+                done({ entries: [] });
+                return;
+              }
+              const { id, order } = last;
+              const entries: ArtifactEntry[] = [];
+              const records = tx.objectStore("records");
+              const preferences = tx.objectStore("preferences");
+              // Requests in one transaction return in queue order. Each
+              // preference callback can also read the preceding record result.
+              for (const row of rows) {
+                const entryKey = key(row.id);
+                const record: IDBRequest<Row | undefined> =
+                  records.get(entryKey);
+                then(
+                  preferences.get(entryKey),
+                  (pref: StoredPreference | undefined) => {
+                    const saved = record.result;
+                    if (!saved) throw new Error("Artifact index has no record");
+                    entries.push({
+                      record: saved.record,
+                      ...(pref ? { preference: pref.value } : {}),
+                    });
+                    if (entries.length === rows.length)
+                      done({
+                        entries,
+                        ...(hasMore ? { next: { id, order } } : {}),
+                      });
+                  },
+                );
+              }
+            },
+          );
         });
       },
       subscribe(listener) {

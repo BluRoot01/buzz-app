@@ -13,6 +13,10 @@
   opacity: 0.15;
   transition: opacity var(--duration-settle) var(--easing-enter);
 }
+/* A short details sheet leaves the exposed history available to scroll. */
+.scrim[data-scroll-behind] {
+  pointer-events: none;
+}
 /* Inside another sheet, whose material places it, the scrim dims all of
    that sheet, header included. */
 .sheet .scrim {
@@ -84,10 +88,8 @@
   opacity: 1;
   transition: opacity var(--duration-settle) var(--easing-enter);
 }
-.sheet:is([data-starting-style], [data-ending-style]) > .content {
-  opacity: 0;
-}
 .sheet[data-ending-style] > .content {
+  opacity: 0;
   transition-duration: var(--duration-fast);
 }
 /* Close sits as far from the top as from the side, in the sheet's corner. */
@@ -404,31 +406,6 @@ html[data-keyboard-navigation] .sheet[data-contained-composer] {
   height: var(--sheet-max-height);
 }
 
-/* A thread's quick open. The sheet is placed in this box, which
-   clips it only while its open motion runs on the compositor (a transform
-   pair, see revealFrom). Its top reaches far above the dock and it never
-   takes the pointer. */
-.sheetClip {
-  --sheet-gap: var(--space-2);
-  position: absolute;
-  top: -200vh;
-  left: calc(-1 * var(--sheet-gap));
-  right: calc(-1 * var(--sheet-gap));
-  bottom: calc(-1 * var(--sheet-gap));
-  z-index: 1;
-  pointer-events: none;
-}
-.sheetClip[data-moving] {
-  overflow: hidden;
-  border-bottom-left-radius: calc(var(--composer-radius) + var(--sheet-gap));
-  border-bottom-right-radius: calc(var(--composer-radius) + var(--sheet-gap));
-}
-.sheetClip > .sheet {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  pointer-events: auto;
-}
 /* It opens straight to its full height; a short thread leaves space. */
 .sheet[data-quick] {
   height: var(--sheet-max-height);
@@ -441,7 +418,7 @@ html .sheet[data-contained-composer][data-quick] [data-thread-history-frame] {
   flex: 1 1 auto;
   min-height: 0;
 }
-/* The thread mounts hidden and is drawn in one frame once it is ready. */
+/* Keep the thread hidden until its rows and reply box are ready. */
 .sheet[data-contained-composer][data-quick]:not([data-revealed])
   > .content
   > .body {
@@ -452,34 +429,46 @@ html .sheet[data-contained-composer][data-quick] [data-thread-history-frame],
 html .sheet[data-contained-composer][data-quick] [data-thread-rows] {
   transition: none;
 }
-/* Only a slow read shows that it is still reading. */
+/* Only show dots for a slow read, in the center of the history. Cancel the
+   delay when the history is ready, or fade the dots out if they appeared. */
 .quickLoader {
   position: absolute;
-  inset: var(--sheet-header-height) 0
-    calc(var(--composer-height) + 2 * var(--sheet-gap));
+  inset-block: var(--sheet-header-height)
+    calc(var(--composer-height) + var(--sheet-gap) - var(--sheet-border-width));
+  inset-inline: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--text-subtle);
   pointer-events: none;
   opacity: 0;
-  animation: quick-loader-in var(--duration-state, 150ms) ease-out 400ms
-    forwards;
+  visibility: hidden;
+  transition:
+    opacity var(--quick-loader-fade, 0ms) var(--easing-state),
+    visibility 0ms var(--quick-loader-fade, 0ms);
 }
-.sheet[data-revealed] .quickLoader {
-  display: none;
-}
-@keyframes quick-loader-in {
-  to {
-    opacity: 1;
+.sheet[data-open]:not([data-starting-style], [data-revealed]) > .quickLoader {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 400ms;
+
+  @starting-style {
+    opacity: 0;
+    visibility: hidden;
   }
 }
-/* The header is drawn once the sheet has reached its full height, rather than
-   being uncovered by the rising edge at the end of the motion. It comes in in
-   one frame, the one that draws a thread that is ready by then, so it never
-   lands after its rows. */
-.sheet[data-contained-composer][data-quick]:not([data-opened])
-  > .content
-  > .header {
-  opacity: 0;
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-keyboard-navigation]) .quickLoader {
+    --quick-loader-fade: var(--duration-state);
+  }
+  html:not([data-keyboard-navigation])
+    .sheet[data-quick][data-revealed]:not([data-ending-style])
+    [data-thread-history-frame] {
+    animation: sheet-reading-in var(--duration-state) var(--easing-state);
+  }
+}
+@keyframes sheet-reading-in {
+  from {
+    opacity: 0;
+  }
 }

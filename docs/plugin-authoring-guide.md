@@ -270,6 +270,15 @@ Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`
   while the panel is mounted. Keep the actions array stable across renders.
 - For `ctx.agents.ui.Transcript`, set `endedAt` on a finished turn, or supply `outcome` if its end time is unknown. Use `at: 0` for an unknown item timestamp. Omit `completedAt` when a tool's start time is unknown.
 
+## Solo draft titles
+
+`SoloRegionSource.draftHeader(binding, input)` can label a native Solo draft.
+It is a pure, optional callback. See [the region contract](../src/features/channel-navigation/solo-navigation-contract.ts)
+for inputs and label bounds. Empty output keeps “New chat”; failed or invalid
+output also shows a notice. Labels grant no destination or parent authority.
+The full path is readable in Chat settings, including when the title is clipped.
+Channel panels can use `panels.useTabTitle`.
+
 ## Common mistakes
 
 - Any runtime import, including `react` or `react/jsx-runtime`.
