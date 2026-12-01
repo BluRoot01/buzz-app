@@ -208,7 +208,8 @@
   );
 }
 .mapCaption strong {
-  font-size: 1.375rem;
+  --map-city-text-size: calc((var(--text-heading) + var(--text-body-lg)) / 2);
+  font-size: var(--map-city-text-size);
 }
 .mapTime {
   grid-row: 3;
