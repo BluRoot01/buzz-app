@@ -60,6 +60,8 @@ export const UPLOAD_FAILURES = {
     "This file needs metadata cleanup before it can be uploaded. Choose an exported copy without metadata, or remove it for now.",
   resolution:
     "This video is larger than 4K (3840×2160). Export it at a smaller size, then retry.",
+  dimensions:
+    "Images can be at most 25 megapixels. Export this one at a smaller size, then retry.",
   duration:
     "Videos can be at most 10 minutes long. Trim this recording, then retry.",
   codec:

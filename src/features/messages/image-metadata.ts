@@ -24,6 +24,35 @@ export function pngChunks(bytes: Uint8Array): Chunk[] {
   }
   throw invalid();
 }
+/** Canvas size from a PNG IHDR or WebP VP8X/VP8L/VP8 header, without decoding. */
+export function imageDimensions(
+  type: "image/png" | "image/webp",
+  chunks: Chunk[],
+): { width: number; height: number } | undefined {
+  const p = (kind: string) => chunks.find((c) => c.kind === kind)?.payload;
+  const u24 = (b: Uint8Array, i: number) =>
+    (b[i] ?? 0) | ((b[i + 1] ?? 0) << 8) | ((b[i + 2] ?? 0) << 16);
+  if (type === "image/png") {
+    const ihdr = p("IHDR");
+    if (!ihdr || ihdr.length < 8) return undefined;
+    return { width: view(ihdr).getUint32(0), height: view(ihdr).getUint32(4) };
+  }
+  const vp8x = p("VP8X");
+  if (vp8x && vp8x.length >= 10)
+    return { width: u24(vp8x, 4) + 1, height: u24(vp8x, 7) + 1 };
+  const vp8l = p("VP8L");
+  if (vp8l && vp8l.length >= 5 && vp8l[0] === 0x2f) {
+    const bits = view(vp8l).getUint32(1, true);
+    return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+  }
+  const vp8 = p("VP8 ");
+  if (vp8 && vp8.length >= 10)
+    return {
+      width: view(vp8).getUint16(6, true) & 0x3fff,
+      height: view(vp8).getUint16(8, true) & 0x3fff,
+    };
+  return undefined;
+}
 export function snapshotChunk(chunks: Chunk[]): Uint8Array | undefined {
   return chunks.find(
     ({ kind, payload }) =>

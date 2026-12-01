@@ -2,6 +2,8 @@
 export const MIB = 1024 * 1024;
 export const UPLOAD_MAX_BYTES = 500 * MIB;
 export const UPLOAD_TIMEOUT_MS = 600_000;
+/** The relay refuses images with more pixels (block/buzz check_image_pixels). */
+export const IMAGE_MAX_PIXELS = 25_000_000;
 export function mediaByteLimit(type: string): number {
   if (type === "image/gif") return 10 * MIB;
   if (type.startsWith("image/")) return 50 * MIB;
@@ -26,6 +28,7 @@ const RELAY_REJECTIONS = [
   [/(unknown|disallowed) content type|unsupported container/i, "type"],
   [/metadata/i, "metadata"],
   [/resolution too high/i, "resolution"],
+  [/image dimensions too large/i, "dimensions"],
   [/video too long/i, "duration"],
   [/unsupported media codec/i, "codec"],
 ] as const;

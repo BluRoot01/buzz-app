@@ -2,6 +2,7 @@ import { encodeWebp } from "./encode-webp";
 import { cleanEncodedJpeg } from "./jpeg-metadata";
 import { UploadError } from "../relay/attachments";
 import {
+  IMAGE_MAX_PIXELS,
   imageType,
   mediaByteLimit,
   UPLOAD_MAX_BYTES,
@@ -13,6 +14,7 @@ import {
   pngChunks,
   pngNeedsPixelTransform,
   snapshotChunk,
+  imageDimensions,
   webpChunks,
   webpNeedsPixelTransform,
 } from "./image-metadata";
@@ -33,6 +35,18 @@ export async function animatedImage(file: Blob): Promise<boolean> {
     : animatedWebp(webpChunks(bytes));
 }
 
+/** The largest size with the same aspect ratio that the relay accepts. */
+export function fitPixels(width: number, height: number) {
+  if (width * height <= IMAGE_MAX_PIXELS) return { width, height };
+  const scale = Math.sqrt(IMAGE_MAX_PIXELS / (width * height));
+  return {
+    width: Math.max(1, Math.floor(width * scale)),
+    height: Math.max(1, Math.floor(height * scale)),
+  };
+}
+const oversized = (size: { width: number; height: number } | undefined) =>
+  !!size && size.width * size.height > IMAGE_MAX_PIXELS;
+
 /** Prepare pixels before the byte-exact upload contract; the relay still validates. */
 export async function prepareAttachment(
   file: File,
@@ -48,18 +62,37 @@ export async function prepareAttachment(
   signal.throwIfAborted();
   let output: Blob | undefined;
   let snapshot: Uint8Array | undefined;
-  if (type === "image/gif") output = cleanGif(bytes);
+  if (type === "image/gif") {
+    // GIFs keep their frames, so they can't be scaled down here.
+    const screen = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    if (
+      bytes.length >= 10 &&
+      oversized({
+        width: screen.getUint16(6, true),
+        height: screen.getUint16(8, true),
+      })
+    )
+      throw new UploadError("dimensions");
+    output = cleanGif(bytes);
+  }
   if (type === "image/png") {
     const chunks = pngChunks(bytes);
     snapshot = stripSnapshotMetadata ? undefined : snapshotChunk(chunks);
     const animated = animatedPng(chunks);
-    if (animated || (stripSnapshotMetadata && !pngNeedsPixelTransform(chunks)))
+    const big = oversized(imageDimensions("image/png", chunks));
+    if (animated && big) throw new UploadError("dimensions");
+    if (
+      animated ||
+      (stripSnapshotMetadata && !big && !pngNeedsPixelTransform(chunks))
+    )
       output = cleanPng(bytes, snapshot, animated);
   }
   if (type === "image/webp") {
     const chunks = webpChunks(bytes);
     const animated = animatedWebp(chunks);
-    if (animated || !webpNeedsPixelTransform(chunks))
+    const big = oversized(imageDimensions("image/webp", chunks));
+    if (animated && big) throw new UploadError("dimensions");
+    if (animated || (!big && !webpNeedsPixelTransform(chunks)))
       output = cleanWebp(bytes, animated);
   }
   if (!output) {
@@ -68,26 +101,26 @@ export async function prepareAttachment(
     });
     try {
       signal.throwIfAborted();
-      if (
-        !image.width ||
-        !image.height ||
-        image.width * image.height > 25_000_000
-      )
-        throw new Error("Choose an image with at most 25 million pixels.");
+      if (!image.width || !image.height)
+        throw new Error("Image container is malformed.");
+      // Photos over the relay's pixel limit (48 MP phone cameras) are scaled
+      // down to fit rather than refused.
+      const { width, height } = fitPixels(image.width, image.height);
       const canvas = document.createElement("canvas");
-      canvas.width = image.width;
-      canvas.height = image.height;
+      canvas.width = width;
+      canvas.height = height;
       try {
         const context = canvas.getContext("2d");
         if (!context)
           throw new Error("Image preparation is unavailable in this browser.");
-        context.drawImage(image, 0, 0);
+        context.imageSmoothingQuality = "high";
+        context.drawImage(image, 0, 0, width, height);
         // Old Buzz writes lossless WebP; WebKit has no canvas WebP encoder.
         const target = type;
         const blob =
           type === "image/webp"
             ? await encodeWebp(
-                context.getImageData(0, 0, image.width, image.height),
+                context.getImageData(0, 0, width, height),
                 signal,
               )
             : await new Promise<Blob>((resolve, reject) =>
