@@ -429,7 +429,10 @@ impl Root {
     fn read_payload(
         &self,
         viewer: &str,
-    ) -> Result<(Fingerprint, Option<std::result::Result<OwnerFile, &'static str>>)> {
+    ) -> Result<(
+        Fingerprint,
+        Option<std::result::Result<OwnerFile, &'static str>>,
+    )> {
         let file = match open_nofollow(&self.owner_file(viewer), false) {
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 return Ok((Fingerprint::Absent, None))
