@@ -127,6 +127,10 @@ describe("containersTooCostly", () => {
     expect(continuing("y")).toBe(false);
     expect(continuing(`${" ".repeat(98)}y`)).toBe(false);
     expect(continuing(`${" ".repeat(100)}y`)).toBe(true);
+    // A footnote label is text, which the next line can continue, and an
+    // empty list item is not.
+    expect(continuing(`${" ".repeat(98)}[^b]:\ny`)).toBe(true);
+    expect(continuing(`${" ".repeat(98)}-\ny`)).toBe(false);
     // After a blank line, an indented `>` is code, which no line continues
     // without the indentation.
     expect(continuing(`${" ".repeat(104)}>\ny`)).toBe(false);

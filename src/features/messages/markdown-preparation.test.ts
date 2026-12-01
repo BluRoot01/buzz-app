@@ -64,14 +64,15 @@ describe("prepareMarkdown", () => {
     expect(prepareMarkdown(deeper).kind).toBe("plain");
     expect(performance.now() - started).toBeLessThan(500);
     // Each blank line continues every item open around it. CommonMark reads
-    // a footnote label as text, so the items stay open after it: 0.9 s here.
+    // a footnote label as text, so the items stay open after it, also after a
+    // blank line when its indentation continues them: 0.7 to 0.8 s here.
     for (const label of ["[^a]:", "[^a\\]b]:"])
       for (const end of ["\n", "\r\n", "\r"])
-        expect(
-          prepareMarkdown(
-            `${"- ".repeat(49)}x${end}${label}${end}y${end.repeat(63_870)}end`,
-          ).kind,
-        ).toBe("plain");
+        for (const body of [
+          `${"- ".repeat(49)}x${end}${label}${end}y${end.repeat(63_870)}end`,
+          `${"- ".repeat(47)}x${end}${end}${" ".repeat(94)}${label}${end}y z${end.repeat(60_000)}end`,
+        ])
+          expect(prepareMarkdown(body).kind).toBe("plain");
     // So does a `>` 4 columns past the indentation of the last item.
     for (const indent of [" ".repeat(98), `${"\t".repeat(24)}  `])
       for (const end of ["\n", "\r\n", "\r"])

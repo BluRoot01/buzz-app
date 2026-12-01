@@ -163,8 +163,9 @@ const INDENT_WORK = 8;
  * It counts the items that can be open. After a line, they are the ones that
  * its indentation continues and its markers open. After a line of text, the
  * ones before it can stay open too, as the line can continue a paragraph
- * without the markers. So can a line of only list item or footnote markers,
- * because CommonMark reads a footnote label as text. A blank line ends the
+ * without the markers. So can a line of only list item markers after text.
+ * A line with a footnote label is a line of text, also after a blank line,
+ * because CommonMark reads the label as text. A blank line ends the
  * paragraph, so the line after it cannot, and so does a line of only `>`
  * markers, each after less than 4 columns of indentation. After 4 or more,
  * a `>` can be text in the paragraph. So this can count more items than the
@@ -183,6 +184,7 @@ export function containersTooCostly(content: string) {
     // after 4 or more.
     let indent = 0;
     let indentedQuote = false;
+    let label = false;
     for (;;) {
       const code = content.charCodeAt(index);
       if (isBlank(code)) {
@@ -196,6 +198,7 @@ export function containersTooCostly(content: string) {
       if (!marker) break;
       if (code !== 62) opened++;
       else if (indent >= 4) indentedQuote = true;
+      if (code === 91) label = true;
       indent = 0;
       index = marker.end;
     }
@@ -208,7 +211,7 @@ export function containersTooCostly(content: string) {
     if (empty) text &&= indentedQuote;
     else {
       open = Math.max(text ? open : 0, continued + opened);
-      text ||= !blank;
+      text ||= label || !blank;
     }
     while (index < content.length && !isLineEnding(content.charCodeAt(index)))
       index++;
