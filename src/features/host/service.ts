@@ -7,6 +7,7 @@ import { nativeIdentityEnabled } from "../identity/service";
 import type { SoloRegionBinding } from "../channel-navigation/solo-navigation-contract";
 import { repositoryFolders } from "../communities/repositories";
 import { savedCredentials, type SecretStatus } from "./secrets";
+import { watchActions, type Actions } from "./entry-intent";
 
 export type HostRequest = Readonly<{
   url: string;
@@ -54,7 +55,8 @@ export type HostSecrets = Readonly<{
   status(slot: string): Promise<SecretStatus>;
   /** Shows the slot in this plugin's Settings, where the user can set it. */
   openSettings(slot: string): Promise<void>;
-  /** Asks the user to enter it in Buzz's own form. "saved" means it was
+  /** Asks the user to enter it in Buzz's own form. Each click or key press
+   * opens at most one, so call it from their handler. "saved" means it was
    * stored, not that the provider accepts it; a failure rejects, and is
    * never a cancellation. */
   requestEntry(slot: string): Promise<"saved" | "cancelled">;
@@ -399,9 +401,23 @@ const callContexts = new WeakMap<
   }
 >();
 
+/** This window's user actions, which credential forms open from. */
+let actions: Actions | undefined;
+/** Why `requestEntry` sent nothing. */
+const NO_ACTION = "Credential forms open only from a click or key press";
+
 export class HostService extends Service implements Host {
   constructor(context: Context) {
     super(context, "host");
+    if (typeof window === "undefined") return;
+    context.effect(() => {
+      const watched = watchActions(window);
+      actions = watched;
+      return () => {
+        watched.dispose();
+        if (actions === watched) actions = undefined;
+      };
+    }, "credential entry actions");
   }
 
   prepareRemoteAgentAuthorization(agentPubkey: string, signal?: AbortSignal) {
@@ -749,9 +765,14 @@ export class HostService extends Service implements Host {
       },
       async requestEntry(slot: string) {
         const { id, revision } = declared(slot);
+        // Taken before anything is awaited, so one action opens one form.
+        if (!actions?.take()) throw new Error(NO_ACTION);
         const outcome = await savedCredentials
           .requestEntry({ id, revision, slot })
-          .catch(rethrow);
+          .catch(rethrow)
+          // Reopening after it closes takes an action from after that, not
+          // one made while it was open.
+          .finally(() => actions?.forget());
         running(ctx);
         return outcome;
       },

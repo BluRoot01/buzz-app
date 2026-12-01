@@ -2,6 +2,7 @@ import { Context } from "@deepseek-ai/cordis";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HostService, type Host } from "./service";
+import { ACTION_LIFETIME_MS } from "./entry-intent";
 import { runtimePerformance } from "../developer/runtime-performance";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -2048,7 +2049,30 @@ it("answers credential status and opens Settings only for the calling plugin's d
   expect(open).toHaveBeenCalledTimes(1);
 });
 
+/** A main window whose trusted user actions the test makes. */
+function userWindow() {
+  const listeners = new Map<string, (event: Event) => void>();
+  vi.stubGlobal("window", {
+    addEventListener: (type: string, listener: (event: Event) => void) =>
+      listeners.set(type, listener),
+    removeEventListener: (type: string) => listeners.delete(type),
+  });
+  const fire = (type: string, init: Partial<KeyboardEvent> = {}) =>
+    listeners.get(type)?.({ isTrusted: true, ...init, type } as never);
+  // Separate actions come in separate tasks.
+  const later = () => new Promise((resolve) => setTimeout(resolve));
+  return {
+    fire,
+    click: async () => {
+      await later();
+      fire("click");
+    },
+    later,
+  };
+}
+
 it("asks for and clears only the calling plugin's declared credential, and a stopped plugin gets no answer", async () => {
+  const user = userWindow();
   const root = new Context();
   new HostService(root);
   const open = vi.fn(async () => {});
@@ -2079,8 +2103,11 @@ it("asks for and clears only the calling plugin's declared credential, and a sto
   vi.mocked(invoke).mockRejectedValueOnce("Another credential form is open");
   vi.mocked(invoke).mockResolvedValueOnce(undefined);
 
+  await user.click();
   await expect(first.secrets.requestEntry("api")).resolves.toBe("saved");
+  await user.click();
   await expect(first.secrets.requestEntry("api")).resolves.toBe("cancelled");
+  await user.click();
   await expect(first.secrets.requestEntry("api")).rejects.toThrow(
     "Another credential form is open",
   );
@@ -2091,6 +2118,8 @@ it("asks for and clears only the calling plugin's declared credential, and a sto
     ["plugin_host_secret_request_entry", target],
     ["plugin_host_secret_clear", target],
   ]);
+  // A refused caller doesn't use up the action.
+  await user.click();
   await expect(first.secrets.requestEntry("other")).rejects.toThrow("declare");
   await expect(undeclared.secrets.clear("api")).rejects.toThrow("declare");
   expect(open).not.toHaveBeenCalled();
@@ -2110,4 +2139,95 @@ it("asks for and clears only the calling plugin's declared credential, and a sto
   const other = await start("example.two", ["api"]);
   await expect(other.secrets.requestEntry("api")).rejects.toThrow("desktop");
   expect(invoke).toHaveBeenCalledTimes(5);
+});
+
+it("opens one credential form per click or key press, and nothing else reopens it", async () => {
+  const user = userWindow();
+  const root = new Context();
+  new HostService(root);
+  let host!: Host;
+  await root
+    .extend({
+      pluginOwner: { id: "example.one", revision: "rev", secretSlots: ["api"] },
+    })
+    .plugin({
+      inject: ["host"],
+      apply: (ctx: Context) => {
+        host = ctx.host;
+      },
+    });
+  const fresh = () => {
+    if (!host.secrets) throw new Error("No secrets API");
+    return host.secrets;
+  };
+  const secrets = fresh();
+  const opened = () => vi.mocked(invoke).mock.calls.length;
+  const refused = () =>
+    expect(secrets.requestEntry("api")).rejects.toThrow("click or key press");
+  vi.mocked(invoke).mockResolvedValue("cancelled");
+
+  await refused();
+  user.fire("click", { isTrusted: false });
+  await refused();
+  expect(opened()).toBe(0);
+
+  // A second call, Cancel, a still-recent action and a fresh `secrets`
+  // don't open another.
+  await user.click();
+  const first = secrets.requestEntry("api");
+  await refused();
+  await expect(first).resolves.toBe("cancelled");
+  await refused();
+  await expect(fresh().requestEntry("api")).rejects.toThrow("click");
+  expect(opened()).toBe(1);
+
+  // Enter's keydown and the click it fires are one action, whichever
+  // handler asks.
+  await user.later();
+  user.fire("keydown", { key: "Enter" });
+  const pressed = secrets.requestEntry("api");
+  user.fire("click");
+  await refused();
+  await expect(pressed).resolves.toBe("cancelled");
+  expect(opened()).toBe(2);
+  for (const key of [{ key: "Enter", repeat: true }, { key: "a" }]) {
+    await user.later();
+    user.fire("keydown", key);
+    await refused();
+  }
+  await user.later();
+  user.fire("keydown", { key: " " });
+  await expect(secrets.requestEntry("api")).resolves.toBe("cancelled");
+  expect(opened()).toBe(3);
+
+  // A click while the form is open can't reopen it once it closes.
+  let close!: (value: unknown) => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((resolve) => {
+      close = resolve;
+    }),
+  );
+  await user.click();
+  const open = secrets.requestEntry("api");
+  await user.click();
+  close("cancelled");
+  await expect(open).resolves.toBe("cancelled");
+  await refused();
+
+  // A late failure still rejects, and uses up its action.
+  vi.mocked(invoke).mockRejectedValueOnce(
+    "Saved plugin credentials are in use",
+  );
+  await user.click();
+  await expect(secrets.requestEntry("api")).rejects.toThrow("in use");
+  await refused();
+  expect(opened()).toBe(5);
+
+  const clock = vi.spyOn(performance, "now");
+  clock.mockReturnValue(1_000);
+  await user.click();
+  clock.mockReturnValue(1_000 + ACTION_LIFETIME_MS);
+  await refused();
+  clock.mockRestore();
+  expect(opened()).toBe(5);
 });

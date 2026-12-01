@@ -254,11 +254,11 @@ const items = await ctx.host.request({ url: "https://api.example.com/v1/items", 
 On desktop, `ctx.host.secrets` offers:
 
 - `await ctx.host.secrets.status(slot)` returns `"saved"`, `"missing"` or `"unreadable"` for one of your declared slots. `"saved"` means stored, not that it works. A failure rejects; it never reports `"missing"`.
-- `await ctx.host.secrets.requestEntry(slot)` opens Buzz's form for that slot and resolves `"saved"` once the user saved a value, or `"cancelled"` if they closed it. `"saved"` means stored, not that the provider accepts it. A failure rejects and is never a cancellation; it may follow a save, so check `status` rather than assume either. Only one form is open at a time.
+- `await ctx.host.secrets.requestEntry(slot)` opens Buzz's form for that slot and resolves `"saved"` once the user saved a value, or `"cancelled"` if they closed it. `"saved"` means stored, not that the provider accepts it. A failure rejects and is never a cancellation; it may follow a save, so check `status` rather than assume either. Only one form is open at a time. Call it from a click or Enter/Space handler: each such action opens at most one form, within a few seconds, and nothing else opens one, so after Cancel only a new action or Settings can.
 - `await ctx.host.secrets.clear(slot)` deletes that slot's saved value, for an explicit Disconnect. It also retires your plugin's running credential requests, so it can be refused as busy, and a request already sent finishes with "outcome unknown". It doesn't revoke anything at the provider.
 - `await ctx.host.secrets.openSettings(slot)` opens your plugin's details at that slot. The user chooses whether to set it. Offer it for recovery, such as an unreadable credential.
 
-Older Buzz versions lack `requestEntry` and `clear`, so check for them:
+Older Buzz versions lack `requestEntry` and `clear`, so check for them, in the handler of a Connect button for example:
 
 ```ts
 const secrets = ctx.host.secrets;
