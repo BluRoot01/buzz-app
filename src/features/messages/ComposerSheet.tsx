@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { SidebarRightIcon, XIcon } from "../../shared/design-system/icons";
-import { activeModal } from "../../shared/design-system/overlayLayer";
+import { behindModal } from "../../shared/design-system/overlayLayer";
 import { DialogBarMaterial } from "../../shared/design-system/ui/DialogBarMaterial";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { TypingDots } from "../../shared/design-system/ui/TypingDots";
@@ -509,14 +509,6 @@ function SheetHeader({
   );
 }
 
-/** The dialog every sheet is: non-modal, so the rest of the app stays
- * interactive. Moving focus keeps it open, and Escape leaves it to a modal
- * over it, such as media. Once closed, focus returns to what opened it. */
-const behindModal = (sheet: HTMLElement | null) => {
-  const modal = !!sheet && activeModal(sheet.ownerDocument);
-  return !!modal && !modal.contains(sheet);
-};
-
 /** What a press in the history uses, which keeps the sheet open. */
 const pressControl =
   "[data-details-sheet-surface], a[href], button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable=false]), [role=button], [role=link], [role=menuitem], [role=checkbox], [role=switch], [role=tab], [role=option], [role=slider]";
@@ -567,6 +559,9 @@ function pressedAroundSheet(
   );
 }
 
+/** The dialog every sheet is: non-modal, so the rest of the app stays
+ * interactive. Moving focus keeps it open, and Escape leaves it to a modal
+ * over it, such as media. Once closed, focus returns to what opened it. */
 function SheetRoot({
   open,
   onOpenChange,
