@@ -6,10 +6,11 @@ import {
   withoutJoin,
   type OpenTarget,
 } from "./targets";
-import type {
-  DismissedVisits,
-  NavigationEntry,
-  NavigationHistory,
+import {
+  dismissalOf,
+  type DismissedVisits,
+  type NavigationEntry,
+  type NavigationHistory,
 } from "./history";
 
 /**
@@ -154,6 +155,12 @@ export function createNavigationController(
   // same-target open, a reopen after sign-in) that times out leaves that page
   // up: background work never replaces content already shown.
   let shown: string | undefined;
+  // The plain return Settings or the join dialog may cover. Closing that
+  // surface returns to the same visit, still plain, while Back and Forward
+  // replay the link that history holds for it.
+  let plainVisit:
+    | { entryId: string; address: OpenTarget; shown: string }
+    | undefined;
   let ingressRetry: (() => Promise<OpenResult>) | undefined;
   // Visits whose page currently reports nothing worth returning to.
   const passing = new Map<string, () => boolean>();
@@ -307,6 +314,18 @@ export function createNavigationController(
     const controller = new AbortController();
     const state = history.snapshot();
     if (state.current.id !== shown) shown = undefined;
+    if (plain)
+      plainVisit = {
+        entryId: state.current.id,
+        address: state.current.target,
+        shown: targetKey(state.current.target),
+      };
+    else if (
+      plainVisit &&
+      (plainVisit.entryId === state.current.id ||
+        !coversWorkspace(state.current.target))
+    )
+      plainVisit = undefined;
     const attempt: OpenAttempt = Object.freeze({
       id: crypto.randomUUID(),
       entry: state.current,
@@ -381,6 +400,8 @@ export function createNavigationController(
   function presentResolved(entry: NavigationEntry) {
     // Keep the deadline and caller. Rotate the token to revoke the old presenter.
     const state = history.snapshot();
+    if (active.attempt.plain && plainVisit?.entryId === entry.id)
+      plainVisit = { ...plainVisit, shown: targetKey(entry.target) };
     active.address = state.current;
     const { address: _address, ...attempt } = active.attempt;
     active.attempt = Object.freeze({
@@ -677,7 +698,24 @@ export function createNavigationController(
     },
     dismiss(visits, fallback) {
       transaction(() => {
-        if (!disposed) history.dismiss(visits, fallback);
+        if (disposed) return;
+        const covered = plainVisit;
+        const { current } = history.snapshot();
+        if (
+          covered &&
+          current.id !== covered.entryId &&
+          coversWorkspace(current.target) &&
+          dismissalOf([current], visits)(current) &&
+          targetKey(parseOpenTarget(fallback)) === covered.shown
+        ) {
+          // The fallback is the place a plain return showed, which history
+          // may hold as its link. Return there by that link, and plainly.
+          // Set before dismissing: a driver may land inside dismiss().
+          returning = { entryId: covered.entryId, plain: true };
+          history.dismiss(visits, covered.address);
+          return;
+        }
+        history.dismiss(visits, fallback);
       });
     },
     retry() {

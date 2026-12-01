@@ -1249,5 +1249,71 @@ describe("an open's attempt observer", () => {
       expect(nav.snapshot().entry).toBe(opener);
       expect(nav.snapshot().attempt.plain).toBeUndefined();
     });
+
+    const settings: OpenTarget = {
+      version: 1,
+      kind: "settings",
+      section: "appearance",
+      scope: null,
+    };
+    const closeSettings = (nav: ReturnType<typeof setup>["navigation"]) => {
+      void nav.open(settings);
+      expect(nav.snapshot().entry.target.kind).toBe("settings");
+    };
+
+    it("returns to the same visit, still plain, when Settings over its inline thread closes", () => {
+      const { host, navigation: nav, history, opener } = plainReturn();
+      const { messageId: _messageId, ...channel } = address as Extract<
+        OpenTarget,
+        { kind: "conversation" }
+      >;
+      const inline: OpenTarget = {
+        ...channel,
+        inline: "b".repeat(64),
+        inlineMessage: "a".repeat(64),
+      };
+      expect(host.resolve(nav.snapshot().attempt, inline)).toBe(true);
+      const before = history.snapshot().previous;
+      closeSettings(nav);
+      // As the shell closes Settings back to the place it covered.
+      nav.dismiss((target) => target.kind === "settings", inline);
+      expect(nav.snapshot().attempt).toMatchObject({
+        entry: opener,
+        plain: true,
+      });
+      expect(history.snapshot().current).toBe(opener);
+      // The page places the thread inline again on this visit.
+      expect(host.resolve(nav.snapshot().attempt, inline)).toBe(true);
+      expect(nav.snapshot().entry).toEqual({ id: opener.id, target: inline });
+      // Back reaches the visit before it; Forward replays the link itself.
+      nav.back();
+      expect(nav.snapshot().entry).toBe(before);
+      nav.forward();
+      expect(nav.snapshot().entry).toBe(opener);
+      expect(nav.snapshot().attempt.plain).toBeUndefined();
+    });
+
+    it("returns to the same visit, still plain, when Settings over it closes", () => {
+      const { navigation: nav, history, opener } = plainReturn();
+      closeSettings(nav);
+      nav.dismiss((target) => target.kind === "settings", opener.target);
+      expect(history.snapshot().current).toBe(opener);
+      expect(nav.snapshot().attempt).toMatchObject({
+        entry: opener,
+        plain: true,
+      });
+    });
+
+    it("lets a replay of its link end the plain return Settings covers", () => {
+      const { navigation: nav, opener } = plainReturn();
+      nav.back();
+      nav.forward();
+      expect(nav.snapshot().attempt).toMatchObject({ entry: opener });
+      expect(nav.snapshot().attempt.plain).toBeUndefined();
+      closeSettings(nav);
+      nav.dismiss((target) => target.kind === "settings", opener.target);
+      expect(nav.snapshot().entry).toBe(opener);
+      expect(nav.snapshot().attempt.plain).toBeUndefined();
+    });
   });
 });

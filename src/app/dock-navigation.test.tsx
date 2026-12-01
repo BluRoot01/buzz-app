@@ -2,7 +2,14 @@
 import "@testing-library/jest-dom/vitest";
 import { stubAvatarBrowserApis } from "../features/agents/avatar-testing";
 stubAvatarBrowserApis();
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -917,6 +924,84 @@ it("Messages returns to a plain return's inline thread without offering the link
   await waitFor(() =>
     expect(app.navigation.snapshot()).toMatchObject({
       status: "opened",
+      entry: { target: { kind: "page", pluginId: "test.claim" } },
+      attempt: { address: claimedLink },
+    }),
+  );
+  expect(claim.seen).toHaveLength(offers + 1);
+});
+
+it("closing Settings over a plain return's inline thread returns to that visit without offering the link, and history still replays it", async () => {
+  const app = dockFixture({ channel: true });
+  // Messages first opens its saved conversation.
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { target: { kind: "conversation" } },
+    }),
+  );
+  const before = app.navigation.snapshot().entry.target;
+  claim.mode = "decline";
+  act(() => {
+    void app.navigation.open(claimedLink, { focus: "preserve" });
+  });
+  await opened(app, claimedLink);
+  await visit(app, passPage);
+  await screen.findByText("Empty draft");
+  const offers = claim.seen.length;
+  claim.mode = "match";
+  const {
+    messageId: _messageId,
+    messageLink: _messageLink,
+    ...channel
+  } = claimedLink as Extract<OpenTarget, { kind: "conversation" }>;
+  const inline: OpenTarget = { ...channel, inline: root.id };
+  // Channels places each plain return's thread inline while it opens.
+  const placed = new Set<string>();
+  const stop = app.navigation.subscribe(() => {
+    const now = app.navigation.snapshot();
+    if (
+      now.status !== "opening" ||
+      !now.attempt.plain ||
+      placed.has(now.attempt.id)
+    )
+      return;
+    if (app.navigationHost.resolve(now.attempt, inline))
+      placed.add(now.attempt.id);
+  });
+  await userEvent.click(messagesTab());
+  await opened(app, inline);
+  const thread = app.navigation.snapshot().entry.id;
+  expect(claim.seen).toHaveLength(offers);
+  act(() => {
+    void app.navigation.open(
+      { version: 1, kind: "settings", section: "appearance", scope: null },
+      { focus: "preserve" },
+    );
+  });
+  await screen.findByRole("dialog", { name: "Settings" });
+  fireEvent.keyDown(document.activeElement ?? document.body, {
+    key: "Escape",
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull(),
+  );
+  // Closing Settings returns to the same visit, at its thread, plainly.
+  await opened(app, inline);
+  expect(app.navigation.snapshot().entry.id).toBe(thread);
+  expect(app.navigation.snapshot().attempt.plain).toBe(true);
+  expect(claim.seen).toHaveLength(offers);
+  stop();
+  // One Back reaches the place before the thread's visit.
+  act(() => app.navigation.back());
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).toEqual(before),
+  );
+  expect(claim.seen).toHaveLength(offers);
+  // Forward replays the link the person followed: it is offered once.
+  act(() => app.navigation.forward());
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
       entry: { target: { kind: "page", pluginId: "test.claim" } },
       attempt: { address: claimedLink },
     }),
