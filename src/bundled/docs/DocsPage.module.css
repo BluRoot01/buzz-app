@@ -43,6 +43,10 @@
 .document > .byline {
   margin-block-start: calc(-1 * var(--space-1));
 }
+.document[data-heading-in-panel] {
+  padding-block-start: 0;
+  scroll-padding-block-start: var(--sheet-header-height);
+}
 .loadingHeader {
   display: grid;
   gap: var(--space-3);

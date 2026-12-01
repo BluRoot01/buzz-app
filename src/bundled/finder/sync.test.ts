@@ -1,4 +1,11 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { afterEach, expect, test, vi } from "vitest";
+
+vi.mock("mdast-util-from-markdown", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("mdast-util-from-markdown")>();
+  return { ...actual, fromMarkdown: vi.fn(actual.fromMarkdown) };
+});
 import { queryEvents } from "../../../tests/fixtures/finder-data";
 import { ReadError } from "../../features/relay/errors";
 import {
@@ -882,4 +889,52 @@ test("a channel missing from a capped channel list isn't lost unless revoked", (
   expect(lost(session(), "lab")).toBe(true);
   expect(lost(session("partial"), "lab")).toBe(false);
   expect(lost(session("partial", true), "lab")).toBe(true);
+});
+
+test("skips parsing Markdown for events from unjoined channels across repeated live ticks", () => {
+  const listeners = new Set<() => void>();
+  const joined = { id: "crew", name: "Crew", channelType: "stream" as const };
+  const unjoinedMsg = message(
+    author,
+    "unjoined-room",
+    "**Formatted** [secret](https://example.com/u) `code`",
+    Math.floor(Date.now() / 1000),
+  );
+  const session = {
+    viewer: viewer.pubkey,
+    relayAuthor: relay.pubkey,
+    channels: {
+      get: (id: string) => (id === "crew" ? joined : undefined),
+      list: () => ({ status: "ready", channels: [joined] }),
+      ensureList: async () => {},
+      subscribeList: () => () => {},
+    },
+    profiles: {
+      snapshot: () => new Map(),
+      ensure: async () => {},
+      subscribe: () => () => {},
+    },
+    observe: () => ({
+      snapshot: () => ({ events: [unjoinedMsg] }),
+      subscribe: (fn: () => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      dispose: () => {},
+    }),
+    readRemote: async () => [],
+  } as unknown as RelaySession;
+  const corpus = createCorpus();
+  const sync = startFinderSync({
+    session,
+    corpus,
+    changed() {},
+    state: createFinderState(),
+  });
+  dispose.push(sync.dispose);
+
+  vi.mocked(fromMarkdown).mockClear();
+  for (let i = 0; i < 10; i++) for (const fn of listeners) fn();
+  expect(fromMarkdown).toHaveBeenCalledTimes(0);
+  expect(corpus.size).toBe(0);
 });

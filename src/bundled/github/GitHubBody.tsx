@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Components, ExtraProps } from "react-markdown";
+import { guardDocument } from "../../features/markdown/guard";
 import {
   MarkdownDocument,
   sharedComponents,
@@ -26,7 +27,6 @@ import { AudioAttachment } from "../../features/messages/AudioAttachment";
 import {
   MAX_MARKDOWN_LENGTH,
   MAX_MARKDOWN_DEPTH,
-  scanMarkdown,
 } from "../../features/relay/message-content";
 import {
   attachmentFor,
@@ -378,8 +378,12 @@ export const GitHubBody = memo(function GitHubBody({
   refresh?: (() => Promise<unknown>) | undefined;
 }) {
   const bounded = useMemo(
-    () => body.length <= MAX_MARKDOWN_LENGTH && !scanMarkdown(body).tooDeep,
+    () => guardDocument(body, PROFILE, { chars: MAX_MARKDOWN_LENGTH }),
     [body],
+  );
+  const urlTransform = useMemo(
+    () => (value: string) => bodyUrl(value, url) ?? "",
+    [url],
   );
   const metadata = useMemo(
     () => (bounded ? attachmentMetadata(bodyHtml) : new Map()),
@@ -514,7 +518,7 @@ export const GitHubBody = memo(function GitHubBody({
         content={body}
         profile={PROFILE}
         // Relative links resolve against the current item.
-        urlTransform={(value) => bodyUrl(value, url) ?? ""}
+        urlTransform={urlTransform}
         components={components}
         scale="document"
         className={styles.body}

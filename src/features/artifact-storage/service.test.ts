@@ -35,12 +35,14 @@ it("binds collection ownership to the calling plugin and fences scope changes", 
     partition: "https://relay.test:viewer",
   });
   const refreshError = vi.fn(async () => null);
+  const pageMatching = vi.fn(async () => ({ entries: [] }));
   const stopChanges = vi.fn();
   const subscribeChanges = vi.fn(() => stopChanges);
   const collection = {
     get,
     close,
     refreshError,
+    pageMatching,
     subscribeChanges,
     scope: scopeDescriptor,
   };
@@ -77,7 +79,15 @@ it("binds collection ownership to the calling plugin and fences scope changes", 
   expect(refreshError).toHaveBeenCalledOnce();
   await handle.get("task");
   expect(get).toHaveBeenCalledWith("task");
+  const query = {
+    index: "all",
+    value: "",
+    membership: { index: "search", value: "term" },
+  };
+  expect(await handle.pageMatching?.(query)).toEqual({ entries: [] });
+  const inFlight = handle.pageMatching?.(query);
   scope = { viewer: "other", selected: "https://relay.test" };
+  await expect(inFlight).rejects.toThrow("scope changed");
   expect(() => handle.subscribeChanges?.(changed)).toThrow("scope changed");
   for (const listener of subscribers) listener();
   expect(listener.mock.calls[0]?.[0].signal.aborted).toBe(true);

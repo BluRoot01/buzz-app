@@ -1900,9 +1900,8 @@
         .navigation-section-heading-actions[data-has-metadata]:hover,
         html[data-keyboard-navigation]
           .navigation-section-heading-actions[data-has-metadata]:focus-within,
-        .navigation-section-heading-actions[data-has-metadata]:focus-within:not(
-          .buzz-sidebar-navigation:hover *
-        ),
+        .buzz-sidebar-navigation:not(:hover)
+          .navigation-section-heading-actions[data-has-metadata]:focus-within,
         .navigation-section-heading-actions[data-has-metadata]:has(
           [aria-expanded="true"][aria-haspopup="menu"]
         ),
@@ -1928,9 +1927,10 @@
         .navigation-section-heading:has(
           > .navigation-section-heading-actions[data-navigation-reveal="true"]:focus-within
         ),
-        .navigation-section-heading:not(.buzz-sidebar-navigation:hover *):has(
-          [data-navigation-reveal]:focus-within
-        ),
+        .buzz-sidebar-navigation:not(:hover)
+          .navigation-section-heading:has(
+            [data-navigation-reveal]:focus-within
+          ),
         .navigation-section-heading:has(
           [aria-expanded="true"][aria-haspopup="menu"]
         ),
@@ -3438,6 +3438,55 @@
     ) {
     color: var(--text-unavailable);
     cursor: not-allowed;
+  }
+  .buzz-preference-row-feedback {
+    grid-column: 1 / -1;
+  }
+  .buzz-preference-row[data-has-icon] > .buzz-preference-row-feedback {
+    grid-column: 2 / -1;
+  }
+  .buzz-preference-row-action {
+    width: 100%;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition:
+      background-color var(--duration-state) var(--easing-state),
+      color var(--duration-state) var(--easing-state);
+  }
+  .buzz-preference-row-action
+    > .buzz-preference-row-content
+    > .buzz-preference-row-label {
+    font-weight: var(--type-weight-medium);
+  }
+  .buzz-preference-row[data-tone="danger"]
+    :is(.buzz-preference-row-label, .buzz-preference-row-icon) {
+    color: var(--text-danger);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .buzz-preference-row-action:hover:not([data-disabled]) {
+      background: var(--affordance-panel-hover);
+    }
+    .buzz-preference-row-action[data-tone="danger"]:hover:not([data-disabled]) {
+      background: var(--affordance-danger);
+    }
+  }
+  .buzz-preference-row-action:active:not([data-disabled]) {
+    background: var(--affordance-subtle-pressed);
+  }
+  .buzz-preference-row-action[data-tone="danger"]:active:not([data-disabled]) {
+    background: var(--affordance-danger-pressed);
+  }
+  .buzz-preference-row-action:focus-visible {
+    outline: none;
+  }
+  html[data-keyboard-navigation] .buzz-preference-row-action:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: -2px;
   }
 }
 
