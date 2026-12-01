@@ -1935,19 +1935,19 @@ it.each(["peer", "own"] as const)(
       expect(await menuGroups()).toEqual(
         author === "own"
           ? [
+              ["Follow thread"],
               [
                 "Send to channel",
                 "Copy message",
                 "Copy link",
                 "Pin to channel",
               ],
-              ["Follow thread"],
               ["Delete message"],
               ["Report"],
             ]
           : [
-              ["Copy message", "Copy link", "Pin to channel"],
               ["Mark as unread", "Follow thread"],
+              ["Copy message", "Copy link", "Pin to channel"],
               ["Report"],
             ],
       );
@@ -3539,8 +3539,8 @@ it("places plugin actions by group, then order, then key", async () => {
       screen.getByRole("button", { name: "More message actions" }),
     );
     expect(await menuGroups()).toEqual([
-      ["a/share", "Copy message", "Copy link"],
       ["d/track"],
+      ["a/share", "Copy message", "Copy link"],
       ["e/early", "b/future", "c/plain"],
     ]);
   } finally {

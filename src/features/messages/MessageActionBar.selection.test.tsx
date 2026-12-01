@@ -190,11 +190,11 @@ it("prepends selection actions to the message menu, including over a selected li
     "Copy highlight",
     "Quote highlight",
     "Copy link URL",
+    "Mark unread",
+    "Follow thread",
     "Forward message",
     "Copy message",
     "Copy message link",
-    "Mark unread",
-    "Follow thread",
     "Delete message",
   ]);
   await user.click(

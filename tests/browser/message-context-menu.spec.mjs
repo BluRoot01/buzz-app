@@ -215,8 +215,12 @@ test("right-clicking a message timestamp offers its ⋯ actions and copies its l
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
   expect(await prevented(page)).toEqual([true]);
-  // The same list as ⋯, led by the toolbar's Reply.
-  expect(await items(page).allInnerTexts()).toEqual(["Reply", ...more]);
+  // The same list as ⋯, with the toolbar's Reply ahead of Forward message.
+  const forward = more.indexOf("Forward message");
+  expect(forward).toBeGreaterThan(0);
+  expect(await items(page).allInnerTexts()).toEqual(
+    more.toSpliced(forward, 0, "Reply"),
+  );
   const box = await menu.boundingBox();
   expect(Math.abs(box.x - point.x)).toBeLessThan(16);
   // At the pointer, or raised just enough to stay in the viewport.

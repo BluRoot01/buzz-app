@@ -74,7 +74,7 @@ const keepsNativeMenu = (target: EventTarget, selected?: boolean) =>
 
 /** The message menu's groups, in display order, after any text-selection
  * items. A divider separates the groups that have items. */
-export type MessageMenuGroup = "share" | "track" | "more" | "edit" | "report";
+export type MessageMenuGroup = "track" | "share" | "more" | "edit" | "report";
 
 type Props = {
   /** A coordination row is the context-menu target instead of a toolbar. */
@@ -394,6 +394,7 @@ function MessageActionBarControls({
             </>
           )}
         </MenuSection>
+        <MenuSection>{menuItems?.track}</MenuSection>
         <MenuSection>
           {children && onReply && (
             <MenuItem
@@ -479,7 +480,6 @@ function MessageActionBarControls({
           </MenuItem>
           {menuItems?.shareEnd}
         </MenuSection>
-        <MenuSection>{menuItems?.track}</MenuSection>
         <MenuSection>{menuItems?.more}</MenuSection>
         <MenuSection>{menuItems?.edit}</MenuSection>
         <MenuSection>{menuItems?.report}</MenuSection>
