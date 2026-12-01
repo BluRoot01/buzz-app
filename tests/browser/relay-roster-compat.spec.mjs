@@ -1,0 +1,198 @@
+import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
+import { test as sourceTest, expect } from "./source-fixture.mjs";
+
+// These two files are the legacy Git blobs from ca0f2cbd2bbb2c0dc2b58a97831da052c9070494.
+const legacyModules = "/relay-roster-legacy-modules";
+const legacyCacheModule = `${legacyModules}/persistence.js`;
+const currentCacheModule = "/src/features/relay/persistence.ts";
+const legacySource = new URL("./legacy-roster-base/", import.meta.url);
+
+const test = sourceTest.extend({
+  caches: async ({ context, page, sourceOrigin }, use) => {
+    for (const [url, file] of [
+      [legacyCacheModule, "persistence.ts.txt"],
+      [`${legacyModules}/budget`, "budget.ts.txt"],
+    ]) {
+      const source = await readFile(new URL(file, legacySource), "utf8");
+      const body = stripTypeScriptTypes(source, { mode: "transform" });
+      await context.route(`${sourceOrigin}${url}`, (route) =>
+        route.fulfill({ contentType: "text/javascript", body }),
+      );
+    }
+    const url = `${sourceOrigin}/relay-roster-legacy-diagnostic`;
+    await context.route(url, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+    );
+
+    const legacyPage = await context.newPage();
+    const opened = [];
+    try {
+      await Promise.all([page.goto(url), legacyPage.goto(url)]);
+      const viewer = "1".repeat(64);
+      const relay = "https://example.org";
+      const signedRosters = await page.evaluate(async (viewer) => {
+        const { keypair, signed } = await import(
+          "/src/features/relay/testing.ts"
+        );
+        const key = keypair();
+        const roster = (id, created_at, members) =>
+          signed(key, {
+            kind: 39002,
+            created_at,
+            content: "",
+            tags: [["d", id], ...members.map((member) => ["p", member])],
+          });
+        return {
+          author: key.pubkey,
+          at: Date.now() - 60_000,
+          alpha: roster("alpha", 1, [viewer]),
+          beta: roster("beta", 1, [viewer]),
+          rejoinAlpha: roster("alpha", 3, [viewer]),
+          removeAlpha: roster("alpha", 2, []),
+        };
+      }, viewer);
+      async function open(target, path) {
+        const cache = await target.evaluateHandle(
+          async ({ viewer, relay, path }) => {
+            const { createHeadPersistence } = await import(path);
+            return createHeadPersistence(viewer, relay);
+          },
+          { viewer, relay, path },
+        );
+        opened.push(cache);
+        return cache;
+      }
+      const legacy = await open(legacyPage, legacyCacheModule);
+      const reopen = () => open(page, currentCacheModule);
+      await use({ legacy, current: await reopen(), reopen, ...signedRosters });
+    } finally {
+      for (const cache of opened) {
+        await cache.evaluate((cache) => cache.close());
+        await cache.dispose();
+      }
+      await legacyPage.close();
+    }
+  },
+});
+
+function legacyWrite(cache, patch) {
+  return cache.evaluate((cache, patch) => cache.writeStartup(patch), patch);
+}
+
+function startup(cache) {
+  return cache.evaluate((cache) => cache.readStartup());
+}
+
+function writeDiscovery(cache, relayAuthor, savedAt, events) {
+  return legacyWrite(cache, { discovery: { relayAuthor, savedAt, events } });
+}
+
+function liveWrite(
+  cache,
+  relayAuthor,
+  savedAt,
+  events,
+  removed = [],
+  retained,
+) {
+  return cache.evaluate(
+    (cache, { relayAuthor, savedAt, events, removed, retained }) => {
+      const snapshot = new Map(
+        events.map((event) => [
+          event.tags[0][1],
+          { events: [event], observedAt: savedAt },
+        ]),
+      );
+      const removals = new Map(
+        removed.map((event) => [
+          event.tags[0][1],
+          { version: event, observedAt: savedAt },
+        ]),
+      );
+      return cache.roster.write(
+        { relayAuthor, savedAt },
+        snapshot,
+        removals,
+        undefined,
+        retained &&
+          (() =>
+            new Map([
+              ...retained.map(([event, observedAt]) => [
+                event.tags[0][1],
+                { events: [event], observedAt },
+              ]),
+              ...snapshot,
+            ])),
+      );
+    },
+    { relayAuthor, savedAt, events, removed, retained },
+  );
+}
+
+function restored(cache, relayAuthor, savedAt) {
+  return cache.evaluate(
+    async (cache, { relayAuthor, savedAt }) => {
+      const events = await cache.roster.read(relayAuthor, savedAt);
+      return events
+        ?.filter(({ kind }) => kind === 39002)
+        .map(({ tags }) => tags[0][1])
+        .sort();
+    },
+    { relayAuthor, savedAt },
+  );
+}
+
+test("fresh evidence can repopulate an already-open candidate after legacy clear", async ({
+  caches: { legacy, current, reopen, author, at, alpha, beta },
+}) => {
+  await liveWrite(current, author, at, [alpha]);
+  expect(await restored(current, author, at)).toEqual(["alpha"]);
+
+  await legacy.evaluate((cache) => cache.clear());
+  expect(await startup(legacy)).toBeUndefined();
+  await liveWrite(current, author, at + 1, [beta], [], [[alpha, at]]);
+
+  expect(await restored(await reopen(), author, at + 2)).toEqual([
+    "alpha",
+    "beta",
+  ]);
+});
+
+test("a signed removal after a legacy stale save survives candidate restart", async ({
+  caches: {
+    legacy,
+    current,
+    reopen,
+    author,
+    at,
+    alpha,
+    beta,
+    removeAlpha,
+    rejoinAlpha,
+  },
+}) => {
+  await liveWrite(current, author, at, [alpha, beta]);
+  expect(await restored(current, author, at)).toEqual(["alpha", "beta"]);
+
+  await writeDiscovery(legacy, author, at + 1, [alpha, beta]);
+  await liveWrite(current, author, at + 2, [beta], [removeAlpha]);
+
+  expect(await restored(await reopen(), author, at + 3)).toEqual(["beta"]);
+
+  await writeDiscovery(legacy, author, at + 4, [alpha, beta]);
+  expect(await restored(await reopen(), author, at + 5)).toEqual(["beta"]);
+
+  await writeDiscovery(legacy, author, at + 6, [rejoinAlpha, beta]);
+  expect(await restored(await reopen(), author, at + 7)).toEqual([
+    "alpha",
+    "beta",
+  ]);
+
+  // An older window replaces the ordinary rows even if both saves share a tick.
+  await writeDiscovery(legacy, author, at + 6, [beta]);
+  expect(await restored(await reopen(), author, at + 8)).toEqual(["beta"]);
+
+  await writeDiscovery(legacy, author, at + 9, [alpha, beta]);
+  expect(await restored(await reopen(), author, at + 10)).toEqual(["beta"]);
+});

@@ -41,7 +41,7 @@ async function cached(page) {
     }
     const [[heads, startup], [roster, manifest]] = await Promise.all([
       read("buzz-channel-heads-v1", 2, ["heads", "startup"]),
-      read("buzz-channel-roster-v1", 2, ["channels", "manifest"]),
+      read("buzz-channel-roster-v1", 3, ["channels", "manifest"]),
     ]);
     return {
       heads,
@@ -866,6 +866,97 @@ test("an older build's cache clear invalidates and removes the saved roster", as
   }
 });
 
+test.describe("unavailable startup roster storage", () => {
+  test.use({ savedCommunities: ["primary"] });
+
+  for (const fault of ["blocked open", "quota", "corrupt row"]) {
+    test(`loads live conversations when roster storage has a ${fault}`, async ({
+      page,
+      app,
+    }) => {
+      if (fault === "blocked open") {
+        await page.addInitScript(() => {
+          const open = IDBFactory.prototype.open;
+          const holding = open.call(indexedDB, "buzz-channel-roster-v1", 2);
+          holding.onsuccess = () => {
+            holding.result.onversionchange = () => {
+              window.rosterFault = true;
+            };
+          };
+        });
+      } else if (fault === "quota") {
+        await page.addInitScript(() => {
+          const put = IDBObjectStore.prototype.put;
+          IDBObjectStore.prototype.put = function (...args) {
+            if (this.transaction.db.name === "buzz-channel-roster-v1") {
+              window.rosterFault = true;
+              throw new DOMException(
+                "Fixture roster quota",
+                "QuotaExceededError",
+              );
+            }
+            return put.apply(this, args);
+          };
+        });
+      } else {
+        await open(page, app);
+        await expect
+          .poll(async () => (await cached(page)).roster.length)
+          .toBeGreaterThan(0);
+        await page.evaluate(async () => {
+          const db = await new Promise((resolve, reject) => {
+            const request = indexedDB.open("buzz-channel-roster-v1");
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          try {
+            await new Promise((resolve, reject) => {
+              const tx = db.transaction("channels", "readwrite");
+              const request = tx.objectStore("channels").openCursor();
+              request.onsuccess = () =>
+                request.result.update({
+                  ...request.result.value,
+                  events: null,
+                });
+              tx.oncomplete = resolve;
+              tx.onabort = () => reject(tx.error);
+            });
+          } finally {
+            db.close();
+          }
+        });
+        const gate = held();
+        let requested = false;
+        await page.route("**/api/relay/*/session", async (route) => {
+          requested = true;
+          await gate.promise;
+          await route.fallback();
+        });
+        try {
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await expect.poll(() => requested).toBe(true);
+          await expect(page.locator('[data-channel-id="alpha"]')).toHaveCount(
+            0,
+          );
+        } finally {
+          gate.release();
+        }
+        await expect(
+          page.getByRole("textbox", { name: "Message #Alpha" }),
+        ).toBeEditable();
+        return;
+      }
+      await open(page, app);
+      await expect
+        .poll(() => page.evaluate(() => window.rosterFault))
+        .toBe(true);
+      await expect(
+        page.getByRole("textbox", { name: "Message #Alpha" }),
+      ).toBeEditable();
+    });
+  }
+});
+
 test.describe("startup roster writes", () => {
   const channels = [
     "alpha",
@@ -897,6 +988,19 @@ test.describe("startup roster writes", () => {
       const probe = { commits: [], fullReads: [], reads: [] };
       window.rosterProbe = probe;
       const transactions = new WeakMap();
+      for (const method of [
+        "getAll",
+        "getAllKeys",
+        "openCursor",
+        "openKeyCursor",
+      ]) {
+        const original = IDBIndex.prototype[method];
+        IDBIndex.prototype[method] = function (...args) {
+          if (this.objectStore.transaction.db.name === "buzz-channel-roster-v1")
+            probe.fullReads.push(method);
+          return original.apply(this, args);
+        };
+      }
       for (const method of ["get", "getAll", "getAllKeys", "put", "delete"]) {
         const original = IDBObjectStore.prototype[method];
         IDBObjectStore.prototype[method] = function (...args) {

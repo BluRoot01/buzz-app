@@ -711,6 +711,48 @@ describe("channel store", () => {
         expect(auxRead()?.filters[0]).toMatchObject({ until: 20 });
       },
     );
+    it("records a delayed head denial at the request start", async () => {
+      const scripted = scriptedTransport(viewer.pubkey, relay.pubkey);
+      let clock = 1_000;
+      let recordedAt: number | undefined;
+      const persistence: HeadPersistence = {
+        async read() {
+          return [];
+        },
+        async write() {},
+        async remove() {},
+        async retain() {},
+        async clear() {},
+        close() {},
+        roster: {
+          async author() {
+            return undefined;
+          },
+          async read() {
+            return undefined;
+          },
+          async write(_source, _changes, removals) {
+            recordedAt = removals?.get("c")?.observedAt;
+          },
+          forgetBaseline() {},
+        },
+      };
+      const owner = createRelaySession(scripted.transport, {
+        now: () => clock,
+        persistence,
+      });
+      try {
+        owner.session.channels.ensure("c");
+        const request = scripted.next();
+        expect(request.filters[0]?.["#h"]).toEqual(["c"]);
+        clock = 2_000;
+        request.fail(new ReadError("denied", "Forbidden", 403));
+        await flush();
+        expect(recordedAt).toBe(1_000);
+      } finally {
+        owner.dispose();
+      }
+    });
     it("reads a refused aux read again when its retry hint expires", async () => {
       const { queries, take, page } = await opened();
       await page(newer, row(10));

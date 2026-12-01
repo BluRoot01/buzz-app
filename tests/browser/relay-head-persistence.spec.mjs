@@ -664,8 +664,25 @@ test("startup roster saves keep newer peer events and apply changes at the byte 
         source.relayAuthor,
         source.savedAt,
       );
+      const original = IDBObjectStore.prototype.get;
+      const routineReads = [];
+      IDBObjectStore.prototype.get = function (...args) {
+        if (
+          this.transaction.db.name === "buzz-channel-roster-v1" &&
+          this.name === "channels"
+        )
+          routineReads.push(args[0][1]);
+        return original.apply(this, args);
+      };
+      try {
+        stale.set("epsilon", channel("epsilon", 1));
+        await peer.roster.write(source, stale);
+      } finally {
+        IDBObjectStore.prototype.get = original;
+      }
       await peer.clear();
       return {
+        routineReads,
         sizes,
         afterOversizedUpdate: afterOversizedUpdate
           ?.filter(({ kind }) => kind === 39000)
@@ -684,6 +701,7 @@ test("startup roster saves keep newer peer events and apply changes at the byte 
     }
   });
   expect(saved).toEqual({
+    routineReads: ["epsilon"],
     sizes: [
       { channel: "alpha", version: 3, bytes: 0 },
       { channel: "beta", version: 2, bytes: 7_800_000 },
@@ -780,8 +798,12 @@ test("peer roster saves respect signed removals and complete-scan omissions", as
         new Map([save(kept, start + 5)]),
       );
       await first.roster.write(
+        source(start + 6),
+        new Map([save(omitted, start + 6), save(newer, start + 6)]),
+      );
+      await first.roster.write(
         source(start + 8),
-        new Map([save(omitted, start + 6), save(newer, start + 8)]),
+        new Map([save(newer, start + 8)]),
       );
       const retained = new Map([save(kept, start + 7)]);
       await peer.roster.write(source(start + 9), retained, undefined, {
@@ -793,7 +815,22 @@ test("peer roster saves respect signed removals and complete-scan omissions", as
         new Map([save(omitted, start + 6, "stale rename")]),
       );
       const afterCompleteScan = await restored(start + 10);
-      const afterDay = start + 86_400_000 + 12;
+      await first.roster.write(
+        source(start + 11),
+        new Map([save(signedGrant, start + 11, "stale peer grant")]),
+      );
+      const afterStaleGrant = await restored(start + 11);
+      await peer.roster.write(
+        source(start + 12),
+        new Map([save(rejoin, start + 12)]),
+      );
+      const afterFreshConfirmation = await restored(start + 12);
+      await first.roster.write(
+        source(start + 10),
+        new Map([save(newer, start + 8, "save after clock correction")]),
+      );
+      const afterClockCorrection = await restored(start + 10);
+      const afterDay = start + 86_400_000 + 13;
       await first.roster.write(
         source(afterDay),
         new Map([save(newer, afterDay, "fresh evidence")]),
@@ -802,6 +839,9 @@ test("peer roster saves respect signed removals and complete-scan omissions", as
         afterStaleRename,
         afterDelayedRemoval,
         afterCompleteScan,
+        afterStaleGrant,
+        afterFreshConfirmation,
+        afterClockCorrection,
         afterExpiry: await restored(afterDay),
       };
     } finally {
@@ -815,6 +855,19 @@ test("peer roster saves respect signed removals and complete-scan omissions", as
       ["kept", 1],
       ["newer-peer", 1],
     ],
+    afterStaleGrant: [
+      ["kept", 1],
+      ["newer-peer", 1],
+    ],
+    afterFreshConfirmation: [
+      ["kept", 1],
+      ["newer-peer", 1],
+      ["signed", 3],
+    ],
     afterExpiry: [["newer-peer", 1]],
+    afterClockCorrection: [
+      ["kept", 1],
+      ["newer-peer", 1],
+    ],
   });
 });

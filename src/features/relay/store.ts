@@ -1294,10 +1294,11 @@ export function createChannelStore(
   /** Denies the previews a multi-batch pass found omitted, once it ends, so
    * their revocation does not cancel it. A membership grant or newer
    * metadata that arrived in a later batch keeps the channel. */
-  function denyOmitted(omitted: ReadonlyMap<string, RelayEvent | undefined>) {
-    for (const [id, version] of omitted)
+  type OmittedPreview = { version: RelayEvent | undefined; observedAt: number };
+  function denyOmitted(omitted: ReadonlyMap<string, OmittedPreview>) {
+    for (const [id, { version, observedAt }] of omitted)
       if (!discovery?.authorized(id) && unchangedPreview(id, version))
-        denyChannel(id, new Error("Conversation is unavailable"));
+        denyChannel(id, new Error("Conversation is unavailable"), observedAt);
   }
   /** Ends a window's reads and leaves it showing only the refusal. */
   function closeWindow(state: WindowState, error: unknown) {
@@ -1464,7 +1465,7 @@ export function createChannelStore(
         accessVersion === (accessVersions.get(channelId) ?? 0) &&
         readErrorKind(error) === "denied"
       )
-        denyChannel(channelId, error);
+        denyChannel(channelId, error, startedAt);
       throw error;
     } finally {
       controllers.delete(controller);
@@ -1497,6 +1498,7 @@ export function createChannelStore(
     ahead = false,
   ) {
     if (!transport || !canReadRemote(state.channelId)) return;
+    const startedAt = now();
     const generation = state.generation;
     const controller = new AbortController();
     state.controller = controller;
@@ -1649,7 +1651,7 @@ export function createChannelStore(
       // A denied revalidation must not keep exposing a cached head.
       const denied = readErrorKind(error) === "denied";
       if (denied) {
-        denyChannel(state.channelId, error);
+        denyChannel(state.channelId, error, startedAt);
         return;
       }
       // A large page can pass the reader's response budget where the same
@@ -2027,14 +2029,21 @@ export function createChannelStore(
     discoverySave = undefined;
     if (!persistence || !discovery || !transport || disposed) return;
     if (persistence.roster) {
+      const changes = discovery.takeSavedChannelChanges();
+      if (!changes.size && !removed?.size && !complete) return;
+      const generation = epoch;
       void persistence.roster
         .write(
           { relayAuthor: transport.relayAuthor, savedAt: now() },
-          discovery.savedChannels(),
+          changes,
           removed,
           complete,
+          () => discovery.savedChannels(),
         )
-        .catch(() => {});
+        .catch(() => {
+          if (!disposed && generation === epoch)
+            discovery.retrySavedChannels(changes.keys());
+        });
       return;
     }
     if (!persistence.writeStartup) return;
@@ -2392,6 +2401,7 @@ export function createChannelStore(
       discovery.isPending(id),
     );
     let discoveryChanged = false;
+    const receivedAt = now();
     const removals = new Map<string, RosterRemoval>();
     for (const event of events) {
       if (
@@ -2411,7 +2421,8 @@ export function createChannelStore(
         }
       }
       discoveryChanged =
-        discovery.accept(event, cached, observedAt) || discoveryChanged;
+        discovery.accept(event, cached, observedAt, receivedAt) ||
+        discoveryChanged;
       if (event.kind === 39000) {
         const id = tag(event, "d");
         if (id && discovery.metadataVersion(id)?.id === event.id) {
@@ -2647,7 +2658,7 @@ export function createChannelStore(
     let outcome: RosterRefresh = { state: "deferred" };
     /** Previews the pass's metadata reads omitted (see `denyOmitted`),
      * denied only once every batch has been read. */
-    const omittedPreviews = new Map<string, RelayEvent | undefined>();
+    const omittedPreviews = new Map<string, OmittedPreview>();
     let metadataRead = false;
     try {
       const ids = new Set<string>();
@@ -2869,6 +2880,7 @@ export function createChannelStore(
         const versions = new Map(
           batch.map((id) => [id, discovery.metadataVersion(id)]),
         );
+        const observedAt = now();
         const metadata = await transport.read(
           [
             {
@@ -2889,7 +2901,7 @@ export function createChannelStore(
             !discovery.authorized(id) &&
             omittedPreview(id, metadata, versions)
           )
-            omittedPreviews.set(id, versions.get(id));
+            omittedPreviews.set(id, { version: versions.get(id), observedAt });
         if (disposed || generation !== epoch) return;
       }
       metadataRead = true;
@@ -3145,7 +3157,7 @@ export function createChannelStore(
         )
       ) {
         if (omittedPreview(id, events, started))
-          denyChannel(id, new Error("Conversation is unavailable"));
+          denyChannel(id, new Error("Conversation is unavailable"), observedAt);
       } else if (!discovery.named(id))
         throw new Error("Channel metadata capacity unavailable");
     }
@@ -5093,13 +5105,14 @@ export function createChannelStore(
       controllers.add(controller);
       confirmingMetadata = true;
       let finished = false;
-      const omittedPreviews = new Map<string, RelayEvent | undefined>();
+      const omittedPreviews = new Map<string, OmittedPreview>();
       try {
         for (let offset = 0; offset < ids.length; offset += DISCOVERY_LIMIT) {
           const batch = ids.slice(offset, offset + DISCOVERY_LIMIT);
           const versions = new Map(
             batch.map((id) => [id, discovery.metadataVersion(id)]),
           );
+          const observedAt = now();
           const metadata = await transport.read(
             [
               {
@@ -5118,7 +5131,10 @@ export function createChannelStore(
               !discovery.authorized(id) &&
               omittedPreview(id, metadata, versions)
             )
-              omittedPreviews.set(id, versions.get(id));
+              omittedPreviews.set(id, {
+                version: versions.get(id),
+                observedAt,
+              });
         }
         finished = true;
         denyOmitted(omittedPreviews);
@@ -5203,6 +5219,7 @@ export function createChannelStore(
       }
       const kept = retained.kept ?? rowIds(retained);
       const dropsAtStart = streamDrops;
+      const startedAt = now();
       /** What the reader keeps once this fill has settled continuity: nothing,
        * or every row when the stream dropped meanwhile (staleHeads() ran before
        * the page was observed, with this fill still open). */
@@ -5294,7 +5311,7 @@ export function createChannelStore(
           throw new DOMException("Stale live catch-up", "AbortError");
         // A denied head has purged in requestHead; a page denied after it must too.
         if (readErrorKind(error) === "denied") {
-          denyChannel(channelId, error);
+          denyChannel(channelId, error, startedAt);
           throw error;
         }
         // An interrupted fill would show its open hole as history until the
