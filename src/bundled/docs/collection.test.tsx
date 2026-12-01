@@ -154,6 +154,7 @@ it("follows unopened catalogue heads, retains tombstones for the Trash filter, a
   // A failed fresh access read cannot retain the old cached title/body.
   await act(async () => f.roster(true, 2_000_000_002));
   await waitFor(() => expect(f.result.current.collection.docs).toHaveLength(1));
+  expect(f.result.current.indexedDoc(f.mine)?.revision).toBe(f.mine.revision);
   read.mockRestore();
   await act(async () => f.result.current.load());
   expect(f.result.current.collection.docs).toHaveLength(2);

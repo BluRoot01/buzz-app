@@ -294,8 +294,20 @@ export function useDocsCollection(workspace: DocsWorkspace) {
       if (reading.current === request) reading.current = null;
     }
   }, [workspace, changed, remove]);
+  const stopFollowing = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(
+    () => () => {
+      stopFollowing.current?.();
+      stopFollowing.current = undefined;
+    },
+    [],
+  );
   useLayoutEffect(() => {
-    if (!channels) return;
+    if (!channels) {
+      stopFollowing.current?.();
+      stopFollowing.current = undefined;
+      return;
+    }
     const stop = workspace.session.artifacts.follow(
       channels.split(":"),
       (events) => {
@@ -319,12 +331,14 @@ export function useDocsCollection(workspace: DocsWorkspace) {
       },
       remove,
     );
+    // Keep shared routes subscribed while adding or removing catalogue entries.
+    stopFollowing.current?.();
+    stopFollowing.current = stop;
     // Revocation may precede this subscription; follow reports future losses.
     const denied = channels
       .split(":")
       .filter((channel) => !workspace.session.channels.get?.(channel));
     if (denied.length) remove(denied);
-    return stop;
   }, [workspace, channels, reconcile, remove]);
   const showRefresh =
     !error &&
