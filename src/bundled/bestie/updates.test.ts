@@ -664,8 +664,8 @@ it("reads a newer version named on a marker's line as the owner's words, and kee
   expect(undoable(receipts, dream)?.id).toBe(update.id);
   await apply({ action: "undo", receipt: update });
   expect(here.live()).toBe(old);
-  // Adopt keeps the words beside the line they were on, not alone, so
-  // what it saves is version 3 and its Undo works.
+  // Adopt puts the words back on the closing marker's line they were on,
+  // not alone, so what it saves is version 3 and its Undo works.
   const mine = `${marked(2, `${v2}\nMine.`)} ${words}`;
   expect(interestState(mine, dream)).toEqual({
     state: "customized-old",
@@ -681,7 +681,7 @@ it("reads a newer version named on a marker's line as the owner's words, and kee
     action: "adopt",
     text: adopted(dream, additions),
   });
-  expect(here.live()).toBe(`${v3}\n\nMine. ${words}`);
+  expect(here.live()).toBe(`${after}\n\nMine.`);
   expect(interestState(here.live(), dream)).toEqual({
     state: "current",
     version: 3,
@@ -696,6 +696,30 @@ it("reads a newer version named on a marker's line as the owner's words, and kee
   expect(adopted(dream, [{ kind: "addition", text: words, above: true }])).toBe(
     `${words} ${v3}`,
   );
+  // After a fenced example, no line of the owner's takes them: the fence
+  // stays as it is, and the saved text is version 3, which Undo puts back.
+  const fence = "```\nexample\n```";
+  const fenced = `${marked(2, `${v2}\n${fence}`)} ${words}`;
+  here.agentWrites(fenced);
+  const kept = adoptPlan(fenced, dream).parts.filter(
+    ({ kind }) => kind === "addition",
+  );
+  const text = adopted(dream, kept);
+  expect(text).toBe(`${after}\n\n${fence}`);
+  expect(interestState(text, dream)).toEqual({
+    state: "current",
+    version: 3,
+  });
+  const saved = await apply({ action: "adopt", text });
+  expect(here.live()).toBe(text);
+  await apply({ action: "undo", receipt: saved });
+  expect(here.live()).toBe(fenced);
+  // Text that wouldn't read as version 3 is never saved.
+  here.agentWrites(fenced);
+  await expect(
+    apply({ action: "adopt", text: `${v3}\n\n${words}` }),
+  ).rejects.toThrow("nothing was saved");
+  expect(here.live()).toBe(fenced);
 });
 
 it("refuses to save over an Interest that is only a newer version's marker", async () => {

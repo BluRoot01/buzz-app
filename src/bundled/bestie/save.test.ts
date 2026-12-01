@@ -247,12 +247,13 @@ it("turns memory off and on again with the owner's reference on a marker's line,
       `${fence}\n\n${section} ${name}\n${after}`,
       `${fence}\n\n${name}\n${after}`,
     ],
-    // With a version, it would read as a marker alone, so it joins the
-    // owner's line next to it, never a fence's.
-    [`Be brief.\n\n${section} ${versioned}`, `Be brief. ${versioned}`],
+    // With a version too: in the owner's instructions it is their words.
+    [`Be brief.\n\n${section} ${versioned}`, `Be brief.\n\n${versioned}`],
+    [`${section} ${versioned}`, versioned],
+    [`${fence}\n\n${section} ${versioned}`, `${fence}\n\n${versioned}`],
     [
-      `${fence}\n\n${section} ${versioned}\n${after}`,
-      `${fence}\n\n${versioned} ${after}`,
+      `> ${fence.replaceAll("\n", "\n> ")}\n\n${section} ${versioned}\n${after}`,
+      `> ${fence.replaceAll("\n", "\n> ")}\n\n${versioned}\n${after}`,
     ],
   ] as const;
   for (const [instructions, off] of cases) {

@@ -292,7 +292,7 @@ export function adoptPlan(text: string, feature: Feature) {
 }
 
 /** The latest version, with the additions in `keep` above or below it.
- * Words that sat on a marker's line go back on the line next to them, so
+ * Words that sat on a marker's line go back on one of its marker lines, so
  * that alone they don't read as a marker. */
 export function adopted(feature: Feature, keep: readonly AdoptPart[]) {
   const above = keep.filter((part) => part.above).map(({ text }) => text);
@@ -359,6 +359,15 @@ export async function applyInterest(
   } else
     instructions =
       op.action === "adopt" ? op.text : updatedInterest(current, feature);
+  // Update, Restore and Adopt save the latest version, which must read as
+  // it; Undo puts back whatever was there.
+  if (
+    op.action !== "undo" &&
+    interestState(instructions, feature).state !== "current"
+  )
+    throw new Error(
+      `This wouldn't save ${feature.title} as version ${feature.version}, so nothing was saved.`,
+    );
   const size = bytes(instructions);
   if (size > INTEREST_LIMIT)
     throw new Error(
