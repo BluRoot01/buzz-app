@@ -7,15 +7,27 @@ import type {
   BindingOverrides,
   ShortcutsService,
 } from "../features/shortcuts/service";
+import type { CommandsService } from "../features/commands/service";
 import type { Appearance } from "../shared/theme/service";
 import { statusShortcut } from "../features/user-status/status-shortcut";
 import {
   activeMessageList,
+  canOpenSelectedMessageThread,
+  moveMessageStep,
+  openSelectedMessageActions,
+  openSelectedMessageThread,
+  pageMessageSelection,
   reactionTrigger,
   replyTrigger,
+  selectBoundaryMessage,
   selectedMessage,
   selectNewestMessage,
 } from "../features/messages/message-selection";
+import {
+  adjacentConversation,
+  conversationRows,
+  stepConversation,
+} from "../bundled/channels/conversation-rows";
 import {
   quotableSelection,
   quoteSelection,
@@ -24,6 +36,7 @@ import {
   composerFocusTarget,
   focusKeyboardTarget,
   paneFocusTarget,
+  sidebarActiveTarget,
 } from "./focus-navigation";
 
 /** Host actions use the same binding/dispatch rules as plugins, without fake plugin ownership. */
@@ -63,6 +76,7 @@ export function registerAppShortcuts(
   /** Reloads every community in place, keeping running agents. */
   reload: () => void,
   overrides?: BindingOverrides,
+  commands?: CommandsService,
 ) {
   const apple = isApplePlatform(navigator.platform);
   // macOS Buzz → Settings… owns ⌘, as Close owns ⌘W, so the page leaves the
@@ -241,9 +255,160 @@ export function registerAppShortcuts(
   };
   window.addEventListener("buzz:open-settings", settings);
   remove.push(() => window.removeEventListener("buzz:open-settings", settings));
+  if (commands) {
+    remove.push(...registerHostCommands(commands, openSettings, ready));
+  }
   return () => {
     for (const dispose of remove) dispose();
   };
+}
+
+/** Public host commands reachable by plugins via `ctx.commands.run(id)`. */
+function registerHostCommands(
+  commands: CommandsService,
+  openSettings: () => void,
+  ready: boolean,
+) {
+  return [
+    commands.registerHost({
+      id: "settings.open",
+      title: "Open Settings",
+      forPlugins: true,
+      when: () => ready,
+      run: openSettings,
+    }),
+    commands.registerHost({
+      id: "conversation.next",
+      title: "Next conversation",
+      forPlugins: true,
+      when: () => conversationRows().length > 0,
+      run: () => stepConversation("next", false),
+    }),
+    commands.registerHost({
+      id: "conversation.prev",
+      title: "Previous conversation",
+      forPlugins: true,
+      when: () => conversationRows().length > 0,
+      run: () => stepConversation("previous", false),
+    }),
+    commands.registerHost({
+      id: "conversation.nextUnread",
+      title: "Next unread conversation",
+      forPlugins: true,
+      when: () => !!adjacentConversation("next", true),
+      run: () => stepConversation("next", true),
+    }),
+    commands.registerHost({
+      id: "conversation.prevUnread",
+      title: "Previous unread conversation",
+      forPlugins: true,
+      when: () => !!adjacentConversation("previous", true),
+      run: () => stepConversation("previous", true),
+    }),
+    commands.registerHost({
+      id: "sidebar.focusActive",
+      title: "Focus active sidebar item",
+      forPlugins: true,
+      when: () => !!sidebarActiveTarget(),
+      run: () => focusKeyboardTarget(sidebarActiveTarget()),
+    }),
+    commands.registerHost({
+      id: "pane.focusNext",
+      title: "Focus next pane",
+      forPlugins: true,
+      when: () => !!paneFocusTarget(undefined, 1),
+      run: () => focusKeyboardTarget(paneFocusTarget(undefined, 1)),
+    }),
+    commands.registerHost({
+      id: "pane.focusPrev",
+      title: "Focus previous pane",
+      forPlugins: true,
+      when: () => !!paneFocusTarget(undefined, -1),
+      run: () => focusKeyboardTarget(paneFocusTarget(undefined, -1)),
+    }),
+    commands.registerHost({
+      id: "pane.close",
+      title: "Close active pane or tab",
+      forPlugins: true,
+      run: () => {
+        window.dispatchEvent(
+          new Event("buzz:close-active-tab", { cancelable: true }),
+        );
+      },
+    }),
+    commands.registerHost({
+      id: "message.focusNext",
+      title: "Focus next message",
+      forPlugins: true,
+      when: () => !!selectedMessage() || !!activeMessageList(),
+      run: () => {
+        moveMessageStep("next");
+      },
+    }),
+    commands.registerHost({
+      id: "message.focusPrev",
+      title: "Focus previous message",
+      forPlugins: true,
+      when: () => !!selectedMessage() || !!activeMessageList(),
+      run: () => {
+        moveMessageStep("prev");
+      },
+    }),
+    commands.registerHost({
+      id: "message.focusFirst",
+      title: "Focus first message",
+      forPlugins: true,
+      when: () => !!selectedMessage() || !!activeMessageList(),
+      run: () => {
+        selectBoundaryMessage("first");
+      },
+    }),
+    commands.registerHost({
+      id: "message.focusLast",
+      title: "Focus last message",
+      forPlugins: true,
+      when: () => !!selectedMessage() || !!activeMessageList(),
+      run: () => {
+        selectBoundaryMessage("last");
+      },
+    }),
+    commands.registerHost({
+      id: "message.pageUp",
+      title: "Page up in messages",
+      forPlugins: true,
+      when: () => !!selectedMessage() || !!activeMessageList(),
+      run: () => {
+        pageMessageSelection("up");
+      },
+    }),
+    commands.registerHost({
+      id: "message.pageDown",
+      title: "Page down in messages",
+      forPlugins: true,
+      when: () => !!selectedMessage() || !!activeMessageList(),
+      run: () => {
+        pageMessageSelection("down");
+      },
+    }),
+    commands.registerHost({
+      id: "message.openActions",
+      title: "Open selected message actions",
+      forPlugins: true,
+      when: () => !!selectedMessage(),
+      run: () => {
+        openSelectedMessageActions();
+      },
+    }),
+    commands.registerHost({
+      id: "message.openThread",
+      title: "Open selected message thread",
+      forPlugins: true,
+      when: () => canOpenSelectedMessageThread(),
+      run: () => {
+        openSelectedMessageThread();
+      },
+    }),
+  ];
 }
 
 const nextFrame = () =>

@@ -70,6 +70,7 @@ export type SearchServices = Pick<
       | "adminAccess"
       | "settingsCards"
       | "decisions"
+      | "commands"
     >
   >;
 const SEARCH_ID = "global-search";
@@ -205,34 +206,53 @@ export function PageSearch({
     setScopedChannelId(currentChannelId);
     setSearchOpen(true);
   }, [currentChannelId, setSearchOpen]);
-  useEffect(
-    () =>
-      services?.shortcuts.registerHost({
-        id: SEARCH_ID,
-        title: "Search Buzz",
-        binding: SEARCH_BINDINGS,
-        order: HOST_SHORTCUT_ORDER.search,
-        allowInEditable: true,
-        run: begin,
-      }),
-    [services, begin],
-  );
-  useEffect(
-    () =>
-      services?.shortcuts.registerHost({
-        id: CONVERSATION_SEARCH_ID,
-        title: "Search this conversation",
-        binding: CONVERSATION_SEARCH_BINDING,
-        order: HOST_SHORTCUT_ORDER.search + 1,
-        allowInEditable: true,
-        // Search's own dialog, but no other.
-        allowInModal: true,
-        when: () =>
-          !!currentChannelId && (openRef.current || !activeModal(document)),
-        run: beginScoped,
-      }),
-    [services, currentChannelId, beginScoped],
-  );
+  useEffect(() => {
+    const removeShortcut = services?.shortcuts.registerHost({
+      id: SEARCH_ID,
+      title: "Search Buzz",
+      binding: SEARCH_BINDINGS,
+      order: HOST_SHORTCUT_ORDER.search,
+      allowInEditable: true,
+      run: begin,
+    });
+    const removeCommand = services?.commands?.registerHost({
+      id: "search.global",
+      title: "Search Buzz",
+      forPlugins: true,
+      run: begin,
+    });
+    return () => {
+      removeShortcut?.();
+      removeCommand?.();
+    };
+  }, [services, begin]);
+  useEffect(() => {
+    const canSearchConversation = () =>
+      !!currentChannelId && (openRef.current || !activeModal(document));
+    const removeShortcut = services?.shortcuts.registerHost({
+      id: CONVERSATION_SEARCH_ID,
+      title: "Search this conversation",
+      binding: CONVERSATION_SEARCH_BINDING,
+      order: HOST_SHORTCUT_ORDER.search + 1,
+      allowInEditable: true,
+      // Search's own dialog, but no other.
+      allowInModal: true,
+      when: canSearchConversation,
+      run: beginScoped,
+    });
+    const removeCommand = services?.commands?.registerHost({
+      id: "search.conversation",
+      title: "Search this conversation",
+      forPlugins: true,
+      allowInModal: true,
+      when: canSearchConversation,
+      run: beginScoped,
+    });
+    return () => {
+      removeShortcut?.();
+      removeCommand?.();
+    };
+  }, [services, currentChannelId, beginScoped]);
   // The search field matches these itself: Base UI dialogs stop Up and Down
   // before they reach the window dispatcher. Registering them lists them in
   // Settings and saves rebinds; as local rows they never reserve or run.

@@ -2,8 +2,8 @@
 import { TERMINAL_KEY_EVENT } from "./terminal-key-event";
 import { Service, type Context } from "@deepseek-ai/cordis";
 import {
-  activeModal,
-  behindActiveOverlay,
+  modalState,
+  type ModalState,
 } from "../../shared/design-system/overlayLayer";
 import {
   createContributions,
@@ -28,8 +28,16 @@ export type RegisteredShortcut = Contribution<NormalizedShortcut>;
 export type HostShortcut = NormalizedShortcut &
   Pick<HostShortcutDefinition, "whenKeyboard"> &
   Readonly<{ local: boolean }>;
+/** Keymap scope handler pushed onto `ctx.shortcuts.pushScope`. Return `true`
+ * (or call `event.preventDefault()`) to consume the key before lower scopes
+ * and normal shortcut dispatch run. */
+export type KeymapScopeHandler = (event: KeyboardEvent) => boolean | undefined;
 export type Shortcuts = {
   register(shortcut: Shortcut): void;
+  /** Push a keymap scope onto the priority stack (topmost runs first, in
+   * capture phase). Automatically removed when the returned disposer runs or
+   * the plugin stops. */
+  pushScope(handler: KeymapScopeHandler): () => void;
   snapshot(): readonly RegisteredShortcut[];
   subscribe(listener: () => void): () => void;
 };
@@ -45,12 +53,10 @@ declare module "@deepseek-ai/cordis" {
 }
 
 const MODAL = 'dialog[open], [aria-modal="true"]';
-/** No modal, an addressable dialog that is its own navigation visit, or any other modal. */
-type Modal = false | "visit" | true;
 function eligibleIn(
   shortcut: Shortcut,
   editable: boolean,
-  modal: Modal,
+  modal: ModalState,
   keyboardEligible?: () => boolean,
 ) {
   try {
@@ -80,6 +86,7 @@ export class ShortcutsService extends Service implements Shortcuts {
   private readonly contributions;
   private readonly hostBindings = new Map<string, HostShortcut>();
   private readonly hostListeners = new Set<() => void>();
+  private readonly scopes: Array<{ handler: KeymapScopeHandler }> = [];
   private hostReady: readonly HostShortcut[] = Object.freeze([]);
   constructor(
     ctx: Context,
@@ -99,6 +106,28 @@ export class ShortcutsService extends Service implements Shortcuts {
       const override = overrides?.resolve(key);
       return isBindingList(override) ? override : shortcut.binding;
     };
+    const dispatchScopes = (event: KeyboardEvent) => {
+      if (
+        this.scopes.length === 0 ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.getModifierState("AltGraph")
+      )
+        return;
+      for (const entry of [...this.scopes].reverse()) {
+        if (!this.scopes.includes(entry)) continue;
+        try {
+          const handled = entry.handler(event);
+          if (handled === true || event.defaultPrevented) {
+            event.preventDefault();
+            return;
+          }
+        } catch (error) {
+          console.error("Keymap scope handler failed", error);
+        }
+      }
+    };
     const dispatch = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -109,7 +138,7 @@ export class ShortcutsService extends Service implements Shortcuts {
         return;
       const editable = inEditable(event);
       const modal =
-        modalOpen() ||
+        modalState(host?.document) ||
         event
           .composedPath()
           .some((target) => (target as Element).matches?.(MODAL));
@@ -147,16 +176,6 @@ export class ShortcutsService extends Service implements Shortcuts {
       if (event.repeat && !shortcut.repeat) return;
       runShortcut(shortcut);
     };
-    const modalOpen = (): Modal => {
-      if (!host?.document.querySelector(MODAL)) return false;
-      // Only the topmost modal can be the current navigation visit, and
-      // not while a menu or popover over it holds the interaction.
-      const modal = activeModal(host.document);
-      return modal?.matches("[data-navigation-visit]") &&
-        !behindActiveOverlay(modal)
-        ? "visit"
-        : true;
-    };
     // A non-keyboard request for a host shortcut, such as macOS mouse
     // back/forward: the chord's own eligibility, outside any editable.
     this.runHost = (id: string) => {
@@ -164,7 +183,7 @@ export class ShortcutsService extends Service implements Shortcuts {
       if (
         !shortcut ||
         shortcut.local ||
-        !eligibleIn(shortcut, false, modalOpen())
+        !eligibleIn(shortcut, false, modalState(host?.document))
       )
         return false;
       runShortcut(shortcut);
@@ -174,11 +193,14 @@ export class ShortcutsService extends Service implements Shortcuts {
     const terminalKey = (event: Event) =>
       dispatch((event as CustomEvent<KeyboardEvent>).detail);
     ctx.effect(() => {
+      host?.addEventListener("keydown", dispatchScopes, true);
       host?.addEventListener(TERMINAL_KEY_EVENT, terminalKey);
       host?.addEventListener("keydown", dispatch);
       return () => {
+        host?.removeEventListener("keydown", dispatchScopes, true);
         host?.removeEventListener("keydown", dispatch);
         host?.removeEventListener(TERMINAL_KEY_EVENT, terminalKey);
+        this.scopes.length = 0;
         this.hostBindings.clear();
         this.publishHost();
       };
@@ -190,6 +212,19 @@ export class ShortcutsService extends Service implements Shortcuts {
   subscribe = (listener: () => void) => this.contributions.subscribe(listener);
   register(shortcut: Shortcut) {
     this.contributions.register(this.ctx, normalizeShortcut(shortcut));
+  }
+  pushScope(handler: KeymapScopeHandler): () => void {
+    const entry = { handler };
+    this.scopes.push(entry);
+    const remove = () => {
+      const index = this.scopes.indexOf(entry);
+      if (index !== -1) this.scopes.splice(index, 1);
+    };
+    const stopEffect = this.ctx.effect(() => remove);
+    return () => {
+      remove();
+      stopEffect();
+    };
   }
   /** Host composition only; not part of the injected plugin contract. */
   registerHost(shortcut: HostShortcutDefinition, { local = false } = {}) {

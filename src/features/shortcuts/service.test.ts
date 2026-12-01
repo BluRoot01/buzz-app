@@ -7,6 +7,7 @@ import type { PluginInfo } from "../../plugins/types";
 import type { KeyBinding, Shortcut } from "./bindings";
 
 function browser(apple = true) {
+  const captureListeners = new Map<string, (event: KeyboardEvent) => void>();
   const listeners = new Map<string, (event: KeyboardEvent) => void>();
   let modal = false;
   const host = {
@@ -16,9 +17,16 @@ function browser(apple = true) {
       querySelectorAll: () =>
         modal ? [{ closest: () => null, matches: () => false }] : [],
     },
-    addEventListener: (type: string, fn: (event: KeyboardEvent) => void) =>
-      listeners.set(type, fn),
-    removeEventListener: (type: string) => listeners.delete(type),
+    addEventListener: (
+      type: string,
+      fn: (event: KeyboardEvent) => void,
+      capture?: boolean | AddEventListenerOptions,
+    ) => (capture ? captureListeners : listeners).set(type, fn),
+    removeEventListener: (
+      type: string,
+      _fn?: (event: KeyboardEvent) => void,
+      capture?: boolean | EventListenerOptions,
+    ) => (capture ? captureListeners : listeners).delete(type),
   } as unknown as Window;
   return {
     host,
@@ -44,6 +52,7 @@ function browser(apple = true) {
         },
         ...init,
       } as KeyboardEvent;
+      captureListeners.get("keydown")?.(event);
       listeners.get("keydown")?.(event);
       return event;
     },
@@ -526,6 +535,66 @@ it("calls plugin predicates without arguments so default parameters retain their
     b.key();
     expect(when).toHaveBeenCalledWith();
     expect(run).toHaveBeenCalledOnce();
+  } finally {
+    await root.fiber.dispose();
+  }
+});
+
+it("runs keymap scopes in LIFO order before shortcuts and removes them when the plugin stops", async () => {
+  const b = browser(),
+    root = new Context(),
+    order: string[] = [],
+    hostRun = vi.fn();
+  let popTop: (() => void) | undefined;
+  const runtime = new PluginRuntime(root, async () => ({
+    inject: ["shortcuts"],
+    apply(ctx) {
+      ctx.shortcuts.pushScope((event) => {
+        order.push("base");
+        return event.key === "j";
+      });
+      popTop = ctx.shortcuts.pushScope((event) => {
+        order.push("top");
+        if (event.key === "k") return true;
+        return false;
+      });
+    },
+  }));
+  const service = new ShortcutsService(root, b.host);
+  service.registerHost(shortcut(hostRun));
+  try {
+    runtime.reconcile([plugin("vim")]);
+    await vi.waitFor(() => expect(popTop).toBeTypeOf("function"));
+
+    // Top scope consumes Mod+K before base scope and before host shortcut.
+    expect(b.key("k").defaultPrevented).toBe(true);
+    expect(order).toEqual(["top"]);
+    expect(hostRun).not.toHaveBeenCalled();
+
+    // Top scope passes through 'j'; base scope consumes it.
+    order.length = 0;
+    expect(b.key("j", { metaKey: false }).defaultPrevented).toBe(true);
+    expect(order).toEqual(["top", "base"]);
+
+    // IME composition is skipped by scopes.
+    order.length = 0;
+    expect(b.key("k", { isComposing: true }).defaultPrevented).toBe(false);
+    expect(order).toEqual([]);
+
+    // Manual pop restores normal shortcut dispatch.
+    popTop?.();
+    order.length = 0;
+    expect(b.key("k").defaultPrevented).toBe(true);
+    expect(order).toEqual(["base"]);
+    expect(hostRun).toHaveBeenCalledTimes(1);
+
+    // Disabling the plugin auto-removes remaining scopes.
+    runtime.reconcile([]);
+    await vi.waitFor(() => {
+      order.length = 0;
+      b.key("j", { metaKey: false });
+      expect(order).toEqual([]);
+    });
   } finally {
     await root.fiber.dispose();
   }
