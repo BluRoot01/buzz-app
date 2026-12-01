@@ -618,6 +618,8 @@ export type UsageObservation = Readonly<{
 export type SessionUsage = Readonly<{
   /** The harness's own session id, opaque to others. */
   id: string;
+  /** The gateway/launcher session id saved beside this harness session, when present. */
+  launcherSessionId?: string;
   /** Equal for two reads that saw the same usage. Opaque and unordered: it
    * says whether a snapshot changed, not which is newer. */
   revision: string;
