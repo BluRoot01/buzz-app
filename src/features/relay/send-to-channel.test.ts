@@ -19,7 +19,11 @@ const reply = message(author, "channel", "Hello :wave:", 2, [
   ["emoji", "wave", "https://example.com/wave.png"],
   ["imeta", "url https://example.com/photo.png", "m image/png"],
 ]);
-function setup(events: EventData[] = [root, reply], allowed = true) {
+function setup(
+  events: EventData[] = [root, reply],
+  allowed = true,
+  relayOrigin?: string,
+) {
   const writer = {
     kinds: [9, 5, 40003],
     sign: vi.fn(async (event) => signed(author, event)),
@@ -36,6 +40,7 @@ function setup(events: EventData[] = [root, reply], allowed = true) {
     () => [],
     () => {},
     () => allowed,
+    relayOrigin,
   );
   const row =
     foldMessages("channel", other.pubkey, events, {
@@ -517,4 +522,62 @@ it("still deletes the other copies when one deletion fails, then reports it", as
     "Could not delete 1 of 2 linked messages",
   );
   expect(sent).toEqual(copies.map((copy) => copy.id));
+});
+
+it("copies only the attachments a text-only edit kept", async () => {
+  const file = "https://example.com/report.pdf";
+  const both = message(author, "channel", `Both\n\n[report.pdf](${file})`, 2, [
+    ["e", root.id, "", "reply"],
+    ["imeta", "url https://example.com/photo.png", "m image/png"],
+    ["imeta", `url ${file}`, "m application/pdf"],
+  ]);
+  // Some clients edit text only and send no imeta; this edit drops the photo.
+  const edit = signed(author, {
+    kind: 40003,
+    created_at: 3,
+    content: `File only\n\n[report.pdf](${file})`,
+    tags: [
+      ["h", "channel"],
+      ["e", both.id],
+    ],
+  });
+  const { messages, outbox } = setup([root, both, edit]);
+  const row = foldMessages("channel", other.pubkey, [root, both, edit], {
+    includeReplies: true,
+  }).find(({ id }) => id === both.id);
+  assert.exists(row);
+  await outbox.ready();
+  messages.sendToChannel(row);
+  const event = outbox.snapshot()[0]?.event;
+  expect(event?.tags.filter(([name]) => name === "imeta")).toEqual([
+    ["imeta", `url ${file}`, "m application/pdf"],
+  ]);
+});
+
+it("keeps admitted root-relative media metadata on a caption edit and a channel copy", async () => {
+  const hash = "a".repeat(64);
+  const imeta = ["imeta", `url /media/${hash}.png`, "m image/png"];
+  const url = `https://relay.example/media/${hash}.png`;
+  const media = message(author, "channel", `Caption\n\n![photo](${url})`, 2, [
+    ["e", root.id, "", "reply"],
+    imeta,
+  ]);
+  const { messages, outbox } = setup(
+    [root, media],
+    true,
+    "https://relay.example",
+  );
+  const row = foldMessages("channel", other.pubkey, [root, media], {
+    includeReplies: true,
+  }).find(({ id }) => id === media.id);
+  assert.exists(row);
+  expect(row.attachments.map((attachment) => attachment.url)).toEqual([url]);
+  await outbox.ready();
+  const editId = messages.edit(media.id, `New\n\n![photo](${url})`, media.id, [
+    url,
+  ]);
+  messages.sendToChannel(row);
+  const sent = outbox.snapshot().map(({ event }) => event);
+  expect(sent.find(({ id }) => id === editId)?.tags).toContainEqual(imeta);
+  expect(sent.find(({ kind }) => kind === 9)?.tags).toContainEqual(imeta);
 });

@@ -80,6 +80,7 @@ export function useMessageEdit(session: ComposerSession, restore: () => void) {
   const initial = useRef<string | undefined>(undefined);
   const [attachments, setAttachments] = useState<readonly EditAttachment[]>([]);
   const [lockedUrls, setLockedUrls] = useState<readonly string[]>([]);
+  const [quote, setQuote] = useState<string>();
   const [error, setError] = useState<string>();
   const pending = useSyncExternalStore(
     session.outbox?.subscribe ?? subscribe,
@@ -138,6 +139,7 @@ export function useMessageEdit(session: ComposerSession, restore: () => void) {
       initial.current = normalize(draft.text);
       setAttachments(draft.attachments);
       setLockedUrls(draft.locked);
+      setQuote(draft.quote);
       return draft.text;
     },
     startDraft(draft: DraftMessageEdit) {
@@ -146,6 +148,7 @@ export function useMessageEdit(session: ComposerSession, restore: () => void) {
       initial.current = draft.content;
       setAttachments([]);
       setLockedUrls([]);
+      setQuote(undefined);
       return draft.content;
     },
     save(body: string, current: ChannelMessage | undefined) {
@@ -160,7 +163,7 @@ export function useMessageEdit(session: ComposerSession, restore: () => void) {
           .finally(() => setDraftSaving(false));
         return;
       }
-      const content = messageEditContent(body, attachments);
+      const content = messageEditContent(body, attachments, quote);
       if (!content.trim()) {
         // Attachments sent without Markdown cannot stand alone in an edit.
         if (attachments.length)

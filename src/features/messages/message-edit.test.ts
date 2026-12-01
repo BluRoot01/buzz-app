@@ -196,24 +196,35 @@ describe("message edit attachments", () => {
     expect(edited.attachments.map(({ url }) => url)).toEqual([file]);
   });
 
-  it("keeps a forward's quoted media in place and its card intact", () => {
+  it("edits only a forward's note, keeping the quote and its media", () => {
     const source = firstRow([sent]);
     const snapshot = snapshotMessage(source, "Sam");
+    const extra = "https://example.com/note.png";
+    const noteImeta = ["imeta", `url ${extra}`, "m image/png"];
     const forward: EventData = {
       ...sent,
       id: "f".repeat(64),
-      content: forwardBody(snapshot, "Look"),
-      tags: [["h", "room"], forwardTag(snapshot), ...sent.tags.slice(1)],
+      content: forwardBody(snapshot, "Look").replace(
+        "Look",
+        `Look\n\n![note](${extra})`,
+      ),
+      tags: [
+        ["h", "room"],
+        forwardTag(snapshot),
+        ...sent.tags.slice(1),
+        noteImeta,
+      ],
     };
     const row = firstRow([forward]);
     assert.exists(row.forward);
     const draft = messageEditDraft(row, profiles);
-    expect(draft.attachments).toEqual([]);
-    expect(draft.locked).toEqual(row.attachments.map(({ url }) => url));
-    const content = messageEditContent(
-      draft.text.replace("Look", "See"),
-      draft.attachments,
-    );
+    expect(draft.text).toBe("Look");
+    expect(draft.attachments.map(({ attachment }) => attachment.url)).toEqual([
+      extra,
+    ]);
+    expect(draft.locked).toEqual(snapshot.attachmentUrls);
+    // Removing the note's own image keeps the quote intact.
+    const content = messageEditContent("See", [], draft.quote);
     const edited = firstRow([
       forward,
       {
@@ -222,7 +233,9 @@ describe("message edit attachments", () => {
       },
     ]);
     expect(edited.forward?.note).toBe("See");
-    expect(edited.attachments).toEqual(row.attachments);
+    expect(edited.attachments.map(({ url }) => url)).toEqual(
+      snapshot.attachmentUrls,
+    );
   });
 
   it("keeps metadata for attachments a text-only edit still places", () => {
@@ -234,6 +247,16 @@ describe("message edit attachments", () => {
       expect.objectContaining({ url: file, mime: "application/pdf" }),
     ]);
     expect(edited.content).toBe("Hi");
+  });
+
+  it("never restores an attachment a text-only edit removed and a later one mentions", () => {
+    const removed = { ...editOf("Hello", []), id: "1".repeat(64) };
+    const mentioned = {
+      ...editOf(`Hi [report.pdf](<${file}>)`, []),
+      id: "2".repeat(64),
+      created_at: 3,
+    };
+    expect(firstRow([sent, removed, mentioned]).attachments).toEqual([]);
   });
 
   it("treats an edit's empty attachment set as authoritative", () => {

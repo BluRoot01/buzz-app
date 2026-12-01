@@ -95,25 +95,32 @@ export function imetaAttachmentUrls(event: {
   return urls;
 }
 
-/** The latest edit's attachment set is authoritative. An edit without imeta
- * (some clients edit text only) keeps the earlier metadata of attachments its
- * content still places, so dropping their Markdown still removes them. */
+/** The latest edit's attachment set is authoritative. Text-only edits (some
+ * clients send no imeta) keep the latest metadata only for attachments every
+ * one of them still places, so a removal is never undone by a later mention. */
 function editAttachmentEvent(
   event: EventData,
   edits: readonly EventData[],
-  content: string,
+  body: (content: string) => string,
 ): EventData {
   const latest = edits[0];
   if (!latest || latest.tags.some(([name]) => name === "imeta"))
     return latest ?? event;
-  const source =
-    edits.find((edit) => edit.tags.some(([name]) => name === "imeta")) ?? event;
-  const placed = new Set(
-    projectMarkdownAttachments(
-      content,
-      imetaAttachmentUrls(source),
-    ).sources.map(({ url }) => url),
+  const index = edits.findIndex((edit) =>
+    edit.tags.some(([name]) => name === "imeta"),
   );
+  const source = edits[index] ?? event;
+  const urls = imetaAttachmentUrls(source);
+  let placed: ReadonlySet<string> = urls;
+  for (const edit of edits.slice(0, index < 0 ? edits.length : index)) {
+    const sources = projectMarkdownAttachments(
+      body(edit.content),
+      placed,
+    ).sources;
+    placed = new Set(
+      sources.flatMap(({ url }) => (placed.has(url) ? [url] : [])),
+    );
+  }
   const tags = source.tags.filter(
     (tag) =>
       tag[0] === "imeta" &&
@@ -423,7 +430,11 @@ export function foldMessages(
       const body = objectBody(content);
       if (typeof body?.content === "string") content = body.content;
     }
-    const attachmentEvent = editAttachmentEvent(event, edits, content);
+    const attachmentEvent = editAttachmentEvent(event, edits, (text) => {
+      if (event.kind !== 40002) return text;
+      const body = objectBody(text);
+      return typeof body?.content === "string" ? body.content : text;
+    });
     const imetaUrls = imetaAttachmentUrls(attachmentEvent);
     // Every CommonMark image begins with `![`, and every attachment title link
     // needs an imeta URL match; avoid parsing ordinary messages.

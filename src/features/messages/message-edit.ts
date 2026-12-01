@@ -4,6 +4,7 @@ import {
 } from "../relay/message-content";
 import type { AgentLibrary } from "../agents/library";
 import type { Attachment, ChannelMessage, Profile } from "../relay/contracts";
+import { forwardQuote, snapshotAttachments } from "../relay/forwarded-message";
 import { npubEncode } from "nostr-tools/nip19";
 import { literalRanges } from "./markdown-preparation";
 import type { MentionRecipient } from "./mention-draft";
@@ -61,20 +62,39 @@ export type EditAttachment = Readonly<{
 
 /** Editable prose without attachment Markdown; attachments are kept separately.
  * Only Markdown that places a row attachment leaves the prose, outermost first.
- * A forward's media belongs to its quoted copy, so it stays put and is locked. */
+ * A forward edits only its note: the quote and its media are locked. */
 export function messageEditDraft(
   row: ChannelMessage,
   profiles: ReadonlyMap<string, Profile>,
   agents: AgentLibrary["identities"] = [],
 ) {
-  const body = messageEditText(row, profiles, agents);
-  if (row.forward)
+  const text = messageEditText(row, profiles, agents);
+  if (!row.forward)
     return {
-      text: body.trim(),
-      attachments: [] as EditAttachment[],
-      locked: row.attachments.map(({ url }) => url),
+      ...extract(text, row.attachments),
+      locked: [] as string[],
+      quote: undefined as string | undefined,
     };
-  const urls = new Set(row.attachments.map(({ url }) => url));
+  const quote = forwardQuote(row.forward.snapshot);
+  const quoted = new Set(snapshotAttachments(row).map(({ url }) => url));
+  const note =
+    text === quote
+      ? ""
+      : text.endsWith(`\n\n${quote}`)
+        ? text.slice(0, -quote.length - 2)
+        : row.forward.note;
+  return {
+    ...extract(
+      note,
+      row.attachments.filter(({ url }) => !quoted.has(url)),
+    ),
+    locked: [...quoted],
+    quote,
+  };
+}
+
+function extract(body: string, attachments: readonly Attachment[]) {
+  const urls = new Set(attachments.map(({ url }) => url));
   const sources = [...projectMarkdownAttachments(body, urls).sources]
     .filter(({ url }) => urls.has(url))
     .sort((a, b) => a.start - b.start || b.end - a.end);
@@ -89,27 +109,28 @@ export function messageEditDraft(
   }
   return {
     text: (text + body.slice(offset)).trim(),
-    attachments: row.attachments.map((attachment) => ({
-      attachment,
-      markdown: ranges
-        .filter(({ url }) => url === attachment.url)
-        .map((outer) => ({
-          text: body.slice(outer.start, outer.end),
-          nested: sources
-            .filter(
-              (inner) =>
-                inner !== outer &&
-                inner.start >= outer.start &&
-                inner.end <= outer.end,
-            )
-            .map((inner) => ({
-              url: inner.url,
-              start: inner.start - outer.start,
-              end: inner.end - outer.start,
-            })),
-        })),
-    })),
-    locked: [] as string[],
+    attachments: attachments.map(
+      (attachment): EditAttachment => ({
+        attachment,
+        markdown: ranges
+          .filter(({ url }) => url === attachment.url)
+          .map((outer) => ({
+            text: body.slice(outer.start, outer.end),
+            nested: sources
+              .filter(
+                (inner) =>
+                  inner !== outer &&
+                  inner.start >= outer.start &&
+                  inner.end <= outer.end,
+              )
+              .map((inner) => ({
+                url: inner.url,
+                start: inner.start - outer.start,
+                end: inner.end - outer.start,
+              })),
+          })),
+      }),
+    ),
   };
 }
 
@@ -118,7 +139,12 @@ export function messageEditDraft(
 export function messageEditContent(
   text: string,
   attachments: readonly EditAttachment[],
-) {
+  quote?: string,
+): string {
+  if (quote !== undefined)
+    return [messageEditContent(text, attachments).trim(), quote]
+      .filter(Boolean)
+      .join("\n\n");
   const kept = new Set(attachments.map(({ attachment }) => attachment.url));
   const files = attachments.flatMap(({ markdown }) =>
     markdown.map(({ text: source, nested }) => {

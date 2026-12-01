@@ -18,7 +18,7 @@ import {
   MEDIA_TARGET_TAG,
   type ChannelMessage,
 } from "./contracts";
-import { imetaAttachmentUrls, messageAuthor } from "./fold";
+import { messageAuthor } from "./fold";
 import { isThreadContent, threadReference } from "./thread-reference";
 import { reactionTarget as reactionTargetId } from "./reaction-target";
 import { safeMessageUrl } from "./message-content";
@@ -215,6 +215,25 @@ export function createMessages(
         other.tags.some(([name, value]) => name === "h" && value === channelId),
     );
   };
+  const resolved = (url: string) => {
+    try {
+      return new URL(url, relayOrigin).href;
+    } catch {
+      return url;
+    }
+  };
+  /** Whether an imeta tag describes one of these URLs. Admitted metadata may
+   * use a root-relative URL that the row resolved against the relay. */
+  const describes = (tag: readonly string[], urls: Iterable<string>) => {
+    if (tag[0] !== "imeta") return false;
+    const wanted = new Set([...urls].map(resolved));
+    return tag.some(
+      (field, index) =>
+        index > 0 &&
+        field.startsWith("url ") &&
+        wanted.has(resolved(field.slice(4))),
+    );
+  };
   const edit = (
     messageId: string,
     content: string,
@@ -262,12 +281,7 @@ export function createMessages(
           ["h", channelId],
           ["e", targetId],
           ...attachmentSource.tags.filter(
-            (tag) =>
-              tag[0] === "imeta" &&
-              (!keep ||
-                [...imetaAttachmentUrls({ tags: [tag] })].some((url) =>
-                  keep.includes(url),
-                )),
+            (tag) => tag[0] === "imeta" && (!keep || describes(tag, keep)),
           ),
           ...emojiTags(content),
         ],
@@ -393,27 +407,12 @@ export function createMessages(
       throw new Error("Reload the message attachments before forwarding it.");
     const snapshot = snapshotMessage(row, authorName, profiles?.snapshot());
     const sourceAttachments = snapshotAttachments(row);
-    const sourceUrls = new Set(
-      [...sourceAttachments, ...(snapshot.emoji ?? [])].map(({ url }) => {
-        try {
-          return new URL(url, relayOrigin).href;
-        } catch {
-          return url;
-        }
-      }),
-    );
     // The source may list attachments a later text-only edit dropped.
-    const mediaTags = attachmentSource.tags.filter(
-      ([name, ...fields]) =>
-        name === "imeta" &&
-        fields.some((field) => {
-          if (!field.startsWith("url ")) return false;
-          try {
-            return sourceUrls.has(new URL(field.slice(4), relayOrigin).href);
-          } catch {
-            return sourceUrls.has(field.slice(4));
-          }
-        }),
+    const mediaTags = attachmentSource.tags.filter((tag) =>
+      describes(
+        tag,
+        [...sourceAttachments, ...(snapshot.emoji ?? [])].map(({ url }) => url),
+      ),
     );
     // Free-text local media URLs grant no destination download access. An
     // admitted upload tag is required; never invent MIME/hash/size metadata.
@@ -667,10 +666,10 @@ export function createMessages(
           ...attachmentSource.tags.filter(
             (tag) =>
               tag[0] === "link-preview" ||
-              (tag[0] === "imeta" &&
-                [...imetaAttachmentUrls({ tags: [tag] })].some((url) =>
-                  row.attachments.some((attachment) => attachment.url === url),
-                )),
+              describes(
+                tag,
+                row.attachments.map(({ url }) => url),
+              ),
           ),
         ],
       });
