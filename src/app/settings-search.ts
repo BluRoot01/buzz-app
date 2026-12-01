@@ -338,11 +338,17 @@ export function revealSetting(entry: SettingSearchEntry) {
   if (!row || row.closest('[hidden], [inert], [aria-hidden="true"]')) return;
   row.scrollIntoView({ block: "center", behavior: "instant" });
   const selector =
-    'input, textarea, button, [role="switch"], [role="combobox"]';
+    'input, textarea, button, [role="switch"], [role="combobox"], [role="radio"]';
   const candidates = row.matches(selector)
     ? [row]
     : target
-      ? [...row.querySelectorAll<HTMLElement>(selector)]
+      ? [
+          // A radio group takes focus on its checked choice, as arrow keys expect.
+          ...row.querySelectorAll<HTMLElement>(
+            '[role="radio"][aria-checked="true"]',
+          ),
+          ...row.querySelectorAll<HTMLElement>(selector),
+        ]
       : [];
   const control = candidates.find(
     (candidate) =>
