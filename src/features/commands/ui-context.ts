@@ -64,6 +64,7 @@ export class UiContextService extends Service implements UiContext {
   private readonly listeners = new Set<() => void>();
   private readonly state: {
     current: UiContextSnapshot;
+    notified: UiContextSnapshot;
     stopObserving: (() => void) | undefined;
   };
 
@@ -75,8 +76,10 @@ export class UiContextService extends Service implements UiContext {
   ) {
     super(ctx, "uiContext");
     this.host = host;
+    const initial = readSnapshot(host?.document);
     this.state = {
-      current: readSnapshot(host?.document),
+      current: initial,
+      notified: initial,
       stopObserving: undefined,
     };
     ctx.effect(() => () => {
@@ -88,9 +91,16 @@ export class UiContextService extends Service implements UiContext {
 
   private refresh = () => {
     const next = readSnapshot(this.host?.document);
-    if (sameSnapshot(this.state.current, next)) return;
-    this.state.current = next;
-    for (const listener of [...this.listeners]) listener();
+    if (!sameSnapshot(this.state.current, next)) this.state.current = next;
+    if (sameSnapshot(this.state.notified, next)) return;
+    this.state.notified = this.state.current;
+    for (const listener of [...this.listeners]) {
+      try {
+        listener();
+      } catch (error) {
+        console.error("UI context listener failed", error);
+      }
+    }
   };
 
   private attach() {
@@ -121,7 +131,9 @@ export class UiContextService extends Service implements UiContext {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     if (this.listeners.size === 1) {
-      this.state.current = readSnapshot(this.host?.document);
+      const snap = readSnapshot(this.host?.document);
+      this.state.current = snap;
+      this.state.notified = snap;
       this.attach();
     }
     let active = true;

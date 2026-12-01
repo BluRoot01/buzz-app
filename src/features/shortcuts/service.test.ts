@@ -599,3 +599,39 @@ it("runs keymap scopes in LIFO order before shortcuts and removes them when the 
     await root.fiber.dispose();
   }
 });
+
+it("keeps a plugin's keymap scope inactive until its async apply finishes", async () => {
+  const b = browser(),
+    root = new Context(),
+    handled = vi.fn(() => true);
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let pushed = false;
+  const runtime = new PluginRuntime(root, async () => ({
+    inject: ["shortcuts"],
+    async apply(ctx) {
+      ctx.shortcuts.pushScope(handled);
+      pushed = true;
+      await pending;
+    },
+  }));
+  new ShortcutsService(root, b.host);
+  try {
+    runtime.reconcile([plugin("slow-vim")]);
+    await vi.waitFor(() => expect(pushed).toBe(true));
+
+    // Plugin is still starting: scope must not intercept keys yet.
+    expect(b.key("j", { metaKey: false }).defaultPrevented).toBe(false);
+    expect(handled).not.toHaveBeenCalled();
+
+    finish();
+    await vi.waitFor(() => {
+      expect(b.key("j", { metaKey: false }).defaultPrevented).toBe(true);
+    });
+    expect(handled).toHaveBeenCalled();
+  } finally {
+    await root.fiber.dispose();
+  }
+});

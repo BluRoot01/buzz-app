@@ -160,6 +160,15 @@ describe("host commands", () => {
     expect(pluginCtx.commands.run("message.openActions")).toBe(true);
     expect(openedActions).toHaveBeenCalledWith("m2");
 
+    // A plugin keymap scope that swallows all keys must not intercept
+    // message.openActions' synthetic Shift+F10.
+    const swallowAll = vi.fn(() => true);
+    const popScope = pluginCtx.shortcuts.pushScope(swallowAll);
+    expect(pluginCtx.commands.run("message.openActions")).toBe(true);
+    expect(openedActions).toHaveBeenCalledTimes(2);
+    expect(swallowAll).not.toHaveBeenCalled();
+    popScope();
+
     expect(pluginCtx.commands.run("message.openThread")).toBe(true);
     expect(openedThread).toHaveBeenCalledWith("m2");
 

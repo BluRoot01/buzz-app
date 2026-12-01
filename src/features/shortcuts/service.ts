@@ -52,6 +52,14 @@ declare module "@deepseek-ai/cordis" {
   }
 }
 
+/** Events dispatched programmatically by the host itself (such as
+ * `message.openActions`'s Shift+F10) bypass plugin keymap scopes so a scope
+ * cannot swallow or recurse on them. */
+const hostDispatchedEvents = new WeakSet<Event>();
+export function markHostKeyEvent(event: Event) {
+  hostDispatchedEvents.add(event);
+}
+
 const MODAL = 'dialog[open], [aria-modal="true"]';
 function eligibleIn(
   shortcut: Shortcut,
@@ -86,7 +94,10 @@ export class ShortcutsService extends Service implements Shortcuts {
   private readonly contributions;
   private readonly hostBindings = new Map<string, HostShortcut>();
   private readonly hostListeners = new Set<() => void>();
-  private readonly scopes: Array<{ handler: KeymapScopeHandler }> = [];
+  private readonly scopes: Array<{
+    handler: KeymapScopeHandler;
+    owner?: Readonly<{ id: string; revision: string }> | undefined;
+  }> = [];
   private hostReady: readonly HostShortcut[] = Object.freeze([]);
   constructor(
     ctx: Context,
@@ -109,14 +120,22 @@ export class ShortcutsService extends Service implements Shortcuts {
     const dispatchScopes = (event: KeyboardEvent) => {
       if (
         this.scopes.length === 0 ||
+        hostDispatchedEvents.has(event) ||
         event.defaultPrevented ||
         event.isComposing ||
         event.keyCode === 229 ||
         event.getModifierState("AltGraph")
       )
         return;
+      const status = ctx.reflect.get("pluginStatus");
       for (const entry of [...this.scopes].reverse()) {
         if (!this.scopes.includes(entry)) continue;
+        if (
+          entry.owner &&
+          status &&
+          !status.isActive(entry.owner.id, entry.owner.revision)
+        )
+          continue;
         try {
           const handled = entry.handler(event);
           if (handled === true || event.defaultPrevented) {
@@ -214,7 +233,7 @@ export class ShortcutsService extends Service implements Shortcuts {
     this.contributions.register(this.ctx, normalizeShortcut(shortcut));
   }
   pushScope(handler: KeymapScopeHandler): () => void {
-    const entry = { handler };
+    const entry = { handler, owner: this.ctx.pluginOwner };
     this.scopes.push(entry);
     const remove = () => {
       const index = this.scopes.indexOf(entry);

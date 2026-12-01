@@ -111,4 +111,26 @@ describe("UiContextService", () => {
     await flushMutations();
     expect(listener).toHaveBeenCalledTimes(1);
   });
+
+  it("still notifies subscribers after an eager snapshot() read and isolates throwing listeners", async () => {
+    const { service } = setup();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = vi.fn(() => {
+      throw new Error("boom");
+    });
+    const healthy = vi.fn();
+    service.subscribe(broken);
+    service.subscribe(healthy);
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.append(dialog);
+    // Reading snapshot() before MutationObserver fires must not swallow the notification.
+    expect(service.snapshot().modalOpen).toBe(true);
+    await flushMutations();
+
+    expect(broken).toHaveBeenCalledTimes(1);
+    expect(healthy).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+  });
 });

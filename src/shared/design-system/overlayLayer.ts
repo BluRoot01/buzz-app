@@ -69,16 +69,22 @@ export function hasOpenSuggestion(document: Document | undefined): boolean {
   if (!document) return false;
   const listboxes = document.querySelectorAll('[role="listbox"]');
   if (listboxes.length === 0) return false;
-  const controls = new Set(
-    [...document.querySelectorAll("[aria-controls]")]
-      .filter((el) => el.getAttribute("aria-expanded") !== "false")
-      .flatMap((el) => el.getAttribute("aria-controls")?.split(/\s+/) ?? []),
-  );
+  let controls: Set<string> | undefined;
   for (const listbox of listboxes) {
     if (listbox.closest(`${unavailable}, [data-closed]`)) continue;
     const label = listbox.getAttribute("aria-label") ?? "";
     if (label.endsWith(" suggestions")) return true;
-    if (listbox.id && controls.has(listbox.id)) return true;
+    if (!listbox.id) continue;
+    if (!controls) {
+      controls = new Set(
+        [...document.querySelectorAll("[aria-controls]")]
+          .filter((el) => el.getAttribute("aria-expanded") !== "false")
+          .flatMap(
+            (el) => el.getAttribute("aria-controls")?.split(/\s+/) ?? [],
+          ),
+      );
+    }
+    if (controls.has(listbox.id)) return true;
   }
   return false;
 }

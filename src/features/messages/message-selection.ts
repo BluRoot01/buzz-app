@@ -1,5 +1,6 @@
 import type { KeyboardEvent } from "react";
 import { focusWithKeyboard } from "../../shared/design-system/useKeyboardFocusVisibility";
+import { markHostKeyEvent } from "../shortcuts/service";
 import type { ChannelMessage } from "../relay/contracts";
 
 /**
@@ -291,6 +292,7 @@ export function openSelectedMessageActions(): boolean {
     bubbles: true,
     cancelable: true,
   });
+  markHostKeyEvent(event);
   target.dispatchEvent(event);
   return event.defaultPrevented;
 }
