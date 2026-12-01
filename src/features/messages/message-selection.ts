@@ -7,12 +7,19 @@ import type { ChannelMessage } from "../relay/contracts";
  * Virtua's keep-mounted rule and screen readers all follow the same fact.
  * Lists publish row lookup and editing; shortcuts act on the focused row.
  */
+export type VirtualMessageNavigation = {
+  displayed: readonly string[];
+  newest: string | undefined;
+  mount(id: string): HTMLElement | null | undefined;
+};
+
 export type MessageList = Readonly<{
   /** The session partition used by the message's existing Copy link action. */
   scope?: string | undefined;
   row(id: string): ChannelMessage | undefined;
   /** The conversation's newest message, rendered or not. */
   newest(): string | undefined;
+  virtual?: VirtualMessageNavigation | undefined;
   scrollNearest?: ((row: HTMLElement) => void) | undefined;
   canEdit(row: ChannelMessage): boolean;
   edit(row: ChannelMessage): void;
@@ -98,7 +105,15 @@ function showsNewest(list: HTMLElement) {
  * can put an older sibling last; false when it isn't rendered or there is none.
  */
 export function selectNewestMessage(list: HTMLElement | null | undefined) {
-  if (!list?.isConnected || !showsNewest(list)) return false;
+  if (!list?.isConnected) return false;
+  const virtual = lists.get(list)?.virtual;
+  if (virtual) {
+    const row = virtual.newest && virtual.mount(virtual.newest);
+    if (!row || row.closest("[inert], [hidden]")) return false;
+    selectMessage(row);
+    return true;
+  }
+  if (!showsNewest(list)) return false;
   const rows = rowsIn(list);
   const newest = lists.get(list)?.newest();
   const row =
@@ -192,16 +207,25 @@ export function moveMessageSelection(event: KeyboardEvent<HTMLElement>) {
     focusWithKeyboard(composer);
     return;
   }
-  const rows = rowsIn(owner);
-  const index = rows.indexOf(selected.element);
-  const next = rows[index + (event.key === "ArrowUp" ? -1 : 1)];
+  const virtual = selected.list.virtual;
+  const direction = event.key === "ArrowUp" ? -1 : 1;
+  const rows = virtual ? undefined : rowsIn(owner);
+  const index = virtual
+    ? virtual.displayed.indexOf(selected.row.id)
+    : (rows?.indexOf(selected.element) ?? -1);
+  if (index < 0) return;
+  const id = virtual?.displayed[index + direction];
+  const next = id ? virtual?.mount(id) : rows?.[index + direction];
   if (next) {
     event.preventDefault();
     selectMessage(next);
     return;
   }
   // Past the last rendered row, native scrolling brings newer rows in.
-  if (event.key === "ArrowDown" && showsNewest(owner)) {
+  if (
+    event.key === "ArrowDown" &&
+    (virtual ? index === virtual.displayed.length - 1 : showsNewest(owner))
+  ) {
     const composer = selected.list.composer();
     if (!composer) return;
     event.preventDefault();

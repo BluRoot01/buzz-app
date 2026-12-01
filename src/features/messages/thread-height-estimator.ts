@@ -56,6 +56,9 @@ function scan(row: ChannelMessage) {
     ),
     // These presentations own local disclosure or asynchronously sized content.
     volatile: !!(
+      row.relayedFrom?.verified ||
+      row.huddle ||
+      /^\s*(?:`{3,}|~{3,})mermaid\b/im.test(row.content) ||
       row.forward ||
       row.diff ||
       row.audience ||
@@ -68,6 +71,7 @@ function scan(row: ChannelMessage) {
       )
     ),
     width: -1,
+    review: false,
     body: 0,
   };
 }
@@ -82,9 +86,9 @@ function facts(row: ChannelMessage) {
   return entry;
 }
 
-function bodyHeight(row: ChannelMessage, width: number) {
+function bodyHeight(row: ChannelMessage, width: number, review: boolean) {
   const entry = facts(row);
-  if (entry.width === width) return entry.body;
+  if (entry.width === width && entry.review === review) return entry.body;
   const columns = Math.max(1, (width - 32) / 6.84);
   let height = 0,
     code = false,
@@ -103,12 +107,31 @@ function bodyHeight(row: ChannelMessage, width: number) {
   }
   if (code) height += Math.min(16.5, codeLines) * 16;
   height = Math.max(21.5, height + Math.ceil(entry.tail / columns) * 21.5);
-  for (const attachment of row.attachments) {
-    if (attachment.kind === "audio" || attachment.kind === "file") height += 48;
-    else {
-      const dim = attachment.dimensions;
-      const ratio = dim && dim.height > 0 ? dim.width / dim.height : 16 / 9;
-      height += 8 + Math.min(352, Math.min(width, 512) / Math.max(0.01, ratio));
+  for (let i = 0; i < row.attachments.length; ) {
+    const first = row.attachments[i];
+    const start = i++;
+    if (!first) continue;
+    if (first.kind === "audio" || first.kind === "file") {
+      height += 48;
+      continue;
+    }
+    while (i < row.attachments.length) {
+      const next = row.attachments[i]?.kind;
+      if (next !== "image" && next !== "video") break;
+      if (!review && (next !== "image" || first.kind !== "image")) break;
+      i++;
+    }
+    const count = i - start;
+    if (count >= 4) {
+      const tile = (Math.min(width, 360) - 16) / 2;
+      height += Math.ceil((review ? 4 : count) / 2) * (tile + 8);
+    } else {
+      for (const attachment of row.attachments.slice(start, i)) {
+        const dim = attachment.dimensions;
+        const ratio = dim && dim.height > 0 ? dim.width / dim.height : 16 / 9;
+        height +=
+          8 + Math.min(352, Math.min(width, 512) / Math.max(0.01, ratio));
+      }
     }
   }
   if (row.reactions.length)
@@ -116,6 +139,7 @@ function bodyHeight(row: ChannelMessage, width: number) {
       28 *
       Math.ceil(row.reactions.length / Math.max(1, Math.floor(width / 48)));
   entry.width = width;
+  entry.review = review;
   entry.body = height;
   return height;
 }
@@ -123,19 +147,21 @@ function bodyHeight(row: ChannelMessage, width: number) {
 export function estimateThreadItemHeight(
   item: ThreadItemShape,
   listWidth: number,
+  review = false,
 ): number {
   const width = Math.max(48, listWidth - item.depth * 80 - 108);
   let height = item.history
     ? 28
-    : bodyHeight(item.row, width) + (item.continuation ? 20 : 52);
+    : bodyHeight(item.row, width, review) + (item.continuation ? 20 : 52);
   if (item.openHistory && item.history)
-    for (const row of item.history) height += bodyHeight(row, width) + 20;
+    for (const row of item.history)
+      height += bodyHeight(row, width, review) + 20;
   if (item.stackNext) height -= 2;
   if (item.day) height += 52;
   if (item.unread) height += 24;
-  if (item.summary) height += 32;
+  if (item.summary && !item.children.length) height += 32;
   for (const child of item.children)
-    height += estimateThreadItemHeight(child, listWidth);
+    height += estimateThreadItemHeight(child, listWidth, review);
   return height;
 }
 

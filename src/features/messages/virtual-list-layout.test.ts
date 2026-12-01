@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
 import { expect, it } from "vitest";
+import type { ChannelMessage } from "../relay/contracts";
+import { loadedHumanRequests } from "./activity-presentation";
+import { replyTree } from "./reply-tree";
+import { threadReplyItems } from "./thread-reply-items";
+import {
+  estimateThreadItemHeight,
+  volatileThreadItem,
+  type ThreadItemShape,
+} from "./thread-height-estimator";
 import {
   VirtualListLayout,
   ThreadHeightCache,
@@ -13,7 +22,6 @@ const item = (
   sig = 0,
   volatile = false,
 ): LayoutItem => ({ id, estimate, sig, volatile });
-const none = new Set<string>();
 
 it("matches a linear prefix and intersection oracle through mixed history and subpixel measurements", () => {
   let seed = 90219;
@@ -63,7 +71,7 @@ it("matches a linear prefix and intersection oracle through mixed history and su
         layout.measure(id, height);
       }
     }
-    layout.update(490, rows, none);
+    layout.update(490, rows);
     let total = 0;
     const boxes = rows.map((row) => {
       const start = total;
@@ -96,25 +104,25 @@ it("keeps live heights on rename, rejects stale seeds, and forgets deletions acr
   const cache = new ThreadHeightCache().forThread({}, "thread");
   const layout = new VirtualListLayout(() => cache);
   const rows = [item("a"), item("b", 10, 0, true)];
-  layout.update(490, rows, none);
+  layout.update(490, rows);
   layout.measure("a", 30.5625);
   layout.measure("b", 204);
   layout.saveSettledWidth();
   expect(cache.read(490)?.has("b")).toBe(false);
   const reopen = new VirtualListLayout(() => cache);
-  reopen.update(490, rows, none);
+  reopen.update(490, rows);
   expect(reopen.total).toBe(40.5625);
-  reopen.update(490.01, rows, none);
+  reopen.update(490.01, rows);
   expect(reopen.total).toBe(40.5);
-  reopen.update(490, [item("a", 31, 1)], none);
+  reopen.update(490, [item("a", 31, 1)]);
   expect(reopen.total).toBe(31);
-  layout.update(490, [item("a", 90, 1)], new Set(["a"]));
+  layout.update(490, [item("a", 90, 1)]);
   expect(layout.total).toBe(30.5625);
   layout.measure("a", 30.6875);
   expect(layout.total).toBe(30.6875);
   layout.saveSettledWidth();
-  layout.update(700, [], none);
-  layout.update(490, rows, none);
+  layout.update(700, []);
+  layout.update(490, rows);
   expect(layout.total).toBe(40.5);
 });
 
@@ -127,7 +135,7 @@ it("bounds persisted measurements by session, thread, width and total entries", 
       cache.forThread(session, String(i)),
     );
     for (const width of [420, 490, 580]) {
-      layout.update(width, rows, none);
+      layout.update(width, rows);
       for (const { id } of rows) layout.measure(id, 20);
       layout.saveSettledWidth();
     }
@@ -145,4 +153,154 @@ it("bounds persisted measurements by session, thread, width and total entries", 
   }
   expect(total).toBe(2048);
   expect(cache.forThread({}, "8").read(580)).toBeUndefined();
+});
+
+it("retains measured disclosure heights at the same width, and only persists stable geometry", () => {
+  const cache = new ThreadHeightCache().forThread({}, "thread");
+  const layout = new VirtualListLayout(() => cache);
+  layout.update(500, [item("fold", 20, 0, true), item("body", 40)]);
+  layout.measure("fold", 780);
+  layout.measure("body", 70);
+  layout.update(500, [item("fold", 18, 1, true), item("body", 90)]);
+  expect(layout.total).toBe(850);
+  layout.saveSettledWidth();
+  expect([...(cache.read(500)?.keys() ?? [])]).toEqual(["body"]);
+  const other = new VirtualListLayout(() => cache);
+  other.update(500, [item("body", 40)]);
+  other.update(500, [], true);
+  other.update(500, [item("body", 40)]);
+  expect(other.total).toBe(70);
+  layout.update(500, []);
+  other.measure("body", 77);
+  other.saveSettledWidth();
+  expect(cache.read(500)?.has("body")).toBe(false);
+});
+
+it("invalidates same-width geometry across changes to the rendering environment", () => {
+  const cache = new ThreadHeightCache(),
+    session = {};
+  const open = () =>
+    new VirtualListLayout((env) => cache.forThread(session, "thread", env));
+  const layout = open();
+  layout.update(500, [item("a", 40)], false, "normal");
+  layout.measure("a", 95);
+  layout.saveSettledWidth();
+  layout.update(500, [item("a", 30)], false, "compact");
+  expect(layout.total).toBe(30);
+  layout.measure("a", 62);
+  layout.saveSettledWidth();
+  const reopened = open();
+  reopened.update(500, [item("a", 40)], false, "normal");
+  expect(reopened.total).toBe(95);
+  reopened.update(500, [item("a", 30)], false, "compact");
+  expect(reopened.total).toBe(62);
+});
+
+const row: ChannelMessage = {
+  id: "row",
+  authorId: "a",
+  channelId: "c",
+  createdAt: 1,
+  content: "text",
+  attachments: [],
+  reactions: [],
+  mentions: [],
+  participants: [],
+  replyCount: 0,
+};
+
+it("estimates expanded branches without their folded summary and galleries by visible square tracks", () => {
+  const item: ThreadItemShape = {
+    row,
+    continuation: false,
+    stackNext: false,
+    day: false,
+    unread: false,
+    summary: false,
+    depth: 0,
+    history: undefined,
+    openHistory: false,
+    children: [],
+  };
+  const height = (shape: ThreadItemShape) =>
+    estimateThreadItemHeight(shape, 580);
+  const expanded = { ...item, children: [item] };
+  expect(height({ ...expanded, summary: true })).toBe(height(expanded));
+  const gallery = (count: number) => ({
+    ...item,
+    row: {
+      ...row,
+      attachments: Array.from({ length: count }, (_, i) => ({
+        url: `image-${i}`,
+        kind: "image" as const,
+        dimensions: { width: 800, height: 80 },
+      })),
+    },
+  });
+  expect(height(gallery(5))).toBe(height(gallery(6)));
+  expect(height(gallery(5))).toBeGreaterThan(height(gallery(4)));
+  expect(estimateThreadItemHeight(gallery(6), 580, true)).toBe(
+    height(gallery(4)),
+  );
+  expect(volatileThreadItem(item)).toBe(false);
+  for (const content of [
+    { ...row, relayedFrom: { agent: "agent", verified: true } },
+    { ...row, huddle: { room: "room", state: "started" as const } },
+    { ...row, content: "```mermaid\ngraph TD\n```" },
+  ])
+    expect(volatileThreadItem({ ...item, row: content })).toBe(true);
+});
+
+it("reuses a saved row only while its orphan note, agent byline and request context still match", () => {
+  const root = { ...row, id: "root" };
+  const question = {
+    ...row,
+    id: "question",
+    replyParentId: "missing",
+    threadRootId: root.id,
+  };
+  const answer = {
+    ...row,
+    id: "answer",
+    authorId: "agent",
+    threadRootId: root.id,
+  };
+  const agents = new Set([answer.authorId]);
+  function items(replies: ChannelMessage[], seeking = false, label = "Owner") {
+    return threadReplyItems({
+      root,
+      tree: replyTree(replies, root.id),
+      requests: loadedHumanRequests([root, ...replies], agents),
+      seeking,
+      ownerLabels: new Map([[answer.authorId, label]]),
+      activity: undefined,
+      agents,
+      expanded: new Set(),
+      expandedActivity: new Set(),
+      boundary: null,
+      liveNeighbor: undefined,
+      name: (id) => id,
+      unread: () => false,
+    }).items.map((item) => ({ ...item, estimate: 40 }));
+  }
+  const cache = new ThreadHeightCache().forThread({}, root.id);
+  const open = (items: LayoutItem[]) => {
+    const layout = new VirtualListLayout(() => cache);
+    layout.update(500, items);
+    return layout;
+  };
+  const replies = [question, answer];
+  const initial = open(items(replies));
+  initial.measure(question.id, 90);
+  initial.measure(answer.id, 80);
+  initial.saveSettledWidth();
+  expect(open(items(replies)).total).toBe(170);
+  expect(open(items(replies, true)).start(1)).toBe(40);
+  expect(open(items(replies, false, "A much longer owner name")).total).toBe(
+    130,
+  );
+  expect(
+    open(items([{ ...question, content: "Updated request" }, answer])).total,
+  ).toBe(80);
+  expect(open(items([question])).total).toBe(40);
 });

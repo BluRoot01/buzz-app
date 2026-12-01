@@ -147,6 +147,32 @@ function activityStatus(
   return { retired, working, outcomes };
 }
 
+function authorsOf(list: readonly ChannelMessage[]) {
+  return new Set(
+    list
+      .filter((row) => row.audience === "agents" || row.agentEnvelope)
+      .map((row) => row.authorId),
+  );
+}
+
+export function loadedHumanRequests(
+  rows: readonly ChannelMessage[],
+  agents: ReadonlySet<string> | undefined,
+) {
+  const authors = authorsOf(rows);
+  return new Map(
+    rows
+      .filter(
+        (row) =>
+          agents &&
+          !row.membership &&
+          !authors.has(row.authorId) &&
+          !agents.has(row.authorId),
+      )
+      .map((row) => [row.id, row]),
+  );
+}
+
 /** Shared projection for timeline and thread; hosts own scrolling and disclosure state. */
 export function activityPresentation(
   rows: readonly ChannelMessage[],
@@ -156,7 +182,7 @@ export function activityPresentation(
   canAbsorbFailure: (failure: ChannelMessage) => boolean = () => true,
   /** The whole loaded conversation, when rows are one displayed level of it:
    * a signed claim may name a request loaded at another level. */
-  loaded: readonly ChannelMessage[] = rows,
+  humanRequests = loadedHumanRequests(rows, agents),
 ) {
   const following = new Map(
     rows.map((row, index) => [row.id, rows[index + 1]]),
@@ -172,12 +198,6 @@ export function activityPresentation(
   const representedAgents = new Map<string, string[]>();
   // Each request's latest public reply row per agent.
   const publicReplies = new Map<string, Map<string, string>>();
-  const authorsOf = (list: readonly ChannelMessage[]) =>
-    new Set(
-      list
-        .filter((row) => row.audience === "agents" || row.agentEnvelope)
-        .map((row) => row.authorId),
-    );
   const activityAuthors = authorsOf(rows);
   const isAgent = (row: ChannelMessage) =>
     activityAuthors.has(row.authorId) || agents?.has(row.authorId);
@@ -187,14 +207,6 @@ export function activityPresentation(
     !row.membership &&
     !!agents &&
     !agents.has(row.authorId);
-  // Indexed up front: a skewed clock can order a claim before its request.
-  // An author is an agent if loaded evidence anywhere shows it acting as one.
-  const loadedAuthors = loaded === rows ? activityAuthors : authorsOf(loaded);
-  const humanRequests = new Map(
-    loaded
-      .filter((row) => isRequest(row) && !loadedAuthors.has(row.authorId))
-      .map((row) => [row.id, row]),
-  );
   let request = rootId;
   for (const row of rows) {
     const isAgentRow = isAgent(row);

@@ -9,14 +9,14 @@ export type LayoutItem = Readonly<{
 type Height = {
   id: string;
   index: number;
-  estimate: number;
   height: number;
-  measured: boolean;
+  measuredSig: number | undefined;
+  version: number;
   sig: number;
   volatile: boolean;
 };
 type Seeds = Map<string, Pick<Height, "height" | "sig">>;
-type Widths = Map<number, Seeds>;
+type Widths = Map<string, Seeds>;
 
 function evictOldest<K, V>(map: Map<K, V>) {
   const first = map.keys().next();
@@ -25,30 +25,61 @@ function evictOldest<K, V>(map: Map<K, V>) {
 
 /** Measurements belong to one session, thread and exact list width. */
 export class ThreadHeightCache {
-  private sessions = new WeakMap<object, Map<string, Widths>>();
+  private sessions = new WeakMap<
+    object,
+    {
+      threads: Map<string, Widths>;
+      deleted: Map<string, number>;
+      generation: number;
+      oldest: number;
+    }
+  >();
 
-  forThread(session: object, id: string) {
-    const threads = this.sessions.get(session) ?? new Map<string, Widths>();
-    this.sessions.set(session, threads);
+  forThread(session: object, id: string, envKey = "") {
+    const state = this.sessions.get(session) ?? {
+      threads: new Map<string, Widths>(),
+      deleted: new Map<string, number>(),
+      generation: 0,
+      oldest: 0,
+    };
+    this.sessions.set(session, state);
+    const { threads, deleted } = state;
+    const bucket = (width: number) => `${envKey}/${width}`;
     return {
-      read: (width: number) => threads.get(id)?.get(width),
-      forget: (key: string) => {
-        for (const seeds of threads.get(id)?.values() ?? []) seeds.delete(key);
+      read: (width: number) => threads.get(id)?.get(bucket(width)),
+      version: () => state.generation,
+      forget: (keys: readonly string[]) => {
+        state.generation++;
+        for (const key of keys) {
+          for (const seeds of threads.get(id)?.values() ?? [])
+            seeds.delete(key);
+          deleted.delete(key);
+          deleted.set(key, state.generation);
+        }
+        // Layouts older than the bounded deletion history can no longer
+        // vouch for the identity of a reintroduced row.
+        while (deleted.size > 2048) {
+          state.oldest = deleted.values().next().value ?? state.generation;
+          evictOldest(deleted);
+        }
       },
       save: (width: number, entries: ReadonlyMap<string, Height>) => {
         if (width <= 0) return;
-        const widths = threads.get(id) ?? new Map<number, Seeds>();
-        const seeds: Seeds = widths.get(width) ?? new Map();
+        const widths = threads.get(id) ?? new Map<string, Seeds>();
+        const seeds: Seeds = widths.get(bucket(width)) ?? new Map();
         for (const [key, entry] of entries) {
-          if (entry.volatile || seeds.get(key)?.sig !== entry.sig)
+          if (entry.version < (deleted.get(key) ?? state.oldest)) continue;
+          if (entry.volatile) {
             seeds.delete(key);
-          if (!entry.measured || entry.volatile) continue;
+            continue;
+          }
+          if (entry.measuredSig !== entry.sig) continue;
           seeds.delete(key);
           seeds.set(key, { height: entry.height, sig: entry.sig });
         }
         while (seeds.size > 1000) evictOldest(seeds);
-        widths.delete(width);
-        widths.set(width, seeds);
+        widths.delete(bucket(width));
+        widths.set(bucket(width), seeds);
         if (widths.size > 2) evictOldest(widths);
         threads.delete(id);
         threads.set(id, widths);
@@ -72,49 +103,53 @@ export class VirtualListLayout {
   private offsets = new Float64Array(1);
   private dirtyFrom = 0;
   width = 0;
+  private envKey = "";
+  private cache: ReturnType<ThreadHeightCache["forThread"]> | undefined;
 
   constructor(
-    private getCache?: () =>
-      | ReturnType<ThreadHeightCache["forThread"]>
-      | undefined,
+    private getCache?: (
+      envKey: string,
+    ) => ReturnType<ThreadHeightCache["forThread"]> | undefined,
   ) {}
 
   update(
     width: number,
     items: readonly LayoutItem[],
-    mounted: ReadonlySet<string>,
+    preserveMissing = false,
+    envKey = "",
   ) {
-    const sameWidth = this.width === width;
-    const cache = this.getCache?.();
+    const sameWidth = this.width === width && this.envKey === envKey;
+    const cache = this.getCache?.(envKey);
+    this.cache = cache;
+    this.envKey = envKey;
     const seeds = cache?.read(width);
     const entries = new Map<string, Height>();
+    if (cache && !preserveMissing) {
+      const remaining = new Set(items.map((item) => item.id));
+      const deleted = [...this.entries.keys()].filter(
+        (id) => !remaining.has(id),
+      );
+      if (deleted.length) cache.forget(deleted);
+    }
+    const version = cache?.version() ?? 0;
     for (const [i, item] of items.entries()) {
       const { id, sig, volatile } = item;
       const old = sameWidth ? this.entries.get(id) : undefined;
       const seed = !volatile && seeds?.get(id);
-      const keep =
-        old &&
-        (mounted.has(id) || (!volatile && old.measured && old.sig === sig));
-      const height = keep
-        ? old.height
-        : seed && seed.sig === sig
-          ? seed.height
-          : item.estimate;
+      const keep = old?.measuredSig !== undefined;
+      const validSeed = seed && seed.sig === sig ? seed : undefined;
+      const height = keep ? old.height : (validSeed?.height ?? item.estimate);
       if (this.order[i]?.id !== id || old?.height !== height)
         this.dirtyFrom = Math.min(this.dirtyFrom, i);
       entries.set(id, {
         id,
         index: i,
-        estimate: item.estimate,
         sig,
         height,
-        measured: !!keep && old.measured && old.sig === sig,
+        measuredSig: keep ? old.measuredSig : validSeed?.sig,
+        version: this.entries.get(id)?.version ?? version,
         volatile,
       });
-    }
-    for (const key of this.entries.keys()) {
-      if (entries.has(key)) continue;
-      cache?.forget(key);
     }
     if (items.length + 1 > this.offsets.length) {
       const next = new Float64Array(
@@ -130,24 +165,16 @@ export class VirtualListLayout {
   }
 
   saveSettledWidth() {
-    this.getCache?.()?.save(this.width, this.entries);
+    this.cache?.save(this.width, this.entries);
   }
 
   measure(id: string, height: number) {
     const entry = this.entries.get(id);
     if (!entry || height < 0 || !Number.isFinite(height)) return;
-    entry.measured = true;
+    entry.measuredSig = entry.sig;
     if (height === entry.height) return;
     entry.height = height;
     this.dirtyFrom = Math.min(this.dirtyFrom, entry.index);
-  }
-
-  unmount(id: string) {
-    const entry = this.entries.get(id);
-    if (entry?.volatile) {
-      this.measure(id, entry.estimate);
-      entry.measured = false;
-    }
   }
 
   indexOf(id: string) {

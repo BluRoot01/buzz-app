@@ -24,7 +24,7 @@ export function watchThreadPins(
     else playing.delete(event.target);
     refresh();
   };
-  for (const event of ["play", "pause", "ended"])
+  for (const event of ["play", "pause", "ended", "emptied"])
     pane.addEventListener(event, playback, { signal, capture: true });
   document.addEventListener("selectionchange", refresh, { signal });
   pane.addEventListener("focusin", refresh, { signal });
@@ -40,28 +40,37 @@ export function watchThreadPins(
     const focused = index(document.activeElement);
     if (focused !== undefined) pins.add(focused);
     for (const media of playing) {
-      if (!pane.contains(media)) playing.delete(media);
+      if (!pane.contains(media) || media.paused || media.ended) {
+        playing.delete(media);
+        continue;
+      }
       const i = index(media);
       if (i !== undefined) pins.add(i);
     }
     const selection = document.getSelection();
     if (layout.count && selection?.rangeCount && !selection.isCollapsed) {
       const range = selection.getRangeAt(0);
-      if (range.intersectsNode(list)) {
-        // Selecting complete items puts the endpoints on the ol itself.
-        const start =
-          range.startContainer === list
-            ? list.childNodes.item(range.startOffset)
-            : range.startContainer;
-        const end =
-          range.endContainer === list
-            ? list.childNodes.item(range.endOffset - 1)
-            : range.endContainer;
-        const first = index(start) ?? 0;
-        const last = index(end) ?? layout.count - 1;
-        for (let i = Math.min(first, last); i <= Math.max(first, last); i++)
-          pins.add(i);
-      }
+      if (
+        !range.intersectsNode(list) ||
+        (range.endContainer === list && range.endOffset === 0) ||
+        (range.startContainer === list &&
+          range.startOffset >= list.childNodes.length)
+      )
+        return pins;
+      const endpoint = (node: Node, offset: number, start: boolean) => {
+        if (node === list)
+          node = list.childNodes.item(start ? offset : offset - 1);
+        const owner = index(node);
+        if (owner !== undefined) return owner;
+        const position = list.compareDocumentPosition(node);
+        if (position & Node.DOCUMENT_POSITION_PRECEDING) return start ? 0 : -1;
+        if (position & Node.DOCUMENT_POSITION_FOLLOWING)
+          return start ? layout.count : layout.count - 1;
+        return start ? layout.count : -1;
+      };
+      const first = endpoint(range.startContainer, range.startOffset, true);
+      const last = endpoint(range.endContainer, range.endOffset, false);
+      for (let i = first; i <= last; i++) pins.add(i);
     }
     return pins;
   };
@@ -72,7 +81,7 @@ export function watchThreadPins(
 export function watchThreadMotion(
   pane: HTMLElement,
   input: () => void,
-  settle: () => void,
+  settle: (generation: number) => void,
   signal: AbortSignal,
 ) {
   let wheel = 0,
@@ -80,12 +89,13 @@ export function watchThreadMotion(
     timer = 0,
     raf = 0,
     touches = 0,
-    pending = false;
+    pending = false,
+    generation = 0;
   const pointers = new Set<number>();
   const delay = () => {
     const edge =
       pane.scrollTop <= 0 ||
-      pane.scrollTop >= pane.scrollHeight - pane.clientHeight;
+      pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1;
     const deadline = Math.max(wheel, offset) + 150;
     return (
       (edge ? Math.min(deadline, offset + 500) : deadline) - performance.now()
@@ -100,12 +110,19 @@ export function watchThreadMotion(
         if (delay() > 0 || pointers.size || touches) return check();
         raf = requestAnimationFrame(() => {
           const before = pane.scrollTop;
+          const started = generation;
           raf = requestAnimationFrame(() => {
             raf = 0;
             if (pane.scrollTop !== before) offset = performance.now();
-            if (delay() > 0 || pointers.size || touches) return check();
+            if (
+              started !== generation ||
+              delay() > 0 ||
+              pointers.size ||
+              touches
+            )
+              return check();
             pending = false;
-            settle();
+            settle(started);
           });
         });
       },
@@ -125,6 +142,7 @@ export function watchThreadMotion(
   pane.addEventListener(
     "pointerdown",
     (e) => {
+      if (e.button !== 0) return;
       pointers.add(e.pointerId);
       input();
     },
@@ -136,6 +154,19 @@ export function watchThreadMotion(
   };
   window.addEventListener("pointerup", release, options);
   window.addEventListener("pointercancel", release, options);
+  const clearPointers = () => {
+    pointers.clear();
+    check();
+  };
+  for (const event of ["blur", "contextmenu", "dragstart"])
+    window.addEventListener(event, clearPointers, options);
+  window.addEventListener(
+    "pointermove",
+    (e) => {
+      if (!e.buttons) clearPointers();
+    },
+    options,
+  );
   const touch = (e: TouchEvent) => {
     touches = e.touches?.length ?? 0;
     if (touches || e.type === "touchmove") input();
@@ -156,7 +187,8 @@ export function watchThreadMotion(
     },
     { once: true },
   );
-  return () => {
+  return (intent: number) => {
+    generation = intent;
     offset = performance.now();
     pending = true;
     check();

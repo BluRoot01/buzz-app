@@ -251,7 +251,10 @@ function messagesHarness(
     },
   );
   HTMLElement.prototype.scrollIntoView = vi.fn();
-  HTMLElement.prototype.scrollTo = vi.fn();
+  HTMLElement.prototype.scrollTo = function (options) {
+    if (typeof options === "object" && options.top !== undefined)
+      this.scrollTop = options.top;
+  };
   // Controlled dimensions exercise positioning policy, not browser layout.
   // Install before mount so the first real layout effect sees the same geometry.
   let height = 4000,
@@ -1821,9 +1824,104 @@ it.each([false, true])(
   },
 );
 
+it("selects the newest unmounted reply and steps from a pinned selection across a sparse window", () => {
+  const h = messagesHarness();
+  h.snapshot.replies = Array.from({ length: 180 }, (_, i) => ({
+    ...row,
+    id: `reply-${i}`,
+    content: `reply ${i}`,
+    threadRootId: row.id,
+    createdAt: i + 1,
+  }));
+  h.resize(20000);
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return (
+        100 +
+        (parseFloat(
+          this.querySelector<HTMLElement>("[data-total-top-level]")?.style
+            .height ?? "",
+        ) || 0)
+      );
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      const port = this.closest<HTMLElement>("[data-message-scroller]");
+      if (this === port) return new DOMRect(0, 0, 500, 600);
+      const owner = this.closest<HTMLElement>("[data-owner]");
+      const at = owner
+        ? 100 + parseFloat(owner.style.top || "0")
+        : this.tagName === "OL"
+          ? 100
+          : 0;
+      return new DOMRect(0, at - (port?.scrollTop ?? 0), 500, 40);
+    },
+  );
+  h.render();
+  h.scroll(0);
+  const mounted = (id: string) =>
+    h.element.querySelector(`[data-message-id="${id}"]`);
+  expect(mounted("reply-179")).toBeNull();
+  act(() => {
+    expect(selectNewestMessage(h.element)).toBe(true);
+  });
+  expect(mounted("reply-179")).toHaveFocus();
+  h.scroll(0);
+  expect(mounted("reply-178")).toBeNull();
+  fireEvent.keyDown(
+    screen.getByText("reply 179").closest("article") ?? h.element,
+    { key: "ArrowUp" },
+  );
+  expect(mounted("reply-178")).toHaveFocus();
+  fireEvent.keyDown(
+    screen.getByText("reply 178").closest("article") ?? h.element,
+    { key: "ArrowDown" },
+  );
+  expect(mounted("reply-179")).toHaveFocus();
+});
+
+function mockTallSendTail(nested = false) {
+  // A 600px setup notice fills the bottom viewport after the reply arrives.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      const pane = this.closest<HTMLElement>("[data-message-scroller]");
+      const top = pane?.scrollTop ?? 0;
+      if (this.hasAttribute("data-message-scroller"))
+        return new DOMRect(0, 0, 500, 600);
+      if (this.hasAttribute("data-thread-tail"))
+        return new DOMRect(0, 4200 - top, 500, 600);
+      if (
+        nested &&
+        (this.tagName === "OL" ||
+          this.dataset.owner === "parent" ||
+          this.dataset.messageId === "parent")
+      ) {
+        const expanded = this.querySelector('[data-message-id="own-reply"]');
+        return new DOMRect(0, 3300 - top, 500, expanded ? 900 : 100);
+      }
+      if (
+        this.dataset.messageId === "own-reply" ||
+        this.hasAttribute("data-owner") ||
+        this.tagName === "OL"
+      )
+        return new DOMRect(0, 4100 - top, 500, 100);
+      return new DOMRect(0, -top, 500, 160);
+    },
+  );
+}
+
+function expectSentReplyInViewport(pane: HTMLElement, reply: HTMLElement) {
+  const box = reply.getBoundingClientRect();
+  const viewport = pane.getBoundingClientRect();
+  expect(box.bottom).toBeGreaterThan(viewport.top);
+  expect(box.top).toBeLessThan(viewport.bottom);
+}
+
 it("uses the resolved root with the shared composer and reveals an own send even while reading above", () => {
   const h = messagesHarness();
   h.snapshot.root = { ...row, id: "resolved-root" };
+  mockTallSendTail();
   h.render();
   expect(screen.getByRole("region", { name: "Composer" })).toHaveAttribute(
     "data-root",
@@ -1842,10 +1940,10 @@ it("uses the resolved root with the shared composer and reveals an own send even
   h.snapshot.replies = [{ ...row, id: "own-reply", content: "own reply" }];
   h.resize(4800);
   h.render();
-  expect(h.element.scrollTop).toBe(4200);
   const reply = screen.getByText("own reply").closest("article");
   expect(reply).toHaveAttribute("data-scope", "scope");
-  expect(h.element).toHaveAttribute("data-scroll-mode", "following");
+  if (!reply) throw new Error("Missing sent reply");
+  expectSentReplyInViewport(h.element, reply);
   fireEvent.click(screen.getByRole("button", { name: "Retry own-reply" }));
   expect(h.session.messages.retry).toHaveBeenCalledWith("own-reply");
   h.snapshot.root = undefined;
@@ -1854,6 +1952,7 @@ it("uses the resolved root with the shared composer and reveals an own send even
 });
 it("does not count an own nested reply sent while reading above as a new message", () => {
   const h = messagesHarness();
+  mockTallSendTail(true);
   const parent = {
     ...row,
     id: "parent",
@@ -1863,7 +1962,7 @@ it("does not count an own nested reply sent while reading above as a new message
   };
   h.snapshot.replies = [parent];
   h.render();
-  h.scroll(500);
+  h.scroll(3150);
   fireEvent.click(screen.getByRole("button", { name: "Reply to parent" }));
   fireEvent.click(screen.getByRole("button", { name: "Send fixture reply" }));
   const own = {
@@ -1877,8 +1976,9 @@ it("does not count an own nested reply sent while reading above as a new message
   h.snapshot.replies = [parent, own];
   h.resize(4800);
   h.render();
-  expect(h.element.scrollTop).toBe(500);
-  expect(screen.getByText("own reply")).toBeVisible();
+  const reply = screen.getByText("own reply").closest("article");
+  if (!reply) throw new Error("Missing nested sent reply");
+  expectSentReplyInViewport(h.element, reply);
   expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
   h.snapshot.replies = [
     parent,

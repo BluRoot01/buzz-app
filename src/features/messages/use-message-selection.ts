@@ -5,7 +5,10 @@ import type { RelaySession } from "../relay/session";
 import { useMessageEditScope } from "./MessageEditScope";
 import { useMessageKeyActions } from "./MessageManagement";
 import type { ComposerInputElement } from "./composer-dom";
-import { registerMessageList } from "./message-selection";
+import {
+  registerMessageList,
+  type VirtualMessageNavigation,
+} from "./message-selection";
 import { lastEditableMessage } from "./useMessageEdit";
 
 /** Makes a rendered message list keyboard-selectable within its edit scope. */
@@ -15,6 +18,7 @@ export function useMessageSelection(
   session: RelaySession,
   conversationId: string | undefined,
   scrollNearest?: (row: HTMLElement) => void,
+  virtual?: VirtualMessageNavigation,
 ) {
   const editScope = useMessageEditScope();
   const actions = useMessageKeyActions(session);
@@ -41,6 +45,7 @@ export function useMessageSelection(
     const unregister = registerMessageList(element, {
       scope: session.scope,
       scrollNearest,
+      virtual,
       row: (id) =>
         latest.current.rows.find((row) => row.id === id && !row.membership),
       newest: () =>
@@ -67,13 +72,14 @@ export function useMessageSelection(
       unregister();
       if (editScope?.list.current === element) editScope.list.current = null;
     };
-  }, [list, editScope, session, conversationId, scrollNearest]);
+  }, [list, editScope, session, conversationId, scrollNearest, virtual]);
 }
 
 /** For lists that render their own edit scope provider. */
 export function MessageSelection(props: {
   list: RefObject<HTMLElement | null>;
   rows: readonly ChannelMessage[];
+  virtual?: VirtualMessageNavigation;
   scrollNearest?: (row: HTMLElement) => void;
   session: RelaySession;
   conversationId: string | undefined;
@@ -84,6 +90,7 @@ export function MessageSelection(props: {
     props.session,
     props.conversationId,
     props.scrollNearest,
+    props.virtual,
   );
   return null;
 }

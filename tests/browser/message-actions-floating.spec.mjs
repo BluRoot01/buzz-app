@@ -581,6 +581,63 @@ test("thread actions and growing reactions paint beyond the scroller without mov
   await expect(actions).toHaveCSS("backdrop-filter", "none");
 });
 
+test("a thread reply keeps its report dialog across a distant scroll and releases the row after dismissal", async ({
+  page,
+  app,
+}) => {
+  const root = app.histories
+    .get("primary/alpha")
+    .find((event) => event.content === "Thread root 0");
+  await open(page, app);
+  const replies = Array.from({ length: 42 }, (_, i) =>
+    app.append(
+      "primary",
+      "alpha",
+      `Reportable reply ${i}\n\nSecond paragraph\n\nThird paragraph`,
+      false,
+      false,
+      root.id,
+    ),
+  );
+  await page
+    .locator(`[data-channel-timeline] [data-message-id="${root.id}"]`)
+    .getByRole("button", { name: /^View thread:/ })
+    .click();
+  const pane = page.getByRole("region", {
+    name: "Thread messages",
+    includeHidden: true,
+  });
+  const reply = pane.locator(`[data-message-id="${replies.at(-1).id}"]`);
+  const neighbor = pane.locator(`[data-message-id="${replies.at(-2).id}"]`);
+  await expect(pane.locator("[data-total-top-level]")).toHaveAttribute(
+    "data-total-top-level",
+    /[1-9]\d+/,
+  );
+  await pane.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(reply).toBeInViewport();
+  await hoverMessage(reply);
+  await actionsFor(reply)
+    .getByRole("button", { name: "More message actions" })
+    .click();
+  await page.getByRole("menuitem", { name: "Report", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Report message" });
+  await expect(dialog).toBeVisible();
+  await pane.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(neighbor).toHaveCount(0);
+  await expect(reply).toHaveCount(1);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await pane.focus();
+  await pane.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(reply).toHaveCount(0);
+});
+
 // Browser-only: the sticky thread header, native top-layer toolbar and emoji
 // picker share viewport geometry that a DOM test cannot exercise. Before this
 // regression, the first thread message hid its actions above that header.

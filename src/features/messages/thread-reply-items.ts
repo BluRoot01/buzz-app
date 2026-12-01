@@ -1,7 +1,9 @@
+import { compareMessages } from "../relay/message-order";
 import type { ChannelMessage } from "../relay/contracts";
 import { rowProfileIds } from "../relay/membership";
 import {
   activityPresentation,
+  type loadedHumanRequests,
   type ActivityPresentation,
 } from "./activity-presentation";
 import { relayedRuns, type RelayedRun } from "./activity-groups";
@@ -20,6 +22,7 @@ export type ThreadReplyItem = Omit<ThreadItemShape, "children"> & {
   id: string;
   unreadCount: number;
   sig: number;
+  orphanNote: boolean;
   volatile: boolean;
   group: ActivityPresentation | RelayedRun | undefined;
   presentation: ReturnType<typeof activityPresentation>;
@@ -32,7 +35,9 @@ export type ThreadReplyItem = Omit<ThreadItemShape, "children"> & {
 export function threadReplyItems(options: {
   root: ChannelMessage | undefined;
   tree: ReturnType<typeof replyTree>;
-  rows: readonly ChannelMessage[];
+  requests: ReturnType<typeof loadedHumanRequests>;
+  seeking: boolean;
+  ownerLabels: ReadonlyMap<string, string>;
   activity: Parameters<typeof activityPresentation>[1];
   agents: Parameters<typeof activityPresentation>[2];
   expanded: ReadonlySet<string>;
@@ -44,6 +49,14 @@ export function threadReplyItems(options: {
 }) {
   const { root, tree, expanded, boundary } = options;
   const ownerOf = new Map<string, string>();
+  const displayed: string[] = [];
+  let newest: ChannelMessage | undefined;
+  function selectable(row: ChannelMessage) {
+    if (row.membership) return;
+    displayed.push(row.id);
+    if (!newest || compareMessages(row, newest) > 0) newest = row;
+  }
+  if (root) selectable(root);
   let previous = root;
   let previousParent: string | undefined;
   let previousDay = root && new Date(root.createdAt * 1000).toDateString();
@@ -61,7 +74,7 @@ export function threadReplyItems(options: {
       options.agents,
       parent ?? root?.id,
       (failure) => !tree.children.get(failure.id)?.length,
-      options.rows,
+      options.requests,
     );
     const groups = [
       ...presentation.groups,
@@ -96,6 +109,12 @@ export function threadReplyItems(options: {
       previousDay = day;
       previous = replies?.length && !expanded.has(row.id) ? undefined : row;
       previousParent = parent;
+      const openHistory = !!group?.ids.some((id) =>
+        options.expandedActivity.has(id),
+      );
+      if (!group) selectable(row);
+      else if (openHistory)
+        for (const entry of history ?? []) selectable(entry);
       const children =
         replies && expanded.has(row.id)
           ? project(row.id, owner ?? row.id, depth + 1)
@@ -107,9 +126,7 @@ export function threadReplyItems(options: {
         day: startsDay,
         children,
         history,
-        openHistory: !!group?.ids.some((id) =>
-          options.expandedActivity.has(id),
-        ),
+        openHistory,
         summary: !!replies?.length,
         unread:
           !parent &&
@@ -126,12 +143,26 @@ export function threadReplyItems(options: {
       const activity = presentation.byRow.get(row.id);
       for (const agent of presentation.representedAgents.get(row.id) ?? [])
         names.add(agent);
+      const orphanNote = !!(
+        !parent &&
+        root &&
+        !options.seeking &&
+        row.replyParentId &&
+        row.replyParentId !== root.id &&
+        !requestRows.has(row.replyParentId)
+      );
+      const request = presentation.replyRequests.get(row.id);
+      const stoppedRequest = request && requestRows.get(request);
       const sig = computeOwnerSig(
         shape,
         [
           replies?.length,
           unreadCount,
           activity,
+          orphanNote,
+          presentation.repliedAgents.get(row.id),
+          stoppedRequest,
+          !continuation && options.ownerLabels.get(row.authorId),
           ...[...names].map(options.name),
         ],
         children.map((child) => child.sig),
@@ -140,6 +171,7 @@ export function threadReplyItems(options: {
         ...shape,
         id: row.id,
         unreadCount,
+        orphanNote,
         sig,
         volatile:
           !!activity ||
@@ -155,5 +187,5 @@ export function threadReplyItems(options: {
   const items = project();
   for (const [child, parent] of tree.parents)
     if (!ownerOf.has(child)) ownerOf.set(child, ownerOf.get(parent) ?? parent);
-  return { items, ownerOf };
+  return { items, ownerOf, displayed, newest: newest?.id };
 }

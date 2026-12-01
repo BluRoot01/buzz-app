@@ -1185,7 +1185,8 @@ html[data-keyboard-navigation] .attachmentImage:focus-visible {
 }
 /* Measure loaded rows without painting a scroll position we will replace,
    then fade them in once positioned. */
-.threadHistory > [data-thread-rows] {
+.threadHistory > [data-thread-rows],
+.threadHistory [data-thread-tail-content] {
   width: min(100%, var(--timeline-measure));
   margin-inline: auto;
   transition: opacity var(--duration-state) var(--easing-state);
@@ -1194,7 +1195,8 @@ html[data-keyboard-navigation] .attachmentImage:focus-visible {
      jump control and composer stay outside it and keep their order. */
   isolation: isolate;
 }
-.threadHistory[data-positioning] > [data-thread-rows] {
+.threadHistory[data-positioning] > [data-thread-rows],
+.threadHistory[data-positioning] [data-thread-tail-content] {
   opacity: 0;
 }
 /* Fills whichever message area is waiting. A thread draws nothing in it; a
@@ -1211,7 +1213,7 @@ html[data-keyboard-navigation] .attachmentImage:focus-visible {
   animation: thread-loading-in var(--duration-state) var(--easing-enter)
     var(--duration-state) both;
 }
-.threadHistory > .threadLoading {
+.threadHistory [data-thread-tail] > .threadLoading {
   position: absolute;
   inset: 0;
 }

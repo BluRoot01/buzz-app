@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { solveScrollTransition } from "./solve-scroll-transition";
 import { ThreadScrollController } from "./thread-scroll-controller";
-import { VirtualListLayout } from "./virtual-list-layout";
+import { ThreadHeightCache, VirtualListLayout } from "./virtual-list-layout";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -13,7 +14,13 @@ afterEach(() => {
 
 /** The fake browser owns legal offsets and border boxes. Row content moves
  * with its actual inline top, so missing or double corrections are visible. */
-function fixture() {
+function fixture(
+  options: {
+    positioningPins?: string[];
+    deferScrollCorrection?: boolean;
+    layout?: VirtualListLayout;
+  } = {},
+) {
   let viewport = 500,
     width = 500,
     tailHeight = 0,
@@ -29,7 +36,7 @@ function fixture() {
   Object.defineProperties(pane, {
     clientHeight: { get: () => viewport },
     clientWidth: { get: () => width },
-    scrollHeight: { get: height },
+    scrollHeight: { get: () => Math.round(height()) },
     scrollTop: {
       get: () => (top = Math.max(0, Math.min(top, height() - viewport))),
       set: (value) => {
@@ -59,7 +66,9 @@ function fixture() {
     },
   );
   vi.stubGlobal("matchMedia", () => ({ matches: reduced }));
-  const controller = new ThreadScrollController(new VirtualListLayout());
+  const controller = new ThreadScrollController(
+    options.layout ?? new VirtualListLayout(),
+  );
   const detach = controller.attach(pane, list, header, tail);
   const sizes = new Map<string, number>();
   const add = (id: string, before: Element | null = null) => {
@@ -87,21 +96,16 @@ function fixture() {
     if (!el) throw new Error(`Missing fixture row ${i}`);
     return el;
   };
-  const commit = () => {
-    const ids = Array.from(
-      list.children,
-      (el) => el.getAttribute("data-owner") ?? "",
-    );
-    controller.commit(
-      {
-        atWidth: () =>
-          ids.map((id) => ({ id, estimate: 40, volatile: false, sig: 0 })),
-        ownerOf: new Map(ids.map((id) => [id, id])),
-      },
-      [],
-      true,
-    );
-  };
+  const ids = nodes.map((_, i) => String(i));
+  const makeModel = () => ({
+    atWidth: () =>
+      ids.map((id) => ({ id, estimate: 40, volatile: false, sig: 0 })),
+    ownerOf: new Map(ids.map((id) => [id, id])),
+    deferScrollCorrection: options.deferScrollCorrection ?? true,
+  });
+  let model = makeModel();
+  const commit = (active = true) =>
+    controller.commit(model, options.positioningPins ?? [], active);
   const resize = (i: number, value: number) => {
     sizes.set(String(i), value);
     deliver([
@@ -130,11 +134,15 @@ function fixture() {
     });
     if (options.behavior !== "smooth") pane.scrollTop = options.top;
   });
+  if (options.positioningPins) pane.setAttribute("data-positioning", "");
   commit();
-  controller.followLatest();
+  if (!options.positioningPins) controller.followLatest();
+  scrolls.length = 0;
   return {
     pane,
     list,
+    header,
+    footer: tail,
     node,
     controller,
     resize,
@@ -142,8 +150,15 @@ function fixture() {
     scrolls,
     commit,
     detach,
-    prepend: () => {
+    mountOnly: (...indices: number[]) => {
+      list.replaceChildren(...indices.map(node));
+      commit();
+    },
+    prepend: (size = 40) => {
+      ids.unshift("older");
       add("older", list.firstElementChild);
+      sizes.set("older", size);
+      model = makeModel();
       commit();
     },
     tail: (n: number) => {
@@ -200,9 +215,9 @@ it.each([35, -25])(
     h.scroll(2000);
     h.resize(0, 40 + delta);
     expect(h.controller.scrollShift).toBe(delta);
-    h.scroll(100 + Math.abs(delta) + 95);
+    h.scroll(100 + Math.max(0, -delta) + 95);
     expect(h.controller.scrollShift).toBe(0);
-    expect(h.pane.scrollTop).toBe(100 + Math.abs(delta) + 95 + delta);
+    expect(h.pane.scrollTop).toBe(100 + Math.max(0, -delta) + 95 + delta);
     h.scroll(180);
     h.resize(0, 40);
     expect(h.controller.scrollShift).toBe(0);
@@ -276,7 +291,12 @@ it("preserves a fitting unread divider when late setup expands the fixed tail", 
   const line = h.node(175).firstElementChild as HTMLElement;
   line.setAttribute("data-new-messages-boundary", "");
   h.controller.placeUnread(line);
+  expect(h.controller.mode).toBe("reading");
+  vi.advanceTimersToNextFrame();
   expect(h.controller.mode).toBe("following");
+  h.pane.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1 }));
+  window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1 }));
+  vi.advanceTimersByTime(220);
   const before = line.getBoundingClientRect().top;
   h.tail(360);
   expect(h.controller.mode).toBe("reading");
@@ -306,6 +326,8 @@ it("mounts the landing runway before teleport, animates the final 1.5 viewports,
     }
   });
   h.controller.jumpToLatest();
+  expect(h.scrolls).toHaveLength(0);
+  vi.advanceTimersToNextFrame();
   expect(h.scrolls.map((s) => [s.behavior, s.top])).toEqual([
     ["instant", h.max() - 750],
     ["smooth", h.max()],
@@ -325,7 +347,8 @@ it("mounts the landing runway before teleport, animates the final 1.5 viewports,
 });
 
 it("freezes the last mounted window and its sizes while either viewport dimension is zero", () => {
-  const h = fixture();
+  const cache = new ThreadHeightCache().forThread({}, "thread");
+  const h = fixture({ layout: new VirtualListLayout(() => cache) });
   h.scroll(1200);
   const before = h.controller.getSnapshot();
   for (const [w, v] of [
@@ -336,10 +359,14 @@ it("freezes the last mounted window and its sizes while either viewport dimensio
     h.resize(5, 0);
     expect(h.controller.getSnapshot()).toBe(before);
   }
-  h.resize(5, 40);
+  expect(cache.read(500)?.get("5")?.height).toBe(40);
+  h.resize(5, 145);
   h.hide(500, 500);
-  expect(h.controller.getSnapshot().height).toBe(before.height);
+  vi.advanceTimersByTime(240);
+  expect(h.controller.getSnapshot().height).toBe(before.height + 105);
+  h.resize(5, 151);
   h.detach();
+  expect(cache.read(500)?.get("5")?.height).toBe(151);
 });
 
 it("adds focus, all playing media, and the contiguous native selection to the buffered window", () => {
@@ -350,6 +377,7 @@ it("adds focus, all playing media, and the contiguous native selection to the bu
   button.focus();
   const players = [11, 24].map((index, i) => {
     const player = document.createElement(i ? "video" : "audio");
+    Object.defineProperty(player, "paused", { value: false });
     h.node(index).append(player);
     player.dispatchEvent(new Event("play"));
     return player;
@@ -366,9 +394,296 @@ it("adds focus, all playing media, and the contiguous native selection to the bu
       .rows.map((r) => Number(r.id))
       .filter((i) => i < 100);
   expect(mounted()).toEqual([7, 11, 24, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
-  players[0]?.dispatchEvent(new Event("pause"));
+  players[0]?.dispatchEvent(new Event("emptied"));
   document.getSelection()?.removeAllRanges();
   document.dispatchEvent(new Event("selectionchange"));
   expect(mounted()).toEqual([7, 24]);
+  h.detach();
+});
+
+it("holds the dragged-to owner across a sparse mount, then records the visible nested reply", () => {
+  const h = fixture();
+  h.mountOnly(0, 1, 169, 170, 171);
+  h.scroll(4104);
+  expect(h.controller.place).toMatchObject({ id: "100", top: -4 });
+  const nested = h.node(100).firstElementChild as HTMLElement;
+  nested.dataset.messageId = 'message"]';
+  h.mountOnly(0, 100, 101, 170);
+  expect(h.controller.place).toMatchObject({ id: 'message"]', top: -4 });
+  // Back can precede delivery of the reflow that moved the old landmark away.
+  const bounds = nested.getBoundingClientRect;
+  nested.getBoundingClientRect = () => new DOMRect(0, -5100, 100, 40);
+  expect(h.controller.place?.id).toBe("101");
+  nested.getBoundingClientRect = bounds;
+  nested.hidden = true;
+  h.mountOnly(0, 100, 170);
+  h.scroll(4105);
+  expect(h.controller.place).toMatchObject({ id: "100", top: -5 });
+  h.detach();
+});
+
+it("keeps a wheel destination when a range commit precedes the native scroll event", () => {
+  const h = fixture();
+  h.mountOnly(0, 1, 2);
+  h.controller.placeRow(h.node(0).firstElementChild as HTMLElement, 0);
+  h.pane.scrollTop = 4104;
+  h.pane.dispatchEvent(new WheelEvent("wheel", { deltaY: 4004 }));
+  h.commit();
+  h.mountOnly(0, 100, 101);
+  h.pane.dispatchEvent(new Event("scroll"));
+  expect(h.pane.scrollTop).toBe(4104);
+  expect(h.controller.place).toMatchObject({ id: "100", top: -4 });
+  h.detach();
+});
+
+it("compares physical readbacks when the rounded maximum grows one pixel after a shrink clamp", () => {
+  const h = fixture();
+  h.tail(100);
+  h.scroll(6802);
+  h.tail(0.25);
+  expect(h.pane.scrollTop).toBe(6800.25);
+  h.tail(1.25);
+  h.pane.dispatchEvent(new Event("scroll"));
+  expect(h.controller.mode).toBe("reading");
+  h.scroll(6801);
+  expect(h.controller.mode).toBe("following");
+  h.detach();
+});
+
+it("accumulates forty quarter-pixel upstream resizes at idle", () => {
+  const h = fixture();
+  h.scroll(2100);
+  vi.advanceTimersByTime(220);
+  for (let i = 1; i <= 40; i++) h.resize(0, 40 + i / 4);
+  expect(h.pane.scrollTop).toBe(2110);
+  expect(h.node(50).getBoundingClientRect().top).toBe(0);
+  h.detach();
+});
+
+it("defers a 2500px prepend until the physical header edge and pages against the natural offset", () => {
+  const h = fixture();
+  h.scroll(1500);
+  h.prepend(2500);
+  expect(h.controller.scrollShift).toBe(2500);
+  expect(h.controller.naturalScrollTop).toBe(4000);
+  expect(h.controller.naturalMaxScroll).toBe(9300);
+  h.scroll(197);
+  expect(h.controller.scrollShift).toBe(2500);
+  h.scroll(195);
+  expect(h.controller.scrollShift).toBe(0);
+  expect(h.pane.scrollTop).toBe(2695);
+  h.detach();
+});
+
+it("releases a hidden reader's settled shift on reveal", () => {
+  const h = fixture();
+  h.scroll(1500);
+  h.prepend();
+  h.hide(500, 0);
+  vi.advanceTimersByTime(240);
+  h.hide(500, 500);
+  expect(h.pane.scrollTop).toBe(1540);
+  expect(h.controller.scrollShift).toBe(0);
+  h.detach();
+});
+
+it("keeps following when typing appears long after the opening divider scrolled away", () => {
+  const h = fixture();
+  const line = h.node(175).firstElementChild as HTMLElement;
+  line.setAttribute("data-new-messages-boundary", "");
+  h.controller.placeUnread(line);
+  vi.advanceTimersToNextFrame();
+  h.resize(179, 1040);
+  expect(line.getBoundingClientRect().bottom).toBeLessThan(0);
+  h.tail(180);
+  expect(h.controller.following).toBe(true);
+  expect(h.pane.scrollTop).toBe(h.max());
+  h.detach();
+});
+
+it.each(["blur", "contextmenu", "dragstart", "pointermove", "secondary"])(
+  "settles after a lost pointer (%s)",
+  (event) => {
+    const h = fixture();
+    h.scroll(1500);
+    h.pane.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        button: event === "secondary" ? 2 : 0,
+        pointerId: 3,
+      }),
+    );
+    h.prepend();
+    if (event !== "secondary")
+      window.dispatchEvent(new PointerEvent(event, { buttons: 0 }));
+    vi.advanceTimersByTime(240);
+    expect(h.controller.scrollShift).toBe(0);
+    h.detach();
+  },
+);
+
+it.each(["header", "tail"])(
+  "does not pin the entire list when a %s selection just touches its boundary",
+  (side) => {
+    const h = fixture();
+    const outside = side === "header" ? h.header : h.footer;
+    outside.textContent = "selected";
+    const range = document.createRange();
+    if (side === "header") {
+      range.setStart(outside, 0);
+      range.setEnd(h.list, 0);
+    } else {
+      range.setStart(h.list, h.list.childNodes.length);
+      range.setEnd(outside, 1);
+    }
+    document.getSelection()?.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(h.controller.getSnapshot().rows.length).toBeLessThan(50);
+    h.detach();
+  },
+);
+
+it("cancels a staged jump on reader input before its teleport frame", () => {
+  const h = fixture();
+  h.scroll(250);
+  h.controller.jumpToLatest();
+  h.pane.dispatchEvent(new WheelEvent("wheel", { deltaY: -5 }));
+  vi.advanceTimersByTime(300);
+  expect(h.pane.scrollTop).toBe(250);
+  expect(h.controller.mode).toBe("reading");
+  expect(h.scrolls.some((scroll) => scroll.behavior === "smooth")).toBe(false);
+  h.detach();
+});
+
+it("restores following with an instant pin when the inactive pane lost its offset", () => {
+  const h = fixture();
+  h.commit(false);
+  h.pane.scrollTop = 0;
+  h.commit();
+  expect(h.scrolls.at(-1)).toMatchObject({ behavior: "instant", top: h.max() });
+  expect(h.controller.following).toBe(true);
+  h.detach();
+});
+
+it("nearest releases a deferred correction and supersedes a pending jump", () => {
+  const h = fixture();
+  h.scroll(1200);
+  h.prepend(120);
+  const reply = h.node(32);
+  h.controller.nearest(reply);
+  expect(h.controller.scrollShift).toBe(0);
+  const before = h.pane.scrollTop;
+  h.controller.jumpToLatest();
+  h.controller.nearest(reply);
+  vi.advanceTimersByTime(350);
+  expect(h.controller.mode).toBe("reading");
+  expect(h.pane.scrollTop).toBe(before);
+  expect(h.scrolls.some((s) => s.behavior === "smooth")).toBe(false);
+  h.detach();
+});
+
+it("solves measured unread fit independently of native writes and late tail growth", () => {
+  const base = {
+    mode: "reading" as const,
+    physicalReadback: 80,
+    legalMax: 100,
+    extentChange: 0,
+    scrollShift: 0,
+    origin: 0,
+    total: 600,
+    activeInput: false,
+    deferCorrection: true,
+    upward: 0,
+    desiredLandmark: 120,
+  };
+  const line = {
+    top: 60,
+    cover: 20,
+    measuredToEnd: false,
+    tailGrew: false,
+    viewport: 500,
+  };
+  expect(solveScrollTransition({ ...base, unread: line })).toEqual({
+    mode: "reading",
+    shift: 0,
+    target: 120,
+  });
+  expect(
+    solveScrollTransition({
+      ...base,
+      unread: { ...line, measuredToEnd: true },
+    }),
+  ).toEqual({ mode: "following", shift: 0, target: 100 });
+  expect(
+    solveScrollTransition({
+      ...base,
+      mode: "following",
+      legalMax: 300,
+      unread: { ...line, tailGrew: true },
+    }).mode,
+  ).toBe("reading");
+  expect(
+    solveScrollTransition({
+      ...base,
+      mode: "following",
+      legalMax: 300,
+      unread: { ...line, top: -10, tailGrew: true },
+    }).mode,
+  ).toBe("following");
+});
+
+it("measures siblings mounted during resize delivery before that frame finishes", () => {
+  const h = fixture();
+  h.mountOnly(179);
+  h.resize(178, 165); // Not observed until it mounts.
+  const stop = h.controller.subscribe(() => {
+    stop();
+    h.mountOnly(178, 179);
+  });
+  h.resize(179, 45);
+  expect(h.controller.getSnapshot().height).toBe(7330);
+  expect(h.pane.scrollTop).toBe(h.max());
+  h.detach();
+});
+
+it("mounts only requested owners while initial positioning is hidden", () => {
+  const h = fixture({ positioningPins: ["155"] });
+  expect(h.controller.getSnapshot().rows.map((row) => row.id)).toEqual(["155"]);
+  h.detach();
+});
+
+it("supports immediate reading corrections when deferral is disabled", () => {
+  const h = fixture({ deferScrollCorrection: false });
+  h.scroll(1500);
+  h.prepend(500);
+  expect(h.pane.scrollTop).toBe(2000);
+  expect(h.controller.scrollShift).toBe(0);
+  h.detach();
+});
+
+it("holds the first visible reply when an upward page is requested in a short thread", () => {
+  const h = fixture();
+  h.hide(500, 7300);
+  h.controller.followLatest();
+  h.node(0).hidden = true;
+  h.controller.holdFirstReply();
+  expect(h.controller.mode).toBe("reading");
+  expect(h.controller.place?.id).toBe("1");
+  h.prepend(500);
+  expect(h.node(1).getBoundingClientRect().top).toBe(140);
+  h.detach();
+});
+
+it("keeps an unread placement reading while the estimated landing still has unmounted replies", () => {
+  const h = fixture();
+  const line = h.node(175).firstElementChild as HTMLElement;
+  line.setAttribute("data-new-messages-boundary", "");
+  h.mountOnly(175);
+  h.controller.placeUnread(line);
+  vi.advanceTimersToNextFrame();
+  expect(h.controller.mode).toBe("reading");
+  h.resize(178, 1040);
+  h.mountOnly(175, 176, 177, 178, 179);
+  expect(h.controller.mode).toBe("reading");
+  expect(line.getBoundingClientRect().top).toBe(0);
   h.detach();
 });

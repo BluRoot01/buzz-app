@@ -5,6 +5,7 @@ import { createAgentActivity } from "../agents/activity";
 import type { ChannelMessage } from "../relay/contracts";
 import {
   activityPresentation,
+  loadedHumanRequests,
   useActivityPresentation,
   useStableRowActivity,
   type ActivityRowPresentation,
@@ -364,7 +365,7 @@ it("binds an agent update to the request it claims only when that is a loaded hu
       new Set([agent]),
       "root",
       undefined,
-      loaded,
+      loaded && loadedHumanRequests(loaded, new Set([agent])),
     );
     return (id: string) => byRow.get(id)?.requestId;
   };

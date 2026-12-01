@@ -284,9 +284,7 @@ export function useFloatingActionBar(
     const slot = slotRef.current;
     if (!floating || !revealed || !row || !bar || !slot) return;
     const scroller = row.closest<HTMLElement>("[data-message-scroller]");
-    const threadRoot =
-      row.parentElement?.matches("[data-thread-rows] > [data-message-id]") ??
-      false;
+    const threadRoot = !!row.closest("[data-thread-root]");
     const workspaceSelector = "[data-main-workspace], [data-panel-workspace]";
     const workspace = row.closest(workspaceSelector);
     let frame = 0;
@@ -560,6 +558,17 @@ export function useFloatingActionBar(
             ? Number.parseFloat(getComputedStyle(scroller).lineHeight) || 16
             : 1;
       event.preventDefault();
+      // A popover's wheel can terminate in the top layer. Deliver the same
+      // intent exactly once to the owning reader, including older-page demand.
+      event.stopPropagation();
+      scroller.dispatchEvent(
+        new WheelEvent("wheel", {
+          bubbles: true,
+          deltaX: event.deltaX,
+          deltaY: event.deltaY,
+          deltaMode: event.deltaMode,
+        }),
+      );
       scroller.scrollBy({
         left: event.deltaX * unit,
         top: event.deltaY * unit,

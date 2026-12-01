@@ -9,12 +9,13 @@ import { ActivityExpansion } from "./ActivityExpansion";
 import { ActivityGroupPreview } from "./ActivityGroupPreview";
 import {
   activityPresentation,
+  loadedHumanRequests,
   useActivityHistorySnapshot,
   useStableRowActivity,
 } from "./activity-presentation";
 import { activityRuns, relayedRuns } from "./activity-groups";
 import { RelayedRunPreview } from "./RelayedRunPreview";
-import { DayDivider } from "./MessageTimestamp";
+import { DayDivider, useMessageTimeVisible } from "./MessageTimestamp";
 import { MessageLoading } from "./MessageLoading";
 import { workflowLabel } from "../relay/workflow-attribution";
 import { usePanelTabHost } from "../panels/PanelWorkspace";
@@ -79,9 +80,15 @@ import { messageViewKey } from "./view-key";
 import { useKnownAgentPubkeys } from "../agents/use-known";
 import { JumpToLatestButton } from "./JumpToLatestButton";
 import { threadReplyItems, type ThreadReplyItem } from "./thread-reply-items";
-import { useThreadVirtualList } from "./use-thread-virtual-list";
+import { useRowMountPins } from "./use-row-mount-pins";
+import { messageElement } from "./message-landmark";
+import {
+  useThreadOwnerLabels,
+  useThreadVirtualList,
+} from "./use-thread-virtual-list";
 
 export type ThreadPanelProps = {
+  deferScrollCorrection?: boolean | undefined;
   intro?: ReactNode;
   extensions?: ConversationExtensions | undefined;
   session: RelaySession;
@@ -255,7 +262,12 @@ type SelectionFailure = {
 };
 /** Where the reader left a routed visit: a row's offset, or else the end. */
 type ThreadPlace = {
-  anchor?: { id: string; top: number; ancestors: readonly string[] };
+  anchor?: {
+    id: string;
+    top: number;
+    owner?: true;
+    ancestors: readonly string[];
+  };
 };
 const THREAD_PLACE = "thread";
 /** Reader lifetime follows the open thread; navigation owns only a reveal request. */
@@ -459,6 +471,7 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
 }
 function OwnedThreadPanel({
   intro,
+  deferScrollCorrection,
   session,
   extensions,
   scope,
@@ -550,6 +563,7 @@ function OwnedThreadPanel({
   ) : view ? (
     <ThreadMessages
       intro={intro}
+      deferScrollCorrection={deferScrollCorrection}
       soloConversation={soloConversation}
       disabled={disabled}
       extensions={extensions}
@@ -585,6 +599,7 @@ function OwnedThreadPanel({
 }
 function ThreadMessages({
   intro,
+  deferScrollCorrection = true,
   session,
   extensions,
   scope,
@@ -617,6 +632,7 @@ function ThreadMessages({
   routePending,
 }: {
   intro?: ReactNode;
+  deferScrollCorrection?: boolean | undefined;
   subthreadId?: string | undefined;
   onResolvedRoot?: ThreadPanelProps["onResolvedRoot"];
   /** A route to this reader is on its way: until it lands, a reader not yet
@@ -801,6 +817,12 @@ function ThreadMessages({
   }, [session.profiles, authors, profileGeneration]);
   const profiles = useRowProfiles(session.profiles, rows);
   const agentPubkeys = useKnownAgentPubkeys(session, profiles);
+  const ownerLabels = useThreadOwnerLabels(
+    session,
+    rows,
+    agentPubkeys,
+    resolveName,
+  );
   const scroller = useRef<HTMLElement>(null);
   const positioned = useRef(false);
   const positionedLatestRequest = useRef<AbortSignal | undefined>(undefined);
@@ -829,15 +851,15 @@ function ThreadMessages({
   const restoredRow = useRef<
     { signal: AbortSignal; id: string; grouped: boolean } | undefined
   >(undefined);
-  useLayoutEffect(() => {
-    const restored = restoredRow.current;
-    if (!restored || restored.signal !== navigation?.signal) return;
+  const restored = restoredRow.current;
+  if (restored && restored.signal === navigation?.signal) {
     const group = foldedGroupOf(tree, restored.id);
-    if (!!group === restored.grouped) return;
-    restored.grouped = !!group;
-    if (group)
-      setExpandedActivity((current) => new Set([...current, ...group]));
-  }, [tree, navigation?.signal]);
+    if (!!group !== restored.grouped) {
+      restored.grouped = !!group;
+      if (group)
+        setExpandedActivity((current) => new Set([...current, ...group]));
+    }
+  }
   const olderDemand = useRef(false);
   // A late ancestor reparents the exact row. Transfer only focus owned at detach,
   // within this commit/layout expansion; a later user expansion must not restore it.
@@ -975,7 +997,6 @@ function ThreadMessages({
   // The line stays with a reply that moved under its late parent.
   const lineRow = tree.parents.get(shownBoundary ?? "") ?? shownBoundary;
   const placed = useRef<typeof boundary>(undefined);
-  const [sent, setSent] = useState<string>();
   const rootId = snapshot.root?.id;
   const rootPresentation = useMemo(
     () =>
@@ -994,6 +1015,10 @@ function ThreadMessages({
   // branches do not mount their rows.
   // Each displayed level is projected alone, but a signed claim may name a
   // request loaded at another level.
+  const requests = useMemo(
+    () => loadedHumanRequests(rows, agentPubkeys),
+    [rows, agentPubkeys],
+  );
   const rootReplies = useMemo(
     () =>
       activityPresentation(
@@ -1002,9 +1027,9 @@ function ThreadMessages({
         agentPubkeys,
         rootId,
         undefined,
-        rows,
+        requests,
       ),
-    [tree, activitySnapshot, agentPubkeys, rootId, rows],
+    [tree, activitySnapshot, agentPubkeys, rootId, requests],
   );
   const liveAgents = useLiveConversationAgents(session, channelId, rootId);
   const lastMessage = publicMessageNeighbor(rows, rows.length, -1);
@@ -1028,7 +1053,9 @@ function ThreadMessages({
       threadReplyItems({
         root: snapshot.root,
         tree,
-        rows,
+        requests,
+        seeking: !!snapshot.seeking,
+        ownerLabels,
         activity: activitySnapshot,
         agents: agentPubkeys,
         expanded,
@@ -1042,7 +1069,9 @@ function ThreadMessages({
     [
       snapshot.root,
       tree,
-      rows,
+      requests,
+      ownerLabels,
+      snapshot.seeking,
       activitySnapshot,
       agentPubkeys,
       expanded,
@@ -1068,26 +1097,59 @@ function ThreadMessages({
     return () => request.abort();
   }, [revealSelected, revealRequest]);
   const revealSignal =
-    inlineReveal ?? (positionedVisit ? undefined : navigation?.signal);
+    (revealSelected ? inlineReveal : undefined) ??
+    (positionedVisit ? undefined : navigation?.signal);
   const [revealedRequest, setRevealedRequest] = useState<AbortSignal>();
+  const { pinnedIds, keepRowMounted } = useRowMountPins();
+  const showTime = useMessageTimeVisible(session.channels, channelId);
   const virtual = useThreadVirtualList({
     session,
     channelId,
     view,
     scroller,
     projection,
-    active: !!active,
-    pins: [
-      placed.current !== boundary ? lineRow : undefined,
-      revealSignal && revealSignal !== revealedRequest ? messageId : undefined,
-      restore?.id,
-      ...(restore?.ancestors ?? []),
-      sent,
-    ].filter((id): id is string => !!id),
+    showTime,
+    mediaReview: !!onOpenMediaReview && !!rootId,
+    deferScrollCorrection,
+    preserveMissing:
+      snapshot.status !== "ready" ||
+      !!snapshot.resumed ||
+      snapshot.canLoadMore ||
+      !!snapshot.seeking ||
+      snapshot.limited,
   });
-  const { controller, frame } = virtual;
+  const { controller } = virtual;
+  const placementPins = [
+    placed.current !== boundary ? lineRow : undefined,
+    revealSignal && revealSignal !== revealedRequest ? messageId : undefined,
+    restore?.id,
+    ...(restore?.ancestors ?? []),
+  ].filter((id): id is string => !!id);
+  const pins = [...placementPins, ...pinnedIds.keys()];
+  // Placement effects rerun when their requested owners enter the frame. Ordinary
+  // changes to the overscan window are consumed only by ThreadVirtualReplyList.
+  useSyncExternalStore(
+    controller.subscribe,
+    () => {
+      const frame = controller.getSnapshot();
+      const ready = placementPins.every((id) => {
+        const owner = projection.ownerOf.get(id);
+        return !owner || frame.rows.some((row) => row.id === owner);
+      });
+      return `${controller.visible}/${frame.mode}/${frame.showJump}/${ready}`;
+    },
+    () => "",
+  );
   const expandDetails = controller.read;
-  const showJumpToLatest = frame.showJump;
+  const showJumpToLatest = controller.getSnapshot().showJump;
+  const keyboardNavigation = useMemo(
+    () => ({
+      displayed: projection.displayed,
+      newest: projection.newest,
+      mount: controller.mountMessage,
+    }),
+    [projection, controller],
+  );
   useEffect(() => {
     if (!showJumpToLatest) setNewMessageCount(0);
   }, [showJumpToLatest]);
@@ -1305,6 +1367,7 @@ function ThreadMessages({
                 anchor: {
                   id: anchor.id,
                   top: anchor.top,
+                  ...(anchor.owner && { owner: true }),
                   ancestors: leftTree.current.ancestors(anchor.id),
                 },
               }
@@ -1549,7 +1612,7 @@ function ThreadMessages({
       // A place inside a folded group reopens that group before it is
       // measured: every member, so either side of the unread line opens.
       const folded =
-        anchor && !element.querySelector(`[data-message-id="${anchor.id}"]`)
+        anchor && !anchor.owner && !messageElement(element, anchor.id)
           ? foldedGroupOf(tree, anchor.id)
           : undefined;
       if (folded?.some((id) => !expandedActivity.has(id))) {
@@ -1560,7 +1623,7 @@ function ThreadMessages({
         anchor &&
         [anchor.id, ...anchor.ancestors].some((id) => {
           const owner = projection.ownerOf.get(id);
-          return owner && !element.querySelector(`[data-owner="${owner}"]`);
+          return owner && !controller.ownerNode(owner);
         })
       )
         return;
@@ -1568,7 +1631,9 @@ function ThreadMessages({
         anchor &&
         [anchor.id, ...anchor.ancestors]
           .map((id) =>
-            element.querySelector<HTMLElement>(`[data-message-id="${id}"]`),
+            anchor.owner && id === anchor.id
+              ? controller.ownerNode(id)
+              : messageElement(element, id),
           )
           .find((row) => row);
       if (anchor && !row) {
@@ -1661,16 +1726,6 @@ function ThreadMessages({
     snapshot,
     unreadBoundary,
   ]);
-  useLayoutEffect(() => {
-    if (!sent) return;
-    const row = scroller.current?.querySelector<HTMLElement>(
-      `[data-message-id="${sent}"]`,
-    );
-    if (row) {
-      if (!controller.following) controller.nearest(row);
-      setSent(undefined);
-    }
-  });
   const keepReadingPosition = () => {
     controller.input();
     olderDemand.current = true;
@@ -1683,7 +1738,6 @@ function ThreadMessages({
   ): ReactNode {
     const { row, group, presentation, requestRows, continuation, day, depth } =
       item;
-    const parent = tree.parents.get(row.id);
     const children = tree.children.get(row.id);
     const descendants = children ?? [];
     const unreadCount = item.unreadCount;
@@ -1695,6 +1749,7 @@ function ThreadMessages({
       const requestId = presentation.replyRequests.get(row.id);
       return (
         <MessageRow
+          keepMounted={keepRowMounted}
           representedAgents={stableActivity.agents(
             row.id,
             presentation.representedAgents.get(row.id),
@@ -1783,16 +1838,11 @@ function ThreadMessages({
           </div>
         )}
         {/* Not while the root, or history that may hold the parent, loads. */}
-        {!parent &&
-          rootId &&
-          !snapshot.seeking &&
-          row.replyParentId &&
-          row.replyParentId !== rootId &&
-          !requestRows.has(row.replyParentId) && (
-            <p className={styles.threadNote}>
-              Earlier reply unavailable in loaded history.
-            </p>
-          )}
+        {item.orphanNote && (
+          <p className={styles.threadNote}>
+            Earlier reply unavailable in loaded history.
+          </p>
+        )}
 
         {group && (
           <>
@@ -1907,8 +1957,8 @@ function ThreadMessages({
       snapshot.direction !== "older" ||
       snapshot.status !== "ready" ||
       !snapshot.canLoadMore ||
-      element.scrollTop >
-        Math.max(80, (element.scrollHeight - element.clientHeight) * 0.2)
+      controller.naturalScrollTop >
+        Math.max(80, controller.naturalMaxScroll * 0.2)
     )
       return;
     olderDemand.current = false;
@@ -2049,9 +2099,6 @@ function ThreadMessages({
           aria-busy={positioning}
           data-positioning={positioning || undefined}
           data-jump-visible={showJumpToLatest || undefined}
-          data-scroll-mode={frame.mode}
-          data-scroll-shift={frame.shift}
-          data-mounted-top-level={frame.rows.length}
           onScroll={loadOlder}
           onWheel={(event) => {
             keepReadingPosition();
@@ -2061,7 +2108,9 @@ function ThreadMessages({
             keepReadingPosition();
             loadOlder();
           }}
-          onPointerDown={keepReadingPosition}
+          onPointerDown={(event) => {
+            if (event.button === 0) keepReadingPosition();
+          }}
           onKeyDown={(event) => {
             moveMessageSelection(event);
             if (event.defaultPrevented) return;
@@ -2100,49 +2149,53 @@ function ThreadMessages({
               <div ref={virtual.header}>
                 {snapshot.root && intro}
                 {snapshot.root ? (
-                  <MessageRow
-                    viewer={session.viewer}
-                    extensions={extensions}
-                    session={session}
-                    scope={scope}
-                    onReply={soloConversation ? undefined : focusReply}
-                    stackNext={
-                      joinsLive && snapshot.root.id === lastMessage?.id
-                    }
-                    row={snapshot.root}
-                    representedAgents={stableActivity.agents(
-                      snapshot.root.id,
-                      rootPresentation.representedAgents.get(snapshot.root.id),
-                    )}
-                    repliedAgents={stableActivity.agents(
-                      `replied:${snapshot.root.id}`,
-                      rootReplies.repliedAgents.get(snapshot.root.id),
-                    )}
-                    recordedActivity={stableActivity.activity(
-                      snapshot.root.id,
-                      rootActivity,
-                      "history",
-                    )}
-                    profile={profiles.get(snapshot.root.authorId)}
-                    participantProfiles={profiles}
-                    agentPubkeys={agentPubkeys}
-                    media={session.media}
-                    onOpenLink={onOpenLink}
-                    canOpenLink={canOpenLink}
-                    day={false}
-                    layout="thread"
-                    retry={session.messages.retry}
-                    mediaMode="thread"
-                    {...(mediaSeek
-                      ? {
-                          mediaSeekTo: mediaSeek.seconds,
-                          mediaSeekRequest: mediaSeek.request,
-                        }
-                      : {})}
-                    {...(onOpenMediaReview
-                      ? { onOpenMediaReview: openRootMedia }
-                      : {})}
-                  />
+                  <div data-thread-root>
+                    <MessageRow
+                      viewer={session.viewer}
+                      extensions={extensions}
+                      session={session}
+                      scope={scope}
+                      onReply={soloConversation ? undefined : focusReply}
+                      stackNext={
+                        joinsLive && snapshot.root.id === lastMessage?.id
+                      }
+                      row={snapshot.root}
+                      representedAgents={stableActivity.agents(
+                        snapshot.root.id,
+                        rootPresentation.representedAgents.get(
+                          snapshot.root.id,
+                        ),
+                      )}
+                      repliedAgents={stableActivity.agents(
+                        `replied:${snapshot.root.id}`,
+                        rootReplies.repliedAgents.get(snapshot.root.id),
+                      )}
+                      recordedActivity={stableActivity.activity(
+                        snapshot.root.id,
+                        rootActivity,
+                        "history",
+                      )}
+                      profile={profiles.get(snapshot.root.authorId)}
+                      participantProfiles={profiles}
+                      agentPubkeys={agentPubkeys}
+                      media={session.media}
+                      onOpenLink={onOpenLink}
+                      canOpenLink={canOpenLink}
+                      day={false}
+                      layout="thread"
+                      retry={session.messages.retry}
+                      mediaMode="thread"
+                      {...(mediaSeek
+                        ? {
+                            mediaSeekTo: mediaSeek.seconds,
+                            mediaSeekRequest: mediaSeek.request,
+                          }
+                        : {})}
+                      {...(onOpenMediaReview
+                        ? { onOpenMediaReview: openRootMedia }
+                        : {})}
+                    />
+                  </div>
                 ) : snapshot.status !== "loading" ? (
                   targetUnavailable ? (
                     // One notice, with its recovery beside it, when nothing loaded.
@@ -2172,96 +2225,92 @@ function ThreadMessages({
                   </div>
                 )}
               </div>
-              <ol
-                ref={virtual.list}
-                className={styles.threadList}
-                data-total-top-level={projection.items.length}
-                style={{ height: frame.height }}
-              >
-                {frame.rows.map((position) => {
-                  const item = virtual.byId.get(position.id);
-                  return item && renderReply(item, position);
-                })}
-              </ol>
-              <div ref={virtual.tail}>
-                {!preview && composerRoot && (
-                  <AgentConnectionSetup
-                    key={`${channelId}:${rootId}`}
-                    session={session}
-                    channel={session.channels?.get?.(channelId)}
-                    rows={rows}
-                  />
-                )}
-                {rootId && (
-                  <TypingIndicator
-                    audience="agents"
-                    inFlow
-                    session={session}
-                    channelId={channelId}
-                    threadRootId={rootId}
-                    previousAuthor={
-                      joinsLive ? lastMessage?.authorId : undefined
-                    }
-                    openActivity={onOpenLink}
-                    canOpenActivity={canOpenLink}
-                  />
-                )}
-              </div>
+              <ThreadVirtualReplyList
+                virtual={virtual}
+                pins={pins}
+                active={!!active}
+                renderReply={renderReply}
+              />
             </div>
           </MessageContextMenus>
-          {requireReadyRoot &&
-            snapshot.root &&
-            snapshot.root.id !== messageId && (
-              <p role="status">
-                This saved draft does not identify a thread root. Open its
-                origin to check the destination.
+          <div data-thread-tail ref={virtual.tail}>
+            <div data-thread-tail-content inert={positioning}>
+              {!preview && composerRoot && (
+                <AgentConnectionSetup
+                  key={`${channelId}:${rootId}`}
+                  session={session}
+                  channel={session.channels?.get?.(channelId)}
+                  rows={rows}
+                />
+              )}
+              {rootId && (
+                <TypingIndicator
+                  audience="agents"
+                  inFlow
+                  session={session}
+                  channelId={channelId}
+                  threadRootId={rootId}
+                  previousAuthor={joinsLive ? lastMessage?.authorId : undefined}
+                  openActivity={onOpenLink}
+                  canOpenActivity={canOpenLink}
+                />
+              )}
+            </div>
+            {requireReadyRoot &&
+              snapshot.root &&
+              snapshot.root.id !== messageId && (
+                <p role="status">
+                  This saved draft does not identify a thread root. Open its
+                  origin to check the destination.
+                </p>
+              )}
+            {positioning || (snapshot.status === "loading" && !rows.length) ? (
+              <MessageLoading label="Loading thread…" placeholders={false} />
+            ) : null}
+            {selectionNotice && (
+              <p role="alert">
+                {selectionNotice.unavailable
+                  ? "That message is no longer available."
+                  : "Couldn’t open that message."}
               </p>
             )}
-          {positioning || (snapshot.status === "loading" && !rows.length) ? (
-            <MessageLoading label="Loading thread…" placeholders={false} />
-          ) : null}
-          {selectionNotice && (
-            <p role="alert">
-              {selectionNotice.unavailable
-                ? "That message is no longer available."
-                : "Couldn’t open that message."}
-            </p>
-          )}
-          {snapshot.limited && !snapshot.error && (
-            <p className={styles.threadNote}>Thread history limit reached.</p>
-          )}
-          {(historyError || (targetUnavailable && snapshot.root)) && (
-            <div className={styles.threadNotice}>
-              {targetUnavailable && snapshot.root && (
-                <p role="status">Selected message unavailable.</p>
-              )}
-              {historyError && <p role="alert">{THREAD_FAILED}</p>}
-              <Button type="button" onClick={() => void view.refresh()}>
-                Try again
-              </Button>
-            </div>
-          )}
-          {selectionNotice && !selectionNotice.unavailable && (
-            <div className={styles.threadHistoryControls}>
-              <Button
-                type="button"
-                loading={selectionNotice.pending}
-                onClick={selectionNotice.retry}
-              >
-                Try again
-              </Button>
-            </div>
-          )}
-          <div
-            className={styles.timelineEnd}
-            data-thread-end=""
-            aria-hidden="true"
-          />
+            {snapshot.limited && !snapshot.error && (
+              <p className={styles.threadNote}>Thread history limit reached.</p>
+            )}
+            {(historyError || (targetUnavailable && snapshot.root)) && (
+              <div className={styles.threadNotice}>
+                {targetUnavailable && snapshot.root && (
+                  <p role="status">Selected message unavailable.</p>
+                )}
+                {historyError && <p role="alert">{THREAD_FAILED}</p>}
+                <Button type="button" onClick={() => void view.refresh()}>
+                  Try again
+                </Button>
+              </div>
+            )}
+            {selectionNotice && !selectionNotice.unavailable && (
+              <div className={styles.threadHistoryControls}>
+                <Button
+                  type="button"
+                  loading={selectionNotice.pending}
+                  onClick={selectionNotice.retry}
+                >
+                  Try again
+                </Button>
+              </div>
+            )}
+            <div
+              className={styles.timelineEnd}
+              data-thread-end=""
+              aria-hidden="true"
+            />
+          </div>
         </section>
         <DialogBarMaterial className={styles.threadEdgeBottom} />
       </div>
       {/* After the scroller, so its ref is attached when this registers. */}
       <MessageSelection
+        virtual={keyboardNavigation}
         list={scroller}
         scrollNearest={controller.nearest}
         rows={rows}
@@ -2370,10 +2419,46 @@ function ThreadMessages({
             // A background send may publish after the user picked a new target.
             if (targetKey)
               retireReplyTarget(session, scope, targetKey, replyParent);
-            setSent(id);
+            controller.revealSent(id);
           }}
         />
       )}
     </MessageEditScope>
+  );
+}
+
+function ThreadVirtualReplyList({
+  virtual,
+  pins,
+  active,
+  renderReply,
+}: {
+  virtual: ReturnType<typeof useThreadVirtualList>;
+  pins: readonly string[];
+  active: boolean;
+  renderReply(
+    item: ThreadReplyItem,
+    position: { top: number; index: number },
+  ): ReactNode;
+}) {
+  const { controller, model, byId } = virtual;
+  const frame = useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+    controller.getSnapshot,
+  );
+  useLayoutEffect(() => controller.commit(model, pins, active));
+  return (
+    <ol
+      ref={virtual.list}
+      className={styles.threadList}
+      data-total-top-level={byId.size}
+      style={{ height: frame.height }}
+    >
+      {frame.rows.map((position) => {
+        const item = byId.get(position.id);
+        return item && renderReply(item, position);
+      })}
+    </ol>
   );
 }
