@@ -244,7 +244,7 @@ it("a complete roster omitting a generic-only channel purges it; partial live di
   expect(view.snapshot().events).toEqual([]);
 });
 
-it("purges observed rows before publishing that a pending chat is gone", async () => {
+it("purges an abandoned chat's observed rows before publishing, while unrelated reads continue", async () => {
   const h = setup();
   await readRoster(h);
   const id = "aabbccdd-0000-4000-8000-000000000000";
@@ -253,6 +253,9 @@ it("purges observed rows before publishing that a pending chat is gone", async (
   const view = h.session.observe(filters);
   h.emit([row]);
   expect(view.snapshot().events.map((event) => event.id)).toEqual([row.id]);
+  const other = h.session.observe([{ kinds: [9], "#h": ["a"], limit: 20 }]);
+  const refresh = other.refresh();
+  const request = h.next();
 
   let observedOnRemoval: readonly string[] | undefined;
   h.session.channels.subscribeList(() => {
@@ -265,6 +268,13 @@ it("purges observed rows before publishing that a pending chat is gone", async (
   expect(view.snapshot().events).toEqual([]);
   expect(observedOnRemoval).toEqual([]);
   expect(h.session.observe(filters).snapshot().events).toEqual([]);
+  const kept = message(alice, "a", "Other chat", 12);
+  request.respond([kept]);
+  await refresh;
+  expect(other.snapshot()).toMatchObject({
+    status: "ready",
+    events: [{ id: kept.id }],
+  });
 });
 
 it("processes access loss before reconciling other events in the same live batch", () => {

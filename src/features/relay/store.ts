@@ -335,6 +335,8 @@ export function createChannelStore(
         };
         /** `ids` names the channels that lost access when known; omitted means any. */
         revokeAccess(commit: () => void, ids?: readonly string[]): void;
+        /** Discard evidence of an abandoned pending chat before publishing the list. */
+        abandonAccess?(commit: () => void): void;
         previewAccessRestored?(): void;
         /** A complete roster read applied. A replica can lag, so a channel it
          * left out may still list the viewer; `unlisted` asks the writer. */
@@ -4255,14 +4257,16 @@ export function createChannelStore(
       setList({ ...list, channels: discovery.channels() }, true);
     },
     abandon(channelId: string) {
-      if (!transport || !discovery?.abandon(channelId)) return;
+      const wasAuthorized = authorized(channelId);
+      if (!discovery?.abandon(channelId)) return;
       const commit = () => {
         const state = windows.get(channelId);
         if (state && !authorized(channelId)) evict(state);
         setList({ ...list, channels: discovery.channels() }, true);
       };
-      if (authorized(channelId)) commit();
-      else transport.revokeAccess(commit, [channelId]);
+      if (wasAuthorized && !authorized(channelId) && transport?.abandonAccess)
+        transport.abandonAccess(commit);
+      else commit();
     },
     resolve,
     searchPublic,

@@ -367,6 +367,7 @@ export function createRelaySession(
   const pendingConfirmation = new Set<string>();
   const refreshers = new Set<() => Promise<void>>();
   const views = new Map<() => void, (clear?: boolean) => void>();
+  const observedRechecks = new Set<() => void>();
   const threads = new Set<ReturnType<typeof createThreadView>>();
   /** Recently closed threads, so reopening one shows it at once. Memory only;
    * dropped with any access change. */
@@ -591,9 +592,28 @@ export function createRelaySession(
     filters.every(
       (filter) => isArchiveFilter(filter) || isProfileFilter(filter),
     );
-  function revokeAccess(commit: () => void, ids?: readonly string[]) {
+  function deferAccessNotifications(update: () => void) {
     revoking++;
     try {
+      update();
+    } finally {
+      if (--revoking === 0) {
+        const pending = [...notifications];
+        notifications.clear();
+        for (const listener of pending) notify(listener);
+        for (const revoked of [...followRevocations]) revoked();
+      }
+    }
+  }
+  function purgeRecent(visible: (event: EventData) => boolean) {
+    // Resolve all references before removing their evidence.
+    const revoked = recent
+      .entries()
+      .flatMap(([id, { event }]) => (!visible(event) ? [id] : []));
+    for (const id of revoked) recent.delete(id);
+  }
+  function revokeAccess(commit: () => void, ids?: readonly string[]) {
+    deferAccessNotifications(() => {
       accessEpoch++;
       cancelUploads();
       // Lifecycle work is keyed by channel and rechecks access after every
@@ -619,11 +639,8 @@ export function createRelaySession(
       const visible = visibility();
       // Profiles (kind 0) are global: any community member can read any of
       // them, so losing a channel does not make a name private. They stay.
-      const revoked = recent
-        .entries()
-        .flatMap(([id, { event }]) => (!visible(event) ? [id] : []));
       // Purge before notifying: callbacks must not be able to reseed denied data.
-      for (const id of revoked) recent.delete(id);
+      purgeRecent(visible);
       resumes.clear();
       channels.purgeAccess((events) => events.filter(visibility(events)));
       writes?.purgeConfirmed(visible);
@@ -643,14 +660,17 @@ export function createRelaySession(
       commit();
       unread.purge();
       inboxFeed.purge();
-    } finally {
-      if (--revoking === 0) {
-        const pending = [...notifications];
-        notifications.clear();
-        for (const listener of pending) notify(listener);
-        for (const revoked of [...followRevocations]) revoked();
-      }
-    }
+    });
+  }
+  function abandonAccess(commit: () => void) {
+    deferAccessNotifications(() => {
+      batchLocal = undefined;
+      purgeRecent(visibility());
+      // Losing a pending chat's provisional access does not retire other reads
+      // or writes. Only the observed projections need to recheck what they hold.
+      for (const recheck of observedRechecks) recheck();
+      commit();
+    });
   }
   /** The channel of a failed or running timeline write: a message, reaction,
    * edit or deletion. Only membership decides whether these can be sent. Other
@@ -1278,6 +1298,7 @@ export function createRelaySession(
             subscribe: (listener) => statuses.queries.subscribe(listener),
           },
           revokeAccess,
+          abandonAccess,
           previewAccessRestored: activity.refreshLocal,
           rosterComplete: dropStrandedSends,
           // The viewer's own lookups make a channel known to the viewer's
@@ -3700,12 +3721,14 @@ export function createRelaySession(
         update({}, nextLocal);
       };
       observations.add(receive);
+      observedRechecks.add(update);
       const unsubscribe = writes?.local.subscribe(() => update());
       const dispose = () => {
         disposed = true;
         controller?.abort();
         unsubscribe?.();
         observations.delete(receive);
+        observedRechecks.delete(update);
         listeners.clear();
         views.delete(dispose);
         refreshers.delete(view.refresh);
