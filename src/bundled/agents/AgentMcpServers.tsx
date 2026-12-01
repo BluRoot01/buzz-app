@@ -36,6 +36,7 @@ import {
 } from "../../features/agents/mcp-servers";
 import type { Agent, Agents, AgentType } from "../../features/agents/service";
 import styles from "./AgentEnvironment.module.css";
+import { quoteWord, splitCommand } from "./command-line";
 
 type Props = Readonly<{
   agents: Pick<Agents, "setMcp" | "currentMcp">;
@@ -147,25 +148,27 @@ export function AgentMcpServers({
     ...inherited.map((i) => i.name),
     ...list.servers.map((s) => s.name),
   ]);
-  const serverOf = (d: Draft, slot: string, enabled: boolean): McpServer =>
-    d.transport === "stdio"
-      ? {
-          name: d.name.trim(),
-          enabled,
-          slot,
-          transport: "stdio",
-          command: d.target.trim(),
-          args: lines(d.args),
-          env: lines(d.keys),
-        }
-      : {
-          name: d.name.trim(),
-          enabled,
-          slot,
-          transport: "http",
-          url: d.target.trim(),
-          headers: lines(d.keys),
-        };
+  const serverOf = (d: Draft, slot: string, enabled: boolean): McpServer => {
+    if (d.transport !== "stdio")
+      return {
+        name: d.name.trim(),
+        enabled,
+        slot,
+        transport: "http",
+        url: d.target.trim(),
+        headers: lines(d.keys),
+      };
+    const words = splitCommand(d.target) ?? [];
+    return {
+      name: d.name.trim(),
+      enabled,
+      slot,
+      transport: "stdio",
+      command: words[0] ?? "",
+      args: [...words.slice(1), ...lines(d.args)],
+      env: lines(d.keys),
+    };
+  };
   const problem = (d: Draft) => {
     const name = d.name.trim();
     if (!NAME.test(name)) return "Use letters, numbers, - and _ only";
@@ -175,6 +178,8 @@ export function AgentMcpServers({
     if (!keys.every((k) => KEY.test(k)))
       return "Use letters, numbers, ., - and _ in names";
     if (new Set(keys).size !== keys.length) return "A name is listed twice";
+    if (d.transport === "stdio" && !splitCommand(d.target))
+      return "Close the quote";
     if (!isServer(serverOf(d, "0".repeat(16), true)))
       return d.transport === "stdio"
         ? "Enter a command"
@@ -240,7 +245,7 @@ export function AgentMcpServers({
           replacing: s.name,
           name: s.name,
           transport: s.transport,
-          target: s.transport === "stdio" ? s.command : s.url,
+          target: s.transport === "stdio" ? quoteWord(s.command) : s.url,
           args: s.transport === "stdio" ? s.args.join("\n") : "",
           keys: keysOf(s).join("\n"),
           values: {},
@@ -283,7 +288,7 @@ export function AgentMcpServers({
               label: "Transport",
               options: capability.transports.map((t) => ({
                 value: t,
-                label: t === "stdio" ? "Command" : "HTTP",
+                label: t === "stdio" ? "stdio" : "HTTP",
               })),
             },
           ]}
