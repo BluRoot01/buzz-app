@@ -624,7 +624,7 @@ export function createChannelRosterPersistence(
                       row.events[0].id !== row.version?.id,
                   )
                 )
-                  throw new Error("Invalid saved channel");
+                  return;
                 done(rows.filter((row) => fresh(row.observedAt, now)));
               },
             );

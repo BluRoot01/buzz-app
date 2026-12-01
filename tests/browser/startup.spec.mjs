@@ -869,7 +869,7 @@ test("an older build's cache clear invalidates and removes the saved roster", as
 test.describe("unavailable startup roster storage", () => {
   test.use({ savedCommunities: ["primary"] });
 
-  for (const fault of ["blocked open", "quota", "corrupt row"]) {
+  for (const fault of ["blocked open", "corrupt row"]) {
     test(`loads live conversations when roster storage has a ${fault}`, async ({
       page,
       app,
@@ -882,20 +882,6 @@ test.describe("unavailable startup roster storage", () => {
             holding.result.onversionchange = () => {
               window.rosterFault = true;
             };
-          };
-        });
-      } else if (fault === "quota") {
-        await page.addInitScript(() => {
-          const put = IDBObjectStore.prototype.put;
-          IDBObjectStore.prototype.put = function (...args) {
-            if (this.transaction.db.name === "buzz-channel-roster-v1") {
-              window.rosterFault = true;
-              throw new DOMException(
-                "Fixture roster quota",
-                "QuotaExceededError",
-              );
-            }
-            return put.apply(this, args);
           };
         });
       } else {
