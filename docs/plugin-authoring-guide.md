@@ -254,20 +254,32 @@ const items = await ctx.host.request({ url: "https://api.example.com/v1/items", 
 On desktop, `ctx.host.secrets` offers:
 
 - `await ctx.host.secrets.status(slot)` returns `"saved"`, `"missing"` or `"unreadable"` for one of your declared slots. `"saved"` means stored, not that it works. A failure rejects; it never reports `"missing"`.
-- `await ctx.host.secrets.requestEntry(slot)` opens Buzz's form for that slot and resolves `"saved"` once the user saved a value, or `"cancelled"` if they closed it. `"saved"` means stored, not that the provider accepts it. A failure rejects and is never a cancellation; it may follow a save, so check `status` rather than assume either. Only one form is open at a time. Call it from a click or Enter/Space handler: each such action opens at most one form, within a few seconds, and nothing else opens one, so after Cancel only a new action or Settings can.
+- `ctx.host.secrets.entryButton(slot, { label, disabled?, onResult })` returns a host button to render, such as **Connect**. Only the user's own click, Enter or Space on it opens Buzz's form for that slot, one at a time; a held key never opens another. Making or rendering it opens nothing. Once the form closes, `onResult` gets `{ outcome: "saved" }`, `{ outcome: "cancelled" }` or `{ outcome: "error", error }`, once, while your plugin and that button still stand for the slot. `"saved"` means stored, not that the provider accepts it. An error is never a cancellation and may follow a save, so check `status` rather than assume either. The callback only reports: it can't open another form, and Buzz doesn't wait for what you start from it. Check what you need before rendering it, not after a click.
 - `await ctx.host.secrets.clear(slot)` deletes that slot's saved value, for an explicit Disconnect. It also retires your plugin's running credential requests, so it can be refused as busy, and a request already sent finishes with "outcome unknown". It doesn't revoke anything at the provider.
 - `await ctx.host.secrets.openSettings(slot)` opens your plugin's details at that slot. The user chooses whether to set it. Offer it for recovery, such as an unreadable credential.
 
-Older Buzz versions lack `requestEntry` and `clear`, so check for them, in the handler of a Connect button for example:
+`entryButton` replaces the earlier preview `requestEntry(slot)`, which a plugin could call at any time. That method is gone: move a Connect handler's call into `onResult`. Older Buzz versions lack `entryButton` and `clear`, so check for them, and offer Settings instead:
 
 ```ts
 const secrets = ctx.host.secrets;
-if (secrets?.requestEntry) {
-  if ((await secrets.requestEntry("api")) === "cancelled") return;
-} else {
-  await secrets?.openSettings("api");
-}
+const ui = ctx.reflect.get("ui");
+return typeof secrets?.entryButton === "function"
+  ? secrets.entryButton("api", {
+      label: "Connect",
+      disabled: connecting,
+      onResult(result) {
+        if (result.outcome === "saved") void connect().catch(showError);
+        else if (result.outcome === "error") showError(result.error);
+      },
+    })
+  : React.createElement(
+      ui?.Button ?? "button",
+      { onClick: () => void secrets?.openSettings("api").catch(showError) },
+      "Open Settings",
+    );
 ```
+
+Settings never reports a result: the user may or may not set it there.
 
 All of them refuse an undeclared slot and work only while your plugin is running. Other plugins run in the same window, so this keeps honest plugins apart; it doesn't hide which slots exist.
 

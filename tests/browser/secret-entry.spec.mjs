@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test as base } from "./playwright-test.mjs";
-import { build } from "./vite-server.mjs";
+import { build, preview } from "./vite-server.mjs";
+import { watchPageErrors } from "./page-errors.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 // Native's response policy for the entry document (host_secrets.rs).
@@ -335,3 +336,469 @@ test("the built form loads its own bundle and can reach nothing else", async ({
     expect(violations).toContain(directive);
   expect(entry.unexpected).toEqual([]);
 });
+
+// The main window's credential buttons, from production-built bytes: the real
+// HostService and Settings rows, with real browser input. Native IPC is faked
+// at its boundary; nothing here is a native capture.
+const main = test.extend({
+  buttons: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright reads a fixture's dependencies from this pattern.
+    async ({}, use) => {
+      const directory = await mkdtemp(join(tmpdir(), "buzz-credential-entry-"));
+      let server;
+      try {
+        const config = {
+          root,
+          mode: "production",
+          configFile: false,
+          envFile: false,
+          logLevel: "error",
+          plugins: [react()],
+          build: {
+            outDir: join(directory, "dist"),
+            emptyOutDir: true,
+            target: "esnext",
+            rollupOptions: {
+              input: join(root, "tests/browser/credential-entry.html"),
+            },
+          },
+        };
+        await build(config);
+        server = await preview({
+          ...config,
+          preview: { host: "127.0.0.1", port: 0, strictPort: true },
+        });
+        const { port } = server.httpServer.address();
+        await use(
+          `http://127.0.0.1:${port}/tests/browser/credential-entry.html`,
+        );
+      } finally {
+        if (server)
+          await new Promise((resolve) => server.httpServer.close(resolve));
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+    { scope: "worker" },
+  ],
+});
+
+const ENTRY = "plugin_host_secret_request_entry";
+const OPEN = "plugin_host_secret_open_entry";
+const BUSY = "Saved plugin credentials are in use";
+
+/** Native's stand-in: a form stays open until the test settles it, unless
+ * `instant` answers at once. It records each real event that reaches a
+ * button, as the browser made it. */
+async function openButtons(page, buttons, { mode = "light" } = {}) {
+  const errors = watchPageErrors(page);
+  await page.addInitScript(() => {
+    window.isTauri = true;
+    window.__calls = [];
+    window.__held = [];
+    window.__instant = {};
+    window.__unexpected = [];
+    window.__events = [];
+    for (const type of ["keydown", "keyup", "click"])
+      window.addEventListener(
+        type,
+        (event) => {
+          const button = event.target?.closest?.("button");
+          if (!button) return;
+          window.__events.push({
+            type,
+            key: event.key,
+            repeat: event.repeat,
+            trusted: event.isTrusted,
+            button: button.getAttribute("aria-label") ?? button.textContent,
+          });
+        },
+        { capture: true },
+      );
+    window.__TAURI_INTERNALS__ = {
+      invoke: (command, args) => {
+        window.__calls.push({ command, args });
+        if (command === "plugin_host_secret_status")
+          return Promise.resolve(args.slot === "other" ? "saved" : "missing");
+        if (
+          command === "plugin_host_secret_request_entry" ||
+          command === "plugin_host_secret_open_entry"
+        ) {
+          if (command in window.__instant)
+            return Promise.resolve(window.__instant[command]);
+          return new Promise((resolve, reject) =>
+            window.__held.push({ command, resolve, reject }),
+          );
+        }
+        window.__unexpected.push(command);
+        return Promise.reject(`Unexpected ${command}`);
+      },
+    };
+  });
+  await page.goto(`${buttons}?mode=${mode}`);
+  await expect(page.getByRole("button", { name: "Set API key" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Replace Other key" }),
+  ).toBeVisible();
+  return errors;
+}
+const opened = (page, command = ENTRY) =>
+  page.evaluate(
+    (command) =>
+      window.__calls
+        .filter((call) => call.command === command)
+        .map((call) => call.args),
+    command,
+  );
+/** Settles the oldest open form as native would. */
+const settle = (page, answer) =>
+  page.evaluate((answer) => {
+    const form = window.__held.shift();
+    if (!form) throw new Error("No form is open");
+    if ("error" in answer) form.reject(answer.error);
+    else form.resolve(answer.value);
+  }, answer);
+const panel = (page, name) =>
+  page.getByRole("region", { name: `Plugin ${name}` });
+const connect = (page, name = "one") =>
+  panel(page, name).getByRole("button", { name: "Connect" });
+const results = (page, name = "one") =>
+  page
+    .getByRole("list", { name: `Plugin ${name} results` })
+    .getByRole("listitem");
+/** The control's own state, after it handled a result. */
+const idle = (control) =>
+  expect(control).not.toHaveAttribute("aria-busy", "true");
+const busy = (control) => expect(control).toHaveAttribute("aria-busy", "true");
+/** Waits until the browser delivered `count` events matching `match`. */
+const delivered = (page, match, count) =>
+  expect
+    .poll(() =>
+      page.evaluate(
+        (match) =>
+          window.__events.filter((event) =>
+            Object.entries(match).every(([key, value]) => event[key] === value),
+          ).length,
+        match,
+      ),
+    )
+    .toBe(count);
+const target = (slot, id = "example.one") => ({ id, revision: "rev", slot });
+// A plain host control: script clicks it, never a credential button.
+const control = (page, name, label) =>
+  panel(page, name)
+    .getByRole("button", { name: label })
+    .evaluate((button) => button.click());
+
+main(
+  "a plugin's button opens only its own slot, once per click, and reports how it ended",
+  async ({ page, buttons }) => {
+    const errors = await openButtons(page, buttons);
+    const one = connect(page);
+
+    // Rendering, re-reading `secrets`, status and unrelated input open nothing,
+    // and another plugin's button lends nothing.
+    await panel(page, "one").getByRole("button", { name: "Rerender" }).click();
+    await panel(page, "two")
+      .getByRole("button", { name: "Check status" })
+      .click();
+    await expect(panel(page, "two").getByText("Status: missing")).toBeVisible();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("a");
+    await panel(page, "one").getByRole("button", { name: "Disable" }).click();
+    await expect(one).toBeDisabled();
+    await panel(page, "one").getByRole("button", { name: "Enable" }).click();
+    await expect.poll(() => opened(page)).toEqual([]);
+
+    // One click, one form; clicks while it is open queue nothing. The
+    // callback's own script click can't open another.
+    await one.click();
+    await busy(one);
+    await one.click({ force: true });
+    await one.click({ force: true });
+    await expect.poll(() => opened(page)).toEqual([target("api")]);
+    await settle(page, { value: "cancelled" });
+    await expect(results(page)).toHaveText(["api: cancelled"]);
+    await idle(one);
+    await control(page, "one", "Rerender");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => opened(page)).toHaveLength(1);
+
+    // Each native answer is reported once, as it was; a fresh click recovers.
+    for (const [answer, shown] of [
+      [{ value: "saved" }, "api: saved"],
+      [{ error: BUSY }, `api: error: ${BUSY}`],
+      [{ value: "cancelled" }, "api: cancelled"],
+    ]) {
+      const before = (await results(page).allTextContents()).length;
+      await one.click();
+      await busy(one);
+      await settle(page, answer);
+      await expect(results(page)).toHaveCount(before + 1);
+      await expect(results(page).last()).toHaveText(shown);
+      await idle(one);
+    }
+    await expect.poll(() => opened(page)).toEqual(Array(4).fill(target("api")));
+    expect(await page.evaluate(() => window.__results.length)).toBe(4);
+    await delivered(
+      page,
+      { type: "click", trusted: true, button: "Connect" },
+      6,
+    );
+    // Plugin two's own button opens its own slot.
+    await connect(page, "two").click();
+    expect((await opened(page)).at(-1)).toEqual(target("api", "example.two"));
+    await settle(page, { value: "cancelled" });
+    await expect(results(page, "two")).toHaveText(["api: cancelled"]);
+    expect(await page.evaluate(() => window.__unexpected)).toEqual([]);
+    expect(errors.unexplained()).toEqual([]);
+  },
+);
+
+main(
+  "Enter opens once per press, and a key held past a quick answer never reopens",
+  async ({ page, buttons }) => {
+    const errors = await openButtons(page, buttons);
+    const one = connect(page);
+    await one.focus();
+    await one.evaluate((button) => {
+      button.dataset.mounted = "first";
+    });
+
+    for (const [round, answer] of [
+      [1, { value: "cancelled" }],
+      [2, { error: BUSY }],
+    ]) {
+      await page.keyboard.down("Enter");
+      await busy(one);
+      await expect.poll(() => opened(page)).toHaveLength(round);
+      await settle(page, answer);
+      await expect(results(page)).toHaveCount(round);
+      await idle(one);
+      // A render while the key is held keeps the same button and its state.
+      await control(page, "one", "Rerender");
+      await expect(one).toHaveAttribute("data-mounted", "first");
+      await page.keyboard.down("Enter");
+      await page.keyboard.down("Enter");
+      await delivered(
+        page,
+        { type: "keydown", key: "Enter", repeat: true, trusted: true },
+        2 * round,
+      );
+      await expect.poll(() => opened(page)).toHaveLength(round);
+      await page.keyboard.up("Enter");
+      await expect(one).toBeFocused();
+    }
+    await expect(results(page)).toHaveText([
+      "api: cancelled",
+      `api: error: ${BUSY}`,
+    ]);
+
+    await page.keyboard.press("Enter");
+    await expect.poll(() => opened(page)).toHaveLength(3);
+    await settle(page, { value: "saved" });
+    await expect(results(page).last()).toHaveText("api: saved");
+    expect(errors.unexplained()).toEqual([]);
+  },
+);
+
+main(
+  "Space opens on release only, and a press made while busy can't open once free",
+  async ({ page, buttons }) => {
+    const errors = await openButtons(page, buttons);
+    const one = connect(page);
+    await one.focus();
+
+    await page.keyboard.down("Space");
+    await page.keyboard.down("Space");
+    await page.keyboard.down("Space");
+    await delivered(
+      page,
+      { type: "keydown", key: " ", repeat: true, trusted: true },
+      2,
+    );
+    await expect.poll(() => opened(page)).toEqual([]);
+    await page.keyboard.up("Space");
+    await busy(one);
+    await expect.poll(() => opened(page)).toHaveLength(1);
+    await settle(page, { value: "cancelled" });
+    await idle(one);
+
+    // Pressed while a form is open, released after it closed: nothing.
+    await one.click();
+    await busy(one);
+    await one.focus();
+    await page.keyboard.down("Space");
+    await settle(page, { value: "cancelled" });
+    await idle(one);
+    await page.keyboard.up("Space");
+    await delivered(page, { type: "keyup", key: " ", trusted: true }, 2);
+    await expect.poll(() => opened(page)).toHaveLength(2);
+
+    await page.keyboard.press("Space");
+    await expect.poll(() => opened(page)).toHaveLength(3);
+    await settle(page, { value: "saved" });
+    await expect(results(page)).toHaveText([
+      "api: cancelled",
+      "api: cancelled",
+      "api: saved",
+    ]);
+    expect(errors.unexplained()).toEqual([]);
+  },
+);
+
+main(
+  "a result reaches only the plugin and slot that asked for it",
+  async ({ page, buttons }) => {
+    const errors = await openButtons(page, buttons);
+    const one = connect(page);
+    const empty = () =>
+      expect(page.evaluate(() => window.__results)).resolves.toEqual([]);
+    const stale = async (change, answer) => {
+      await one.click();
+      await busy(one);
+      await change();
+      // Changing what it stands for doesn't free the form it opened.
+      const shown = (await one.count()) > 0;
+      if (shown) await busy(one);
+      await settle(page, answer);
+      if (shown) await idle(one);
+      await empty();
+    };
+
+    // Another slot, and back again, before the answer.
+    await stale(() => control(page, "one", "Switch slot"), { value: "saved" });
+    await stale(
+      async () => {
+        await control(page, "one", "Switch slot");
+        await control(page, "one", "Switch slot");
+      },
+      { value: "saved" },
+    );
+    // Removed from the page before the answer.
+    await stale(() => control(page, "one", "Hide"), { error: BUSY });
+    await control(page, "one", "Show");
+    // The plugin stopped before the answer; its button stays on the page.
+    await stale(
+      async () => {
+        await control(page, "one", "Stop plugin");
+        await expect(
+          panel(page, "one").getByText("This plugin isn’t running"),
+        ).toBeVisible();
+      },
+      { value: "saved" },
+    );
+    await control(page, "one", "Start plugin");
+    await expect(
+      panel(page, "one").getByText("This plugin isn’t running"),
+    ).toHaveCount(0);
+    // The plugin stopped, and started again, before the answer.
+    await stale(
+      async () => {
+        await control(page, "one", "Stop plugin");
+        await expect(
+          panel(page, "one").getByText("This plugin isn’t running"),
+        ).toBeVisible();
+        await control(page, "one", "Start plugin");
+        await expect(
+          panel(page, "one").getByText("This plugin isn’t running"),
+        ).toHaveCount(0);
+      },
+      { value: "saved" },
+    );
+    await expect
+      .poll(() => opened(page))
+      .toEqual([
+        target("api"),
+        target("other"),
+        target("other"),
+        target("other"),
+        target("other"),
+      ]);
+
+    // A stopped plugin's last button opens nothing.
+    await control(page, "one", "Stop plugin");
+    await expect(
+      panel(page, "one").getByText("This plugin isn’t running"),
+    ).toBeVisible();
+    await one.click();
+    await idle(one);
+    await expect.poll(() => opened(page)).toHaveLength(5);
+    await empty();
+
+    // The new plugin's own click opens and hears its answer.
+    await control(page, "one", "Start plugin");
+    await expect(
+      panel(page, "one").getByText("This plugin isn’t running"),
+    ).toHaveCount(0);
+    await one.click();
+    await settle(page, { value: "cancelled" });
+    await expect(results(page)).toHaveText(["other: cancelled"]);
+    await expect.poll(() => opened(page)).toHaveLength(6);
+    expect(errors.unexplained()).toEqual([]);
+  },
+);
+
+main(
+  "Settings opens one form per press, even when native answers at once",
+  async ({ page, buttons }) => {
+    const errors = await openButtons(page, buttons);
+    const set = page.getByRole("button", { name: "Set API key" });
+    const replace = page.getByRole("button", { name: "Replace Other key" });
+    await page.evaluate(() => {
+      window.__instant.plugin_host_secret_open_entry = undefined;
+    });
+    await set.focus();
+
+    await page.keyboard.down("Enter");
+    await expect.poll(() => opened(page, OPEN)).toEqual([target("api")]);
+    await idle(set);
+    await page.keyboard.down("Enter");
+    await page.keyboard.down("Enter");
+    await delivered(
+      page,
+      { type: "keydown", key: "Enter", repeat: true, trusted: true },
+      2,
+    );
+    await expect.poll(() => opened(page, OPEN)).toHaveLength(1);
+    await page.keyboard.up("Enter");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => opened(page, OPEN)).toHaveLength(2);
+    await idle(set);
+
+    await page.keyboard.down("Space");
+    await page.keyboard.down("Space");
+    await delivered(
+      page,
+      { type: "keydown", key: " ", repeat: true, trusted: true },
+      1,
+    );
+    await expect.poll(() => opened(page, OPEN)).toHaveLength(2);
+    await page.keyboard.up("Space");
+    await expect.poll(() => opened(page, OPEN)).toHaveLength(3);
+    await idle(set);
+
+    // Held by native this time: a Space pressed while it opens can't open once
+    // it has, and a failure stays on its row until a fresh press.
+    await page.evaluate(() => {
+      delete window.__instant.plugin_host_secret_open_entry;
+    });
+    await replace.click();
+    await busy(replace);
+    await replace.focus();
+    await page.keyboard.down("Space");
+    await settle(page, { error: BUSY });
+    await expect(page.getByText(BUSY)).toBeVisible();
+    await idle(replace);
+    await page.keyboard.up("Space");
+    await delivered(page, { type: "keyup", key: " ", trusted: true }, 2);
+    await expect
+      .poll(() => opened(page, OPEN))
+      .toEqual([target("api"), target("api"), target("api"), target("other")]);
+    await page.keyboard.press("Space");
+    await expect.poll(() => opened(page, OPEN)).toHaveLength(5);
+    await settle(page, { value: undefined });
+    await idle(replace);
+    await expect.poll(() => opened(page)).toEqual([]);
+    expect(errors.unexplained()).toEqual([]);
+  },
+);

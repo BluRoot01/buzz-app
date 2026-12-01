@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import type { Context } from "@deepseek-ai/cordis";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { PluginManifest } from "../../plugins/api";
 
 export type SecretSlot = NonNullable<
@@ -16,6 +17,17 @@ export function slotPolicy(slot: SecretSlot) {
     methods: [...(slot.methods ?? [])].sort(),
     pathPrefixes: [...(slot.pathPrefixes ?? [])].sort(),
   };
+}
+
+/** The calling plugin, if it is running and declares credential `slot`. */
+export function declaredCredential(ctx: Context, slot: string) {
+  const owner = ctx.pluginOwner;
+  if (!owner || !isTauri())
+    throw new Error("Saved credentials require an installed desktop plugin");
+  if (ctx.fiber.uid === null) throw new Error("This plugin isn’t running");
+  if (!owner.secretSlots?.includes(slot))
+    throw new Error("This plugin doesn’t declare that credential");
+  return owner;
 }
 
 type Slot = Readonly<{ id: string; revision: string; slot: string }>;

@@ -6,8 +6,13 @@ import { writeClipboardText } from "../../shared/clipboard";
 import { nativeIdentityEnabled } from "../identity/service";
 import type { SoloRegionBinding } from "../channel-navigation/solo-navigation-contract";
 import { repositoryFolders } from "../communities/repositories";
-import { savedCredentials, type SecretStatus } from "./secrets";
-import { watchActions, type Actions } from "./entry-intent";
+import { createElement, type ReactElement } from "react";
+import {
+  declaredCredential,
+  savedCredentials,
+  type SecretStatus,
+} from "./secrets";
+import { PluginSecretEntryButton } from "./CredentialEntryButton";
 
 export type HostRequest = Readonly<{
   url: string;
@@ -55,13 +60,26 @@ export type HostSecrets = Readonly<{
   status(slot: string): Promise<SecretStatus>;
   /** Shows the slot in this plugin's Settings, where the user can set it. */
   openSettings(slot: string): Promise<void>;
-  /** Asks the user to enter it in Buzz's own form. Each click or key press
-   * opens at most one, so call it from their handler. "saved" means it was
-   * stored, not that the provider accepts it; a failure rejects, and is
-   * never a cancellation. */
-  requestEntry(slot: string): Promise<"saved" | "cancelled">;
+  /** A host button that opens Buzz's own form for this slot when the user
+   * activates it, then reports how that form ended. */
+  entryButton(
+    slot: string,
+    options: HostSecretEntryButtonOptions,
+  ): ReactElement;
   /** Removes the saved credential for this slot only. */
   clear(slot: string): Promise<void>;
+}>;
+/** "saved" means stored, not that the provider accepts it. An error is
+ * never a cancellation, and may follow a save. */
+export type HostSecretEntryResult =
+  | Readonly<{ outcome: "saved" | "cancelled" }>
+  | Readonly<{ outcome: "error"; error: Error }>;
+export type HostSecretEntryButtonOptions = Readonly<{
+  label: string;
+  disabled?: boolean;
+  /** Called once per form the button opens, while the plugin and this
+   * button still stand for its slot. */
+  onResult(result: HostSecretEntryResult): void;
 }>;
 export type { SecretStatus };
 export type HostResponse = Readonly<{
@@ -401,23 +419,9 @@ const callContexts = new WeakMap<
   }
 >();
 
-/** This window's user actions, which credential forms open from. */
-let actions: Actions | undefined;
-/** Why `requestEntry` sent nothing. */
-const NO_ACTION = "Credential forms open only from a click or key press";
-
 export class HostService extends Service implements Host {
   constructor(context: Context) {
     super(context, "host");
-    if (typeof window === "undefined") return;
-    context.effect(() => {
-      const watched = watchActions(window);
-      actions = watched;
-      return () => {
-        watched.dispose();
-        if (actions === watched) actions = undefined;
-      };
-    }, "credential entry actions");
   }
 
   prepareRemoteAgentAuthorization(agentPubkey: string, signal?: AbortSignal) {
@@ -763,18 +767,23 @@ export class HostService extends Service implements Host {
           secretSlot: slot,
         });
       },
-      async requestEntry(slot: string) {
+      entryButton(slot: string, options: HostSecretEntryButtonOptions) {
         const { id, revision } = declared(slot);
-        // Taken before anything is awaited, so one action opens one form.
-        if (!actions?.take()) throw new Error(NO_ACTION);
-        const outcome = await savedCredentials
-          .requestEntry({ id, revision, slot })
-          .catch(rethrow)
-          // Reopening after it closes takes an action from after that, not
-          // one made while it was open.
-          .finally(() => actions?.forget());
-        running(ctx);
-        return outcome;
+        const { label, disabled, onResult } = options ?? {};
+        if (typeof label !== "string" || !label)
+          throw new TypeError("entryButton needs a label");
+        if (typeof onResult !== "function")
+          throw new TypeError("entryButton needs onResult");
+        // An element of one stable type, so a fresh `secrets` each render
+        // keeps the same button. It opens only for this caller and slot.
+        return createElement(PluginSecretEntryButton, {
+          caller: ctx,
+          uid: ctx.fiber.uid,
+          target: Object.freeze({ id, revision, slot }),
+          label,
+          disabled: disabled === true,
+          onResult,
+        });
       },
       async clear(slot: string) {
         const { id, revision } = declared(slot);
@@ -1168,17 +1177,6 @@ function decodeByteFrame(frame: unknown, maxBytes: number): HostByteResponse {
     headers: headers as Record<string, string>,
     body: new Uint8Array(frame, 4 + length),
   };
-}
-
-/** The calling plugin, if it is running and declares credential `slot`. */
-function declaredCredential(ctx: Context, slot: string) {
-  const owner = ctx.pluginOwner;
-  if (!owner || !isTauri())
-    throw new Error("Saved credentials require an installed desktop plugin");
-  if (ctx.fiber.uid === null) throw new Error("This plugin isn’t running");
-  if (!owner.secretSlots?.includes(slot))
-    throw new Error("This plugin doesn’t declare that credential");
-  return owner;
 }
 
 /** A copy of a credential request, pinned before anything is awaited. The

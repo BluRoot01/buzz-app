@@ -15,6 +15,8 @@ export type {
   HostByteResponse,
   HostSavedBytes,
   HostMcpServer,
+  HostSecretEntryButtonOptions,
+  HostSecretEntryResult,
   HostSecrets,
   McpHandler,
   SecretStatus,

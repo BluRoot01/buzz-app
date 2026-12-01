@@ -75,12 +75,9 @@ it("shows each declared credential's state and never reports a failure as not se
     revision: "one",
     slot: "api",
   });
+  // Only a trusted click opens the form; a real browser test covers it.
   await user.click(screen.getByRole("button", { name: "Set Old key" }));
-  expect(native.open).toHaveBeenCalledExactlyOnceWith({
-    id: "example.keys",
-    revision: "one",
-    slot: "old",
-  });
+  expect(native.open).not.toHaveBeenCalled();
 
   answers.backup = async () => "missing";
   await user.click(

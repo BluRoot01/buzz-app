@@ -4,6 +4,7 @@ import type {
   SecretSlot,
   SecretStatus,
 } from "../features/host/secrets";
+import { CredentialEntryButton } from "../features/host/CredentialEntryButton";
 import { AlertDialog } from "../shared/design-system/ui/AlertDialog";
 import { Button } from "../shared/design-system/ui/Button";
 import { PreferenceRow } from "../shared/design-system/ui/PreferenceRow";
@@ -164,18 +165,18 @@ export function PluginCredentials({
                           Clear
                         </Button>
                       )}
-                      <Button
+                      <CredentialEntryButton
                         size="sm"
                         disabled={!!working}
                         aria-label={`${row.state === "saved" ? "Replace" : "Set"} ${slot.label}`}
-                        onClick={() =>
-                          void act(`open:${slot.id}`, slot.id, () =>
+                        onActivate={() =>
+                          act(`open:${slot.id}`, slot.id, () =>
                             credentials.open(target),
                           )
                         }
                       >
                         {row.state === "saved" ? "Replace" : "Set"}
-                      </Button>
+                      </CredentialEntryButton>
                     </div>
                   ) : row?.error && !row.state ? (
                     <Button size="sm" disabled={!!working} onClick={refresh}>
