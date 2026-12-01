@@ -83,8 +83,7 @@ const strs = { type: "array", items: str } as const;
 const audience = {
   type: "string",
   enum: ["everyone", "details", "agents"],
-  description:
-    "everyone: for the people here, a few sentences at most. details: a longer write-up for people, shown as its first paragraph, a brief of at most 50 words, until opened; send it last. agents: delegating to, asking or answering another agent",
+  description: "Who it is for; the Audience instructions say how to pick.",
 } as const;
 const request = {
   type: "string",

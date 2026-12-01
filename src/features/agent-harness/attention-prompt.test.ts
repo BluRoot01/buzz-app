@@ -160,8 +160,8 @@ it("shortens one catch-up message's long text and says where the full text is", 
   expect(prompt).not.toContain("\ud83d");
   expect(prompt).not.toContain("tail");
   expect(prompt.length).toBeLessThan(CATCH_UP_TEXT_LIMIT + 4_000);
-  // A short message is shown whole, as its original signed event.
-  expect(prompt).toContain("Message 2 of 2: original signed event as JSON.");
+  // A short message is shown whole, as its observed event.
+  expect(prompt).toContain("Message 2 of 2: observed event as JSON.");
 });
 
 it("gives the address execution ownership and the Interest reporting precedence", () => {

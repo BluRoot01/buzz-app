@@ -77,9 +77,18 @@ export const CONTENT_LIMIT = 4000;
 export const contentFields = (
   content: string,
   tags: readonly (readonly string[])[],
+  /** The thread's root, in thread context: tags pointing at it say nothing
+   * the context does not. */
+  root?: string,
 ) => {
   const text = content.slice(0, CONTENT_LIMIT);
-  const readable = readableTags(tags);
+  const readable = readableTags(tags).filter(
+    ([name, value, , marker]) =>
+      !root ||
+      name !== "e" ||
+      (marker !== "root" && marker !== "reply") ||
+      value?.toLowerCase() !== root.toLowerCase(),
+  );
   const fit: (readonly string[])[] = [];
   let room = CONTENT_LIMIT - text.length;
   for (const tag of readable) {
@@ -95,12 +104,23 @@ export const contentFields = (
   };
 };
 
-/** The event a turn is for, then what it asks of the agent. */
+/** The event a turn is for, then what it asks of the agent. Its signature and
+ * transport tags stay out, and so does its channel, which `<context>` names. */
 export const eventBody = (
-  event: EventData,
+  event: EventData & { sig?: string },
   request: string,
   names?: AuthorNames,
-) => `${quoted(withNames(event, names))}\nRequest: ${quoted(request)}`;
+) => {
+  const shown = Object.fromEntries(
+    Object.entries(event)
+      .filter(([key]) => key !== "sig")
+      .map(([key, value]) => [
+        key,
+        key === "tags" ? readableTags(value as EventData["tags"]) : value,
+      ]),
+  ) as EventData;
+  return `${quoted(withNames(shown, names))}\nRequest: ${quoted(request)}`;
+};
 
 /** Who sent the event in an `eventBody`, and its request; undefined for any
  * other text. */
