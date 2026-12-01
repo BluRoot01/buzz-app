@@ -825,3 +825,39 @@ it("opens the app's own page when its claimed link's message is gone", async () 
   await userEvent.click(claimTab());
   await opened(app, claimPage);
 });
+
+it("Messages returns through history to a message link no page claimed without offering it again", async () => {
+  const app = dockFixture({ channel: true });
+  claim.mode = "decline";
+  act(() => {
+    void app.navigation.open(claimedLink, { focus: "preserve" });
+  });
+  await opened(app, claimedLink);
+  // An empty draft over the link: the dock's return goes back through
+  // history, to the link's own visit.
+  await visit(app, passPage);
+  await screen.findByText("Empty draft");
+  const offers = claim.seen.length;
+  const length = window.history.length;
+  claim.mode = "match";
+  await userEvent.click(messagesTab());
+  const { messageLink: _messageLink, ...place } = claimedLink as Extract<
+    OpenTarget,
+    { kind: "conversation" }
+  >;
+  await opened(app, place);
+  expect(claim.seen).toHaveLength(offers);
+  expect(window.history.length).toBe(length);
+  // History now holds the visit as that address: Back and Forward return to
+  // it without offering the link again either.
+  act(() => app.navigation.back());
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).not.toMatchObject(place),
+  );
+  act(() => app.navigation.forward());
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).toEqual(place),
+  );
+  await new Promise((done) => setTimeout(done, 50));
+  expect(claim.seen).toHaveLength(offers);
+});

@@ -19,6 +19,9 @@ import type {
  * One instance captures no per-abort stack, so its .stack points at module
  * evaluation, not the aborting site: do not use it for diagnostics.
  */
+const isMessageLink = (target: OpenTarget) =>
+  target.kind === "conversation" && target.messageLink === true;
+
 export const NAVIGATION_ABORTED = new DOMException(
   "Navigation attempt aborted",
   "AbortError",
@@ -384,7 +387,15 @@ export function createNavigationController(
     emit();
   }
   // Delivered only to the traversal that lands on the visit it returns to.
-  let returning: { entryId: string; onAttempt: AttemptObserver } | undefined;
+  let returning:
+    | {
+        entryId: string;
+        onAttempt?: AttemptObserver;
+        /** The address the return asked for, when the visit it lands on was
+         * a message link: it presents that address, not the link again. */
+        address?: OpenTarget;
+      }
+    | undefined;
   const unsubscribe = history.attach(() => {
     transaction(() => {
       if (resolving && active === resolving) {
@@ -438,11 +449,9 @@ export function createNavigationController(
         }
         const focus = openingFocus ?? returningFocus;
         const sidebar = openingSidebar ?? returningSidebar;
-        const onAttempt =
-          openingOnAttempt ??
-          (returning?.entryId === state.current.id
-            ? returning.onAttempt
-            : undefined);
+        const landed =
+          returning?.entryId === state.current.id ? returning : undefined;
+        const onAttempt = openingOnAttempt ?? landed?.onAttempt;
         openingFocus = returningFocus = undefined;
         openingSidebar = returningSidebar = undefined;
         openingOnAttempt = undefined;
@@ -456,6 +465,15 @@ export function createNavigationController(
           sidebar,
           onAttempt,
         );
+        if (landed?.address) {
+          // The visit keeps its place in history as the plain address.
+          resolving = active;
+          try {
+            history.resolve(landed.address);
+          } finally {
+            resolving = undefined;
+          }
+        }
       }
     });
   });
@@ -558,6 +576,13 @@ export function createNavigationController(
             options?.dismiss ||
             (!coversWorkspace(target) && passes(history.snapshot().current.id));
           const previous = history.snapshot().previous;
+          // Returning to a message link's visit by its plain address, as the
+          // dock reopens a link no page claimed, presents the address: the
+          // link is not offered to pages again.
+          const address =
+            previous && isMessageLink(previous.target) && !isMessageLink(target)
+              ? target
+              : undefined;
           if (
             dismiss &&
             previous &&
@@ -566,8 +591,12 @@ export function createNavigationController(
           ) {
             if (openingFocus) returningFocus = openingFocus;
             if (openingSidebar) returningSidebar = openingSidebar;
-            if (openingOnAttempt)
-              returning = { entryId: previous.id, onAttempt: openingOnAttempt };
+            if (openingOnAttempt || address)
+              returning = {
+                entryId: previous.id,
+                ...(openingOnAttempt && { onAttempt: openingOnAttempt }),
+                ...(address && { address }),
+              };
             return active.promise;
           }
           if (options?.replace || dismiss) history.replace(target);
