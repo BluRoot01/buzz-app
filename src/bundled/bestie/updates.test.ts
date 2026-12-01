@@ -698,6 +698,32 @@ it("reads a newer version named on a marker's line as the owner's words, and kee
   );
 });
 
+it("refuses to save over an Interest that is only a newer version's marker", async () => {
+  const lone = "buzz:bestie/dream.nightly v4";
+  for (const text of [lone, `${lone}\n`]) {
+    expect(interestState(text, dream)).toEqual({ state: "ahead", version: 4 });
+    const here = attentionHere(text);
+    const receipts = receiptsHere();
+    await expect(
+      applyInterest(
+        here.agents,
+        here.agent(),
+        dream,
+        { action: "adopt", text: adopted(dream, adoptPlan(text, dream).parts) },
+        receipts,
+      ),
+    ).rejects.toThrow("set by a newer Buzz");
+    expect(here.live()).toBe(text);
+    expect(here.save).not.toHaveBeenCalled();
+    expect(receipts.list(dream.id)).toEqual([]);
+  }
+  // The bare name alone marks nothing: Adopt keeps it as the owner's line.
+  const bare = "buzz:bestie/dream.nightly";
+  expect(
+    adoptPlan(bare, dream).parts.filter(({ kind }) => kind === "addition"),
+  ).toMatchObject([{ text: bare }]);
+});
+
 it("saves again with Restore previous text, whose Undo puts back the text from before it", async () => {
   const here = attentionHere(marked(2, v2));
   const receipts = receiptsHere();

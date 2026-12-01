@@ -235,22 +235,22 @@ const HOLE = "\u0000";
 
 /** The feature's markers in `text`, whole or damaged: each fragment the
  * pattern finds that still has a comment's `<!--` or `-->`, or is alone on
- * its line with some of the owner's text on another line for it to mark.
- * The name, even with a version, inside a sentence, or as the only text
- * there is besides whole sections, is the owner's words, not a marker. */
+ * its line with a marker's version or closing slash. The name, even with a
+ * version, inside a sentence is the owner's words, not a marker, and so is
+ * the bare name alone on its line: nothing in it says a marker was there. */
 function markers(text: string, feature: Feature) {
   return [...text.matchAll(leftovers(feature))].filter((match) => {
-    const [whole, opening] = match;
+    const [whole, opening, slash, version] = match;
     if (opening || whole.endsWith("-->")) return true;
+    if (!slash && !version) return false;
     const start = text.lastIndexOf("\n", match.index - 1) + 1;
     const end = text.indexOf("\n", match.index + whole.length);
     const line = text.slice(start, end === -1 ? undefined : end);
-    if (line.trim() !== whole.trim()) return false;
-    const others =
-      text.slice(0, start) + text.slice(end === -1 ? text.length : end);
-    return others.replaceAll(HOLE, "").trim() !== "";
+    return line.trim() === whole.trim();
   });
 }
+
+const FENCE = /^ {0,3}(?:`{3,}|~{3,})/;
 
 /** `text` with each line that reads as what is left of a marker of the
  * feature, though it has no `<!--` or `-->`, put back on the line before it,
@@ -260,25 +260,28 @@ export function withWordsKept(text: string, feature: Feature) {
   let out = text;
   // Each join leaves one line fewer, so this ends.
   for (;;) {
-    const bare = markers(out, feature).find(
-      ([whole, opening]) => !opening && !whole.endsWith("-->"),
-    );
-    if (!bare) return out;
     const lines = out.split("\n");
-    const index = out.slice(0, bare.index).split("\n").length - 1;
-    const near = (step: number) => {
+    // A code fence's line takes no words: they would open or close it.
+    const near = (index: number, step: number) => {
       let at = index + step;
       while (at >= 0 && at < lines.length && !lines[at]?.trim()) at += step;
-      return at >= 0 && at < lines.length ? at : -1;
+      return at >= 0 && at < lines.length && !FENCE.test(lines[at] ?? "")
+        ? at
+        : -1;
     };
+    const join = markers(out, feature)
+      .filter(([whole, opening]) => !opening && !whole.endsWith("-->"))
+      .map((match) => {
+        const index = out.slice(0, match.index).split("\n").length - 1;
+        return { index, before: near(index, -1), after: near(index, 1) };
+      })
+      .find(({ before, after }) => before !== -1 || after !== -1);
+    if (!join) return out;
+    const { index, before, after } = join;
     const line = (lines[index] ?? "").trim();
-    const before = near(-1);
-    const after = near(1);
     if (before !== -1)
       lines.splice(before, index - before + 1, `${lines[before]} ${line}`);
-    else if (after !== -1)
-      lines.splice(index, after - index + 1, `${line} ${lines[after]}`);
-    else return out;
+    else lines.splice(index, after - index + 1, `${line} ${lines[after]}`);
     out = lines.join("\n");
   }
 }

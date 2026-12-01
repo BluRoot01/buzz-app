@@ -150,27 +150,35 @@ it("judges what is left of a marker on its line as the owner wrote it", () => {
   // Next to a whole section's marker, the name is the owner's words.
   expect(featureState(`${on} buzz:bestie/memory`, memory)).toBe("on");
   expect(featureState(`buzz:bestie/memory ${on}`, memory)).toBe("on");
-  expect(featureState(`${on}\nbuzz:bestie/memory`, memory)).toBe("edited");
-  // Turned off, they stay beside the owner's text, and read as theirs.
+  // Alone on its line, the bare name marks nothing; with a version or a
+  // closing slash, it is what is left of a marker.
+  expect(featureState(`${on}\nbuzz:bestie/memory`, memory)).toBe("on");
+  expect(featureState(`${on}\nbuzz:bestie/memory v2`, memory)).toBe("edited");
+  expect(featureState(`${on}\n/buzz:bestie/memory`, memory)).toBe("edited");
+  // Turned off, a bare name keeps its line, and a versioned one joins the
+  // owner's text beside it.
   expect(withFeature(`${on} buzz:bestie/memory`, memory, false)).toBe(
-    "Be brief. buzz:bestie/memory",
+    "Be brief.\n\nbuzz:bestie/memory",
   );
-  // As the only text left besides whole sections, the name marks nothing.
+  expect(withFeature(`${on} buzz:bestie/memory v2`, memory, false)).toBe(
+    "Be brief. buzz:bestie/memory v2",
+  );
   const alone = withFeature("", memory, true);
   expect(featureState(`${alone.trimEnd()} buzz:bestie/memory`, memory)).toBe(
     "on",
   );
   expect(featureState("buzz:bestie/memory", memory)).toBe("off");
   expect(featureState(`buzz:bestie/memory\n\n${alone}`, memory)).toBe("on");
-  expect(featureState("buzz:bestie/memory\nrules", memory)).toBe("edited");
+  expect(featureState("buzz:bestie/memory\nrules", memory)).toBe("off");
+  expect(featureState("buzz:bestie/memory v2\nrules", memory)).toBe("edited");
   // Restore puts them back beside the text, not alone on a line.
   const edited = on
     .replace(CLOSE, "<!-- /buzz:bestie/memory--> Also French.")
     .replace("Be brief.", "Mine.");
   const restored =
-    restoredFeature(`${edited}\n\n${on} buzz:bestie/memory`, memory) ?? "";
+    restoredFeature(`${edited}\n\n${on} buzz:bestie/memory v2`, memory) ?? "";
   expect(restored).toBe(
-    `${on.replace("Be brief.", "Mine.")} Also French.\n\nBe brief. buzz:bestie/memory`,
+    `${on.replace("Be brief.", "Mine.")} Also French.\n\nBe brief. buzz:bestie/memory v2`,
   );
   expect(featureState(restored, memory)).toBe("on");
 });

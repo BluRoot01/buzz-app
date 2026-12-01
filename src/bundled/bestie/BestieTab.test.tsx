@@ -475,7 +475,7 @@ it("keeps the Remembers you switch through Off and On with the owner's reference
   expect(remembers).toBeChecked();
   await user.click(remembers);
   await vi.waitFor(() => expect(set).toHaveBeenCalledTimes(1));
-  expect(set.mock.calls[0]?.[0]).toBe("Be brief. buzz:bestie/memory");
+  expect(set.mock.calls[0]?.[0]).toBe("Be brief.\n\nbuzz:bestie/memory");
   // Its own save reads as off, not as a section edited by hand.
   await vi.waitFor(() =>
     expect(
@@ -488,7 +488,7 @@ it("keeps the Remembers you switch through Off and On with the owner's reference
     expect(screen.getByRole("switch", { name: "Remembers you" })).toBeChecked(),
   );
   expect(set.mock.calls[1]?.[0]).toBe(
-    withFeature("Be brief. buzz:bestie/memory", memory, true),
+    withFeature("Be brief.\n\nbuzz:bestie/memory", memory, true),
   );
 });
 

@@ -231,13 +231,29 @@ it("turns Nightly review on and off without Hourly notes, and memory off takes b
 
 it("turns memory off and on again with the owner's reference on a marker's line, keeping it", async () => {
   const name = "buzz:bestie/memory";
+  const versioned = `${name} v2`;
   const section = withFeature("", memory, true).trimEnd();
+  const fence = "```\nexample\n```";
+  const after = "Always answer in French.";
   const cases = [
-    // After the closing comment, before the opening one, and alone.
-    [`Be brief.\n\n${section} ${name}`, `Be brief. ${name}`],
-    [`Be brief.\n\n${name} ${section}`, `Be brief. ${name}`],
+    // After the closing comment, before the opening one, and alone: the
+    // bare name keeps its own line.
+    [`Be brief.\n\n${section} ${name}`, `Be brief.\n\n${name}`],
+    [`Be brief.\n\n${name} ${section}`, `Be brief.\n\n${name}`],
     [`${section} ${name}`, name],
     [`${name} ${section}\n`, `${name}\n`],
+    // After a code fence, with an instruction after it, lines stay lines.
+    [
+      `${fence}\n\n${section} ${name}\n${after}`,
+      `${fence}\n\n${name}\n${after}`,
+    ],
+    // With a version, it would read as a marker alone, so it joins the
+    // owner's line next to it, never a fence's.
+    [`Be brief.\n\n${section} ${versioned}`, `Be brief. ${versioned}`],
+    [
+      `${fence}\n\n${section} ${versioned}\n${after}`,
+      `${fence}\n\n${versioned} ${after}`,
+    ],
   ] as const;
   for (const [instructions, off] of cases) {
     const saves: string[] = [];
