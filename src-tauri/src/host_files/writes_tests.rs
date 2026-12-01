@@ -98,6 +98,35 @@ fn copy_file_keeps_the_time_finishes_the_line_and_never_clobbers() {
     only_temp_files_gone(to.parent().unwrap());
 }
 
+#[cfg(unix)]
+#[test]
+fn written_and_copied_files_are_user_only() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let open = std::fs::Permissions::from_mode(0o644);
+    let (_temp, base) = dir();
+    let written = base.join("auth.json");
+    write_file(&written, b"one").unwrap();
+    assert_eq!(mode(&written), 0o600);
+    std::fs::set_permissions(&written, open.clone()).unwrap();
+    write_file(&written, b"two").unwrap();
+    assert_eq!(mode(&written), 0o600);
+    let from = base.join("from.json");
+    for source in [0o600, 0o644] {
+        std::fs::write(&from, "x").unwrap();
+        std::fs::set_permissions(&from, std::fs::Permissions::from_mode(source)).unwrap();
+        for no_clobber in [false, true] {
+            let to = base.join(format!("to-{source:o}-{no_clobber}.json"));
+            let options = CopyOptions {
+                no_clobber,
+                ..CopyOptions::default()
+            };
+            assert!(copy_file(&from, &to, &options).unwrap());
+            assert_eq!(mode(&to), 0o600);
+        }
+    }
+}
+
 #[test]
 fn remove_takes_only_files() {
     let (_temp, base) = dir();

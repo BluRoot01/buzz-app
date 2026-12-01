@@ -72,6 +72,8 @@ fn folder_for(path: &Path) -> Result<&Path, String> {
 }
 
 /// A new temp file beside `path` holding `bytes`, with `modified` if given.
+/// On Unix it is user-only from creation, so a sign-in it carries is never
+/// readable by others.
 fn temp_beside(
     path: &Path,
     bytes: &[u8],
@@ -81,10 +83,11 @@ fn temp_beside(
     let name = path.file_name().ok_or("No file name")?.to_string_lossy();
     let temp = parent.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
     let written = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&temp)?;
         file.write_all(bytes)?;
         if let Some(modified) = modified {
             file.set_times(std::fs::FileTimes::new().set_modified(modified))?;
