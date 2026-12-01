@@ -136,8 +136,11 @@
     opacity: 0;
   }
 
+  /* An open Actions menu holds this state after the pointer moves into it,
+     so the badges stay hidden instead of returning under the moved button. */
   .teamRow:has(
     > :first-child:hover,
+    > [data-action-menu-open],
     > .teamRowSlot > :not(.teamRowBody):hover,
     :focus-visible
   ) {
@@ -173,6 +176,7 @@
 
   .teamRow:has(
       > :first-child:hover,
+      > [data-action-menu-open],
       > .teamRowSlot > :not(.teamRowBody):hover,
       > :first-child :focus-visible,
       > .teamRowSlot > :not(.teamRowBody):focus-visible

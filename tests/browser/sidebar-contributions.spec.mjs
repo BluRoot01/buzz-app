@@ -882,6 +882,52 @@ appTest.describe("Solo header accessories", () => {
       },
     );
 
+    appTest.describe("with an unread indicator", () => {
+      appTest.use({ readState: true });
+
+      appTest(
+        "keeps the indicator hidden while the Actions menu holds the pointer",
+        async ({ page, app }) => {
+          await admitNewTask(page);
+          await page.goto(
+            `${app.origin}/?solo-region-fixture&team-row-channel-group`,
+          );
+          await openPage(page, "Messages");
+          const group = page.locator('[data-team-row-channel-group="alpha"]');
+          const channel = group.locator('button[data-channel-id="alpha"]');
+          const actions = group.getByRole("button", {
+            name: `Actions for ${title}`,
+          });
+          const indicator = channel.getByRole("img", {
+            name: /observed unread messages/,
+          });
+          // The selected row stays quiet: move off it, then let a peer post.
+          await page.locator('button[data-channel-id="beta"]').click();
+          await expect
+            .poll(() => app.relay.hasRoute("primary", "alpha"))
+            .toBe(true);
+          app.append("primary", "alpha", "A new message", true, false);
+          await page.mouse.move(0, 0);
+          await expect(indicator).toBeVisible();
+          await channel.hover();
+          await expect(indicator).toBeHidden();
+          await actions.click();
+          const menu = page.getByRole("menu", {
+            name: `Actions for ${title}`,
+          });
+          await expect(menu).toBeVisible();
+          // Rest in the menu's padding, off the row and off every item.
+          const menuBox = await menu.boundingBox();
+          await page.mouse.move(menuBox.x + 2, menuBox.y + 2);
+          await expect(actions).toHaveCSS("opacity", "1");
+          await expect(indicator).toBeHidden();
+          await menu.getByRole("menuitem").first().focus();
+          await page.keyboard.press("Escape");
+          await expect(menu).toBeHidden();
+        },
+      );
+    });
+
     appTest("use the selected row's ink on its fill", async ({ page, app }) => {
       await admitNewTask(page);
       await page.goto(
