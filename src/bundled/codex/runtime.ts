@@ -1478,6 +1478,7 @@ export class CodexRuntime {
     this.inventories.clear();
     this.inventoryReads.clear();
     this.inventoryVersions.clear();
+    this.shown.clear();
     for (const entry of this.entries.values()) entry.abort.abort();
     this.entries.clear();
     this.views.clear();
@@ -2878,7 +2879,10 @@ export class CodexRuntime {
                 () => void delete request.steering,
               );
               await steered;
-              this.keepShown(active.threadId, request, shown);
+              this.keepShown(active.threadId, request, [
+                ...shown,
+                ...(request.wake ? [] : [request.event.id]),
+              ]);
               if (communityLane)
                 entry.project.resolve(
                   request.conversation.channelId,
@@ -4721,7 +4725,10 @@ export class CodexRuntime {
             request.solo ? request.canvas : NO_PROJECT,
           );
         active.turnId = turn.turn.id;
-        this.keepShown(threadId, request, shown);
+        this.keepShown(threadId, request, [
+          ...shown,
+          ...(request.wake ? [] : [request.event.id]),
+        ]);
         const session = this.promptKey(threadId);
         // A seat's turns get the sections as they are now, also on the
         // fresh thread it loaded.

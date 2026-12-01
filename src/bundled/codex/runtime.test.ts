@@ -4720,6 +4720,40 @@ it("gives a fresh wake the thread's earlier messages of its same second, and non
     ),
   ).toEqual(["ORIGINAL_REQUEST", "EARLIER_REPLY"]);
 });
+it("gives a Codex thread's next turn only the messages it was not given", async () => {
+  const f = fixture();
+  const first = f.delivery("FIRST_REQUEST");
+  if (!("event" in first.trigger)) throw new Error("Expected a mention");
+  const asked = first.trigger.event as EventData;
+  const earlier = {
+    ...asked,
+    id: "d".repeat(64),
+    content: "EARLIER",
+    created_at: asked.created_at - 1,
+    tags: asked.tags.filter(([key]) => key !== "ms"),
+  };
+  f.read.mockResolvedValueOnce([earlier, asked]);
+  await f.runtime.run(first);
+  await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+  await f.complete();
+  await vi.waitFor(() =>
+    expect(f.runtime.sessions(pubkey)[0]?.status).toBe("Idle"),
+  );
+  const next = f.delivery("NEXT_REQUEST");
+  if (!("event" in next.trigger)) throw new Error("Expected a mention");
+  // The earlier message and the first turn's own request were given already.
+  f.read.mockResolvedValueOnce([
+    earlier,
+    asked,
+    next.trigger.event as EventData,
+  ]);
+  await f.runtime.run(next);
+  await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
+  const text = JSON.stringify(f.starts()[1]?.params);
+  expect(text).toContain("NEXT_REQUEST");
+  expect(text).not.toContain("EARLIER");
+  expect(text).not.toContain("FIRST_REQUEST");
+});
 it("names each message's author beside their pubkey", async () => {
   const f = fixture();
   f.snapshot.session.profiles.snapshot.mockReturnValue(
