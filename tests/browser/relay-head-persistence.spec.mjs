@@ -1148,6 +1148,27 @@ test("peer roster saves respect signed removals and complete-scan omissions", as
         new Map([save(newer, start + 8, "save after clock correction")]),
       );
       const afterClockCorrection = await restored(start + 10);
+      let puts = 0;
+      const put = IDBObjectStore.prototype.put;
+      const afterSharedConfirmation = start + 86_400_000 + 6;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (
+          this.transaction.db.name === "buzz-channel-roster-v1" &&
+          this.name === "channels"
+        )
+          puts++;
+        return put.apply(this, args);
+      };
+      try {
+        // An older peer scan must not forget anything the newer one kept.
+        await peer.roster.write(source(start + 12), new Map(), undefined, {
+          ids: new Set(["signed"]),
+          startedAt: start + 5,
+        });
+      } finally {
+        IDBObjectStore.prototype.put = put;
+      }
+      const afterDelayedScan = await restored(afterSharedConfirmation);
       const afterDay = start + 86_400_000 + 13;
       await first.roster.write(
         source(afterDay),
@@ -1160,6 +1181,8 @@ test("peer roster saves respect signed removals and complete-scan omissions", as
         afterStaleGrant,
         afterFreshConfirmation,
         afterClockCorrection,
+        afterDelayedScan,
+        puts,
         afterExpiry: await restored(afterDay),
       };
     } finally {
@@ -1183,6 +1206,12 @@ test("peer roster saves respect signed removals and complete-scan omissions", as
       ["signed", 3],
     ],
     afterExpiry: [["newer-peer", 1]],
+    afterDelayedScan: [
+      ["kept", 1],
+      ["newer-peer", 1],
+      ["signed", 3],
+    ],
+    puts: 0,
     afterClockCorrection: [
       ["kept", 1],
       ["newer-peer", 1],

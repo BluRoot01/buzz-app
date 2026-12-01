@@ -1,3 +1,4 @@
+import { runtimePerformance } from "../developer/runtime-performance";
 import { byteSize } from "./budget";
 import { createCacheDatabase } from "./cache-idb";
 import { eventDto, newer, tag, type RelayEvent } from "./events";
@@ -27,6 +28,8 @@ type Manifest = Source & {
   bytes: number;
   count: number;
   checkedAt?: number;
+  /** One complete scan renews the retained rows without rewriting them. */
+  confirmedAt?: number;
   sweptAt?: number;
   disabled?: true;
 };
@@ -54,7 +57,12 @@ export type ConfirmedRoster = {
   events: readonly RelayEvent[];
   observedAt: number;
 };
-export type RosterRemoval = { observedAt: number; version?: Version };
+export type RosterRemoval = {
+  observedAt: number;
+  version?: Version;
+  /** An independent denial coalesced with a signed removal. */
+  through?: number;
+};
 export type CompleteRoster = { ids: ReadonlySet<string>; startedAt: number };
 
 type Channel = ConfirmedRoster & {
@@ -64,6 +72,9 @@ type Channel = ConfirmedRoster & {
   version: Version;
   signedRemoval: SignedRemovalKey;
 };
+// An omission rejects observations through the scan start. It can accept the
+// same signed member list when the relay confirms it later. A signed removal
+// also fences older grants after a rejoin, independently of scan timestamps.
 type RemovalFence = {
   version?: Version;
   through?: number;
@@ -221,134 +232,367 @@ export function createChannelRosterPersistence(
     source: Source,
     changes: ReadonlyMap<string, ConfirmedRoster>,
     removals: ReadonlyMap<string, RosterRemoval>,
-    expected?: Manifest,
-    complete?: CompleteRoster,
-    replace = false,
+    {
+      expected,
+      scan,
+      replace = false,
+      readConfirmed,
+    }: {
+      expected?: Manifest | undefined;
+      scan?: CompleteRoster | undefined;
+      replace?: boolean;
+      readConfirmed?:
+        | ((ids: Iterable<string>) => ReadonlyMap<string, ConfirmedRoster>)
+        | undefined;
+    } = {},
   ) {
-    return database.transact<{
-      manifest: Manifest;
-    }>("readwrite", [MANIFEST, CHANNELS], (tx, done, then) => {
-      const manifests = tx.objectStore(MANIFEST);
-      const channels = tx.objectStore(CHANNELS);
-      then(manifests.get(scope), (current: Manifest | undefined) => {
-        if (
-          !replace &&
-          (current
-            ? current.epoch !== epoch ||
-              (expected && current.relayAuthor !== expected.relayAuthor)
-            : expected)
-        ) {
-          tx.abort();
-          return;
-        }
-        const replaceChannels =
-          replace &&
-          current?.epoch === epoch &&
-          current.relayAuthor === source.relayAuthor;
-        const reset =
-          !replaceChannels &&
-          (replace || current?.relayAuthor !== source.relayAuthor);
-        if (reset && current) channels.delete(range(scope));
-        let bytes = reset ? 0 : (current?.bytes ?? 0);
-        let count = reset ? 0 : (current?.count ?? 0);
-        const lastCheck = reset ? undefined : current?.checkedAt;
-        const checkedAt = Math.max(
-          lastCheck !== undefined && lastCheck <= source.savedAt
-            ? lastCheck
-            : 0,
-          complete?.startedAt ?? 0,
-        );
-        const lastSweep = reset ? undefined : current?.sweptAt;
-        const sweep =
-          !reset &&
-          lastSweep !== undefined &&
-          source.savedAt - lastSweep >= MAX_AGE;
-        const sweptAt =
-          !lastSweep || sweep || lastSweep > source.savedAt
-            ? source.savedAt
-            : lastSweep;
-        if (!reset && current?.disabled) {
-          done({ manifest: current });
-          return;
-        }
-        const growth = new Map<
-          string,
-          { row: Channel; delta: number; added: boolean }
-        >();
-        const disable = (manifest: Manifest) => {
-          channels.delete(range(manifest.scope));
-          return { ...manifest, bytes: 0, count: 0, disabled: true } as const;
-        };
-        const finish = () => {
-          // Removals and shrinking rows release room before any growth.
-          for (const { row, delta, added } of [...growth.values()].sort(
-            (a, b) => Number(a.added) - Number(b.added),
-          )) {
-            if (bytes + delta > MAX_BYTES) continue;
-            channels.put(row);
-            bytes += delta;
-            if (added) count++;
+    return database
+      .transact<{
+        manifest: Manifest;
+        newlyDisabled?: boolean;
+      }>("readwrite", [MANIFEST, CHANNELS], (tx, done, then) => {
+        const manifests = tx.objectStore(MANIFEST);
+        const channels = tx.objectStore(CHANNELS);
+        then(manifests.get(scope), (current: Manifest | undefined) => {
+          if (
+            !replace &&
+            (current
+              ? current.epoch !== epoch ||
+                (expected && current.relayAuthor !== expected.relayAuthor)
+              : expected)
+          ) {
+            tx.abort();
+            return;
           }
-          const manifest = {
-            scope,
-            ...source,
-            epoch,
-            bytes,
-            count,
-            checkedAt,
-            sweptAt,
+          const replaceChannels =
+            replace &&
+            current?.epoch === epoch &&
+            current.relayAuthor === source.relayAuthor;
+          const reset =
+            !replaceChannels &&
+            (replace || current?.relayAuthor !== source.relayAuthor);
+          if (reset && current) channels.delete(range(scope));
+          let bytes = reset ? 0 : (current?.bytes ?? 0);
+          let count = reset ? 0 : (current?.count ?? 0);
+          const lastCheck = reset ? undefined : current?.checkedAt;
+          // A delayed save from another window must not undo a newer scan.
+          const complete =
+            scan && scan.startedAt >= (lastCheck ?? 0) ? scan : undefined;
+          const checkedAt = Math.max(lastCheck ?? 0, complete?.startedAt ?? 0);
+          const lastSweep = reset ? undefined : current?.sweptAt;
+          const sweep =
+            !reset &&
+            lastSweep !== undefined &&
+            source.savedAt - lastSweep >= MAX_AGE;
+          const sweptAt =
+            !lastSweep || sweep || lastSweep > source.savedAt
+              ? source.savedAt
+              : lastSweep;
+          if (!reset && current?.disabled) {
+            done({ manifest: current });
+            return;
+          }
+          const confirmedAt =
+            complete?.startedAt ??
+            (replace || reset ? undefined : current?.confirmedAt);
+          const refreshed = new Map<string, ConfirmedRoster>();
+          const growth = new Map<
+            string,
+            { row: Channel; delta: number; added: boolean }
+          >();
+          const disable = (manifest: Manifest) => {
+            channels.delete(range(manifest.scope));
+            return { ...manifest, bytes: 0, count: 0, disabled: true } as const;
           };
-          // A removal cannot be dropped to make room. If fences alone fill
-          // the cache, require the relay for this scope until a cache clear.
-          const next = bytes > MAX_BYTES ? disable(manifest) : manifest;
-          manifests.put(next);
-          if (next.bytes > (current?.bytes ?? 0))
-            then(manifests.getAll(), (rows: Manifest[]) => {
-              let total = rows.reduce((sum, row) => sum + row.bytes, 0);
-              for (const row of rows.sort((a, b) => a.savedAt - b.savedAt)) {
-                if (total <= MAX_BYTES) break;
-                if (row.scope === scope || row.disabled) continue;
-                manifests.delete(row.scope);
-                channels.delete(range(row.scope));
-                total -= row.bytes;
+          const finish = () => {
+            // Removals and shrinking rows release room before any growth.
+            for (const { row, delta, added } of [...growth.values()].sort(
+              (a, b) => Number(a.added) - Number(b.added),
+            )) {
+              if (bytes + delta > MAX_BYTES) continue;
+              channels.put(row);
+              bytes += delta;
+              if (added) count++;
+            }
+            const manifest = {
+              scope,
+              ...source,
+              epoch,
+              bytes,
+              count,
+              checkedAt,
+              ...(confirmedAt === undefined ? {} : { confirmedAt }),
+              sweptAt,
+            };
+            // A removal cannot be dropped to make room. If fences alone fill
+            // the cache, require the relay for this scope until a cache clear.
+            const next: Manifest =
+              bytes > MAX_BYTES ? disable(manifest) : manifest;
+            manifests.put(next);
+            if (next.bytes > (current?.bytes ?? 0))
+              then(manifests.getAll(), (rows: Manifest[]) => {
+                let total = rows.reduce((sum, row) => sum + row.bytes, 0);
+                for (const row of rows.sort((a, b) => a.savedAt - b.savedAt)) {
+                  if (total <= MAX_BYTES) break;
+                  if (row.scope === scope || row.disabled) continue;
+                  manifests.delete(row.scope);
+                  channels.delete(range(row.scope));
+                  total -= row.bytes;
+                }
+              });
+            done({ manifest: next, newlyDisabled: next.disabled === true });
+          };
+          const tombstone = (
+            channelId: string,
+            removed: RemovalFence,
+            removedAt: number,
+            size: number,
+          ) => {
+            const data = { scope, channelId, removed, removedAt };
+            const row: Tombstone = { ...data, bytes: byteSize(data) };
+            channels.put(row);
+            bytes += row.bytes - size;
+            return row;
+          };
+          const evict = (skipSigned: boolean) => {
+            then(
+              channels.index(OBSERVED).openKeyCursor(range(scope)),
+              (cursor) => {
+                if (!cursor) {
+                  if (skipSigned) evict(false);
+                  else finish();
+                  return;
+                }
+                const [, , channelId, size, , , signedKey] = cursor.key as [
+                  string,
+                  number,
+                  string,
+                  number,
+                  number,
+                  string,
+                  SignedRemovalKey,
+                ];
+                const signed = signedRemoval(signedKey);
+                if (!skipSigned || !signed) {
+                  // A pending update was sized against the live row we are evicting.
+                  growth.delete(channelId);
+                  count--;
+                  if (signed)
+                    tombstone(
+                      channelId,
+                      { version: signed.version, signed },
+                      signed.observedAt,
+                      size,
+                    );
+                  else {
+                    channels.delete(cursor.primaryKey);
+                    bytes -= size;
+                  }
+                  if (bytes <= MAX_BYTES) {
+                    finish();
+                    return;
+                  }
+                }
+                cursor.continue();
+              },
+            );
+          };
+          const finishChanges = () => {
+            if (bytes > MAX_BYTES) evict(true);
+            else finish();
+          };
+          const setChannel = (channelId: string, existing: Row | undefined) => {
+            let old = existing && "events" in existing ? existing : undefined;
+            const prior =
+              existing && "removed" in existing ? existing.removed : undefined;
+            let removed = prior;
+            let size = existing?.bytes ?? 0;
+            let removedAt =
+              existing && "removedAt" in existing ? existing.removedAt : 0;
+            const removal = removals.get(channelId);
+            const priorSigned =
+              prior?.signed ?? signedRemoval(old?.signedRemoval);
+            let signed = priorSigned;
+            if (removal?.version) {
+              if (newer(signed?.version, removal.version) === removal.version) {
+                const { id, created_at } = removal.version;
+                signed = {
+                  version: { id, created_at },
+                  observedAt: removal.observedAt,
+                };
               }
-            });
-          done({ manifest: next });
-        };
-        const tombstone = (
-          channelId: string,
-          removed: RemovalFence,
-          removedAt: number,
-          size: number,
-        ) => {
-          const data = { scope, channelId, removed, removedAt };
-          const row: Tombstone = { ...data, bytes: byteSize(data) };
-          channels.put(row);
-          bytes += row.bytes - size;
-          return row;
-        };
-        const evict = (skipSigned: boolean) => {
-          then(
-            channels.index(OBSERVED).openKeyCursor(range(scope)),
-            (cursor) => {
-              if (!cursor) {
-                if (skipSigned) evict(false);
-                else finish();
-                return;
+              const version = old?.version ?? removed?.version;
+              if (newer(version, removal.version) === removal.version) {
+                const { id, created_at } = removal.version;
+                removed = {
+                  version: { id, created_at },
+                  ...(removed?.through === undefined
+                    ? {}
+                    : { through: removed.through }),
+                  ...(signed ? { signed } : {}),
+                };
+                removedAt = Math.max(removedAt, removal.observedAt);
               }
-              const [, , channelId, size, , , signedKey] = cursor.key as [
-                string,
-                number,
-                string,
-                number,
-                number,
-                string,
-                SignedRemovalKey,
-              ];
-              const signed = signedRemoval(signedKey);
-              if (!skipSigned || !signed) {
-                // A pending update was sized against the live row we are evicting.
-                growth.delete(channelId);
+            }
+            if (prior && signed && signed !== priorSigned) {
+              removed = { ...removed, signed };
+              removedAt = Math.max(removedAt, signed.observedAt);
+            }
+            const through = Math.max(
+              removal?.through ??
+                (removal && !removal.version ? removal.observedAt : 0),
+              complete && !complete.ids.has(channelId) ? complete.startedAt : 0,
+            );
+            if (
+              through > (removed?.through ?? 0) &&
+              (!old || old.observedAt < through)
+            ) {
+              const version = old
+                ? newer(removed?.version, old.version)
+                : removed?.version;
+              const acceptSame =
+                !removal &&
+                ((old && version === old.version) || removed?.acceptSame);
+              removed = {
+                through,
+                ...(version ? { version } : {}),
+                ...(acceptSame ? { acceptSame: true } : {}),
+                ...(signed ? { signed } : {}),
+              };
+              removedAt = Math.max(removedAt, through);
+            }
+            if (removed && removed !== prior) {
+              size = tombstone(channelId, removed, removedAt, size).bytes;
+              if (old) count--;
+              old = undefined;
+            }
+            if (old && signed !== priorSigned) {
+              // Keep the removal evidence even if the incoming channel cannot fit.
+              const { bytes: oldBytes, ...data } = old;
+              const updated = {
+                ...data,
+                signedRemoval: signedRemovalKey(signed),
+              };
+              size = byteSize(updated);
+              old = { ...updated, bytes: size };
+              channels.put(old);
+              bytes += size - oldBytes;
+            }
+            const incoming = changes.get(channelId) ?? refreshed.get(channelId);
+            if (!incoming) return;
+            const roster = incoming.events[0];
+            if (
+              !roster ||
+              !fresh(incoming.observedAt, source.savedAt) ||
+              // An older queued grant may not have been on disk when the scan ran.
+              (!old && incoming.observedAt < checkedAt) ||
+              (removed?.through !== undefined &&
+                incoming.observedAt <= removed.through) ||
+              (signed && newer(signed.version, roster) !== roster) ||
+              (removed?.version &&
+                newer(removed.version, roster) !== roster &&
+                !(removed.acceptSame && removed.version.id === roster.id))
+            )
+              return;
+            const events = mergeEvents(
+              incoming.events,
+              old,
+              source.relayAuthor,
+            );
+            const observedAt =
+              events[0]?.id === roster.id
+                ? Math.max(
+                    incoming.observedAt,
+                    old?.version?.id === roster.id &&
+                      old.observedAt <= source.savedAt
+                      ? old.observedAt
+                      : 0,
+                  )
+                : (old?.observedAt ?? incoming.observedAt);
+            const { id, created_at } = events[0] ?? roster;
+            const data = {
+              scope,
+              channelId,
+              events,
+              observedAt,
+              version: { id, created_at },
+              signedRemoval: signedRemovalKey(signed),
+            };
+            const row = { ...data, bytes: byteSize(data) };
+            const delta = row.bytes - size;
+            if (delta > 0 || !old)
+              growth.set(channelId, { row, delta, added: !old });
+            else {
+              channels.put(row);
+              bytes += delta;
+            }
+          };
+          const ids = new Set([...removals.keys(), ...changes.keys()]);
+          const writeChanges = (omitted: string[] = []) => {
+            for (const id of omitted) ids.add(id);
+            if (reset) {
+              for (const id of ids) setChannel(id, undefined);
+              finishChanges();
+              return;
+            }
+            let pending = ids.size;
+            if (!pending) finishChanges();
+            for (const id of ids)
+              then(channels.get([scope, id]), (old: Row | undefined) => {
+                setChannel(id, old);
+                if (!--pending) finishChanges();
+              });
+          };
+          const reconcileOmissions = () => {
+            if (complete && !reset) {
+              // Read only keys. Fetch row bodies for omissions and dirty rows,
+              // and repopulate any included channels another window evicted.
+              then(
+                channels.index(OBSERVED).getAllKeys(range(scope)),
+                (keys) => {
+                  const present = new Set(
+                    (keys as [string, string][]).map(([, id]) => id),
+                  );
+                  const missing = [...complete.ids].filter(
+                    (id) => !present.has(id) && !changes.has(id),
+                  );
+                  if (missing.length && readConfirmed) {
+                    const entries = readConfirmed(missing);
+                    for (const id of missing) {
+                      const channel = entries.get(id);
+                      if (!channel) continue;
+                      refreshed.set(id, channel);
+                      ids.add(id);
+                    }
+                  }
+                  writeChanges(
+                    [...present].filter((id) => !complete.ids.has(id)),
+                  );
+                },
+              );
+              return;
+            }
+            if (!replaceChannels) {
+              writeChanges();
+              return;
+            }
+            then(
+              channels.index(OBSERVED).openKeyCursor(range(scope)),
+              (cursor) => {
+                if (!cursor) {
+                  writeChanges();
+                  return;
+                }
+                const [, , channelId, size, , , signedKey] = cursor.key as [
+                  string,
+                  number,
+                  string,
+                  number,
+                  number,
+                  string,
+                  SignedRemovalKey,
+                ];
+                const signed = signedRemoval(signedKey);
                 count--;
                 if (signed)
                   tombstone(
@@ -361,241 +605,45 @@ export function createChannelRosterPersistence(
                   channels.delete(cursor.primaryKey);
                   bytes -= size;
                 }
-                if (bytes <= MAX_BYTES) {
-                  finish();
-                  return;
-                }
-              }
-              cursor.continue();
-            },
-          );
-        };
-        const finishChanges = () => {
-          if (bytes > MAX_BYTES) evict(true);
-          else finish();
-        };
-        const setChannel = (channelId: string, existing: Row | undefined) => {
-          let old = existing && "events" in existing ? existing : undefined;
-          const prior =
-            existing && "removed" in existing ? existing.removed : undefined;
-          let removed = prior;
-          let size = existing?.bytes ?? 0;
-          let removedAt =
-            existing && "removedAt" in existing ? existing.removedAt : 0;
-          const removal = removals.get(channelId);
-          const priorSigned =
-            prior?.signed ?? signedRemoval(old?.signedRemoval);
-          let signed = priorSigned;
-          if (removal?.version) {
-            if (newer(signed?.version, removal.version) === removal.version) {
-              const { id, created_at } = removal.version;
-              signed = {
-                version: { id, created_at },
-                observedAt: removal.observedAt,
-              };
-            }
-            const version = old?.version ?? removed?.version;
-            if (newer(version, removal.version) === removal.version) {
-              const { id, created_at } = removal.version;
-              removed = {
-                version: { id, created_at },
-                ...(removed?.through === undefined
-                  ? {}
-                  : { through: removed.through }),
-                ...(signed ? { signed } : {}),
-              };
-              removedAt = Math.max(removedAt, removal.observedAt);
-            }
-          }
-          if (prior && signed && signed !== priorSigned) {
-            removed = { ...removed, signed };
-            removedAt = Math.max(removedAt, signed.observedAt);
-          }
-          const through = Math.max(
-            removal && !removal.version ? removal.observedAt : 0,
-            complete && !complete.ids.has(channelId) ? complete.startedAt : 0,
-          );
-          if (
-            through > (removed?.through ?? 0) &&
-            (!old || old.observedAt < through)
-          ) {
-            const version = old
-              ? newer(removed?.version, old.version)
-              : removed?.version;
-            const acceptSame =
-              !removal &&
-              ((old && version === old.version) || removed?.acceptSame);
-            removed = {
-              through,
-              ...(version ? { version } : {}),
-              ...(acceptSame ? { acceptSame: true } : {}),
-              ...(signed ? { signed } : {}),
-            };
-            removedAt = Math.max(removedAt, through);
-          }
-          if (removed && removed !== prior) {
-            size = tombstone(channelId, removed, removedAt, size).bytes;
-            if (old) count--;
-            old = undefined;
-          }
-          if (old && signed !== priorSigned) {
-            // Keep the removal evidence even if the incoming channel cannot fit.
-            const { bytes: oldBytes, ...data } = old;
-            const updated = {
-              ...data,
-              signedRemoval: signedRemovalKey(signed),
-            };
-            size = byteSize(updated);
-            old = { ...updated, bytes: size };
-            channels.put(old);
-            bytes += size - oldBytes;
-          }
-          const incoming = changes.get(channelId);
-          if (!incoming) return;
-          const roster = incoming.events[0];
-          if (
-            !roster ||
-            !fresh(incoming.observedAt, source.savedAt) ||
-            // An older queued grant may not have been on disk when the scan ran.
-            (!old && incoming.observedAt < checkedAt) ||
-            (removed?.through !== undefined &&
-              incoming.observedAt <= removed.through) ||
-            (signed && newer(signed.version, roster) !== roster) ||
-            (removed?.version &&
-              newer(removed.version, roster) !== roster &&
-              !(removed.acceptSame && removed.version.id === roster.id))
-          )
-            return;
-          const events = mergeEvents(incoming.events, old, source.relayAuthor);
-          const observedAt =
-            events[0]?.id === roster.id
-              ? Math.max(
-                  incoming.observedAt,
-                  old?.version?.id === roster.id &&
-                    old.observedAt <= source.savedAt
-                    ? old.observedAt
-                    : 0,
-                )
-              : (old?.observedAt ?? incoming.observedAt);
-          const { id, created_at } = events[0] ?? roster;
-          const data = {
-            scope,
-            channelId,
-            events,
-            observedAt,
-            version: { id, created_at },
-            signedRemoval: signedRemovalKey(signed),
+                cursor.continue();
+              },
+            );
           };
-          const row = { ...data, bytes: byteSize(data) };
-          const delta = row.bytes - size;
-          if (delta > 0 || !old)
-            growth.set(channelId, { row, delta, added: !old });
-          else {
-            channels.put(row);
-            bytes += delta;
-          }
-        };
-        const ids = new Set([...removals.keys(), ...changes.keys()]);
-        const writeChanges = () => {
-          if (reset) {
-            for (const id of ids) setChannel(id, undefined);
-            finishChanges();
-            return;
-          }
-          let pending = ids.size;
-          if (!pending) finishChanges();
-          for (const id of ids)
-            then(channels.get([scope, id]), (old: Row | undefined) => {
-              setChannel(id, old);
-              if (!--pending) finishChanges();
-            });
-        };
-        const reconcileOmissions = () => {
-          if ((!complete && !replaceChannels) || reset) {
-            writeChanges();
-            return;
-          }
-          // The shorter upper key excludes observations from the scan start on.
-          // Use the disk's keys, including rows this window has never seen.
-          const rows = complete
-            ? IDBKeyRange.bound([scope], [scope, complete.startedAt])
-            : range(scope);
-          then(channels.index(OBSERVED).openKeyCursor(rows), (cursor) => {
-            if (!cursor) {
-              writeChanges();
-              return;
-            }
-            const [, , channelId, size, created_at, id, signedKey] =
-              cursor.key as [
-                string,
-                number,
-                string,
-                number,
-                number,
-                string,
-                SignedRemovalKey,
-              ];
-            const signed = signedRemoval(signedKey);
-            if (replaceChannels) {
-              count--;
-              if (signed)
-                tombstone(
-                  channelId,
-                  { version: signed.version, signed },
-                  signed.observedAt,
-                  size,
-                );
-              else {
-                channels.delete(cursor.primaryKey);
-                bytes -= size;
-              }
-              // An omission accepts a later observation of the same roster.
-            } else if (
-              complete &&
-              !complete.ids.has(channelId) &&
-              !removals.has(channelId)
-            ) {
-              count--;
-              tombstone(
-                channelId,
-                {
-                  through: complete.startedAt,
-                  version: { id, created_at },
-                  acceptSame: true,
-                  ...(signed ? { signed } : {}),
-                },
-                complete.startedAt,
-                size,
-              );
-            }
-            cursor.continue();
-          });
-        };
-        if (!sweep) {
-          reconcileOmissions();
-          return;
-        }
-        const expired = IDBKeyRange.bound(
-          [scope],
-          [scope, source.savedAt - MAX_AGE],
-        );
-        then(channels.index(REMOVED).openKeyCursor(expired), (cursor) => {
-          if (!cursor) {
+          if (!sweep) {
             reconcileOmissions();
             return;
           }
-          const [, , channelId, size] = cursor.key as [
-            string,
-            number,
-            string,
-            number,
-          ];
-          channels.delete([scope, channelId]);
-          bytes -= size;
-          cursor.continue();
+          const expired = IDBKeyRange.bound(
+            [scope],
+            [scope, source.savedAt - MAX_AGE],
+          );
+          then(channels.index(REMOVED).openKeyCursor(expired), (cursor) => {
+            if (!cursor) {
+              reconcileOmissions();
+              return;
+            }
+            const [, , channelId, size] = cursor.key as [
+              string,
+              number,
+              string,
+              number,
+            ];
+            channels.delete([scope, channelId]);
+            bytes -= size;
+            cursor.continue();
+          });
         });
-      });
-    });
+      })
+      .then(
+        (result) => {
+          if (result.newlyDisabled) runtimePerformance.rosterCache("disabled");
+          return result;
+        },
+        (error) => {
+          runtimePerformance.rosterCache("aborted");
+          throw error;
+        },
+      );
   }
   async function prepare(forWrite = false): Promise<State> {
     if (state && !forWrite) return state;
@@ -629,9 +677,7 @@ export function createChannelRosterPersistence(
             { relayAuthor: saved.relayAuthor, savedAt: saved.savedAt },
             channels,
             new Map(),
-            same,
-            undefined,
-            true,
+            { expected: same, replace: true },
           ));
         } else if (same) manifest = same;
         else if (current) await erase();
@@ -676,7 +722,15 @@ export function createChannelRosterPersistence(
                   )
                 )
                   return;
-                done(rows.filter((row) => fresh(row.observedAt, now)));
+                const confirmed = fresh(saved.confirmedAt ?? 0, now);
+                done(
+                  rows.filter(
+                    (row) =>
+                      Number.isFinite(row.observedAt) &&
+                      row.observedAt <= now &&
+                      (confirmed || fresh(row.observedAt, now)),
+                  ),
+                );
               },
             );
           },
@@ -690,7 +744,7 @@ export function createChannelRosterPersistence(
         return usable(manifest, Date.now()) ? manifest.relayAuthor : undefined;
       }),
     read: (relayAuthor: string, now: number) =>
-      enqueue(async () => {
+      enqueue<unknown[] | undefined>(async () => {
         // The author preflight may have run before an older build cleared or
         // replaced the legacy row. Check its marker again before using events.
         state = undefined;
@@ -720,7 +774,9 @@ export function createChannelRosterPersistence(
       snapshot: ReadonlyMap<string, ConfirmedRoster>,
       removals: ReadonlyMap<string, RosterRemoval> = new Map(),
       complete?: CompleteRoster,
-      fullSnapshot?: () => ReadonlyMap<string, ConfirmedRoster>,
+      fullSnapshot?: (
+        ids?: Iterable<string>,
+      ) => ReadonlyMap<string, ConfirmedRoster>,
     ) =>
       enqueue(async () => {
         let writingEpoch: string | undefined;
@@ -743,7 +799,9 @@ export function createChannelRosterPersistence(
             const old = previous?.get(id);
             if (
               old?.signature === signature &&
-              (old.observedAt === entry.observedAt ||
+              ((complete?.startedAt === entry.observedAt &&
+                complete.ids.has(id)) ||
+                old.observedAt === entry.observedAt ||
                 (old.observedAt > entry.observedAt &&
                   old.observedAt <= source.savedAt))
             ) {
@@ -754,32 +812,42 @@ export function createChannelRosterPersistence(
             changes.set(id, entry);
           }
           if (!changes.size && !removals.size && !complete && manifest) return;
-          const saved = await commit(
-            epoch,
-            source,
-            changes,
-            removals,
-            manifest,
-            complete,
-          );
+          const saved = await commit(epoch, source, changes, removals, {
+            expected: manifest,
+            scan: complete,
+            readConfirmed: fullSnapshot,
+          });
           // Keep rejected rows in the baseline. New evidence can retry them
           // without probing them on unrelated saves.
           if (incremental && previous) {
             for (const id of removals.keys()) previous.delete(id);
-            if (complete)
-              for (const id of previous.keys())
-                if (!complete.ids.has(id)) previous.delete(id);
+            if (complete && saved.manifest.checkedAt === complete.startedAt)
+              for (const [id, entry] of previous)
+                if (
+                  !complete.ids.has(id) &&
+                  entry.observedAt < complete.startedAt
+                )
+                  previous.delete(id);
             for (const [id, entry] of next) previous.set(id, entry);
           } else previous = next;
           state = { epoch, manifest: saved.manifest };
         } catch (error) {
           state = undefined;
           previous = undefined;
-          if (removals.size) {
-            // If the removal could not reach disk, an older roster cannot
-            // authorize another offline launch.
+          if (removals.size || complete) {
+            // A failed complete scan may have verified omissions from disk.
+            // Keep the older roster from authorizing another offline launch.
             await reconcile(async () => {
               const data = await legacy.read();
+              if (complete && !removals.size) {
+                const manifest = await readManifest().catch(() => undefined);
+                if (
+                  manifest?.epoch === writingEpoch &&
+                  manifest?.checkedAt !== undefined &&
+                  manifest.checkedAt >= complete.startedAt
+                )
+                  return;
+              }
               if (
                 data?.discovery
                   ? data.discovery.savedAt <= source.savedAt

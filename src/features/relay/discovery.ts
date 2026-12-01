@@ -188,6 +188,7 @@ export class DiscoveryState {
     cached = false,
     observedAt?: number,
     receivedAt = observedAt,
+    scanObservations?: Set<string>,
   ): boolean {
     if (event.kind === 9007) {
       const id = tag(event, "h");
@@ -246,7 +247,10 @@ export class DiscoveryState {
           receivedAt !== undefined && prior > receivedAt
             ? observedAt
             : Math.max(prior, observedAt);
-        if (observed !== prior || confirmed) this.changedSavedChannels.add(id);
+        if (observed !== prior || confirmed) {
+          if (next === previous && scanObservations) scanObservations.add(id);
+          else this.changedSavedChannels.add(id);
+        }
         this.rosterObservations.set(id, observed);
       } else this.rosterObservations.delete(id);
     }
@@ -671,9 +675,6 @@ export class DiscoveryState {
   }
   retrySavedChannels(ids: Iterable<string>) {
     for (const id of ids) this.changedSavedChannels.add(id);
-  }
-  savedEvents(): RelayEvent[] {
-    return [...this.savedChannels().values()].flatMap(({ events }) => events);
   }
   /** Every roster channel get() serves, system channels included. Membership,
    * not listing, decides what the device may keep.

@@ -193,10 +193,8 @@ export function provideRelay(
     let cached: ReturnType<typeof createRelaySession> | undefined;
     let handedOff = false;
     try {
-      const roster = persistence.roster;
-      const author = roster ? await roster.author() : undefined;
+      const relayAuthor = await persistence.roster?.author();
       const startup = await persistence.readStartup?.();
-      const relayAuthor = roster ? author : startup?.discovery?.relayAuthor;
       if (
         !relayAuthor ||
         !/^[0-9a-f]{64}$/.test(relayAuthor) ||

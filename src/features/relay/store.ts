@@ -209,9 +209,6 @@ const sameKeys = (a?: readonly string[], b?: readonly string[]) =>
     (a ?? []).every((key, index) => key === b?.[index]));
 /** Relay page size, separate from discovery's retained-entry budget. */
 const DISCOVERY_LIMIT = 500;
-/** An unchanged saved roster is written again after this long, so a row
- * pruned or cleared on disk returns and restore's one-day limit still passes. */
-const DISCOVERY_RESAVE_MS = 600_000;
 /** Channels one creator-proof filter names. Each has one creation, so a limit
  * of twice this, the relay's maximum, leaves room for strays; a filter that
  * reaches it proves only the channels whose creation arrived. */
@@ -494,11 +491,11 @@ export function createChannelStore(
   });
   let startup: Promise<void> | undefined;
   let discoveryObserved = false;
-  // Catch-up bursts rewrite the whole startup record; save at most once per 500ms.
+  // Coalesce ordinary roster changes. A loss of access flushes immediately.
   let discoverySave: ReturnType<typeof setTimeout> | undefined;
   let pendingCompleteRoster: CompleteRoster | undefined;
-  // The roster last written and when; undefined when the disk copy is unknown.
-  let savedDiscovery: { key: string; at: number } | undefined;
+  let completeRosterRevision = 0;
+  let pendingRosterRemovals = new Map<string, RosterRemoval>();
   // Directory bursts rewrite the whole profile mirror; save at most once per second.
   let profileSave: ReturnType<typeof setTimeout> | undefined;
   // Never mirror before restore has read the saved profiles.
@@ -2022,48 +2019,57 @@ export function createChannelStore(
       await yieldToHost();
     }
   }
+  function queueRosterRemoval(id: string, removal: RosterRemoval) {
+    const prior = pendingRosterRemovals.get(id);
+    if (!prior) {
+      pendingRosterRemovals.set(id, removal);
+      return;
+    }
+    const signed =
+      removal.version &&
+      newer(prior.version, removal.version) === removal.version
+        ? removal
+        : prior.version
+          ? prior
+          : undefined;
+    const through = Math.max(
+      prior.through ?? (prior.version ? 0 : prior.observedAt),
+      removal.through ?? (removal.version ? 0 : removal.observedAt),
+    );
+    pendingRosterRemovals.set(
+      id,
+      signed
+        ? { ...signed, ...(through ? { through } : {}) }
+        : { observedAt: through },
+    );
+  }
   function saveDiscovery(removed?: ReadonlyMap<string, RosterRemoval>) {
     clearTimeout(discoverySave);
     discoverySave = undefined;
+    if (!persistence?.roster || !discovery || !transport || disposed) return;
+    for (const [id, removal] of removed ?? []) queueRosterRemoval(id, removal);
+    const removals = pendingRosterRemovals;
+    pendingRosterRemovals = new Map();
     const complete = pendingCompleteRoster;
     pendingCompleteRoster = undefined;
-    if (!persistence || !discovery || !transport || disposed) return;
-    if (persistence.roster) {
-      const changes = discovery.takeSavedChannelChanges();
-      if (!changes.size && !removed?.size && !complete) return;
-      const generation = epoch;
-      void persistence.roster
-        .write(
-          { relayAuthor: transport.relayAuthor, savedAt: now() },
-          changes,
-          removed,
-          complete,
-          () => discovery.savedChannels(),
-        )
-        .catch(() => {
-          if (!disposed && generation === epoch)
-            discovery.retrySavedChannels(changes.keys());
-        });
-      return;
-    }
-    if (!persistence.writeStartup) return;
-    const events = discovery.savedEvents();
-    const key = [transport.relayAuthor, ...events.map(({ id }) => id)].join();
-    const age = now() - (savedDiscovery?.at ?? 0);
-    // Catch-up repeats lookups that change nothing: skip rewriting the same roster.
-    if (savedDiscovery?.key === key && age >= 0 && age < DISCOVERY_RESAVE_MS)
-      return;
-    savedDiscovery = { key, at: now() };
-    void persistence
-      .writeStartup({
-        discovery: {
-          savedAt: savedDiscovery.at,
-          relayAuthor: transport.relayAuthor,
-          events,
-        },
-      })
+    const changes = discovery.takeSavedChannelChanges();
+    if (!changes.size && !removals.size && !complete) return;
+    const generation = cleared;
+    const completeRevision = completeRosterRevision;
+    void persistence.roster
+      .write(
+        { relayAuthor: transport.relayAuthor, savedAt: now() },
+        changes,
+        removals,
+        complete,
+        (ids) => discovery.savedChannels(ids),
+      )
       .catch(() => {
-        savedDiscovery = undefined;
+        if (disposed || generation !== cleared) return;
+        discovery.retrySavedChannels(changes.keys());
+        // A newer scan supersedes this proof even if its own write is in flight.
+        if (complete && completeRevision === completeRosterRevision)
+          pendingCompleteRoster = complete;
       });
   }
   /** Mirror the most recently used profiles so the next session starts with
@@ -2172,27 +2178,15 @@ export function createChannelStore(
     }
   }
   async function restoreStartup() {
-    if (!persistence?.readStartup || !transport || !discovery) return;
+    if (!persistence || !transport || !discovery) return;
     const generation = epoch;
     // Names do not depend on the saved roster: restore them alongside it.
     const profiles = restoreProfiles();
     try {
-      let stored: unknown[] | undefined;
-      if (persistence.roster) {
-        stored = await persistence.roster.read(transport.relayAuthor, now());
-      } else {
-        const saved = (await persistence.readStartup())?.discovery;
-        if (
-          saved &&
-          saved.relayAuthor === transport.relayAuthor &&
-          Number.isFinite(saved.savedAt) &&
-          saved.savedAt <= now() &&
-          now() - saved.savedAt <= 86_400_000 &&
-          Array.isArray(saved.events) &&
-          byteSize(saved) <= 8 * 1024 * 1024
-        )
-          stored = saved.events;
-      }
+      const stored = await persistence.roster?.read(
+        transport.relayAuthor,
+        now(),
+      );
       if (!stored) return;
       const nativeEvents = await transport
         .verifyStored?.(stored)
@@ -2367,6 +2361,7 @@ export function createChannelStore(
       readProof = true,
       deferPreviewAccessRestored = false,
       observedAt = now(),
+      scanObservations,
     }: {
       complete?: ReadonlySet<string> | undefined;
       started?: ReadonlyMap<string, RelayEvent>;
@@ -2374,6 +2369,7 @@ export function createChannelStore(
       readProof?: boolean;
       deferPreviewAccessRestored?: boolean;
       observedAt?: number;
+      scanObservations?: Set<string>;
     } = {},
   ) {
     if (disposed || !transport || !discovery) return;
@@ -2412,7 +2408,12 @@ export function createChannelStore(
         !hasTag(event, "p", transport.viewer)
       ) {
         const id = tag(event, "d");
-        if (id && newer(discovery.rosterVersion(id), event) === event) {
+        const previous = id ? discovery.rosterVersion(id) : undefined;
+        if (
+          id &&
+          previous?.id !== event.id &&
+          newer(previous, event) === event
+        ) {
           const { id: eventId, created_at } = event;
           removals.set(id, {
             observedAt,
@@ -2421,8 +2422,13 @@ export function createChannelStore(
         }
       }
       discoveryChanged =
-        discovery.accept(event, cached, observedAt, receivedAt) ||
-        discoveryChanged;
+        discovery.accept(
+          event,
+          cached,
+          observedAt,
+          receivedAt,
+          scanObservations,
+        ) || discoveryChanged;
       if (event.kind === 39000) {
         const id = tag(event, "d");
         if (id && discovery.metadataVersion(id)?.id === event.id) {
@@ -2516,19 +2522,19 @@ export function createChannelStore(
     if (!cached) {
       // Catch-up delivers many batches: coalesce them into one snapshot write,
       // except revocation, which must not leave denied content on disk.
-      if (
-        complete &&
-        persistence?.roster &&
-        (!pendingCompleteRoster ||
-          observedAt >= pendingCompleteRoster.startedAt)
-      )
-        pendingCompleteRoster = { ids: complete, startedAt: observedAt };
-      if (revoked || removals.size) {
-        for (const id of lost)
-          if (!removals.has(id) && (!complete || complete.has(id)))
-            removals.set(id, { observedAt });
-        saveDiscovery(removals);
-      } else discoverySave ??= setTimeout(saveDiscovery, 500);
+      if (persistence?.roster) {
+        if (complete) {
+          completeRosterRevision++;
+          pendingCompleteRoster = { ids: complete, startedAt: observedAt };
+        }
+        for (const [id, removal] of removals) queueRosterRemoval(id, removal);
+        if (revoked) {
+          for (const id of lost)
+            if (!removals.has(id) && (!complete || complete.has(id)))
+              queueRosterRemoval(id, { observedAt });
+          saveDiscovery();
+        } else discoverySave ??= setTimeout(saveDiscovery, 500);
+      }
       for (const channel of confirmed) {
         // Disk rows were display-only during hydration. Fresh membership now
         // makes that verified evidence usable for explicit read intent too.
@@ -2655,6 +2661,8 @@ export function createChannelStore(
     let controller = new AbortController();
     controllers.add(controller);
     const started = discovery.rosterVersions();
+    const scanObservations = new Set<string>();
+    const scanGeneration = cleared;
     const observedAt = now();
     const overflowRevision = discovery.overflowRevision;
     let readingRoster = true;
@@ -2800,6 +2808,7 @@ export function createChannelStore(
             complete: !paged ? pageComplete : undefined,
             started,
             observedAt,
+            scanObservations,
           })
         )
           return;
@@ -2848,7 +2857,7 @@ export function createChannelStore(
             const id = tag(event, "d");
             if (id) complete.add(id);
           }
-          applyDiscovery(confirmations, { observedAt });
+          applyDiscovery(confirmations, { observedAt, scanObservations });
           if (disposed || generation !== epoch) return;
         }
         if (discovery.overflowRevision !== overflowRevision)
@@ -2856,7 +2865,10 @@ export function createChannelStore(
         if (complete && !applyDiscovery([], { complete, started, observedAt }))
           return;
       }
-      if (complete) transport.rosterComplete?.();
+      if (complete) {
+        scanObservations.clear();
+        transport.rosterComplete?.();
+      }
       // Saved metadata of a channel the viewer has not joined, as a public
       // preview's, is read again here too: the roster read never returns it.
       const outsideRoster = [...pendingMetadata].filter(
@@ -2941,10 +2953,11 @@ export function createChannelStore(
           clearTimeout(discoverySave);
           discoverySave = undefined;
           pendingCompleteRoster = undefined;
+          pendingRosterRemovals.clear();
+          cleared++;
           // The kept directory is saved again after the clear.
           mirrored = undefined;
           savedAuthority = undefined;
-          savedDiscovery = undefined;
           profileSave ??= setTimeout(saveProfiles, 1000);
           void persistence?.clear().catch(() => {});
           void options.channelMedia?.retain([]).catch(() => {});
@@ -2971,6 +2984,15 @@ export function createChannelStore(
         strongListAgain = true;
       controllers.delete(controller);
       if (!disposed && readingRoster) {
+        // A partial pass can refresh only the channels it actually observed.
+        if (
+          scanGeneration === cleared &&
+          scanObservations.size &&
+          persistence?.roster
+        ) {
+          discovery.retrySavedChannels(scanObservations);
+          discoverySave ??= setTimeout(saveDiscovery, 500);
+        }
         coverage = "partial";
         setList({ ...list, coverage });
       }
@@ -4045,12 +4067,12 @@ export function createChannelStore(
     clearTimeout(discoverySave);
     discoverySave = undefined;
     pendingCompleteRoster = undefined;
+    pendingRosterRemovals.clear();
     clearTimeout(profileSave);
     profileSave = undefined;
     mirrored = undefined;
     savedVerified = [];
     savedAuthority = undefined;
-    savedDiscovery = undefined;
     await persistence?.clear();
   }
   /** One background head read at a time; warm never competes with demand reads
