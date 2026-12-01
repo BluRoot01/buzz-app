@@ -639,6 +639,7 @@ function ObjectPanel({
             url={reference.url}
             pull={files}
             diff={files.diff}
+            visible={showChanges}
           />
         </div>
       )}

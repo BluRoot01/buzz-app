@@ -375,6 +375,11 @@
   display: grid;
   gap: var(--space-3);
   margin-top: var(--space-4);
+  /* PullFiles holds the reading place itself; see useHoldPlace. */
+  overflow-anchor: none;
+}
+.files > div {
+  min-width: 0;
 }
 /* A Solo chat's linked pull request, in the sidebar's chat icon slot. */
 .soloPull {
