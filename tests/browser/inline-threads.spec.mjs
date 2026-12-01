@@ -260,7 +260,7 @@ test.describe("Inline", () => {
     await expect(sheet(page)).toHaveCount(0);
   });
 
-  test("a thread sheet opens around the fixed composer and draws its thread in one frame", async ({
+  test("a thread sheet keeps its composer fixed and accepts replies during the entrance", async ({
     page,
     app,
   }) => {
@@ -269,8 +269,7 @@ test.describe("Inline", () => {
     for (let index = 0; index < 30; index++) app.reply(long.id, false, false);
     const composer = page.locator("[data-message-composer]").first();
     const before = await composer.boundingBox();
-    // The thread's reads land well after the open motion ends, as a slow
-    // relay's would.
+    // Delay the read so the thread starts with no reply box.
     await page.route("**/query", async (route) => {
       const filters = route.request().postDataJSON();
       if (filters.some((filter) => filter["#e"]?.includes(long.id)))
@@ -280,6 +279,19 @@ test.describe("Inline", () => {
     // Every frame from the click on: whether the thread shows, and what of
     // it is there to show.
     await page.evaluate(() => {
+      // Hold the entrance at its first frame. A slow animation must never
+      // delay the reply box. Close must also be reachable from that frame.
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const animation = animate.apply(this, args);
+        if (this.matches("[data-details-sheet-surface]")) {
+          animation.pause();
+          animation.currentTime = 0;
+          Element.prototype.animate = animate;
+          window.__sheetEntrance = animation;
+        }
+        return animation;
+      };
       const frames = [];
       window.__sheetFrames = frames;
       const sample = () => {
@@ -308,7 +320,13 @@ test.describe("Inline", () => {
       requestAnimationFrame(sample);
     });
     await clickRow(page, viewThread(page, long));
-    await expect(reply(sheet(page))).toBeFocused();
+    const editor = reply(sheet(page));
+    await expect(editor).toBeFocused();
+    expect(await page.evaluate(() => window.__sheetEntrance?.playState)).toBe(
+      "paused",
+    );
+    await page.keyboard.type("Ready to reply");
+    await expect(editor).toHaveText("Ready to reply");
     // Focus can land before the next frame is sampled: wait for the frames
     // after the thread first shows.
     await expect
@@ -333,6 +351,8 @@ test.describe("Inline", () => {
     for (const frame of frames.slice(0, first))
       if (frame.composerTop !== undefined)
         expect(Math.abs(frame.composerTop - before.y)).toBeLessThan(1);
+    await close(sheet(page)).click();
+    await expect(sheet(page)).toHaveCount(0);
   });
 
   test("a thread sheet starts at its header's edge and fades into its own surface", async ({
