@@ -229,9 +229,10 @@ export function saveMcp(
     }
     await publish(next);
     const before = current();
-    const names = await mcpValueNames(agent);
+    const names = await mcpValueNames(agent).catch(() => undefined);
     const after = current();
     if (
+      !names ||
       !before?.ok ||
       !after?.ok ||
       JSON.stringify(before.list) !== JSON.stringify(after.list)

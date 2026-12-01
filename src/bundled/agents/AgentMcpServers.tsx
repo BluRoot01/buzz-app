@@ -132,8 +132,8 @@ export function AgentMcpServers({
         },
         () => agents.currentMcp?.(agent.key),
       );
-      setSaved(await mcpValueNames(agent.pubkey));
       setDraft(undefined);
+      void mcpValueNames(agent.pubkey).then(setSaved, () => undefined);
       notify(done, "success");
     } catch (reason) {
       setError(message(reason));

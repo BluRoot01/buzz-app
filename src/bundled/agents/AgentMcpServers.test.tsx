@@ -7,11 +7,19 @@ import { NOT_OWNERS } from "../../features/agents/mcp-servers";
 import type { Agent, AgentType } from "../../features/agents/service";
 import { AgentMcpServers } from "./AgentMcpServers";
 
-vi.mock("@tauri-apps/api/core", () => ({
-  isTauri: () => false,
-  invoke: vi.fn(),
+const tauri = vi.hoisted(() => ({
+  on: false,
+  invoke: vi.fn(async (): Promise<unknown> => null),
 }));
-afterEach(cleanup);
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => tauri.on,
+  invoke: tauri.invoke,
+}));
+afterEach(() => {
+  cleanup();
+  tauri.on = false;
+  tauri.invoke.mockReset();
+});
 
 const agent = {
   key: "a",
@@ -138,4 +146,43 @@ it("shows the normal empty state when someone else's settings carry no list", as
   expect(await screen.findByText("No MCP servers yet")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByRole("button", { name: "Add server" })).toBeEnabled();
+});
+
+it("splits a whole command line and closes the form when reading values after the save fails", async () => {
+  const user = userEvent.setup();
+  const setMcp = vi.fn(async () => {});
+  tauri.on = true;
+  tauri.invoke.mockRejectedValue(
+    new Error("Keychain access was denied. Allow access and retry"),
+  );
+  render(
+    <AgentMcpServers
+      agents={{ setMcp, currentMcp: () => undefined }}
+      agent={agent}
+      capability={{ transports: ["stdio", "http"], label: "Claude Code" }}
+      restartAgent={async () => {}}
+    />,
+  );
+  await user.click(await screen.findByRole("button", { name: "Add server" }));
+  await user.type(screen.getByLabelText("Server name"), "jambot");
+  await user.type(
+    screen.getByLabelText("Command"),
+    "uv run '/My Tools/.venv/bin/jambot'",
+  );
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(setMcp).toHaveBeenCalledWith(agent.key, {
+      servers: [
+        expect.objectContaining({
+          name: "jambot",
+          command: "uv",
+          args: ["run", "/My Tools/.venv/bin/jambot"],
+        }),
+      ],
+      disabledInherited: [],
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByLabelText("Server name")).toBeNull(),
+  );
 });
