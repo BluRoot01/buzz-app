@@ -8,6 +8,7 @@ import type { ReadFilter, RelayEvent } from "../relay/events";
 import { createRelayReader } from "../relay/reader";
 import { keypair, signed, scriptedTransport } from "../relay/testing";
 import type { ChannelMessage, ChannelSummary } from "../relay/contracts";
+import type { ThreadSnapshot } from "../relay/threads";
 
 function harness(room = "room", delivery: "failed" | "unknown" = "failed") {
   const owner = createRelaySession(null),
@@ -47,6 +48,29 @@ function harness(room = "room", delivery: "failed" | "unknown" = "failed") {
   let hasMore = true;
   let historyError: string | undefined;
   const profiles = new Map<string, { name: string; picture: string }>();
+  let threadSnapshot: ThreadSnapshot = {
+    status: "loading",
+    root: undefined,
+    replies: [],
+    error: undefined,
+    canLoadMore: false,
+    limited: false,
+  };
+  const threadListeners = new Set<() => void>();
+  const threadView = {
+    snapshot: () => threadSnapshot,
+    subscribe: (fn: () => void) => {
+      threadListeners.add(fn);
+      return () => {
+        threadListeners.delete(fn);
+      };
+    },
+    refresh: vi.fn(async () => {}),
+    loadMore: vi.fn(async () => {}),
+    retarget: vi.fn(async () => "selected" as const),
+    dispose: vi.fn(),
+  };
+  const thread = vi.fn((_channelId: string, _messageId: string) => threadView);
   const session = {
     ...owner.session,
     profiles: { ...owner.session.profiles, snapshot: () => profiles },
@@ -55,6 +79,7 @@ function harness(room = "room", delivery: "failed" | "unknown" = "failed") {
     media: (url: string) =>
       `http://buzz-media.localhost/${encodeURIComponent(url)}`,
     read,
+    thread,
     messages: { ...owner.session.messages, send },
     outbox: {
       subscribe: () => () => {},
@@ -101,6 +126,13 @@ function harness(room = "room", delivery: "failed" | "unknown" = "failed") {
     ensure,
     discussion,
     loadOlder,
+    thread,
+    threadView,
+    threadListeners,
+    threadSnapshot: (next: ThreadSnapshot) => {
+      threadSnapshot = next;
+      for (const fn of threadListeners) fn();
+    },
     historyError: (value: string) => {
       historyError = value;
     },
@@ -549,4 +581,86 @@ it("retries a failed older page instead of reloading metadata", async () => {
   } finally {
     h.dispose();
   }
+});
+
+const message = (
+  id: string,
+  content: string,
+  extra: Partial<ChannelMessage> = {},
+): ChannelMessage => ({
+  id,
+  channelId: "room",
+  authorId: "ab".repeat(32),
+  createdAt: 1,
+  content,
+  mentions: [],
+  attachments: [],
+  reactions: [],
+  participants: [],
+  replyCount: 0,
+  ...extra,
+});
+
+it("shows a message's replies and swaps the room for that thread until closed", async () => {
+  const h = harness();
+  const agent = "cd".repeat(32);
+  const root = "ef".repeat(32);
+  try {
+    await vi.waitFor(() => expect(h.discussion.snapshot().writable).toBe(true));
+    h.rows([
+      message(root, "@Robin say hello", {
+        mentions: [agent],
+        participants: [agent],
+        replyCount: 1,
+      }),
+    ]);
+    h.profiles.set(agent, { name: "Robin", picture: "" });
+    expect(h.discussion.snapshot().rows[0]).toMatchObject({
+      replyCount: 1,
+      participants: [agent],
+      mentionNames: { [agent]: "Robin" },
+    });
+    h.discussion.openThread(root);
+    expect(h.thread).toHaveBeenCalledWith("room", root, { reading: true });
+    expect(h.discussion.snapshot()).toMatchObject({
+      thread: root,
+      status: "loading",
+      rows: [],
+    });
+    h.threadSnapshot({
+      status: "ready",
+      root: message(root, "@Robin say hello", { replyCount: 1 }),
+      replies: [
+        message("12".repeat(32), "Hello!", {
+          authorId: agent,
+          threadRootId: root,
+        }),
+      ],
+      error: undefined,
+      canLoadMore: true,
+      limited: false,
+    });
+    const open = h.discussion.snapshot();
+    expect(open).toMatchObject({
+      thread: root,
+      status: "ready",
+      hasMore: true,
+    });
+    expect(open.rows.map((row) => [row.text, row.replyCount])).toEqual([
+      ["@Robin say hello", 0],
+      ["Hello!", 0],
+    ]);
+    h.discussion.older();
+    expect(h.threadView.loadMore).toHaveBeenCalledOnce();
+    expect(h.loadOlder).not.toHaveBeenCalled();
+    h.discussion.closeThread();
+    expect(h.threadView.dispose).toHaveBeenCalledOnce();
+    expect(h.threadListeners.size).toBe(0);
+    expect(h.discussion.snapshot().thread).toBeUndefined();
+    expect(h.discussion.snapshot().rows[0]?.replyCount).toBe(1);
+    h.discussion.openThread(root);
+  } finally {
+    h.dispose();
+  }
+  expect(h.threadView.dispose).toHaveBeenCalledTimes(2);
 });
