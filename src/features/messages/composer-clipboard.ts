@@ -486,15 +486,20 @@ function alignTokens(
   return out;
 }
 
-function markdownRanges(plain: string): {
-  blocked: TextRange[];
-  inlineCodes: TextRange[];
-  bareHosts: TextRange[];
-} {
+/** `undefined` past the parse limits, where the scan has no tree to find code
+ * and links in. */
+function markdownRanges(plain: string):
+  | {
+      blocked: TextRange[];
+      inlineCodes: TextRange[];
+      bareHosts: TextRange[];
+    }
+  | undefined {
   const blocked: TextRange[] = [];
   const inlineCodes: TextRange[] = [];
   const bareHosts: TextRange[] = [];
-  const { tree } = scanMarkdown(plain);
+  const { tree, tooDeep } = scanMarkdown(plain);
+  if (tooDeep) return;
   const pending = [tree];
   while (pending.length) {
     const node = pending.pop();
@@ -861,7 +866,9 @@ export function externalLinkMarkdown(
     matchedNonLinkWords === 0
   )
     return;
-  const { blocked, inlineCodes, bareHosts } = markdownRanges(plain);
+  const ranges = markdownRanges(plain);
+  if (!ranges) return;
+  const { blocked, inlineCodes, bareHosts } = ranges;
   const replacements: Array<{ start: number; end: number; text: string }> = [];
   let tokenCursor = 0;
   for (const link of links) {

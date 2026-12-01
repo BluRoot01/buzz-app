@@ -49,6 +49,22 @@ describe("message edit round trips", () => {
     expect(edited.mentions).toEqual([person]);
     expect(messageEditText(edited, profiles)).toBe(edit.content);
   });
+  it("keeps the source of a body past the parse limits", () => {
+    // Chat shows such a body as its text, and the scan has no tree to find
+    // code, comments or definitions in.
+    const content = `${"- ".repeat(51)}x\n\n>     @Sam\n\n<!-- @Sam -->\n\n[ref]: <https://example.com/a @Sam>`;
+    const row = firstRow([
+      {
+        ...original,
+        content,
+        tags: [
+          ["h", "room"],
+          ["p", person],
+        ],
+      },
+    ]);
+    expect(messageEditText(row, profiles)).toBe(content);
+  });
   it("starts from the latest edit rather than the original body", () => {
     const edit = {
       ...original,

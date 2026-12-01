@@ -35,7 +35,11 @@ export function messageEditText(
 ) {
   const { attachmentSeams: _seams, ...source } = row;
   const content = row.sourceContent ?? row.content;
-  const ranges = literalRanges(scanMarkdown(content).tree, true);
+  const scan = scanMarkdown(content);
+  // Past the parse limits, the scan has no tree to find code in, and chat
+  // shows the body as its text.
+  if (scan.tooDeep) return content;
+  const ranges = literalRanges(scan.tree, true);
   let offset = 0;
   let next = 0;
   return profileMentionParts({ ...source, content }, profiles, agents)

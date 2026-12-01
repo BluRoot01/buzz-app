@@ -53,6 +53,7 @@ import {
   messageParts,
 } from "../relay/emoji";
 import {
+  MAX_MARKDOWN_LENGTH,
   safeLinkUrl,
   scanMarkdown,
   visibleHtmlSource,
@@ -559,7 +560,11 @@ export function MessageMarkdown({
   if (prepared.kind === "plain")
     return (
       <div className={styles.plainText}>
-        {prepared.content}
+        {renderPlainFallback(
+          prepared.content,
+          unparsedSpoilerSpans(prepared.content),
+          interactive,
+        )}
         {edited && <EditedMarker />}
       </div>
     );
@@ -966,6 +971,23 @@ function spoilerSpans(
     }
   }
   spans.sort((a, b) => a[0] - b[0]);
+  return spans;
+}
+
+/** Each pair of `||` in a body that is shown as its text because it is past
+ * the parse limits. With no parse to tell a spoiler from code, it masks more
+ * than the author marked, never less. A body past the length limit shows all
+ * of its text, as before. */
+function unparsedSpoilerSpans(content: string): readonly [number, number][] {
+  if (content.length > MAX_MARKDOWN_LENGTH) return [];
+  const spans: [number, number][] = [];
+  for (
+    let open = content.indexOf("||"), close = content.indexOf("||", open + 2);
+    open >= 0 && close >= 0;
+    open = content.indexOf("||", close + 2),
+      close = content.indexOf("||", open + 2)
+  )
+    if (close > open + 2) spans.push([open, close]);
   return spans;
 }
 

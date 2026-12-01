@@ -1946,6 +1946,29 @@ it("falls back to plain text without styles.text wrapper when GFM depth exceeds 
   }
 });
 
+it("masks each pair of pipes in a body that shows as its text past the parse limits", () => {
+  for (const content of [
+    `\`\`\`\n${"- ".repeat(51)}x\n\`\`\`\n\n||secret||`,
+    `${"- ".repeat(49)}x\n${"\n".repeat(6_000)}|||| ||secret||`,
+  ]) {
+    const view = renderDom(<MessageMarkdown {...props(content)} />);
+    expect(view.container.firstElementChild?.className).toBe(styles.plainText);
+    expect(
+      view.getAllByRole("button", { name: "Reveal spoiler" }),
+    ).toHaveLength(1);
+    expect(view.container.querySelector("[inert]")).toHaveTextContent("secret");
+    view.unmount();
+  }
+});
+
+it("shows the pipes of a body past the length limit as its text, as before", () => {
+  const long = `${"a".repeat(MAX_MARKDOWN_LENGTH)} ||secret||`;
+  const view = renderDom(<MessageMarkdown {...props(long)} />);
+  expect(view.container.firstElementChild?.className).toBe(styles.plainText);
+  expect(view.queryByRole("button", { name: "Reveal spoiler" })).toBeNull();
+  expect(view.container).toHaveTextContent("||secret||");
+});
+
 it("masks authored spoilers in the GFM-too-deep plain fallback so rows agree with previews", () => {
   let open = "";
   let close = "";
