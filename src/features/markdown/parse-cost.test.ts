@@ -101,6 +101,19 @@ describe("containersTooCostly", () => {
     expect(
       containersTooCostly(`${"- ".repeat(50)}x\ny\n${"\n".repeat(5_001)}`),
     ).toBe(true);
+    // So can a line of only a list or footnote marker, and the line after it,
+    // but not a line of only a `>`.
+    const marked = (line: string) =>
+      containersTooCostly(
+        `${"- ".repeat(50)}x\n${line}\ny\n${"\n".repeat(5_001)}`,
+      );
+    expect(marked("[^a]:")).toBe(true);
+    expect(marked("-")).toBe(true);
+    expect(marked(">")).toBe(false);
+    // A line of markers is not blank to the items open before them.
+    expect(
+      containersTooCostly(`${"- ".repeat(50)}x\n${"-\n".repeat(5_001)}`),
+    ).toBe(false);
     // After a blank line, a line continues only the items that its
     // indentation can, 2 columns each.
     const continuing = (line: string) =>
@@ -110,10 +123,12 @@ describe("containersTooCostly", () => {
     expect(continuing("y")).toBe(false);
     expect(continuing(`${" ".repeat(98)}y`)).toBe(false);
     expect(continuing(`${" ".repeat(100)}y`)).toBe(true);
-    // Sibling items close the one before them.
-    expect(
-      containersTooCostly(`${"- x\n".repeat(10_000)}${"\n".repeat(60_000)}`),
-    ).toBe(false);
+    // Sibling items close the one before them, also empty ones and thematic
+    // breaks.
+    for (const line of ["- x\n", "-\n", "- - -\n"])
+      expect(
+        containersTooCostly(`${line.repeat(10_000)}${"\n".repeat(60_000)}`),
+      ).toBe(false);
   });
 
   it("counts 8 for each item that the indentation of a line continues", () => {

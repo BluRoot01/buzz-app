@@ -54,7 +54,7 @@ describe("prepareMarkdown", () => {
     expect(prepareMarkdown(`${"* ".repeat(49)}- - -`).kind).toBe("markdown");
   });
 
-  it("falls back before lists that nest deeper on each line", () => {
+  it("falls back before lists that nest deeper on each line or continue over blank lines", () => {
     // Each list goes back through all the events nested in it: 2.5 s here.
     const deeper = Array.from(
       { length: 45 },
@@ -63,6 +63,15 @@ describe("prepareMarkdown", () => {
     const started = performance.now();
     expect(prepareMarkdown(deeper).kind).toBe("plain");
     expect(performance.now() - started).toBeLessThan(500);
+    // Each blank line continues every item open around it. CommonMark reads
+    // a footnote label as text, so the items stay open after it: 0.9 s here.
+    for (const label of ["[^a]:", "[^a\\]b]:"])
+      for (const end of ["\n", "\r\n", "\r"])
+        expect(
+          prepareMarkdown(
+            `${"- ".repeat(49)}x${end}${label}${end}y${end.repeat(63_870)}end`,
+          ).kind,
+        ).toBe("plain");
   });
 
   it("parses lazy lines in linear time", () => {

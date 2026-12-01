@@ -156,26 +156,32 @@ const INDENT_WORK = 8;
  * the indentation of a line one for each 2 columns, as each one needs at
  * least 2. Each continuation checks the line again, so 100 KB of blank lines
  * in 49 nested list items take about 1.2 s to parse in Node, though each line
- * is short enough for `lineNestsTooDeep`.
+ * is short enough for `lineNestsTooDeep`. A line that holds a list item or
+ * footnote marker is not blank to the ones open before the marker: only its
+ * indentation continues them.
  *
  * It counts the items that can be open. After a line, they are the ones that
  * its indentation continues and its markers open. After a line of text, the
  * ones before it can stay open too, as the line can continue a paragraph
- * without the markers. A blank line ends the paragraph, so the line after it
- * cannot. A line counts as blank when it ends in its container markers.
- * Linear in the length. */
+ * without the markers. So can a line of only list item or footnote markers,
+ * because CommonMark reads a footnote label as text. A blank line ends the
+ * paragraph, so the line after it cannot, and so does a line of only `>`
+ * markers. So this can count more items than the parse keeps open, such as
+ * after an empty list item. Linear in the length. */
 export function containersTooCostly(content: string) {
   let work = 0;
   let open = 0;
   // Whether the line before had text, which this line can continue.
   let text = false;
   for (let index = textStart(content); index < content.length; ) {
+    // Of indentation before the first marker that opens an item: the items
+    // open before it can need only those.
     let columns = 0;
     let opened = 0;
     for (;;) {
       const code = content.charCodeAt(index);
       if (isBlank(code)) {
-        columns += code === 9 ? 4 : 1;
+        if (!opened) columns += code === 9 ? 4 : 1;
         index++;
         continue;
       }
@@ -187,11 +193,14 @@ export function containersTooCostly(content: string) {
     const code = content.charCodeAt(index);
     const blank = isLineEnding(code) || Number.isNaN(code);
     const continued = Math.min(open, columns >> 1);
-    work += (blank ? open : 0) + INDENT_WORK * continued;
+    const empty = blank && !opened;
+    work += (empty ? open : 0) + INDENT_WORK * continued;
     if (work > MAX_CONTAINER_WORK) return true;
-    if (blank) open += opened;
-    else open = Math.max(text ? open : 0, continued + opened);
-    text = !blank;
+    if (empty) text = false;
+    else {
+      open = Math.max(text ? open : 0, continued + opened);
+      text ||= !blank;
+    }
     while (index < content.length && !isLineEnding(content.charCodeAt(index)))
       index++;
     index += content.startsWith("\r\n", index) ? 2 : 1;
