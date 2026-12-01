@@ -83,12 +83,10 @@ function setup({
                   link="buzz://message?channel=general&id=one"
                   onForward={vi.fn()}
                   menuItems={{
-                    track: (
-                      <>
-                        <MenuItem onClick={markUnread}>Mark unread</MenuItem>
-                        <MenuItem>Follow thread</MenuItem>
-                      </>
+                    primary: (
+                      <MenuItem onClick={markUnread}>Mark unread</MenuItem>
                     ),
+                    more: <MenuItem>Follow thread</MenuItem>,
                     edit: <MenuItem>Delete message</MenuItem>,
                   }}
                 >
@@ -191,10 +189,10 @@ it("prepends selection actions to the message menu, including over a selected li
     "Quote highlight",
     "Copy link URL",
     "Mark unread",
-    "Follow thread",
     "Forward message",
     "Copy message",
     "Copy message link",
+    "Follow thread",
     "Delete message",
   ]);
   await user.click(

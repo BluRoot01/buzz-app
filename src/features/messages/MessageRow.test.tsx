@@ -1935,19 +1935,20 @@ it.each(["peer", "own"] as const)(
       expect(await menuGroups()).toEqual(
         author === "own"
           ? [
-              ["Follow thread"],
               [
                 "Send to channel",
                 "Copy message",
                 "Copy link",
                 "Pin to channel",
               ],
+              ["Follow thread"],
               ["Delete message"],
               ["Report"],
             ]
           : [
-              ["Mark as unread", "Follow thread"],
+              ["Mark as unread"],
               ["Copy message", "Copy link", "Pin to channel"],
+              ["Follow thread"],
               ["Report"],
             ],
       );
@@ -3484,7 +3485,7 @@ it("contains a throwing plugin action icon and opened component", async () => {
 it("places plugin actions by group, then order, then key", async () => {
   const entry = (
     key: string,
-    options?: { group?: "share" | "track"; order?: number },
+    options?: { group?: "primary" | "share"; order?: number },
   ) => ({
     id: key,
     title: key,
@@ -3498,9 +3499,9 @@ it("places plugin actions by group, then order, then key", async () => {
   // Registration order follows plugin activation, so it must not show.
   const actions = [
     entry("c/plain"),
-    entry("d/track", { group: "track" }),
+    entry("d/primary", { group: "primary" }),
     // A group from a newer host joins the default group.
-    { ...entry("b/future"), group: "future" as "track" },
+    { ...entry("b/future"), group: "future" as "primary" },
     entry("e/early", { order: -1 }),
     entry("a/share", { group: "share" }),
   ];
@@ -3539,7 +3540,7 @@ it("places plugin actions by group, then order, then key", async () => {
       screen.getByRole("button", { name: "More message actions" }),
     );
     expect(await menuGroups()).toEqual([
-      ["d/track"],
+      ["d/primary"],
       ["a/share", "Copy message", "Copy link"],
       ["e/early", "b/future", "c/plain"],
     ]);

@@ -1084,7 +1084,7 @@ function MessageRowContent({
       />
     </span>
   );
-  const managementItems = (group: "share" | "track" | "edit") =>
+  const managementItems = (group: "share" | "more" | "edit") =>
     session && overflowItems === undefined ? (
       <MessageManagementItems row={row} session={session} group={group} />
     ) : undefined;
@@ -1182,17 +1182,17 @@ function MessageRowContent({
         </>
       }
       menuItems={{
-        share: actionItems("share", !!target),
-        shareEnd: managementItems("share"),
-        track: (
+        primary: (
           <>
             {session && <MessageReadStateItem row={row} session={session} />}
-            {managementItems("track")}
-            {actionItems("track", !!target)}
+            {actionItems("primary", !!target)}
           </>
         ),
+        share: actionItems("share", !!target),
+        shareEnd: managementItems("share"),
         more: (
           <>
+            {managementItems("more")}
             {overflowItems}
             {activityItem}
             {actionItems("more", !!target)}
@@ -2504,7 +2504,7 @@ const actionOrder = (action: MessageAction) =>
   Number.isFinite(action.order) ? (action.order ?? 0) : 0;
 // A group this host does not know, from a newer plugin, joins the default.
 const actionGroup = ({ group }: MessageAction): MessageActionGroup =>
-  group === "share" || group === "track" ? group : "more";
+  group === "primary" || group === "share" ? group : "more";
 const noLibrary = () => undefined;
 // A failed player can still report paused false.
 const playingIn = (list: Element) =>

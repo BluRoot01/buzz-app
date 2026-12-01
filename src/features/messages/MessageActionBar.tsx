@@ -73,8 +73,9 @@ const keepsNativeMenu = (target: EventTarget, selected?: boolean) =>
   selected || (target instanceof Element && !!target.closest(nativeMenuTarget));
 
 /** The message menu's groups, in display order, after any text-selection
- * items. A divider separates the groups that have items. */
-export type MessageMenuGroup = "track" | "share" | "more" | "edit" | "report";
+ * items. `primary` holds the most important items, so it comes first. A
+ * divider separates the groups that have items. */
+export type MessageMenuGroup = "primary" | "share" | "more" | "edit" | "report";
 
 type Props = {
   /** A coordination row is the context-menu target instead of a toolbar. */
@@ -394,7 +395,7 @@ function MessageActionBarControls({
             </>
           )}
         </MenuSection>
-        <MenuSection>{menuItems?.track}</MenuSection>
+        <MenuSection>{menuItems?.primary}</MenuSection>
         <MenuSection>
           {children && onReply && (
             <MenuItem

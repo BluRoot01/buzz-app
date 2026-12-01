@@ -217,7 +217,7 @@ test("right-clicking a message timestamp offers its ⋯ actions and copies its l
   expect(await prevented(page)).toEqual([true]);
   // The same list as ⋯, with the toolbar's Reply ahead of Forward message.
   const forward = more.indexOf("Forward message");
-  expect(forward).toBeGreaterThan(0);
+  expect(forward).not.toBe(-1);
   expect(await items(page).allInnerTexts()).toEqual(
     more.toSpliced(forward, 0, "Reply"),
   );

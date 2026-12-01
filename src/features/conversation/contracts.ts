@@ -272,7 +272,7 @@ export type MessageRenderer = Readonly<{
   component: ComponentType<TargetOpener & { message: ChannelMessage }>;
 }>;
 /** The message menu groups a message action can join. */
-export type MessageActionGroup = "share" | "track" | "more";
+export type MessageActionGroup = "primary" | "share" | "more";
 /** A message action. The host owns placement, focus and row lifetime. */
 export type MessageAction = Readonly<{
   id: string;
@@ -282,10 +282,11 @@ export type MessageAction = Readonly<{
   /** `menu` mounts inside the menu. `toolbar` uses a host icon button.
    * Without a placement, the host adds a menu entry that opens the component. */
   placement?: "menu" | "toolbar";
-  /** Where the action sits in the message menu, beside the host's related
-   * items: `track` (unread, follow), `share` (reply, forward, copy, pin) or
-   * `more`, shown in that order. Defaults to `more`, as does a group the host
-   * does not know. */
+  /** Where the action sits in the message menu, beside the host's items:
+   * `primary`, the first and most prominent group (mark as unread), `share`
+   * (reply, forward, copy, pin) or `more` (follow thread, view activity),
+   * shown in that order. Defaults to `more`, as does a group the host does
+   * not know. */
   group?: MessageActionGroup;
   /** Sorts the action among the other plugin actions of its group, and among
    * toolbar actions; lower first, then by contribution key. Defaults to 0. */
