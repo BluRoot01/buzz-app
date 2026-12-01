@@ -189,10 +189,10 @@ it("lists and searches readable docs across creators and opens them without re-r
   const queryCount = f.queries.length;
   try {
     fireEvent.click(list.getByRole("link", { name: other.title }));
-    const article = screen.getByRole("article", { name: other.title });
+    const article = screen.getByRole("article", { name: "Loading doc" });
     expect(
-      within(article).getByRole("heading", { name: "A shared document" }),
-    ).toBeVisible();
+      within(article).queryByRole("heading", { name: "A shared document" }),
+    ).not.toBeInTheDocument();
     expect(
       within(article).getByRole("combobox", { name: "Doc mode" }),
     ).toBeDisabled();
@@ -200,6 +200,9 @@ it("lists and searches readable docs across creators and opens them without re-r
     await act(async () => authority.release());
   }
   const article = within(screen.getByRole("article", { name: other.title }));
+  expect(
+    article.getByRole("heading", { name: "A shared document" }),
+  ).toBeVisible();
   const mode = article.getByRole("combobox", { name: "Doc mode" });
   expect(mode).toBeDisabled();
   expect(mode).toHaveTextContent("Viewing");

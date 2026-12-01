@@ -116,10 +116,10 @@ export function DocDocument({
   const notify = useToastNotification();
   const panelHeading = usePanelHeading();
   const cachedDraft = useRef(workspace.drafts.get(docKey(address))).current;
-  const [doc, setDoc] = useState(
-    () => cachedDraft?.base ?? created?.doc ?? indexedDoc?.(address),
+  const [indexedRevision] = useState(() =>
+    cachedDraft || created ? undefined : indexedDoc?.(address),
   );
-  const [openedFromIndex] = useState(!!doc && !cachedDraft && !created);
+  const [doc, setDoc] = useState(cachedDraft?.base ?? created?.doc);
   const [title, setTitle] = useState(cachedDraft?.title ?? doc?.title ?? "");
   const [markdown, setMarkdown] = useState(
     cachedDraft?.markdown ?? doc?.markdown ?? "",
@@ -132,9 +132,7 @@ export function DocDocument({
   useLayoutEffect(() => {
     if (active) needsFocus.current = true;
   }, [active]);
-  const [canEdit, setCanEdit] = useState(
-    openedFromIndex ? undefined : !!created?.doc.editable,
-  );
+  const [canEdit, setCanEdit] = useState(!!created?.doc.editable);
   const [blocking, setBlocking] = useState(false);
   const [refreshing, setRefreshing] = useState(true);
   const [needsRefresh, setNeedsRefresh] = useState(false);
@@ -318,7 +316,7 @@ export function DocDocument({
     window.addEventListener("beforeunload", prevent);
     return () => window.removeEventListener("beforeunload", prevent);
   }, [dirty]);
-  const adopt = useCallback((next: Doc) => {
+  const adopt = useCallback((next: Doc, reportChange = true) => {
     const previous = latest.current.doc;
     setRetained(
       next.deleted &&
@@ -335,7 +333,7 @@ export function DocDocument({
     setRestoreFrom(undefined);
     setAwaitingReceipt(false);
     setSaveError("");
-    callbacks.current.onChange(next);
+    if (reportChange) callbacks.current.onChange(next);
   }, []);
   const hideDocument = useCallback(() => {
     latest.current = { ...latest.current, unavailable: true, canEdit: false };
@@ -346,7 +344,13 @@ export function DocDocument({
     callbacks.current.onUnavailable(address);
   }, [address, setDialog]);
   const refresh = useCallback(
-    async ({ revoked = false, fromIndex = false } = {}) => {
+    async ({
+      revoked = false,
+      indexed,
+    }: {
+      revoked?: boolean;
+      indexed?: Doc | undefined;
+    } = {}) => {
       refreshRequest.current?.abort();
       if (revoked) {
         hideDocument();
@@ -370,7 +374,6 @@ export function DocDocument({
           initialSettlement.current = undefined;
         }
         signal.throwIfAborted();
-        const indexed = fromIndex ? latest.current.doc : undefined;
         const current = indexed ?? (await workspace.open(address, signal));
         const roles = await workspace.authority(current.channel, signal);
         signal.throwIfAborted();
@@ -396,7 +399,8 @@ export function DocDocument({
           )
             setConflict(current);
           else {
-            adopt(current);
+            // The index already has this revision and may have learned of a newer one.
+            adopt(current, !indexed);
             return;
           }
         } else if (previous.awaitingReceipt) {
@@ -425,9 +429,10 @@ export function DocDocument({
     [workspace, address, adopt, hideDocument],
   );
   useEffect(() => {
-    void refresh({ fromIndex: openedFromIndex });
+    // Wait for the opening mode so the title and body only render once.
+    void refresh({ indexed: indexedRevision });
     return () => refreshRequest.current?.abort();
-  }, [refresh, openedFromIndex]);
+  }, [refresh, indexedRevision]);
   useEffect(() => {
     const roster = () =>
       workspace.session.channels.get?.(address.channel)?.members?.join(":");
@@ -487,7 +492,8 @@ export function DocDocument({
             events.some(
               (event) =>
                 event.kind !== 45010 ||
-                (event.id !== latest.current.doc?.revision &&
+                (event.id !==
+                  (latest.current.doc?.revision ?? indexedRevision?.revision) &&
                   docTag(event, "d") === address.id &&
                   docTag(event, "h") === address.channel),
             )
@@ -496,7 +502,7 @@ export function DocDocument({
         },
         () => void refresh({ revoked: true }),
       ),
-    [workspace, address, refresh],
+    [workspace, address, indexedRevision, refresh],
   );
   const run = async (action: () => Promise<void>) => {
     setBlocking(true);
@@ -625,7 +631,7 @@ export function DocDocument({
   const loading = refreshing && (!doc || unavailable);
   const displayTitle = doc && docDisplayTitle(doc, retainedVersion?.title);
   const readOnlyMessage =
-    doc && !unavailable && canEdit === false && !doc.deleted
+    doc && !unavailable && !canEdit && !doc.deleted
       ? doc.editable
         ? "You have read-only access."
         : "This doc format is read-only in this version of Buzz."
@@ -781,7 +787,7 @@ export function DocDocument({
               </fieldset>
             </Tooltip>
           ) : (
-            (loading || (doc && canEdit !== false && !doc.deleted)) && (
+            (loading || (doc && canEdit && !doc.deleted)) && (
               <div className="min-w-20">{modeControl}</div>
             )
           )}
@@ -931,7 +937,7 @@ export function DocDocument({
           <DocHistory
             doc={doc}
             workspace={workspace}
-            canEdit={!!canEdit && !conflict && !unavailable}
+            canEdit={canEdit && !conflict && !unavailable}
             dirty={dirty || !!restoreFrom}
             pending={blocking}
             restoreDisabled={busy || saving}
