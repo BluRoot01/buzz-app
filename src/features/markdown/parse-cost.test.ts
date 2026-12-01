@@ -102,14 +102,18 @@ describe("containersTooCostly", () => {
       containersTooCostly(`${"- ".repeat(50)}x\ny\n${"\n".repeat(5_001)}`),
     ).toBe(true);
     // So can a line of only a list or footnote marker, and the line after it,
-    // but not a line of only a `>`.
+    // or of a `>` after 4 or more columns, but not a line of only `>` markers.
     const marked = (line: string) =>
       containersTooCostly(
         `${"- ".repeat(50)}x\n${line}\ny\n${"\n".repeat(5_001)}`,
       );
     expect(marked("[^a]:")).toBe(true);
     expect(marked("-")).toBe(true);
+    expect(marked(`${" ".repeat(104)}>`)).toBe(true);
+    expect(marked("> >    >")).toBe(true);
+    expect(marked("\t>")).toBe(true);
     expect(marked(">")).toBe(false);
+    expect(marked("   > > ")).toBe(false);
     // A line of markers is not blank to the items open before them.
     expect(
       containersTooCostly(`${"- ".repeat(50)}x\n${"-\n".repeat(5_001)}`),
@@ -123,6 +127,9 @@ describe("containersTooCostly", () => {
     expect(continuing("y")).toBe(false);
     expect(continuing(`${" ".repeat(98)}y`)).toBe(false);
     expect(continuing(`${" ".repeat(100)}y`)).toBe(true);
+    // After a blank line, an indented `>` is code, which no line continues
+    // without the indentation.
+    expect(continuing(`${" ".repeat(104)}>\ny`)).toBe(false);
     // Sibling items close the one before them, also empty ones and thematic
     // breaks.
     for (const line of ["- x\n", "-\n", "- - -\n"])

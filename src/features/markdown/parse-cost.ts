@@ -166,8 +166,9 @@ const INDENT_WORK = 8;
  * without the markers. So can a line of only list item or footnote markers,
  * because CommonMark reads a footnote label as text. A blank line ends the
  * paragraph, so the line after it cannot, and so does a line of only `>`
- * markers. So this can count more items than the parse keeps open, such as
- * after an empty list item. Linear in the length. */
+ * markers, each after less than 4 columns of indentation. After 4 or more,
+ * a `>` can be text in the paragraph. So this can count more items than the
+ * parse keeps open, such as after an empty list item. Linear in the length. */
 export function containersTooCostly(content: string) {
   let work = 0;
   let open = 0;
@@ -178,16 +179,24 @@ export function containersTooCostly(content: string) {
     // open before it can need only those.
     let columns = 0;
     let opened = 0;
+    // Columns of indentation since the last marker, and whether a `>` came
+    // after 4 or more.
+    let indent = 0;
+    let indentedQuote = false;
     for (;;) {
       const code = content.charCodeAt(index);
       if (isBlank(code)) {
-        if (!opened) columns += code === 9 ? 4 : 1;
+        const width = code === 9 ? 4 : 1;
+        if (!opened) columns += width;
+        indent += width;
         index++;
         continue;
       }
       const marker = containerMarker(content, index);
       if (!marker) break;
       if (code !== 62) opened++;
+      else if (indent >= 4) indentedQuote = true;
+      indent = 0;
       index = marker.end;
     }
     const code = content.charCodeAt(index);
@@ -196,7 +205,7 @@ export function containersTooCostly(content: string) {
     const empty = blank && !opened;
     work += (empty ? open : 0) + INDENT_WORK * continued;
     if (work > MAX_CONTAINER_WORK) return true;
-    if (empty) text = false;
+    if (empty) text &&= indentedQuote;
     else {
       open = Math.max(text ? open : 0, continued + opened);
       text ||= !blank;

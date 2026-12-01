@@ -72,6 +72,14 @@ describe("prepareMarkdown", () => {
             `${"- ".repeat(49)}x${end}${label}${end}y${end.repeat(63_870)}end`,
           ).kind,
         ).toBe("plain");
+    // So does a `>` 4 columns past the indentation of the last item.
+    for (const indent of [" ".repeat(98), `${"\t".repeat(24)}  `])
+      for (const end of ["\n", "\r\n", "\r"])
+        expect(
+          prepareMarkdown(
+            `${"- ".repeat(47)}x${end}${indent}>${end}y${end.repeat(60_000)}end`,
+          ).kind,
+        ).toBe("plain");
   });
 
   it("parses lazy lines in linear time", () => {
