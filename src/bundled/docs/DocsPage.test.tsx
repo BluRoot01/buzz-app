@@ -167,6 +167,7 @@ it.each([
   "connecting",
   "pending",
   "retrying",
+  "mounted during an outage",
   "recovered",
   "replay limited",
   "lost during permissions",
@@ -200,6 +201,8 @@ it.each([
     });
     if (coverage === "connecting")
       f.setLiveSnapshot({ status: "connecting", routes: [] });
+    if (coverage === "mounted during an outage")
+      f.setLiveSnapshot({ status: "retrying", routes: [] });
     if (coverage === "pending")
       f.setLiveSnapshot({ status: "connected", routes: [route("pending")] });
     render(<WorkingDocsCommunity workspace={f.workspace} />);
@@ -221,6 +224,11 @@ it.each([
       });
     if (coverage === "retrying")
       act(() => f.setLiveSnapshot({ status: "retrying", routes: [] }));
+    if (coverage === "mounted during an outage")
+      act(() => {
+        f.setLiveSnapshot({ status: "connecting", routes: [] });
+        f.setLiveSnapshot({ status: "connected", routes: [route("live")] });
+      });
     if (coverage === "replay limited")
       act(() => {
         f.setLiveSnapshot({
@@ -232,6 +240,52 @@ it.each([
     if (coverage === "lost during permissions")
       await act(async () => authority.release());
     else fireEvent.click(row);
+    expect(
+      await screen.findByRole("article", { name: "Current plan" }),
+    ).toBeVisible();
+  },
+);
+
+it.each(["connection", "channel route"] as const)(
+  "reads the current revision after refreshing the index during a %s outage",
+  async (outage) => {
+    const f = await workspaceFixture({ live: true });
+    const doc = f.seed("Original plan", "Original body");
+    const route = (status: LiveRoute["status"]): LiveRoute => ({
+      id: `channel:${doc.channel}`,
+      channelId: doc.channel,
+      status,
+      replay: status === "limited" ? "limited" : "unknown",
+    });
+    render(<WorkingDocsCommunity workspace={f.workspace} />);
+    await screen.findByRole("link", { name: doc.title });
+    act(() => {
+      if (outage === "connection")
+        f.setLiveSnapshot({ status: "retrying", routes: [] });
+      else
+        f.setLiveSnapshot({
+          status: "connected",
+          routes: [route("limited")],
+        });
+    });
+    await f.edit(f.carl, doc, {
+      title: "Refreshed plan",
+      markdown: "Refreshed body",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh docs" }));
+    const row = await screen.findByRole("link", { name: "Refreshed plan" });
+    await f.edit(f.carl, doc, {
+      title: "Current plan",
+      markdown: "Current body",
+    });
+    act(() => {
+      f.setLiveSnapshot({
+        status: "connected",
+        routes: [route("pending")],
+      });
+      f.setLiveSnapshot({ status: "connected", routes: [route("live")] });
+    });
+    fireEvent.click(row);
     expect(
       await screen.findByRole("article", { name: "Current plan" }),
     ).toBeVisible();

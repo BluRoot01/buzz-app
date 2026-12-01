@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { isTransientFailure, readErrorKind } from "../../features/relay/errors";
+import type { LiveRoute } from "../../features/relay/live";
 import { retryRead } from "../../features/relay/read-retry";
 import {
   DOC_KIND,
@@ -23,6 +24,18 @@ function cancelledRead(error: unknown) {
   return (
     (error instanceof DOMException && error.name === "AbortError") ||
     readErrorKind(error) === "cancelled"
+  );
+}
+
+function routeLive(route: LiveRoute | undefined) {
+  return route?.status === "live" && route.replay !== "limited";
+}
+
+function routeInterrupted(route: LiveRoute | undefined) {
+  return (
+    route?.status === "error" ||
+    route?.status === "limited" ||
+    route?.replay === "limited"
   );
 }
 
@@ -53,12 +66,15 @@ export function useDocsCollection(workspace: DocsWorkspace) {
     return live.subscribe(() => {
       const next = live.snapshot();
       const record = coverage.current;
+      // A finite list taken during an outage cannot cover changes made before
+      // recovery. The first connection can still establish a new subscription.
       if (
         previous.status !== next.status &&
-        (previous.status === "connected" ||
-          next.status === "retrying" ||
-          next.status === "error" ||
-          next.status === "unavailable")
+        !(
+          previous.status === "connecting" &&
+          next.status === "connected" &&
+          !record.connectionGap
+        )
       )
         record.connectionGap = ++record.version;
       if (previous.routes !== next.routes) {
@@ -79,10 +95,11 @@ export function useDocsCollection(workspace: DocsWorkspace) {
           const oldRoute = before.get(channel);
           const route = after.get(channel);
           if (
-            (oldRoute?.status === "live" && route?.status !== "live") ||
-            (route?.replay === "limited" && oldRoute?.replay !== "limited") ||
-            (route?.status !== oldRoute?.status &&
-              (route?.status === "limited" || route?.status === "error"))
+            (routeLive(oldRoute) && !routeLive(route)) ||
+            routeInterrupted(oldRoute) !== routeInterrupted(route) ||
+            (!routeLive(oldRoute) &&
+              routeLive(route) &&
+              record.routeGaps.has(channel))
           )
             record.routeGaps.set(channel, ++record.version);
         }
@@ -171,8 +188,17 @@ export function useDocsCollection(workspace: DocsWorkspace) {
           const record = coverage.current;
           record.listedAt = startedAt;
           const listedChannels = new Set(page.docs.map((doc) => doc.channel));
+          const liveChannels = new Set(
+            live
+              .snapshot()
+              .routes.filter(routeLive)
+              .map(({ channelId }) => channelId),
+          );
           for (const [channel, gap] of record.routeGaps)
-            if (gap <= startedAt || !listedChannels.has(channel))
+            if (
+              !listedChannels.has(channel) ||
+              (gap <= startedAt && liveChannels.has(channel))
+            )
               record.routeGaps.delete(channel);
           setNeedsRefresh(false);
         }
@@ -203,7 +229,7 @@ export function useDocsCollection(workspace: DocsWorkspace) {
         if (!controller.signal.aborted) setLoading(false);
       }
     },
-    [workspace, setCollection],
+    [workspace, live, setCollection],
   );
   useEffect(() => {
     void load();
@@ -317,10 +343,7 @@ export function useDocsCollection(workspace: DocsWorkspace) {
       connectionGap > listedAt ||
       (routeGaps.get(address.channel) ?? 0) > listedAt ||
       !snapshot.routes.some(
-        (route) =>
-          route.channelId === address.channel &&
-          route.status === "live" &&
-          route.replay !== "limited",
+        (route) => route.channelId === address.channel && routeLive(route),
       ) ||
       reading.current ||
       queued.current.has(address.channel) ||
