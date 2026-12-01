@@ -58,7 +58,14 @@ it("selects and restores a personal conversation sound without changing alerts o
     await user.click(await screen.findByRole("option", { name: label }));
   }
   expect(picker()).toHaveTextContent("Use default");
-  await choose("ping");
+  await user.click(picker());
+  expect(
+    screen.queryByRole("option", { name: "Silent" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("option", { name: "Mute" }),
+  ).not.toBeInTheDocument();
+  await user.click(await screen.findByRole("option", { name: "ping" }));
   act(() => service.reloadPreferences());
   expect(picker()).toHaveTextContent("ping");
   expect(
@@ -68,12 +75,12 @@ it("selects and restores a personal conversation sound without changing alerts o
   ).toBe("ping");
   view.rerender(component("channel"));
   expect(picker()).toHaveTextContent("Use default");
-  await choose("Silent");
+  await choose("bong");
   view.rerender(component("dm"));
   expect(picker()).toHaveTextContent("ping");
   await choose("Use default");
   expect(service.snapshot().preferences.conversationSounds).toEqual({
-    [conversationSoundKey(scope.communityOrigin, "channel")]: "silent",
+    [conversationSoundKey(scope.communityOrigin, "channel")]: "bong",
   });
   expect(service.snapshot().preferences.categories).toEqual(categories);
   expect(service.snapshot().preferences.sound).toBe(false);

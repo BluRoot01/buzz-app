@@ -11,6 +11,7 @@ import {
   createNotificationPreferences,
   conversationSoundKey,
   type NotificationPreferences,
+  type ConversationSound,
 } from "./preferences";
 import {
   createNotifications,
@@ -224,7 +225,7 @@ export class NotificationsService extends Service implements Notifications {
   setConversationSound(
     scope: NavigationScope,
     channelId: string,
-    sound?: SoundName,
+    sound?: ConversationSound,
   ) {
     if (this.closed || scope.viewer !== this.state.viewer) return false;
     const key = conversationSoundKey(scope.communityOrigin, channelId);

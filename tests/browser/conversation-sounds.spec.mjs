@@ -48,15 +48,19 @@ test("channel and DM sound choices stay independent and survive reload", async (
   await page.screenshot({ path: info.outputPath("channel-ping.png") });
   await details("Beta");
   await expect(picker).toHaveText("Use default");
-  // The keyboard must be able to select Silent, not just pointer interaction.
+  // Wait for the popup's initial focus before sending the next keyboard action.
   await picker.focus();
   await picker.press("Enter");
-  const silent = page.getByRole("option", { name: "Silent", exact: true });
-  await expect(silent).toBeVisible();
-  await page.keyboard.press("Home");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await expect(picker).toHaveText("Silent");
+  const inherited = page.getByRole("option", {
+    name: "Use default",
+    exact: true,
+  });
+  await expect(inherited).toBeFocused();
+  await inherited.press("ArrowDown");
+  const bundled = page.getByRole("option", { name: "bong", exact: true });
+  await expect(bundled).toBeFocused();
+  await bundled.press("Enter");
+  await expect(picker).toHaveText("bong");
   await details("Alice Fixture");
   await expect(picker).toHaveText("Use default");
   await choose("boo");
@@ -69,13 +73,13 @@ test("channel and DM sound choices stay independent and survive reload", async (
   await expect(picker).toHaveText("ping");
   await choose("Use default");
   await details("Beta");
-  await expect(picker).toHaveText("Silent");
+  await expect(picker).toHaveText("bong");
   await details("Alpha");
   await expect(picker).toHaveText("Use default");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveAttribute("data-color-mode", "dark");
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(picker).toBeInViewport({ ratio: 1 });
-  await choose("Silent");
+  await choose("bong");
   await page.screenshot({ path: info.outputPath("channel-dark-narrow.png") });
 });

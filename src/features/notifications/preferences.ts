@@ -14,12 +14,18 @@ export const NOTIFICATION_CATEGORIES = [
   "agent",
 ] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
+export type ConversationSound = Exclude<SoundName, "silent">;
+export function isConversationSound(
+  value: unknown,
+): value is ConversationSound {
+  return isSoundName(value) && value !== "silent";
+}
 export type NotificationPreferences = Readonly<{
   enabled: boolean;
   notifyWhileViewing: boolean;
   sound: boolean;
   sounds: CategorySounds;
-  conversationSounds: Readonly<Record<string, SoundName>>;
+  conversationSounds: Readonly<Record<string, ConversationSound>>;
   categories: Readonly<Record<string, boolean>>;
 }>;
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences =
@@ -67,11 +73,11 @@ export function conversationSoundKey(
 
 function parseConversationSounds(
   raw: unknown,
-): Readonly<Record<string, SoundName>> {
+): Readonly<Record<string, ConversationSound>> {
   if (raw === undefined) return Object.freeze({});
   if (!raw || typeof raw !== "object" || Array.isArray(raw))
     throw new Error("Invalid conversation sounds");
-  const sounds: [string, SoundName][] = [];
+  const sounds: [string, ConversationSound][] = [];
   for (const [key, sound] of Object.entries(raw)) {
     const parts: unknown = JSON.parse(key);
     if (
@@ -82,8 +88,8 @@ function parseConversationSounds(
       conversationSoundKey(parts[0], parts[1]) !== key
     )
       throw new Error("Invalid conversation sound key");
-    // As with category choices, a sound absent from this build inherits the default.
-    if (isSoundName(sound)) sounds.push([key, sound]);
+    // Unsupported or retired conversation choices inherit the category default.
+    if (isConversationSound(sound)) sounds.push([key, sound]);
   }
   return Object.freeze(Object.fromEntries(sounds));
 }

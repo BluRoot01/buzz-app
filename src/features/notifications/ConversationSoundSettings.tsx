@@ -1,10 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { NavigationScope } from "../navigation/targets";
 import type { NotificationsService } from "./service";
-import { conversationSoundKey } from "./preferences";
+import { conversationSoundKey, isConversationSound } from "./preferences";
 import {
   createNotificationSoundPlayback,
-  isSoundName,
   SOUND_NAMES,
   type NotificationSoundPlayback,
   type SoundName,
@@ -77,7 +76,6 @@ export function ConversationSoundSettings({
                   label: "",
                   options: [
                     { value: "default", label: "Use default" },
-                    { value: "silent", label: "Silent" },
                     ...SOUND_NAMES.map((name) => ({
                       value: name,
                       label: name,
@@ -88,12 +86,12 @@ export function ConversationSoundSettings({
               onValueChange={(next) => {
                 if (
                   next === value ||
-                  (next !== "default" && !isSoundName(next))
+                  (next !== "default" && !isConversationSound(next))
                 )
                   return;
                 preview.current?.audio.stop();
                 preview.current = null;
-                const sound = isSoundName(next) ? next : undefined;
+                const sound = isConversationSound(next) ? next : undefined;
                 notifications.setConversationSound(scope, channelId, sound);
                 // Persistence failure keeps the choice active and reports it below.
                 const latest = notifications.snapshot();

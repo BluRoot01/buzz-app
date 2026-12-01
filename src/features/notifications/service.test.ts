@@ -1102,56 +1102,48 @@ it("a conversation override wins for built-in and plugin alerts, without changin
     scope: { ...scope, communityOrigin: "https://other.example.com" },
   });
   expect(t.plays).toEqual(["ping", "ping", "ping", "unison", "unison"]);
-  t.service.setConversationSound(scope, "room", "silent");
-  await submit("direct");
-  expect(t.platform.show).toHaveBeenCalledTimes(6);
-  expect(t.plays).toHaveLength(5);
   t.service.setConversationSound(scope, "room", undefined);
   await submit("direct");
   expect(t.plays.at(-1)).toBe("unison");
   t.service.setConversationSound(scope, "room", "boo");
   t.service.updatePreferences({ sound: false });
   await submit("direct");
-  expect(t.platform.show).toHaveBeenCalledTimes(8);
+  expect(t.platform.show).toHaveBeenCalledTimes(7);
   expect(t.plays).toHaveLength(6);
   t.service.updatePreferences({ sound: true, categories: { direct: false } });
   await submit("direct");
-  expect(t.platform.show).toHaveBeenCalledTimes(8);
+  expect(t.platform.show).toHaveBeenCalledTimes(7);
   t.service.selectViewer("b".repeat(64));
   expect(t.service.setConversationSound(scope, "room", "ping")).toBe(false);
   expect(t.service.snapshot().preferences.conversationSounds).toEqual({});
 });
 
-it.each([true, false])(
-  "conversation Silent before=%s or during submission never resurrects pending audio",
-  async (initiallySilent) => {
-    const t = setup({ authorized: () => true });
-    const scope = { viewer, communityOrigin: "https://relay.example.com" };
-    t.service.setConversationSound(
-      scope,
-      "room",
-      initiallySilent ? "silent" : "ping",
-    );
-    const accepted = deferred<void>();
-    vi.mocked(t.platform.show).mockImplementationOnce(() => accepted.promise);
-    await t.service.admit(
-      "direct",
-      "Direct messages",
-      {
-        sourceKey: "pending-conversation",
-        target: { version: 1, kind: "conversation", scope, channelId: "room" },
-      },
-      () => true,
-    );
+it("restoring a silent category default during submission never resurrects pending audio", async () => {
+  const t = setup({ authorized: () => true });
+  const scope = { viewer, communityOrigin: "https://relay.example.com" };
+  t.service.updatePreferences({
+    sounds: { ...t.service.snapshot().preferences.sounds, direct: "silent" },
+  });
+  t.service.setConversationSound(scope, "room", "ping");
+  const accepted = deferred<void>();
+  vi.mocked(t.platform.show).mockImplementationOnce(() => accepted.promise);
+  await t.service.admit(
+    "direct",
+    "Direct messages",
+    {
+      sourceKey: "pending-conversation",
+      target: { version: 1, kind: "conversation", scope, channelId: "room" },
+    },
+    () => true,
+  );
+  await flush();
+  expect(t.platform.show).toHaveBeenCalledOnce();
+  try {
+    t.service.setConversationSound(scope, "room", undefined);
+    t.service.setConversationSound(scope, "room", "boo");
+  } finally {
+    accepted.resolve();
     await flush();
-    expect(t.platform.show).toHaveBeenCalledOnce();
-    try {
-      t.service.setConversationSound(scope, "room", "silent");
-      t.service.setConversationSound(scope, "room", "boo");
-    } finally {
-      accepted.resolve();
-      await flush();
-    }
-    expect(t.plays).toEqual([]);
-  },
-);
+  }
+  expect(t.plays).toEqual([]);
+});

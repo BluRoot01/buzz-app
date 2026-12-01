@@ -139,7 +139,7 @@ it("the automatic permission request is claimed once per device, and never witho
   );
 });
 
-it("conversation sounds restore per account and community, including Silent and legacy defaults", () => {
+it("conversation sounds restore per account and community, with only bundled sounds and legacy defaults", () => {
   const viewer = "a".repeat(64);
   const first = conversationSoundKey("https://relay.example.com", "room");
   const second = conversationSoundKey("https://other.example.com", "room");
@@ -156,7 +156,7 @@ it("conversation sounds restore per account and community, including Silent and 
   expect(parsePreferences(stored).conversationSounds).toEqual({});
   preferences.selectViewer(viewer);
   preferences.update({
-    conversationSounds: { [first]: "ping", [second]: "silent" },
+    conversationSounds: { [first]: "ping", [second]: "boo" },
   });
   preferences.selectViewer("b".repeat(64));
   expect(preferences.snapshot().preferences.conversationSounds).toEqual({});
@@ -164,7 +164,7 @@ it("conversation sounds restore per account and community, including Silent and 
   preferences.reload();
   expect(preferences.snapshot().preferences.conversationSounds).toEqual({
     [first]: "ping",
-    [second]: "silent",
+    [second]: "boo",
   });
   expect(conversationSoundKey("wss://RELAY.example.com:443/", "room")).toBe(
     first,
@@ -174,9 +174,11 @@ it("conversation sounds restore per account and community, including Silent and 
       ...stored,
       conversationSounds: {
         [first]: "unknown-future-sound",
-        [second]: "silent",
+        [second]: "boo",
+        [conversationSoundKey("https://relay.example.com", "retired")]:
+          "silent",
       },
     }).conversationSounds,
-  ).toEqual({ [second]: "silent" });
+  ).toEqual({ [second]: "boo" });
   preferences.dispose();
 });
