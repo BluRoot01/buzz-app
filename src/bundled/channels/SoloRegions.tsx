@@ -29,6 +29,7 @@ import {
 import { OwnedContribution } from "../../plugins/OwnedContribution";
 import { SidebarSection } from "./SidebarSection";
 import styles from "./Channels.module.css";
+import rowStyles from "./SoloWorkspaces.module.css";
 import { orderContributedSidebarSections } from "./sidebar-sections";
 import type { useSidebarView } from "./useSidebarView";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
@@ -436,13 +437,17 @@ function RegionFrame({
           headerActions={headerActions}
           headerNotice={headerNotice}
         >
-          <RegionChannelGroups session={session}>
-            <RegionWorkspaceHostContext
-              value={source?.composeWorkspaces ? undefined : workspaceHost}
-            >
-              {contents}
-            </RegionWorkspaceHostContext>
-          </RegionChannelGroups>
+          {/* Source-owned rows outside a host destination read the sidebar
+              row measurements from the region, as destinations do. */}
+          <div className={rowStyles.sidebarContents}>
+            <RegionChannelGroups session={session}>
+              <RegionWorkspaceHostContext
+                value={source?.composeWorkspaces ? undefined : workspaceHost}
+              >
+                {contents}
+              </RegionWorkspaceHostContext>
+            </RegionChannelGroups>
+          </div>
         </SidebarSection>
         {composing ? null : ordinary}
       </div>
