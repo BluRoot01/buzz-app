@@ -84,6 +84,12 @@ export const settingSearchEntries: readonly SettingSearchEntry[] = [
   },
   {
     section: "appearance",
+    id: "setting-agent-latest-message",
+    label: "Your agent’s latest message",
+    keywords: "agent reply long show more summary open full expand collapse",
+  },
+  {
+    section: "appearance",
     id: "setting-follow-up",
     label: "Follow-up behavior",
     keywords: "solo queue send immediately",
@@ -99,13 +105,25 @@ export const settingSearchEntries: readonly SettingSearchEntry[] = [
     id: "setting-autocorrect",
     label: "Allow automatic spelling correction",
     keywords: "autocorrect macos",
-    hint: "Available in Mac WebKit",
+    hint: "Available in the macOS app",
+  },
+  {
+    section: "appearance",
+    id: "setting-markdown-as-typed",
+    label: "Disable formatting while typing",
+    keywords: "markdown plain text bold code lists toolbar composer",
   },
   {
     section: "appearance",
     id: "setting-unread-first",
     label: "Show unread first in search",
     keywords: "channels direct messages",
+  },
+  {
+    section: "appearance",
+    id: "setting-device-search",
+    label: "Search this device as you type",
+    keywords: "local offline instant results messages",
   },
   {
     section: "appearance",
@@ -137,7 +155,7 @@ export const settingSearchEntries: readonly SettingSearchEntry[] = [
     section: "notifications",
     id: "setting-sound",
     label: "Sound",
-    keywords: "audio mute notification sounds",
+    keywords: "audio mute notification sounds per category mention reply",
     fallback: "setting-desktop-alerts",
     hint: "Requires Desktop alerts",
   },
@@ -147,6 +165,18 @@ export const settingSearchEntries: readonly SettingSearchEntry[] = [
     label: "Dock unread badge",
     keywords: "dot macos permission",
     hint: "Available in the macOS app",
+  },
+  {
+    section: "shortcuts",
+    id: "setting-send-key",
+    label: "Sending messages",
+    keywords: "enter send new line cmd ctrl keyboard",
+  },
+  {
+    section: "shortcuts",
+    id: "setting-edit-key",
+    label: "Edit last message with Up Arrow",
+    keywords: "up arrow edit previous message keyboard",
   },
   {
     section: "agents",
@@ -180,6 +210,19 @@ export const settingSearchEntries: readonly SettingSearchEntry[] = [
     id: "setting-community-address",
     label: "Community address",
     keywords: "relay url connection",
+  },
+  {
+    section: "local-settings",
+    id: "setting-solo-lifetime",
+    label: "New Solo chats",
+    keywords: "lifetime temporary ongoing archive duration",
+    hint: "Available when signed in",
+  },
+  {
+    section: "local-settings",
+    id: "setting-repositories-folder",
+    label: "Repositories folder",
+    keywords: "repos git path directory browse agents",
   },
   {
     section: "local-settings",
@@ -217,6 +260,27 @@ export const settingSearchEntries: readonly SettingSearchEntry[] = [
     id: "setting-new-community",
     label: "Show as a new community",
     keywords: "agent import simulated",
+  },
+  {
+    section: "decisions",
+    id: "setting-decisions-provider",
+    label: "Decisions API Provider",
+    keywords: "decision provider model ai",
+    hint: "Available with more than one decision provider",
+  },
+  {
+    section: "speech",
+    id: "setting-speech-provider",
+    label: "Speech provider",
+    keywords: "dictation voice transcription microphone",
+    hint: "Available with a speech plugin turned on",
+  },
+  {
+    section: "updates",
+    id: "setting-update-channel",
+    label: "Update channel",
+    keywords: "beta stable release version",
+    hint: "Available when this build offers update channels",
   },
 ];
 

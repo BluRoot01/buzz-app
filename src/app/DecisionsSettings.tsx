@@ -165,7 +165,7 @@ export function DecisionsSettings({
           className="mt-section-gap flex flex-col items-start gap-section-gap"
         >
           {choosable && !combined && (
-            <div className="w-full max-w-md">
+            <div id="setting-decisions-provider" className="w-full max-w-md">
               <InlineHeader title="Decisions API Provider" />
               <Field
                 label="Decisions API Provider"
@@ -194,6 +194,7 @@ export function DecisionsSettings({
             <div className="w-full">
               <SettingsGroup>
                 <Select
+                  id="setting-decisions-provider"
                   label="Decision provider"
                   leading={
                     shown?.key === builderlab.key ? (

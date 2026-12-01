@@ -456,12 +456,14 @@ export function ShortcutSettings({
       <Header id="shortcut-settings-title" title="Shortcuts" />
       <div className="grid gap-5">
         <MessageKeyPreference
+          id="setting-send-key"
           title="Sending messages"
           label={`Require ${sendChord} to send`}
           description={`Enter adds a new line. ${sendChord} sends your message.`}
           preference={sendKeyPreference}
         />
         <MessageKeyPreference
+          id="setting-edit-key"
           title="Editing messages"
           label="Edit last message with Up Arrow"
           description="When the composer is empty, Up Arrow edits your most recent editable message instead of selecting messages."
@@ -533,11 +535,13 @@ export function ShortcutSettings({
 }
 
 function MessageKeyPreference({
+  id,
   title,
   label,
   description,
   preference,
 }: {
+  id: string;
   title: string;
   label: string;
   description: string;
@@ -551,6 +555,7 @@ function MessageKeyPreference({
       <InlineHeader title={title} />
       <SettingsGroup>
         <SwitchPreferenceRow
+          id={id}
           label={label}
           description={description}
           checked={checked}

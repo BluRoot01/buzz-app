@@ -456,6 +456,7 @@ export function AppearanceSettings({
               />
             )}
             <PreferenceRow
+              id="setting-agent-latest-message"
               title="Your agent’s latest message"
               subtitle="When your agent’s latest message in a channel or thread is a longer one, open it in full or show its opening summary with Show more, like earlier ones."
               trailing={
@@ -545,6 +546,7 @@ export function AppearanceSettings({
               />
             )}
             <SwitchPreferenceRow
+              id="setting-markdown-as-typed"
               label="Disable formatting while typing"
               description="Bold, code, lists and other Markdown stay as plain characters until you send, and the formatting toolbar and shortcuts are turned off."
               checked={markdownAsTyped.enabled}
@@ -558,6 +560,7 @@ export function AppearanceSettings({
               onCheckedChange={setUnreadFirstPreference}
             />
             <SwitchPreferenceRow
+              id="setting-device-search"
               label="Search this device as you type"
               description="Search shows matching messages this device already received as you type, before the community’s results arrive."
               checked={deviceSearch.enabled}

@@ -160,6 +160,7 @@ export function CommunityRepositoriesSettings({
       >
         <SettingsGroup layout="form">
           <Field
+            id="setting-repositories-folder"
             label="Repositories folder"
             error={error || undefined}
             description={

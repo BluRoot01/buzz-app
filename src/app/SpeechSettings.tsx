@@ -90,7 +90,7 @@ export function SpeechSettings({
           data-buzz-ui=""
           className="mt-section-gap flex flex-col items-start gap-section-gap"
         >
-          <div className="w-full max-w-md">
+          <div id="setting-speech-provider" className="w-full max-w-md">
             <InlineHeader title="Speech provider" />
             <Field
               label="Speech provider"

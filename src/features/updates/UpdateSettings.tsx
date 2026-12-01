@@ -108,6 +108,7 @@ export function UpdateSettings({
         {channel.channels.length > 0 && (
           <SettingsGroup>
             <Select
+              id="setting-update-channel"
               label="Update channel"
               variant="preference"
               value={channel.selected}
