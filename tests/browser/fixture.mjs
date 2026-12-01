@@ -137,6 +137,7 @@ export const test = base.extend({
   // An FI build with no native host: the Builderlab plugin applies, signed out.
   federatedIdentity: [false, { option: true, scope: "worker" }],
   pluginFixtures: [false, { option: true, scope: "worker" }],
+  installOnlyRecommendations: [[], { option: true, scope: "worker" }],
   localAgentActivity: [false, { option: true, scope: "worker" }],
   pairingFixture: [false, { option: true, scope: "worker" }],
   // A build whose startup throws where `window.__buzzFixtureStartupFailure`
@@ -482,6 +483,25 @@ export const test = base.extend({
           );
         }
       }
+    }
+    // A saved sidebar writes its own sort; otherwise a requested one is saved.
+    if (!savedSidebar && Object.keys(initialSidebarSort).length) {
+      const key = nip44.v2.utils.getConversationKey(userKey, viewer);
+      for (const community of ["primary", "secondary"])
+        readEvents
+          .get(community)
+          .set(
+            "channel-sort",
+            sign(
+              30078,
+              [["d", "channel-sort"]],
+              nip44.v2.encrypt(
+                JSON.stringify({ version: 1, groups: initialSidebarSort }),
+                key,
+              ),
+              userKey,
+            ),
+          );
     }
     if (ownSoloChannels.length) {
       if (!productionBroker)
@@ -2586,11 +2606,16 @@ export const test = base.extend({
         ];
         for (const { id } of result) served.add(id);
         // An older page's aux closure, read apart from its rows, is not held.
+        // A thread window page carries aux too, but it is the page itself.
         if (
           filter.search === undefined &&
           filter.until !== undefined &&
           filter["#h"]?.length &&
-          !(filter.include_aux && !filter.include_summaries)
+          !(
+            filter.include_aux &&
+            !filter.include_summaries &&
+            !filter.thread_window
+          )
         ) {
           const queuedAt = performance.now();
           const receipt = {
@@ -2852,6 +2877,8 @@ export const test = base.extend({
       await use({
         mediaFiles,
         sign: (template) => finalizeEvent(template, userKey),
+        // A peer's event, e.g. a message that mentions or DMs the viewer.
+        signPeer: (template) => finalizeEvent(template, peerKey),
         channelMetadata: (id, tags) => sign(39000, [["d", id], ...tags]),
         // Model an owner changing visibility; production discovery consumes the
         // signed metadata through normal reads/live traffic.
@@ -2869,6 +2896,9 @@ export const test = base.extend({
         },
         signRelay: (template) => finalizeEvent(template, relayKey),
         ownerAgent,
+        // Signs as the viewer's own agent, when the fixture has one.
+        signOwnerAgent: (template) =>
+          ownerAgentKey ? finalizeEvent(template, ownerAgentKey) : undefined,
         setArchivedIdentities(keys) {
           identityArchives = sign(
             13535,

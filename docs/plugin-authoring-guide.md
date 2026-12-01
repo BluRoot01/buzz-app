@@ -47,13 +47,29 @@ export function apply(ctx) {
 ## Contract rules
 
 - **Manifest:** `id`, `name`, `apiVersion` (`1`), and optional `description`, `discovery` and `host`. Unknown keys reject the whole folder.
-- **Plugin id:** lowercase letters, digits, `.` and `-`, starting with a letter, at most 80 bytes, no empty segments, no underscores. Bundled plugins' ids are reserved. Updates match on `id`.
+- **Plugin id:** lowercase letters, digits, `.` and `-`, starting with a letter, at most 80 bytes, no empty segments, no underscores. Bundled plugins’ IDs are reserved. Use `buzz.*` for new Buzz-owned bundled plugins and a publisher-specific namespace for external plugins. Before bundling an existing plugin under its published ID, verify an upgrade from an installed copy. Updates match on `id`.
 - **Contribution ids** (pages, panels, shortcuts and so on) match `/^[a-z0-9][a-z0-9._-]*$/` and are unique within the plugin.
 - **No work at module top level.** Do everything in `apply`. Enabled plugins activate even when their page is never opened.
 - **Declare every service in `inject`.** `apply` runs only once all are available, so a missing one means it never runs; check `plugin_status` after installing. Optional services (`sidebarSections`, `subjectLift`, `notices`, `pluginInstaller`, `seen`, `ui`, `communityJoin`) aren't listed in `inject`: read them with `ctx.reflect.get("name")`, which returns `undefined` on hosts without them.
 - **Own everything you start** with `ctx.effect(() => { start(); return () => stop(); })`. Everything you register through `ctx` is removed when the plugin is disabled or replaced.
 - **State:** React state resets on reload. The module is evaluated once per revision per app session. Use the `seen` service to remember a one-time experience.
 - **Errors:** an invalid `register` call fails activation, and the error shows in Settings and `plugin_status`. Pages and panels render in error boundaries, but loops and global side effects aren't contained.
+
+## Local agent action evidence
+
+`session.agentActivity.snapshot(channelId).local` may include
+`lastAction: { turnId: string, sequence: number, occurredAt: number }` on a work
+row. `occurredAt` is the host's first observation time in Unix milliseconds;
+`turnId` identifies that local attempt and `sequence` increases for distinct
+identified harness actions. Match the row's agent, channel, thread and request,
+not just its agent. The field is optional and is retained after completion.
+
+This is local evidence, not a heartbeat or a promise of ongoing progress. Replays,
+typing, human input and snapshot reads do not refresh it. Unidentified stream
+chunks and activity ambiguous between several thread scopes have no action time.
+After uncorrelated steering, action evidence is omitted until the next native turn;
+acknowledging queued input does not establish which request produced an action.
+Use the work row's separate state for queued, running and terminal outcomes.
 
 ## Services
 
@@ -62,6 +78,7 @@ Each line is the main call. Read the types for every field.
 | Inject | For | Main call |
 | --- | --- | --- |
 | `pages` | A page, optionally in navigation | `ctx.pages.register({ id, title, component, primary? })` |
+| `pages` | A quick view: a body in the host's search-style palette | `ctx.pages.registerQuickView({ id, title, component })`, then `ctx.pages.openQuickView(id)`, for example from a shortcut. The component gets `close()`; call it after opening something. Check that `registerQuickView` exists first; older hosts lack it. |
 | `panels` | A side panel for a link or target | `ctx.panels.register({ id, title, matches(target), component })` |
 | `settingsCards` | A Settings destination | `ctx.settingsCards.register({ id, title, component })`. The host supplies navigation and the column, not a heading. |
 | `accountActions` | An account menu entry | `ctx.accountActions.register({ id, title, component })` |
@@ -74,11 +91,19 @@ Each line is the main call. Read the types for every field.
 | `decisions` | Typed judgments about text | `await ctx.decisions.decide({ state, questions, community })`. It never rejects. |
 | `speech` | Speech to text | `ctx.speech.listen({ community, onText, onPause?, onEnd, onError? })` returns `{ stop, cancel }`; failures arrive on `onError`. To be a provider, `ctx.speech.registerProvider(...)`, below. |
 | `browser` | An embedded website (macOS) | `ctx.browser.View` inside a panel |
+| `pluginInstaller` (optional) | Inspect one installed plugin package digest | `ctx.reflect.get("pluginInstaller")?.getInstallationArtifactHash?.(id)` |
 | `notices` (optional) | A notice on any page, with up to three buttons | `await ctx.reflect.get("notices")?.show({ title, description?, actions? }, { signal? })` resolves with the picked action's `id`, or `undefined` if dismissed or aborted. Proceed only on an allow `id`. Pass a tool call's `client.signal` to ask the owner before it runs. |
 | `ui` (optional) | The host's own controls | `Button`, `Input`, `Field`, `Switch`, `Dialog`, and `Menu` (newer hosts: check `ui.Menu`). `Menu` takes `items` (`label`, `onSelect`, `tone: "destructive"`, `disabled`), a `label` or `aria-label`, `icon` and `align`. Fall back to plain elements when missing. |
 | `host` | Commands, HTTPS, processes, files | Needs `manifest.host`, below |
 
 Agent tool names match `/^[a-z][a-z0-9_]{0,63}$/` and are unique across plugins; prefix them with your plugin. Changing a tool's name, description or schema restarts some agent sessions. `addInstructions` text is sent on every turn, so keep it short.
+
+In a Solo region, check `ctx.soloNavigation.independentWorkspaces === true`
+before registering a source without `composeWorkspaces: true` when you want
+native `ui.Workspace` controls and `openWorkspace` selection routing while
+leaving ordinary Solo chats and workspace sections in their host sections.
+Older hosts omit that property and provide `ui.Workspace` and `openWorkspace`
+only when `composeWorkspaces: true`.
 
 In a Solo region, check `ui.headerMenuActions === true` before passing
 `headerMenuActions` to `ui.Workspace` or `ui.ChannelGroup`. Each **Actions**
@@ -105,21 +130,22 @@ props its component renders.
 
 Check `ctx.conversation.workspaceSlots?.trailing === true` in the same way
 before passing `trailing` to `ui.Workspace`. The Channels workspace shows that
-content as a card over the
-bottom of the channel timeline, in its own scroll layer: scrolling over the
-card grows it, then slides it up. Render the whole card at rest too, since
-growing scrolls it into view: let `expanded` change labels, not what the card
-holds. Keep its controls in view with `position: sticky; bottom: 0` and an
+content as a card over the bottom of the main tab's history, in its own scroll
+layer: scrolling over the card grows it, then slides it up. When your `target`
+names a thread, the card sits over that thread's replies, so build it from the
+same `channelId` and `threadId` you passed. Render the whole card at rest too,
+since growing scrolls it into view: let `expanded` change labels, not what the
+card holds. Keep its controls in view with `position: sticky; bottom: 0` and an
 opaque background, and draw its outline with a box shadow rather than a bottom
 border.
 
 Check `ctx.conversation.workspaceSlots?.aside === true` before passing `aside`
 to `ui.Workspace`. The host places it in a box of `asideWidth` (default 320)
-over the history's end edge, left of its scrollbar. Docked, it runs from the
-history's top to the reader's bottom, and the history's rows and the composer
-keep to the width beside it; when the reader would get too narrow, it floats
-over the history instead, above the composer. The box
-draws nothing in either mode: draw your own card, let it size to its content,
+over the history's end edge, left of its scrollbar, from the history's top to
+the reader's bottom. Docked, the history's rows and the composer keep to the
+width beside it; when the reader would get too narrow, it floats over the
+history instead, and over the composer's end while open. The box draws nothing
+in either mode: draw your own card, let it size to its content,
 and scroll inside it when it is taller than the box. Only your content takes
 pointer input, so the wheel beside or below it scrolls the history. A popover
 escapes over the history only from a portal, as `ui.Menu`'s does.
@@ -132,6 +158,41 @@ closed. `onAsideFloatingChange` tells you whether it floats, for example to
 close it after a pick. Messages under the overlay are not marked read.
 
 For `ctx.agents.ui.Transcript`, give each turn a unique `turnId` that stays the same across reads. Return a new turn when it changes. Leave previously returned turns and their items untouched.
+
+### Installed plugin artifact hash
+
+The optional `pluginInstaller` service has an optional `getInstallationArtifactHash(id)` capability on newer hosts. It returns only the native SHA-256 recorded for that plugin's catalogued revision. The lookup and subscription read catalog state; neither rehashes the current package file, so an `available` result is not a fresh integrity check. The `PluginInstallationArtifactHash` result type is exported from `@buzz/author`:
+
+```js
+const installer = ctx.reflect.get("pluginInstaller");
+const result = installer?.getInstallationArtifactHash?.("example.helper");
+if (result?.status === "available") {
+  console.log(result.sha256);
+}
+```
+
+`available` includes a 64-character lowercase hexadecimal SHA-256 in `sha256`. `absent` means a ready catalog has no matching ID. `unavailable` means the catalog is not ready, the ID is ambiguous, or Buzz cannot confirm a supported stored artifact digest (for example, an errored entry, a bundled plugin, or invalid digest metadata). A disabled external plugin can still have an available digest. Subscribe with `subscribeInstallationStatus(id, listener)` before reading; its callback is an invalidation signal, so re-read the hash when it fires.
+
+Equal recorded digests mean the catalogued revisions have the same package digest. They do not verify current file bytes or prove a common source, publisher, trust level, or version order.
+
+### Route a message link to your page
+
+A versioned page route can define `route.resolveMessageLink(link, signal)`.
+Buzz offers an activated message link after it confirms live channel access and
+verifies the message and its thread root. `link` contains `scope`, `channelId`,
+`messageId`, and `threadRootId`. Both message IDs match for a top-level message.
+
+Return JSON params for your own page, or `undefined` to decline. Buzz keeps the
+link's scope and checks the params with `route.validate`. Active pages get offers
+in contribution-key order, with a shared budget of up to one second. Honor the
+`AbortSignal` when the visit, reader, session, or page registration changes, or
+when the budget ends. Your page still checks access to its own data.
+
+If no resolver supplies a valid route in time, Channels opens the message. The
+original link address and history visit stay the same. Back and Forward recheck
+access and resolve the link again. Settings resumes an ordinary Channels visit.
+If Settings covered a contributed page, Buzz rechecks the link and preserves the
+page's local state when the same page and route return.
 
 ## Speech providers
 
@@ -200,6 +261,10 @@ Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`
 ## UI
 
 - The host supplies the shell, navigation, error boundaries, and the outer surface of panels and Settings. Don't add your own page frame, overlays, global styles or theme. Panels sit in a host card, so render only the body. Pages own their padding and scrolling.
+- A link panel can appear in a tab or inline over a conversation. Use the
+  plugin or tool name as the registered panel `title`, and keep the item's
+  title and actions in the body. When the panel opens as an inline sheet, Buzz
+  supplies **Move to side panel** and **Close** in the header.
 - Use the `ui` controls for buttons, fields, switches, dialogs and action menus. Use `className="ui-card"` for a card, `var(--space-panel-inset)` and `var(--space-2)` for spacing, and inline styles for layout. Plain `h1`–`h3`, `p` and `button` get host styling.
 - Use host color tokens (`var(--...)`) so light and dark themes both work. Rely only on the `core` roles in `src/shared/design-system/tokens/registry.ts`; other custom properties, classes and `data-*` attributes are internal.
 - Avoid fixed widths; pages can be narrow.
@@ -211,6 +276,15 @@ Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`
   its tab title. Optional `{ label, run }` actions appear in its context menu
   while the panel is mounted. Keep the actions array stable across renders.
 - For `ctx.agents.ui.Transcript`, set `endedAt` on a finished turn, or supply `outcome` if its end time is unknown. Use `at: 0` for an unknown item timestamp. Omit `completedAt` when a tool's start time is unknown.
+
+## Solo draft titles
+
+`SoloRegionSource.draftHeader(binding, input)` can label a native Solo draft.
+It is a pure, optional callback. See [the region contract](../src/features/channel-navigation/solo-navigation-contract.ts)
+for inputs and label bounds. Empty output keeps “New chat”; failed or invalid
+output also shows a notice. Labels grant no destination or parent authority.
+The full path is readable in Chat settings, including when the title is clipped.
+Channel panels can use `panels.useTabTitle`.
 
 ## Common mistakes
 
