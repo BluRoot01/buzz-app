@@ -595,6 +595,8 @@ export const fixturePlugins: readonly BundledPlugin[] = [
                   trailing?: "none" | "short" | "long";
                   aside?: AsideSize;
                   hold?: boolean;
+                  /** Each task gets its own workspace, as a task page does. */
+                  task?: string;
                 })
               : undefined;
           // A page confirming its target holds replies until it releases them.
@@ -627,7 +629,13 @@ export const fixturePlugins: readonly BundledPlugin[] = [
           // The route's own target, kept stable across renders.
           const target = useMemo(() => {
             if (!params) return undefined;
-            const { trailing: _, aside: __, hold: ___, ...target } = params;
+            const {
+              trailing: _,
+              aside: __,
+              hold: ___,
+              task: ____,
+              ...target
+            } = params;
             return target;
           }, [params]);
           // Approving removes the card in place, as a plugin's decision does.
@@ -680,7 +688,11 @@ export const fixturePlugins: readonly BundledPlugin[] = [
               )}
               <div style={{ flex: 1, minHeight: 0 }}>
                 <Workspace
-                  id="reader-fixture"
+                  id={
+                    params.task
+                      ? `reader-fixture:${params.task}`
+                      : "reader-fixture"
+                  }
                   session={connection.session}
                   scope={connection.scope}
                   label="Transcript fixture"

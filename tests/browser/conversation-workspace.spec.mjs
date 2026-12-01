@@ -773,65 +773,129 @@ test.describe("reply hold", () => {
   // Sending signs in the broker.
   test.use({ productionBroker: true });
 
-  test("a held workspace loads its history but takes no reply until the page releases it", async ({
+  const hold = (page, held) =>
+    page.evaluate((held) => window.fixtureReplyHold(held), held);
+  const textbox = (page, name) =>
+    page.getByRole("textbox", { name: `Message #${name}`, exact: true });
+  const sendButton = (page) =>
+    page
+      .locator("form[data-message-composer]")
+      .filter({ visible: true })
+      .first()
+      .getByRole("button", { name: "Send message" });
+
+  const go = (page, ...targets) =>
+    page.evaluate((targets) => {
+      let opened;
+      for (const params of targets)
+        opened = window.fixtureNavigation.open({
+          version: 1,
+          kind: "page",
+          pluginId: "fixture.session",
+          pageId: "reader",
+          route: { version: 1, params },
+        });
+      return opened;
+    }, targets);
+
+  test("a held workspace takes typing, sends nothing, and adds it to the saved draft on release", async ({
     page,
     app,
   }) => {
     await open(page, app);
-    await page
-      .getByRole("textbox", { name: "Message #Alpha", exact: true })
-      .fill("Saved reply");
     const region = history(page);
-    const held = page.locator("[data-reply-hold]");
-    const alpha = page.getByRole("textbox", {
-      name: "Message #Alpha",
-      exact: true,
-    });
+    const alpha = textbox(page, "Alpha");
     const reply = page.getByRole("textbox", { name: /reply/i });
+    await alpha.fill("Saved draft");
+    await alpha.evaluate((el) => el.setSelectionRange(0, 5));
+    await alpha.press("ControlOrMeta+b");
+    await expect(alpha.locator("strong")).toHaveText("Saved");
 
     await select(page, { channelId: "alpha", hold: true });
-    await expect(held).toHaveText("Checking where replies go…");
     await expect(region.locator("[data-message-id]").first()).toBeVisible();
-    await expect(alpha).toHaveCount(0);
-    // Keys reach no composer while held.
-    await page.keyboard.type("x");
-    await page.keyboard.press("Enter");
+    // Held typing starts apart from the saved draft.
+    await expect(alpha).toHaveJSProperty("value", "");
+    await alpha.pressSequentially("Typed while held");
+    await expect(sendButton(page)).toBeDisabled();
+    await alpha.press("Enter");
     // A thread the page opens beside it is held too.
     await openReplyTab(app, region);
-    await expect(held).toHaveCount(2);
-    await expect(reply).toHaveCount(0);
-    await region.evaluate((element) => {
-      element.dataset.heldReader = "";
-    });
-
-    await page.evaluate(() => window.fixtureReplyHold(false));
-    await expect(held).toHaveCount(0);
-    await expect(reply).toBeVisible();
+    await reply.fill("Thread words");
+    await reply.press("Enter");
+    await expect(reply).toHaveJSProperty("value", "Thread words");
     await page
       .getByRole("tab", { name: "Transcript fixture", exact: true })
       .click();
-    await expect(alpha).toHaveJSProperty("value", "Saved reply");
-    // The same reader stays, with the history it loaded.
-    await expect(history(page)).toHaveAttribute("data-held-reader", "");
-    await alpha.press("Enter");
-    await expect(region.getByText("Saved reply")).toBeInViewport();
+    await alpha.click();
+    await expect(region.getByText("Typed while held")).toHaveCount(0);
 
-    // A new destination opens held, as a page opening it would.
-    await page.evaluate(() => window.fixtureReplyHold(true));
-    await expect(held).not.toHaveCount(0);
+    await hold(page, false);
+    const merged = "Saved draft\n\nTyped while held";
+    await expect(alpha).toHaveJSProperty("value", merged);
+    await expect(alpha.locator("strong")).toHaveText("Saved");
+    await expect(alpha).toBeFocused();
+    await expect(sendButton(page)).toBeEnabled();
+    // Another hold and release, or a remount, adds nothing twice.
+    await hold(page, true);
+    await expect(alpha).toHaveJSProperty("value", "");
+    await hold(page, false);
     await select(page, { channelId: "beta" });
-    await expect(
-      page.getByRole("textbox", { name: "Message #Beta", exact: true }),
-    ).toHaveCount(0);
-    await page.evaluate(() => window.fixtureReplyHold(false));
-    await expect(
-      page.getByRole("textbox", { name: "Message #Beta", exact: true }),
-    ).toHaveJSProperty("value", "");
-
-    // A page that never holds keeps its composer from the start.
-    await page.evaluate(() => window.fixtureReplyHold(undefined));
     await select(page, { channelId: "alpha" });
-    await expect(alpha).toBeVisible();
-    await expect(held).toHaveCount(0);
+    await expect(alpha).toHaveJSProperty("value", merged);
+    await alpha.press("Enter");
+    await expect(region.getByText("Typed while held")).toBeInViewport();
+  });
+
+  test("held text follows its task to the confirmed target and never shows elsewhere", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const alpha = textbox(page, "Alpha");
+    const beta = textbox(page, "Beta");
+    await alpha.fill("Alpha saved");
+    await select(page, { channelId: "beta" });
+    await beta.fill("Beta saved");
+
+    await select(page, { channelId: "alpha", hold: true });
+    await alpha.fill("Moving words");
+    // The task moves to Beta and switches rapidly while still held.
+    await select(page, { channelId: "beta", hold: true });
+    await expect(beta).toHaveJSProperty("value", "Moving words");
+    await expect(sendButton(page)).toBeDisabled();
+    expect(
+      await go(
+        page,
+        { channelId: "alpha", hold: true },
+        { channelId: "beta", hold: true },
+      ),
+    ).toEqual({ status: "opened" });
+    await expect(beta).toHaveJSProperty("value", "Moving words");
+    await hold(page, false);
+    await expect(beta).toHaveJSProperty("value", "Beta saved\n\nMoving words");
+    // The old target keeps only its own draft.
+    await select(page, { channelId: "alpha" });
+    await expect(alpha).toHaveJSProperty("value", "Alpha saved");
+
+    // A denied target shows no composer; another task never sees the text.
+    await hold(page, true);
+    await alpha.fill("Unconfirmed");
+    await select(page, { channelId: "revoked" });
+    await expect(
+      page.getByText("This conversation is no longer available."),
+    ).toBeVisible();
+    await expect(
+      page.locator("form[data-message-composer]:visible"),
+    ).toHaveCount(0);
+    await select(page, { channelId: "alpha", task: "other" });
+    await expect(alpha).toHaveJSProperty("value", "");
+    await expect(sendButton(page)).toBeDisabled();
+    await hold(page, false);
+    await expect(alpha).toHaveJSProperty("value", "Alpha saved");
+    // The original task gets it back when it holds again.
+    await hold(page, true);
+    await select(page, { channelId: "alpha" });
+    await expect(alpha).toHaveJSProperty("value", "Unconfirmed");
+    await expect(sendButton(page)).toBeDisabled();
   });
 });

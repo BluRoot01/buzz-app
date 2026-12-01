@@ -53,7 +53,7 @@ import { Panel } from "../../shared/design-system/ui/Panel";
 import styles from "./Channels.module.css";
 import { BOARD_MAIN_MIN_REM } from "./panel-split";
 import { WorkspaceRow } from "./WorkspaceRow";
-import { ReplyHoldContext } from "../../features/messages/reply-hold";
+import { HeldReplies, ReplyHold } from "../../features/messages/reply-hold";
 
 export type { PageTabOptions, PageTabsProps, PageTabTarget };
 
@@ -69,11 +69,11 @@ export function ConversationWorkspace(
   props: ConversationWorkspaceProps & HostProps,
 ) {
   return (
-    <ReplyHoldContext value={!!props.replyHold}>
+    <ReplyHold id={props.id} held={!!props.replyHold}>
       <PageTabs {...props} workspace={props}>
         {() => null}
       </PageTabs>
-    </ReplyHoldContext>
+    </ReplyHold>
   );
 }
 
@@ -571,39 +571,40 @@ export function PageTabs({
                         {primaryTab &&
                         primaryChannel &&
                         secondary.canOpenConversation(primaryChannel.id) ? (
-                          <ConversationReader
-                            key={JSON.stringify(primaryTarget)}
-                            tab={primaryTab}
-                            intro={workspace.intro}
-                            trailing={workspace.trailing}
-                            subthreadId={primaryTarget?.subthreadId}
-                            latestRequest={latestRequest}
-                            active={
-                              secondary.selectedMain === "conversation" &&
-                              !covered
-                            }
-                            channel={primaryChannel}
-                            session={session}
-                            scope={scope}
-                            extensions={extensions}
-                            openLink={(url, origin) =>
-                              secondary.openConversationLink(
-                                primaryChannel.id,
-                                url,
-                                origin,
-                              )
-                            }
-                            canOpenLink={secondary.canOpenLink}
-                            openThread={(messageId, rootId, intent) =>
-                              secondary.openConversationThread(
-                                primaryChannel.id,
-                                messageId,
-                                rootId,
-                                intent,
-                              )
-                            }
-                            close={() => {}}
-                          />
+                          <HeldReplies key={JSON.stringify(primaryTarget)}>
+                            <ConversationReader
+                              tab={primaryTab}
+                              intro={workspace.intro}
+                              trailing={workspace.trailing}
+                              subthreadId={primaryTarget?.subthreadId}
+                              latestRequest={latestRequest}
+                              active={
+                                secondary.selectedMain === "conversation" &&
+                                !covered
+                              }
+                              channel={primaryChannel}
+                              session={session}
+                              scope={scope}
+                              extensions={extensions}
+                              openLink={(url, origin) =>
+                                secondary.openConversationLink(
+                                  primaryChannel.id,
+                                  url,
+                                  origin,
+                                )
+                              }
+                              canOpenLink={secondary.canOpenLink}
+                              openThread={(messageId, rootId, intent) =>
+                                secondary.openConversationThread(
+                                  primaryChannel.id,
+                                  messageId,
+                                  rootId,
+                                  intent,
+                                )
+                              }
+                              close={() => {}}
+                            />
+                          </HeldReplies>
                         ) : (
                           <p role="status" className={styles.empty}>
                             This conversation is no longer available.

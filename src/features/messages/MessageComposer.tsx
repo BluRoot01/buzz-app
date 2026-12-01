@@ -217,8 +217,7 @@ import { followUpQueue } from "./follow-up-queue";
 import { followUpMessage } from "./follow-up-message";
 import { heldBySendGate } from "./outgoing-message";
 import { QueuedFollowUps } from "./QueuedFollowUps";
-import { useReplyHold } from "./reply-hold";
-import { ShimmerText } from "../../shared/design-system/ui/ShimmerText";
+import { carryHeldDraft, useReplyHold } from "./reply-hold";
 
 const noChannels: ReturnType<ComposerSession["channels"]["list"]> = {
   status: "idle",
@@ -244,6 +243,9 @@ function registerDraftSave(key: string, flush: FlushDraft) {
     if (!pending.size) pendingDraftSaves.delete(key);
   };
 }
+
+// Held draft keys whose composer had focus when the hold released.
+const typingThroughRelease = new Set<string>();
 
 /** Operations that retire or replace a saved draft must see pending edits. */
 export function flushPendingDraft(scope: string, key: string) {
@@ -458,15 +460,14 @@ export function MessageComposer({
   ...props
 }: MessageComposerProps & { evidenceOwner?: typeof hostComposerProvenance }) {
   const ownerProvenance = evidenceOwner === hostComposerProvenance;
-  // A held page mounts no composer, so nothing can send, upload, or read or
-  // write a draft until it confirms the destination.
-  if (useReplyHold()) return <HeldComposer />;
+  const hold = useReplyHold();
+  // Held text has its own draft; a release reopens the target's.
   const key = `${props.submission?.draftKey ?? ""}:${messageViewKey(
     props.session,
     props.scope,
     props.channelId,
     props.threadRootId,
-  )}`;
+  )}${hold.held && hold.draftKey ? `:${hold.draftKey}` : ""}`;
   return (
     <TypingPresentation active key={key}>
       <TargetOpenerProvider canOpen={props.canOpenLink} open={props.onOpenLink}>
@@ -477,20 +478,6 @@ export function MessageComposer({
         )}
       </TargetOpenerProvider>
     </TypingPresentation>
-  );
-}
-
-/** Where the composer goes while its page confirms where replies go. */
-function HeldComposer() {
-  return (
-    <div
-      className={`${styles.composer} ${styles.heldComposer}`}
-      data-composer-surface=""
-      data-reply-hold=""
-      role="status"
-    >
-      <ShimmerText>Checking where replies go…</ShimmerText>
-    </div>
   );
 }
 
@@ -656,12 +643,18 @@ function Composer({
     soloConversation,
   );
   const disabled = requestedDisabled || readOnly;
+  // A held page still takes typing; nothing sends until it confirms where.
+  const hold = useReplyHold();
+  const replyHeld = hold.held;
+  const heldDraftKey = replyHeld && !submission ? hold.draftKey : undefined;
+  const sendHeld = useRef(replyHeld);
+  sendHeld.current = replyHeld;
   const [sending, setSending] = useState(false);
   const sendAttempt = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => sendAttempt.current?.abort(), []);
   useLayoutEffect(() => {
-    if (disabled || !active) sendAttempt.current?.abort();
-  }, [disabled, active]);
+    if (disabled || !active || replyHeld) sendAttempt.current?.abort();
+  }, [disabled, active, replyHeld]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retargeting invalidates an in-flight send, not the root-keyed draft.
   useLayoutEffect(
     () => () => sendAttempt.current?.abort(),
@@ -672,7 +665,11 @@ function Composer({
   const threadKey = threadRootId
     ? threadDraftKey(channelId, threadRootId, sourceRootId)
     : undefined;
-  const draftKey = submission?.draftKey ?? threadKey ?? `draft:${channelId}`;
+  const targetDraftKey =
+    submission?.draftKey ?? threadKey ?? `draft:${channelId}`;
+  const draftKey = heldDraftKey ?? targetDraftKey;
+  // Held text can still wait in the composer that this one replaces.
+  useState(() => heldDraftKey && flushPendingDraft(scope, heldDraftKey));
   const [admitting, setAdmitting] = useState(false);
   const admission = useRef(false);
   const live = useRef(true);
@@ -1194,6 +1191,22 @@ function Composer({
 
   const caret = useRef<number | undefined>(undefined);
   const input = useRef<ComposerInputElement>(null);
+  // Typing continues across a release, which remounts this composer.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A hold and its release each mount their own composer.
+  useLayoutEffect(() => {
+    const key = !submission && hold.draftKey;
+    if (!key) return;
+    const editor = input.current;
+    if (typingThroughRelease.delete(key) && editor) {
+      editor.focus();
+      editor.setSelectionRange(editor.value.length, editor.value.length);
+    }
+    if (replyHeld)
+      return () => {
+        if (input.current?.contains(document.activeElement))
+          typingThroughRelease.add(key);
+      };
+  }, []);
   const hasFocused = useRef(false);
   const focusFromControl = useRef(
     typeof autoFocus === "object" ? autoFocus : undefined,
@@ -1337,6 +1350,18 @@ function Composer({
   useLayoutEffect(() => {
     if (!presented) flushDraft();
   }, [presented, flushDraft]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Only a release hands held text over.
+  useLayoutEffect(() => {
+    if (!heldDraftKey || !hold.releasing) return;
+    flushDraft();
+    // Handing the text over is this composer's own write, not a conflict.
+    writing.current = true;
+    try {
+      carryHeldDraft(scope, heldDraftKey, targetDraftKey);
+    } finally {
+      writing.current = false;
+    }
+  }, [hold.releasing]);
   useLayoutEffect(() => {
     const unregister = registerDraftSave(recoveryKey, flushDraft);
     const hide = () => {
@@ -3161,7 +3186,13 @@ function Composer({
     return { recipients, references };
   }
   async function send(human = false) {
-    if (!permitted.current || voice.isCapturing() || forwarded.blocked) return;
+    if (
+      !permitted.current ||
+      sendHeld.current ||
+      voice.isCapturing() ||
+      forwarded.blocked
+    )
+      return;
     if (editing.target) {
       if (editDisabled || editing.locked) return;
       if ("saveDraft" in editing.target) {
@@ -4196,7 +4227,7 @@ function Composer({
         <QueuedFollowUps
           session={host}
           channelId={channelId}
-          disabled={disabled || !active || !!editing.target}
+          disabled={disabled || !active || replyHeld || !!editing.target}
           onEdit={startQueuedEdit}
           focusComposer={() => input.current?.focus()}
         />
@@ -4748,19 +4779,25 @@ function Composer({
                     : undefined
                 }
                 title={
-                  editing.target
-                    ? "Save changes"
-                    : compacting
-                      ? "Wait for compaction to finish, or interrupt it."
-                      : untagged
-                        ? recipientHint
-                        : "Send message"
+                  replyHeld
+                    ? "Checking where replies go…"
+                    : editing.target
+                      ? "Save changes"
+                      : compacting
+                        ? "Wait for compaction to finish, or interrupt it."
+                        : untagged
+                          ? recipientHint
+                          : "Send message"
                 }
                 focusableWhenDisabled={
-                  untagged || (!editing.target && compacting) || undefined
+                  replyHeld ||
+                  untagged ||
+                  (!editing.target && compacting) ||
+                  undefined
                 }
                 disabled={
                   disabled ||
+                  replyHeld ||
                   (!editing.target &&
                     stickyPicks &&
                     (pickReadPending || pickReadFailed)) ||

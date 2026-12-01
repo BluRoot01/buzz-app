@@ -589,11 +589,14 @@ export type ConversationWorkspaceProps = {
   actions?: readonly { label: string; run(): void }[];
   /** Select this panel on entry. Closing it keeps the main conversation. */
   detail?: { target: string; rootId?: string };
-  /** While true, the history loads and scrolls as usual, but no composer in
-   * the workspace mounts: nothing sends, uploads, or reads or writes a draft.
-   * Set it while the page confirms `target`. Clearing it mounts each composer
-   * in place with its saved draft, and keeps the history. Setting it again
-   * unmounts them, as leaving would, after their drafts save. */
+  /** While true, the workspace shows as usual and its composers take typing,
+   * but nothing in it sends: Send is disabled, and Enter, commands, edits and
+   * queued follow-ups wait. Set it while the page confirms `target`; set the
+   * confirmed `target` in the same render that clears it. The main composer
+   * keeps text typed while held for this `id` only, apart from any target's
+   * draft. Clearing the hold adds that text to the confirmed target's draft,
+   * after any saved text. Until then, no other `id` or conversation shows it.
+   * Keep `id` the same through a hold and its release. */
   replyHold?: boolean;
 };
 /** `keep` opens a tab beside the others instead of in place of the last.
