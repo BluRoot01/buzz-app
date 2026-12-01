@@ -669,6 +669,13 @@ function ConnectedAppContent({ services }: { services: AppServices }) {
             route: { version: 1, params: "create-community" },
           })
         }
+        onIdentity={() =>
+          void services.navigation.open({
+            version: 1,
+            kind: "settings",
+            section: "identity",
+          })
+        }
       />
     );
   const openSettingsSection = (section: string, pluginId?: string) => {

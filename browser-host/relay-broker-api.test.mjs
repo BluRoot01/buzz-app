@@ -3173,6 +3173,16 @@ test("invite mint forwards only bounded ttl/max_uses and returns the relay invit
     const unlimited = await post("invite", { ttl_secs: 2592000 });
     expect(unlimited.status).toBe(200);
     expect(h.calls[1].body).toEqual({ ttl_secs: 2592000, max_uses: null });
+    const confirmed = await post("invite", {
+      never_expires: true,
+      confirm_never_expires: true,
+    });
+    expect(confirmed.status).toBe(200);
+    expect(h.calls[2].body).toEqual({
+      never_expires: true,
+      confirm_never_expires: true,
+      max_uses: null,
+    });
 
     for (const body of [
       {},
@@ -3180,6 +3190,7 @@ test("invite mint forwards only bounded ttl/max_uses and returns the relay invit
       { ttl_secs: 2592001 },
       { ttl_secs: 3600.5 },
       { ttl_secs: "3600" },
+      { ttl_secs: 3600, confirm_never_expires: true },
       { ttl_secs: 3600, max_uses: 0 },
       { ttl_secs: 3600, max_uses: 10001 },
       { ttl_secs: 3600, max_uses: "1" },
@@ -3188,7 +3199,7 @@ test("invite mint forwards only bounded ttl/max_uses and returns the relay invit
       expect((await post("invite", body)).status).toBe(400);
     // Unscoped requests have no community to administer.
     expect((await h.post("invite", { ttl_secs: 3600 })).status).toBe(400);
-    expect(h.calls).toHaveLength(2);
+    expect(h.calls).toHaveLength(3);
   } finally {
     await h.close();
   }

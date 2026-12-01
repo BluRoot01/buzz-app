@@ -4,6 +4,10 @@ import { hostComposerProvenance } from "./mention-draft";
 import { useComposerScope } from "./composer-overlay";
 import { useSheetReady, useSheetReveal } from "./sheet-reveal";
 import { AgentConnectionSetup } from "../agents/AgentConnectionSetup";
+import {
+  OverflowBatchContext,
+  flushOverflowChecks,
+} from "../markdown/code-blocks";
 import { TypingIndicator, useLiveConversationAgents } from "./TypingIndicator";
 import { ActivityExpansion } from "./ActivityExpansion";
 import { ActivityGroupPreview } from "./ActivityGroupPreview";
@@ -89,6 +93,7 @@ import { useKnownAgentPubkeys } from "../agents/use-known";
 import { JumpToLatestButton } from "./JumpToLatestButton";
 import { correctScrollTop } from "./scroll-correction";
 import { contentSelector } from "./useFloatingActionBar";
+import { markThreadRoot } from "./missing-thread-roots";
 
 export type ThreadPanelProps = {
   intro?: ReactNode;
@@ -106,6 +111,9 @@ export type ThreadPanelProps = {
   /** Display and compose only within this invocation's branch. */
   subthreadId?: string | undefined;
   sourceThreadId?: string | undefined;
+  /** The root the opening named for this thread, a hint only: see
+   * createThreadView's `openedRoot`. A conversation navigation names its own. */
+  threadRootId?: string | undefined;
   /** Channel workspaces retain the editor across same-thread link navigation. */
   retainThread?: boolean | undefined;
   /** The hosting tab strip owns the title, close and Escape. */
@@ -289,6 +297,16 @@ type ThreadPlace = {
 };
 const THREAD_PLACE = "thread";
 /** Reader lifetime follows the open thread; navigation owns only a reveal request. */
+/** The root an opening named: its navigation's, or else its host's. */
+function openedRoot(
+  navigation: PageNavigation | undefined,
+  threadRootId: string | undefined,
+) {
+  return navigation?.target.kind === "conversation" &&
+    navigation.target.threadRootId
+    ? navigation.target.threadRootId
+    : threadRootId;
+}
 function RetainedThreadPanel(props: ThreadPanelProps) {
   type Opening = {
     view: ThreadView;
@@ -329,6 +347,7 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
     revealSelected,
     revealRequest,
     unreadRequest,
+    threadRootId,
   } = props;
   const retryNavigation = useCallback(() => {
     retrying.current = true;
@@ -358,12 +377,14 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
       const prior = current.current;
       if (
         prior &&
-        !navigation &&
+        // The same route re-renders here when its view resolves the root;
+        // that is still the shown selection, not a new one to retarget.
+        (!navigation || navigation === prior.navigation) &&
         prior.messageId === messageId &&
         prior.revealRequest === revealRequest &&
         !retrying.current
       ) {
-        const next = { ...prior, navigation: undefined, unreadRequest };
+        const next = { ...prior, navigation, unreadRequest };
         current.current = next;
         setOpening(next);
         return;
@@ -417,6 +438,7 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
             navigation.target.threadRootId !== messageId);
         const view = session.thread(channelId, messageId, {
           exact,
+          openedRoot: openedRoot(navigation, threadRootId),
           reading: true,
         });
         prior?.view.dispose();
@@ -453,6 +475,7 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
     revealSelected,
     revealRequest,
     unreadRequest,
+    threadRootId,
     attempt,
   ]);
   return (
@@ -498,6 +521,7 @@ function OwnedThreadPanel({
   messageId,
   subthreadId,
   sourceThreadId,
+  threadRootId,
   navigation,
   linkNavigation,
   onOpenLink,
@@ -537,6 +561,7 @@ function OwnedThreadPanel({
           navigation.target.threadRootId !== messageId);
       const owned = session.thread(channelId, subthreadId ?? messageId, {
         exact,
+        openedRoot: openedRoot(navigation, threadRootId),
         reading: true,
         ...(subthreadId ? { subthread: true } : {}),
       });
@@ -567,6 +592,7 @@ function OwnedThreadPanel({
     messageId,
     subthreadId,
     sourceThreadId,
+    threadRootId,
     attempt,
     navigation,
     revealSelected,
@@ -737,6 +763,14 @@ function ThreadMessages({
   const resolvedRoot = snapshot.root?.id;
   const reportRoot = useRef(onResolvedRoot);
   reportRoot.current = onResolvedRoot;
+  // The relay answering without this thread's root confirms it missing, so a
+  // channel copy of one of its replies offers its own thread instead.
+  const rootMissing = !!snapshot.missing && !snapshot.root;
+  useEffect(() => {
+    if (rootMissing) markThreadRoot(session.scope, channelId, messageId, false);
+    else if (resolvedRoot)
+      markThreadRoot(session.scope, channelId, resolvedRoot, true);
+  }, [rootMissing, resolvedRoot, session.scope, channelId, messageId]);
   // Read the current root only when sharing; paging must not invalidate every reply row.
   const getThreadRoot = useCallback(() => {
     const current = view.snapshot();
@@ -783,6 +817,9 @@ function ThreadMessages({
     new Set(),
   );
   const activityVisit = useRef<unknown[]>([]);
+  useLayoutEffect(() => {
+    flushOverflowChecks();
+  });
   useLayoutEffect(() => {
     if (!messageId || !snapshot.replies.some((row) => row.id === messageId))
       return;
@@ -1022,6 +1059,34 @@ function ThreadMessages({
   const expandDetails = useCallback(() => {
     follow.current = false;
     targetAnchor.current = undefined;
+  }, []);
+  // The latest message, when it is details that drew themselves expanded.
+  const autoOpened = useRef<string | undefined>(undefined);
+  const latestId = useRef<string | undefined>(undefined);
+  const openedDetails = useCallback((id: string) => {
+    autoOpened.current = id;
+  }, []);
+  /** Follows the end. Details that opened on their own taller than the view
+   * show from their start instead, and the reader stops following there, as
+   * if they had been expanded there. */
+  const followEnd = useCallback((element: HTMLElement) => {
+    const id = autoOpened.current;
+    const row =
+      id && id === latestId.current
+        ? element.querySelector<HTMLElement>(
+            `[data-message-id="${CSS.escape(id)}"]`,
+          )
+        : undefined;
+    if (!row) autoOpened.current = undefined;
+    else if (row.getBoundingClientRect().height > element.clientHeight) {
+      autoOpened.current = undefined;
+      follow.current = false;
+      targetAnchor.current = undefined;
+      element.scrollTop +=
+        row.getBoundingClientRect().top - element.getBoundingClientRect().top;
+      return;
+    }
+    element.scrollTop = element.scrollHeight;
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: each new target request retires the previous reveal anchor, not the reader's state.
   useLayoutEffect(() => {
@@ -1302,11 +1367,7 @@ function ThreadMessages({
     const since = unreadRequest?.readThrough;
     const unread = (row: ChannelMessage): boolean => {
       const attention = session.unread.attention(channelId, row.id, since);
-      return (
-        attention.unread ||
-        attention.forced ||
-        (tree.children.get(row.id) ?? []).some(unread)
-      );
+      return attention.unread || (tree.children.get(row.id) ?? []).some(unread);
     };
     const first = (tree.children.get(undefined) ?? []).find(unread);
     // A requested read time follows a read of the whole thread, so a nested
@@ -1314,7 +1375,7 @@ function ThreadMessages({
     const nested = (row: ChannelMessage): ChannelMessage | undefined => {
       for (const child of tree.children.get(row.id) ?? []) {
         const attention = session.unread.attention(channelId, child.id, since);
-        if (attention.unread || attention.forced) return child;
+        if (attention.unread) return child;
         const found = nested(child);
         if (found) return found;
       }
@@ -1548,6 +1609,10 @@ function ThreadMessages({
   );
   const liveAgents = useLiveConversationAgents(session, channelId, rootId);
   const lastMessage = publicMessageNeighbor(rows, rows.length, -1);
+  // With no reply yet, the root is the thread's latest message.
+  const rootLatest =
+    !!snapshot.root && (!lastMessage || lastMessage.id === snapshot.root.id);
+  latestId.current = rootLatest ? snapshot.root?.id : lastMessage?.id;
   const joinsLive =
     !!lastMessage &&
     !lastMessage.membership &&
@@ -1919,7 +1984,7 @@ function ThreadMessages({
       )
         element.focus({ preventScroll: true });
     }
-    if (follow.current) element.scrollTop = element.scrollHeight;
+    if (follow.current) followEnd(element);
     positioned.current = true;
     if (!routePending) {
       setInitialPositioned(true);
@@ -1975,13 +2040,13 @@ function ThreadMessages({
       return;
     const observer = new ResizeObserver(() => {
       if (positioned.current && follow.current && !jumpingToLatest.current)
-        element.scrollTop = element.scrollHeight;
+        followEnd(element);
     });
     observer.observe(element);
     observer.observe(content);
     observer.observe(end);
     return () => observer.disconnect();
-  }, []);
+  }, [followEnd]);
   // Main's retained presentation can be usable before the initial history walk
   // finishes. That is not yet automatic reading intent. Exact revealed targets
   // remain individually readable; later background refreshes keep earned readiness.
@@ -2042,7 +2107,7 @@ function ThreadMessages({
       )
         return;
       if (follow.current) {
-        element.scrollTop = element.scrollHeight;
+        followEnd(element);
       } else if (previous.anchor && element.contains(previous.anchor.element)) {
         correctScrollTop(
           element,
@@ -2066,7 +2131,13 @@ function ThreadMessages({
     observer.observe(content);
     observer.observe(end);
     return () => observer.disconnect();
-  }, [active, initialPositioned, captureResizePosition, selectedOffset]);
+  }, [
+    active,
+    initialPositioned,
+    captureResizePosition,
+    selectedOffset,
+    followEnd,
+  ]);
   const jumpToLatest = () => {
     const element = scroller.current;
     if (!element) return;
@@ -2162,10 +2233,12 @@ function ThreadMessages({
             : publicMessageNeighbor(siblings, index, -1),
           row,
         );
-      // A collapsed branch breaks bubble grouping, not calendar continuity.
+      // Day dividers mark only the top level. A branch's replies can be later
+      // than the next top-level reply, so dividers inside one would read out of
+      // order; the top level compares with its own previous row.
       const currentDay = new Date(row.createdAt * 1000).toDateString();
-      const day = previousDay !== currentDay;
-      previousDay = currentDay;
+      const day = depth === 0 && previousDay !== currentDay;
+      if (depth === 0) previousDay = currentDay;
       previousReply =
         children?.length && !expanded.has(row.id) ? undefined : row;
       previousParent = parent;
@@ -2229,6 +2302,8 @@ function ThreadMessages({
             compactAvatar={depth > 0}
             retry={session.messages.retry}
             onExpandDetails={expandDetails}
+            onAutoOpenDetails={openedDetails}
+            latest={!inside && row.id === lastMessage?.id}
             {...(canSeekVideo ? { onMediaTime: handleMediaTime } : {})}
             {...(onOpenMediaReview && rootId
               ? { onOpenMediaReview: openRootMedia }
@@ -2685,104 +2760,118 @@ function ThreadMessages({
             newMessageCount={newMessageCount}
             onClick={jumpToLatest}
           />
-          <MessageContextMenus>
-            <div
-              ref={rowsRef}
-              data-thread-rows=""
-              data-activity-history-scope=""
-              inert={positioning}
-            >
-              {snapshot.root && intro}
-              {snapshot.root ? (
-                <MessageRow
-                  viewer={session.viewer}
-                  extensions={extensions}
-                  session={session}
-                  scope={scope}
-                  onReply={soloConversation ? undefined : focusReply}
-                  stackNext={joinsLive && snapshot.root.id === lastMessage?.id}
-                  row={snapshot.root}
-                  representedAgents={stableActivity.agents(
-                    snapshot.root.id,
-                    rootPresentation.representedAgents.get(snapshot.root.id),
-                  )}
-                  repliedAgents={stableActivity.agents(
-                    `replied:${snapshot.root.id}`,
-                    rootReplies.repliedAgents.get(snapshot.root.id),
-                  )}
-                  recordedActivity={stableActivity.activity(
-                    snapshot.root.id,
-                    rootActivity,
-                    "history",
-                  )}
-                  profile={profiles.get(snapshot.root.authorId)}
-                  participantProfiles={profiles}
-                  agentPubkeys={agentPubkeys}
-                  media={session.media}
-                  onOpenLink={onOpenLink}
-                  canOpenLink={canOpenLink}
-                  day={false}
-                  layout="thread"
-                  retry={session.messages.retry}
-                  mediaMode="thread"
-                  {...(mediaSeek
-                    ? {
-                        mediaSeekTo: mediaSeek.seconds,
-                        mediaSeekRequest: mediaSeek.request,
-                      }
-                    : {})}
-                  {...(onOpenMediaReview
-                    ? { onOpenMediaReview: openRootMedia }
-                    : {})}
-                />
-              ) : snapshot.status !== "loading" ? (
-                targetUnavailable ? (
-                  // One notice, with its recovery beside it, when nothing loaded.
-                  <div className={styles.threadNotice}>
-                    <p role="status">This message isn’t available.</p>
-                    {!historyError && (
-                      <Button type="button" onClick={() => void view.refresh()}>
+          <OverflowBatchContext value={true}>
+            <MessageContextMenus>
+              <div
+                ref={rowsRef}
+                data-thread-rows=""
+                data-activity-history-scope=""
+                inert={positioning}
+              >
+                {snapshot.root && intro}
+                {snapshot.root ? (
+                  <MessageRow
+                    viewer={session.viewer}
+                    extensions={extensions}
+                    session={session}
+                    scope={scope}
+                    onReply={soloConversation ? undefined : focusReply}
+                    stackNext={
+                      joinsLive && snapshot.root.id === lastMessage?.id
+                    }
+                    row={snapshot.root}
+                    latest={rootLatest}
+                    onExpandDetails={expandDetails}
+                    onAutoOpenDetails={openedDetails}
+                    representedAgents={stableActivity.agents(
+                      snapshot.root.id,
+                      rootPresentation.representedAgents.get(snapshot.root.id),
+                    )}
+                    repliedAgents={stableActivity.agents(
+                      `replied:${snapshot.root.id}`,
+                      rootReplies.repliedAgents.get(snapshot.root.id),
+                    )}
+                    recordedActivity={stableActivity.activity(
+                      snapshot.root.id,
+                      rootActivity,
+                      "history",
+                    )}
+                    profile={profiles.get(snapshot.root.authorId)}
+                    participantProfiles={profiles}
+                    agentPubkeys={agentPubkeys}
+                    media={session.media}
+                    onOpenLink={onOpenLink}
+                    canOpenLink={canOpenLink}
+                    day={false}
+                    layout="thread"
+                    retry={session.messages.retry}
+                    mediaMode="thread"
+                    {...(mediaSeek
+                      ? {
+                          mediaSeekTo: mediaSeek.seconds,
+                          mediaSeekRequest: mediaSeek.request,
+                        }
+                      : {})}
+                    {...(onOpenMediaReview
+                      ? { onOpenMediaReview: openRootMedia }
+                      : {})}
+                  />
+                ) : snapshot.status !== "loading" ? (
+                  targetUnavailable ? (
+                    // One notice, with its recovery beside it, when nothing loaded.
+                    <div className={styles.threadNotice}>
+                      <p role="status">This message isn’t available.</p>
+                      {!historyError && (
+                        <Button
+                          type="button"
+                          onClick={() => void view.refresh()}
+                        >
+                          Try again
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className={styles.empty}>
+                      Original message unavailable.
+                    </p>
+                  )
+                ) : null}
+                <ol ref={listRef} className={styles.threadList}>
+                  {showOlderPageStatus && snapshot.error && (
+                    <li className={styles.threadHistoryPageStatus}>
+                      <p role="alert">{snapshot.error}</p>
+                      <Button type="button" onClick={retryThread}>
                         Try again
                       </Button>
-                    )}
-                  </div>
-                ) : (
-                  <p className={styles.empty}>Original message unavailable.</p>
-                )
-              ) : null}
-              <ol ref={listRef} className={styles.threadList}>
-                {showOlderPageStatus && snapshot.error && (
-                  <li className={styles.threadHistoryPageStatus}>
-                    <p role="alert">{snapshot.error}</p>
-                    <Button type="button" onClick={retryThread}>
-                      Try again
-                    </Button>
-                  </li>
+                    </li>
+                  )}
+                  {renderReplies(undefined)}
+                </ol>
+                {!preview && !positioning && composerRoot && (
+                  <AgentConnectionSetup
+                    key={`${channelId}:${rootId}`}
+                    session={session}
+                    channel={session.channels?.get?.(channelId)}
+                    rows={rows}
+                  />
                 )}
-                {renderReplies(undefined)}
-              </ol>
-              {!preview && !positioning && composerRoot && (
-                <AgentConnectionSetup
-                  key={`${channelId}:${rootId}`}
-                  session={session}
-                  channel={session.channels?.get?.(channelId)}
-                  rows={rows}
-                />
-              )}
-              {!positioning && rootId && (
-                <TypingIndicator
-                  audience="agents"
-                  inFlow
-                  session={session}
-                  channelId={channelId}
-                  threadRootId={rootId}
-                  previousAuthor={joinsLive ? lastMessage?.authorId : undefined}
-                  openActivity={onOpenLink}
-                  canOpenActivity={canOpenLink}
-                />
-              )}
-            </div>
-          </MessageContextMenus>
+                {!positioning && rootId && (
+                  <TypingIndicator
+                    audience="agents"
+                    inFlow
+                    session={session}
+                    channelId={channelId}
+                    threadRootId={rootId}
+                    previousAuthor={
+                      joinsLive ? lastMessage?.authorId : undefined
+                    }
+                    openActivity={onOpenLink}
+                    canOpenActivity={canOpenLink}
+                  />
+                )}
+              </div>
+            </MessageContextMenus>
+          </OverflowBatchContext>
           {requireReadyRoot &&
             snapshot.root &&
             snapshot.root.id !== messageId && (
