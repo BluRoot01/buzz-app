@@ -4317,7 +4317,7 @@ export function createChannelStore(
     };
   }
   function restore() {
-    if (!prepared || !persistence?.readStartup) return Promise.resolve();
+    if (!prepared || !persistence) return Promise.resolve();
     // A reload skips the saved roster but keeps the profile mirror, which
     // only a restore lets it write.
     startup ??= options.revalidate ? restoreProfiles() : restoreStartup();

@@ -1174,6 +1174,31 @@ test("peer roster saves respect signed removals and complete-scan omissions", as
         source(afterDay),
         new Map([save(newer, afterDay, "fresh evidence")]),
       );
+      const afterExpiry = await restored(afterDay);
+      let abortedScan;
+      IDBObjectStore.prototype.put = function (...args) {
+        const request = put.apply(this, args);
+        if (
+          this.transaction.db.name === "buzz-channel-roster-v1" &&
+          this.name === "manifest"
+        )
+          queueMicrotask(() => this.transaction.abort());
+        return request;
+      };
+      try {
+        abortedScan = await first.roster
+          .write(source(afterDay + 1), new Map(), undefined, {
+            ids: new Set(),
+            startedAt: afterDay + 1,
+          })
+          .then(
+            () => false,
+            () => true,
+          );
+      } finally {
+        IDBObjectStore.prototype.put = put;
+      }
+      const afterAbortedScan = (await restored(afterDay + 1)) ?? [];
       return {
         afterStaleRename,
         afterDelayedRemoval,
@@ -1183,7 +1208,9 @@ test("peer roster saves respect signed removals and complete-scan omissions", as
         afterClockCorrection,
         afterDelayedScan,
         puts,
-        afterExpiry: await restored(afterDay),
+        afterExpiry,
+        abortedScan,
+        afterAbortedScan,
       };
     } finally {
       for (const cache of [first, peer, reopened]) cache.close();
@@ -1212,6 +1239,8 @@ test("peer roster saves respect signed removals and complete-scan omissions", as
       ["signed", 3],
     ],
     puts: 0,
+    abortedScan: true,
+    afterAbortedScan: [],
     afterClockCorrection: [
       ["kept", 1],
       ["newer-peer", 1],
