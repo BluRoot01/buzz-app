@@ -203,6 +203,11 @@ if that desktop app is up and running.
   agent is answering or in a call. A Codex or Pi agent with its own list runs in
   its own process. Removing the agent from its last community on this computer
   deletes its list.
+- **Delete** on a hosted agent archives it, then asks its provider to remove
+  it. If the provider can't (for example, it's signed in elsewhere) or an
+  unfinished setup's provider isn't installed, Delete shows the provider's
+  error and offers **Remove from Buzz anyway**. That takes the agent out of
+  Buzz only, so its provider may still hold it.
 - **Settings → Agent setup → Environment variables**, below **Harness
   defaults**, is one list every local agent on this device starts with. An
   agent's own list wins over it for a variable with the same name. **Restart
