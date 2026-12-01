@@ -112,11 +112,10 @@ if that desktop app is up and running.
     Owners delete an archived hosted community on the web: in Builderlab,
     open **Communities → Archived**, open the community's menu and pick
     **Delete on the web**.
-- **Search settings**, above the Settings section list, finds individual
-  settings by name or related words (for example "font size") and opens them.
-  If a setting is hidden behind another option, it lands on that option
-  without changing it. While Settings is open, the **Search this conversation**
-  shortcut (⌘F, Ctrl+F elsewhere, or your rebind) focuses it.
+- **Search settings**, above the Settings section list, finds a setting by
+  name or a related word (such as "font size") and opens it without changing
+  it. A setting hidden behind another option lands on that option. In
+  Settings, the **Search this conversation** shortcut (⌘F or Ctrl+F) focuses it.
 
 ## Getting started
 
