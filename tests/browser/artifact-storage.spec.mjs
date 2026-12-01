@@ -236,6 +236,155 @@ test("continues indexed pages and raw ID pages through their final cursors", asy
   });
 });
 
+test("pages matching IDs in either index order within the collection scope", async ({
+  page,
+  storageUrl,
+}) => {
+  await open(page, storageUrl);
+  const result = await page.evaluate(async () => {
+    const definition = {
+      project({ record, preference }) {
+        const { created, activity, keys } = record.local;
+        const pin = preference === true ? "0" : "1";
+        return [
+          ...Object.entries({ created, activity }).flatMap(([index, time]) =>
+            time === undefined
+              ? []
+              : [{ index, value: "", order: `${pin}:${time}` }],
+          ),
+          ...keys.map((value, n) => ({
+            index: "search",
+            value,
+            order: `${n}`,
+          })),
+        ];
+      },
+    };
+    const { open } = window.artifactTest;
+    const c = open("viewer", "relay", "test", definition);
+    await c.importBatch({
+      records: [
+        {
+          id: "non-member",
+          local: { created: "00", activity: "00", keys: [] },
+        },
+        {
+          id: "a",
+          local: { created: "01", activity: "01", keys: ["ta", "ta"] },
+        },
+        { id: "b", local: { created: "01", activity: "99", keys: ["ta"] } },
+        {
+          id: "c",
+          local: { created: "99", activity: "01", keys: ["ta", "few"] },
+        },
+        {
+          id: "pinned",
+          local: { created: "99", activity: "99", keys: ["ta"] },
+        },
+        { id: "member-without-order", local: { keys: ["ta", "unplaced"] } },
+        ...Array.from({ length: 260 }, (_, i) => ({
+          id: `filler-${i}`,
+          local: { created: "50", activity: "50", keys: [] },
+        })),
+      ],
+      preferences: [{ id: "pinned", value: true }],
+    });
+    for (const other of [
+      open("other", "relay", "test", definition),
+      open("viewer", "other", "test", definition),
+      open("viewer", "relay", "other", definition),
+      open("viewer", "relay", "test", { ...definition, name: "other" }),
+    ]) {
+      await other.importBatch({
+        records: [
+          { id: "non-member", local: { keys: ["ta"] } },
+          {
+            id: "member-without-order",
+            local: { created: "00", activity: "00", keys: [] },
+          },
+        ],
+      });
+    }
+    const pages = {};
+    for (const index of ["created", "activity"]) {
+      const query = {
+        index,
+        value: "",
+        limit: 2,
+        membership: { index: "search", value: "ta" },
+      };
+      const first = await c.pageMatching(query);
+      const next = await c.pageMatching({ ...query, after: first.next });
+      pages[index] = {
+        first: first.entries.map(({ record, preference }) => [
+          record.id,
+          preference,
+        ]),
+        cursor: first.next,
+        last: next.entries.map(({ record }) => record.id),
+        end: next.next,
+      };
+    }
+    const sparse = {
+      index: "created",
+      value: "",
+      limit: 1,
+      membership: { index: "search", value: "few" },
+    };
+    const invalidMembership = await Promise.allSettled(
+      [undefined, null, { index: "search" }].map((membership) =>
+        c.pageMatching({ ...sparse, membership }),
+      ),
+    );
+    return {
+      pages,
+      invalidMembership: invalidMembership.map(({ status }) => status),
+      sparse: (await c.pageMatching(sparse)).entries.map(
+        ({ record }) => record.id,
+      ),
+      empty: await c.pageMatching({
+        ...sparse,
+        after: { order: "1:99", id: "c" },
+      }),
+      noMembership: await c.pageMatching({
+        ...sparse,
+        membership: { index: "search", value: "f" },
+      }),
+      noOrdering: await c.pageMatching({
+        ...sparse,
+        membership: { index: "search", value: "unplaced" },
+      }),
+    };
+  });
+  expect(result).toEqual({
+    pages: {
+      created: {
+        first: [
+          ["pinned", true],
+          ["a", undefined],
+        ],
+        cursor: { order: "1:01", id: "a" },
+        last: ["b", "c"],
+        end: undefined,
+      },
+      activity: {
+        first: [
+          ["pinned", true],
+          ["a", undefined],
+        ],
+        cursor: { order: "1:01", id: "a" },
+        last: ["c", "b"],
+        end: undefined,
+      },
+    },
+    sparse: ["c"],
+    invalidMembership: ["rejected", "rejected", "rejected"],
+    empty: { entries: [] },
+    noMembership: { entries: [] },
+    noOrdering: { entries: [] },
+  });
+});
+
 test("rejects an indexed page with a missing record when that record is due", async ({
   page,
   storageUrl,
@@ -248,6 +397,7 @@ test("rejects an indexed page with a missing record when that record is due", as
         { id: "a", local: {} },
         { id: "b", local: {} },
       ],
+      preferences: [{ id: "a", value: { pinned: true } }],
     });
     const db = await new Promise((resolve, reject) => {
       const request = indexedDB.open("buzz-artifacts-v1");
@@ -269,16 +419,34 @@ test("rejects an indexed page with a missing record when that record is due", as
       db.close();
     }
     const query = { index: "archive", value: "false", limit: 1 };
-    const first = await c.page(query);
-    const failed = await c.page({ ...query, after: first.next }).then(
-      () => "unexpected",
-      (error) => error.message,
-    );
-    return { first, failed };
+    const pages = [];
+    for (const read of [
+      (query) => c.page(query),
+      (query) =>
+        c.pageMatching({
+          ...query,
+          membership: { index: "archive", value: "false" },
+        }),
+    ]) {
+      const first = await read(query);
+      const failed = await read({ ...query, after: first.next }).then(
+        () => "unexpected",
+        (error) => error.message,
+      );
+      pages.push({ first, failed });
+    }
+    const excluded = await c.pageMatching({
+      ...query,
+      membership: { index: "pin", value: "true" },
+    });
+    return { pages, excluded };
   });
-  expect(result.first.entries.map(({ record }) => record.id)).toEqual(["a"]);
-  expect(result.first.next).toEqual({ order: "a", id: "a" });
-  expect(result.failed).toBe("Artifact index has no record");
+  for (const { first, failed } of result.pages) {
+    expect(first.entries.map(({ record }) => record.id)).toEqual(["a"]);
+    expect(first.next).toEqual({ order: "a", id: "a" });
+    expect(failed).toBe("Artifact index has no record");
+  }
+  expect(result.excluded).toEqual({ entries: result.pages[0].first.entries });
 });
 
 test("rolls back received batches and migration failures without publishing changes", async ({
