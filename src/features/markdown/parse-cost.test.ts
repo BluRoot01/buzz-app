@@ -162,4 +162,14 @@ describe("blockStrikethroughWork", () => {
     );
     expect(strikethroughTooCostly(`\uFEFF${runs}`)).toBe(true);
   });
+
+  it("does not count code spans, except after a possible literal autolink", () => {
+    const code = `\`${"HEAD~1 ".repeat(300)}\``;
+    expect(strikethroughTooCostly(code)).toBe(false);
+    // A `~` right after a code span can still close.
+    expect(blockStrikethroughWork("`~`~")).toBe(4);
+    // GFM reads the first backtick as part of the link, so the rest is text.
+    expect(strikethroughTooCostly(`www.a/${code}`)).toBe(true);
+    expect(strikethroughTooCostly(`HTTPS://a/${code}`)).toBe(true);
+  });
 });

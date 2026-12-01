@@ -256,6 +256,34 @@ const GFM_BLOCKS: Options = {
   mdastExtensions: [gfmFootnoteFromMarkdown(), gfmTableFromMarkdown()],
 };
 const RESOLVES_STRIKETHROUGH = new Set(["paragraph", "heading", "tableCell"]);
+/** Where GFM can start a literal autolink, which holds all text to the next
+ * space, backticks too. */
+const AUTOLINK_LITERAL = /www\.|https?:\/\//i;
+
+/** The source of a block, with the code spans in it as `x`, because a `~` in
+ * code cannot close strikethrough. GFM reads a backtick in a literal autolink
+ * as part of the link, which can change all the code spans after it, so only
+ * the ones before the first possible autolink change. */
+function liveText(source: string, block: Node) {
+  const start = block.position?.start.offset ?? 0;
+  const text = source.slice(start, block.position?.end.offset ?? source.length);
+  const autolink = text.search(AUTOLINK_LITERAL);
+  let live = "";
+  let at = 0;
+  const pending: Node[] =
+    "children" in block ? [...block.children].reverse() : [];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (node.type === "inlineCode") {
+      const from = (node.position?.start.offset ?? start) - start;
+      if (autolink >= 0 && from >= autolink) break;
+      const to = (node.position?.end.offset ?? start) - start;
+      live += `${text.slice(at, from)}${"x".repeat(to - from)}`;
+      at = to;
+    } else if ("children" in node)
+      for (const child of [...node.children].reverse()) pending.push(child);
+  }
+  return live + text.slice(at);
+}
 
 /** The strikethrough work in the exact text that GFM resolves it in: each
  * paragraph, heading and table cell, and never code. Each block is its
@@ -267,12 +295,7 @@ export function blockStrikethroughWork(content: string) {
   const source = content.slice(textStart(content));
   for (let node = pending.pop(); node; node = pending.pop()) {
     if (RESOLVES_STRIKETHROUGH.has(node.type))
-      work += closingWork(
-        source.slice(
-          node.position?.start.offset ?? 0,
-          node.position?.end.offset ?? source.length,
-        ),
-      );
+      work += closingWork(liveText(source, node));
     else if ("children" in node)
       for (const child of node.children) pending.push(child);
   }
