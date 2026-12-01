@@ -137,8 +137,11 @@ export function resolveStart<C extends object>(input: StartInput<C>): Start<C> {
     config = {
       ...rest,
       ...(read.pluginNotes && { pluginNotes: read.pluginNotes }),
-      ...(read.mcpServers !== undefined &&
-        (owners ? { mcpServers: read.mcpServers } : { mcpPaused: NOT_OWNERS })),
+      // A revision another wrote pauses the list even when it carries none,
+      // so it can't clear the owner's off switches by leaving it out.
+      ...(owners
+        ? read.mcpServers !== undefined && { mcpServers: read.mcpServers }
+        : { mcpPaused: NOT_OWNERS }),
     } as typeof config;
     applied = read.settings;
     revisions.push(entry.head.id);

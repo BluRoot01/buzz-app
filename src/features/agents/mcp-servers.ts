@@ -104,11 +104,17 @@ export function mcpStatus(config: unknown): McpStatus {
     : { ok: false, reason: "These MCP servers can't be read" };
 }
 
+/** Whether the agent's list is paused: its sessions then start none of the
+ * harness's own servers either, so a list the owner didn't publish can't
+ * turn back on one they switched off. */
+export const mcpPaused = (config: unknown) => !mcpStatus(config).ok;
+
 /** What a session started with, so only a change to the list restarts it:
- * the list a launch would use, or null when it would use none. */
+ * the list a launch would use, "paused" for one that starts none of the
+ * harness's own, or null when it would use none. */
 export function mcpFingerprint(config: unknown): string | null {
   const check = mcpStatus(config);
-  if (!check.ok) return null;
+  if (!check.ok) return "paused";
   return check.list.servers.length || check.list.disabledInherited.length
     ? JSON.stringify(check.list)
     : null;

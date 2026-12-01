@@ -171,6 +171,7 @@ import {
 import {
   type McpInherited,
   mcpValues,
+  mcpPaused,
   startList,
   valuesOf,
 } from "../../features/agents/mcp-servers";
@@ -4018,12 +4019,14 @@ export class CodexRuntime {
     }>("config/read", { cwd: workspace });
     const { model, effort } = await this.turnModel(rpc, settings, pick, synced);
     const own = normalized.config.mcp_servers ?? {};
-    // A protected agent runs none of the user's servers and none of its own.
+    // A protected agent, or one whose list is paused, runs none of the
+    // user's servers and none of its own.
     // CLI overrides replace this table, so the user's servers go back in as
     // read; disabled ones still need a transport.
-    const list = agent.protection
-      ? undefined
-      : startList(settings, Object.keys(own));
+    const list =
+      agent.protection || mcpPaused(settings)
+        ? undefined
+        : startList(settings, Object.keys(own));
     const off = new Set(list?.disabledInherited);
     const values = list?.servers.length ? await mcpValues(agent.pubkey) : {};
     const mcp = {

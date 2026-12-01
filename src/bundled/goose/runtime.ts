@@ -151,6 +151,7 @@ import {
   acpServers,
   mcpGeneration,
   mcpValues,
+  mcpPaused,
   startList,
   mcpFingerprint,
 } from "../../features/agents/mcp-servers";
@@ -280,6 +281,16 @@ type Entry = {
 /** The MCP list the agent's sessions start on now, for fingerprints. */
 const mcpId = (entry: Readonly<{ config: unknown; handle?: unknown }>) =>
   entry.handle ? mcpFingerprint(entry.config) : null;
+
+/** Whether the agent's sessions start only the Buzz tools: protected, or
+ * its list is paused. */
+const strictMcp = (
+  entry: Readonly<{
+    config: unknown;
+    protected?: unknown;
+    handle?: { protection?: unknown };
+  }>,
+) => !!(entry.protected || entry.handle?.protection || mcpPaused(entry.config));
 
 export class GooseRuntime {
   private readonly agents = new Map<string, Entry>();
@@ -1622,7 +1633,7 @@ export class GooseRuntime {
         goose,
         pubkeyOf(agent),
         mcpId(entry),
-        !!(entry.protected || entry.handle?.protection),
+        strictMcp(entry),
       ));
     const { activity } = turn;
     const done = forwardedTurn(
@@ -2133,7 +2144,7 @@ export class GooseRuntime {
             goose,
             pubkeyOf(agent),
             mcpId(entry),
-            !!(entry.protected || entry.handle?.protection),
+            strictMcp(entry),
           ).then(
             (print) => savePrint(this.storage, session, print),
             () => undefined,
@@ -2224,10 +2235,11 @@ export class GooseRuntime {
   }
 
   /** The agent's MCP servers for a new session, values included. A
-   * protected agent's sessions are strict: only the Buzz tools. */
+   * protected agent's sessions, and those of one whose list is paused, are
+   * strict: only the Buzz tools. */
   private async mcp(entry: Entry): Promise<AcpMcp> {
     const handle = entry.handle;
-    if (entry.protected || handle?.protection || !handle)
+    if (strictMcp(entry) || !handle)
       return { servers: [], disabledInherited: [], strict: true };
     // goose's own extensions are known only once it runs: the session
     // matches these off names against them and removes those.

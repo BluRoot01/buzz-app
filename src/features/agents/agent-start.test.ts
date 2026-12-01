@@ -265,7 +265,7 @@ describe("start resolution", () => {
     },
   );
 
-  it("pauses nothing when another member's revision carries no MCP servers", () => {
+  it("pauses the list when another member's revision carries no MCP servers", () => {
     const { store } = seeded();
     const body = { agentType: "claude-code", settings: {} };
     install(store, settings, revision(body, "update", generateSecretKey()));
@@ -275,7 +275,7 @@ describe("start resolution", () => {
       mcpServers?: unknown;
       mcpPaused?: unknown;
     };
-    expect(config.mcpPaused).toBeUndefined();
+    expect(config.mcpPaused).toBe(NOT_OWNERS);
     expect(config.mcpServers).toBeUndefined();
   });
 

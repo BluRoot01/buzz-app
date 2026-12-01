@@ -101,6 +101,9 @@ export type ClaudeLaunch = Readonly<{
   /** The agent's own MCP servers, and the names of servers from Claude's own
    * config whose tools it is denied. A security review takes neither. */
   mcp?: McpList;
+  /** Starts none of the servers from Claude's own config: the agent's list
+   * is paused. */
+  strictMcp?: boolean;
 }>;
 
 /** Answers the in-process server's JSON-RPC for the conversation a process
@@ -382,6 +385,9 @@ export class ClaudeProcess {
               "--strict-mcp-config",
               "--disable-slash-commands",
             ]
+          : []),
+        ...(launch.strictMcp && !security && !launch.discovery
+          ? ["--strict-mcp-config"]
           : []),
         ...(launch.discovery
           ? [

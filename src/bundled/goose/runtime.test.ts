@@ -150,6 +150,8 @@ function setup(
     extensions?: readonly string[];
     /** The agent config's signed `mcpServers`. */
     mcpServers?: unknown;
+    /** Why the agent config's list is paused. */
+    mcpPaused?: string;
   }> = {},
 ) {
   const fake = fakeSpawn({
@@ -323,6 +325,7 @@ function setup(
         ...(options.mcpServers !== undefined && {
           mcpServers: options.mcpServers,
         }),
+        ...(options.mcpPaused && { mcpPaused: options.mcpPaused }),
       },
       signal: new AbortController().signal,
       workingUntil: () => undefined,
@@ -1405,6 +1408,30 @@ describe("GooseRuntime", () => {
     await deliver(message("1", "@Gander hi"));
     await flush(100);
     expect(goose()?.removed).toEqual(["session-1 nativeprobe"]);
+  });
+
+  it("opens a strict session, with none of goose's own extensions, while the list is paused", async () => {
+    // A strict session names the only extensions it enables.
+    const enabled = async (mcpPaused?: string) => {
+      const { deliver, goose } = setup({
+        ...(mcpPaused && { mcpPaused }),
+        extensions: ["nativeprobe"],
+      });
+      await deliver(message("1", "@Gander hi"));
+      await flush(100);
+      return (
+        goose()?.opened[0]?._meta as
+          | {
+              enabledExtensions?: {
+                name?: string;
+                server?: { name: string };
+              }[];
+            }
+          | undefined
+      )?.enabledExtensions?.map((e) => e.name ?? e.server?.name);
+    };
+    expect(await enabled("paused")).toEqual(["developer", "buzz"]);
+    expect(await enabled()).toBeUndefined();
   });
 
   it("keeps the extensions a goose listed at its start, however many sessions open in it", async () => {

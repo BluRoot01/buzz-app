@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { bytesToHex } from "nostr-tools/utils";
 import { apply } from "./index";
+import { NOT_OWNERS } from "../../features/agents/mcp-servers";
 import { CodexSetup, explainTurn } from "./setup";
 import { describe, afterEach, expect, it, vi } from "vitest";
 import {
@@ -3338,6 +3339,20 @@ it("starts and resumes a thread with the owner's MCP servers through the saved s
   const resume = f.sent.find((wire) => wire.method === "thread/resume")
     ?.params as { config: { mcp_servers: unknown } };
   expect(resume.config.mcp_servers).toMatchObject(expected);
+});
+it("starts none of the user's servers while the agent's list is paused", async () => {
+  const f = fixture();
+  const d = f.delivery("@Codex first");
+  await f.runtime.run({
+    ...d,
+    config: { ...(d.config as object), mcpPaused: NOT_OWNERS },
+  });
+  await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+  const start = f.sent.find((wire) => wire.method === "thread/start")
+    ?.params as { config: { mcp_servers: unknown } };
+  expect(start.config.mcp_servers).toEqual({
+    "company.tools": { command: "secret-tool", enabled: false },
+  });
 });
 it("asks for reasoning summaries on a resumed turn", async () => {
   const f = fixture();

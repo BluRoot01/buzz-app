@@ -7,6 +7,7 @@ import {
   mcpFingerprint,
   mcpStatus,
   NOT_OWNERS,
+  mcpPaused,
   newSlot,
   type McpList,
   startList,
@@ -51,8 +52,10 @@ describe("mcpStatus", () => {
         servers: [],
         disabledInherited: [],
       });
-      expect(mcpFingerprint(config)).toBeNull();
+      expect(mcpPaused(config)).toBe(true);
+      expect(mcpFingerprint(config)).toBe("paused");
     }
+    expect(mcpPaused({ mcpServers: list })).toBe(false);
   });
 
   it("fingerprints only the list, so other settings don't restart it", () => {

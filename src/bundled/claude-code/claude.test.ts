@@ -1109,6 +1109,20 @@ it("cancels a Buzz tool that is still running when its process stops", async () 
   expect(signals[0]?.aborted).toBe(true);
 });
 
+it("starts none of Claude's own MCP servers while the agent's list is paused", async () => {
+  const { spawn, processes } = fakeSpawn();
+  const started = (strictMcp: boolean) =>
+    ClaudeProcess.start(spawn, {
+      ...launch,
+      mcp: { servers: [], disabledInherited: [] },
+      strictMcp,
+    });
+  await started(true);
+  await started(false);
+  expect(processes[0]?.options.args).toContain("--strict-mcp-config");
+  expect(processes[1]?.options.args).not.toContain("--strict-mcp-config");
+});
+
 it("serves the Buzz tools over the pipe and ends a turn on a final send or subthread reply", async () => {
   const { spawn, processes } = fakeSpawn();
   const tools = vi.fn(async (_conversation: unknown, message: unknown) => ({
