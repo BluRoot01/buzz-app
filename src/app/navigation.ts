@@ -758,9 +758,30 @@ export function useAppNavigation(
           pageId: selected.id,
           scope,
         };
-        const last = options?.resume
+        const remembered = options?.resume
           ? dockVisits.current.get(key)?.at(-1)
           : undefined;
+        // The visit on screen holds a message link: the address a page
+        // claimed it at, or, under a join dialog, the link history holds.
+        const now = navigation.snapshot();
+        const held = now.attempt.address ?? now.entry.target;
+        const showing =
+          held.kind === "conversation" && held.messageLink
+            ? withoutJoin(held)
+            : undefined;
+        // A link this app opened that a page now claims is that page's
+        // visit: returning to the link's plain address there would rewrite
+        // the link history holds for it. The app's own page opens instead, as
+        // a new visit over it, so Back still reaches the link.
+        const place =
+          remembered &&
+          !remembered.claimed &&
+          showing &&
+          dockReturn(pages, key, remembered.target, scope);
+        const last =
+          place && showing && targetKey(place) === targetKey(showing)
+            ? undefined
+            : remembered;
         const returned =
           last && dockReturn(pages, key, last.target, scope, last.claimed);
         destination = returned || own;

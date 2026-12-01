@@ -1236,6 +1236,104 @@ it("closing Settings after its sections pushed a plain return's conversation out
   expect(claim.seen).toHaveLength(offers);
 });
 
+/** Messages' own page, which opens at its saved conversation, as a new visit
+ * over the link's: not the link's entry rewritten in place. */
+async function messagesOpened(app: AppServices, ...left: string[]) {
+  await waitFor(() => {
+    const now = app.navigation.snapshot();
+    expect(left).not.toContain(now.entry.id);
+    expect(now).toMatchObject({
+      status: "opened",
+      entry: { target: { kind: "conversation" } },
+    });
+  });
+  const now = app.navigation.snapshot();
+  expect(now.entry.target).not.toHaveProperty("messageId");
+  expect(now.attempt.address).toBeUndefined();
+  expect(now.attempt.plain).toBeUndefined();
+  return now.entry.id;
+}
+/** A link that opened in Messages because no page claimed it, and that a page
+ * then claims when Back returns to its visit. */
+async function laterClaimedLink() {
+  const app = dockFixture({ channel: true });
+  claim.mode = "decline";
+  act(() => {
+    void app.navigation.open(claimedLink, { focus: "preserve" });
+  });
+  await opened(app, claimedLink);
+  const link = app.navigation.snapshot().entry.id;
+  await bestie();
+  claim.mode = "match";
+  const offers = claim.seen.length;
+  act(() => app.navigation.back());
+  await claimedAt(app, link);
+  expect(claim.seen).toHaveLength(offers + 1);
+  return { app, link, offers: offers + 1 };
+}
+async function claimedAt(app: AppServices, link: string) {
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { id: link, target: { kind: "page", pluginId: "test.claim" } },
+      attempt: { address: claimedLink },
+    }),
+  );
+}
+/** Messages opens its own page over the claimed link, which history still
+ * replays into its page, once on each visit to it. */
+async function messagesOverClaimedLink(
+  app: AppServices,
+  link: string,
+  offers: number,
+) {
+  await userEvent.click(messagesTab());
+  const messages = await messagesOpened(app, link);
+  expect(claim.seen).toHaveLength(offers);
+  act(() => app.navigation.back());
+  await claimedAt(app, link);
+  expect(claim.seen).toHaveLength(offers + 1);
+  act(() => app.navigation.forward());
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { id: messages },
+    }),
+  );
+  expect(claim.seen).toHaveLength(offers + 1);
+  act(() => app.navigation.back());
+  await claimedAt(app, link);
+  expect(claim.seen).toHaveLength(offers + 2);
+}
+
+it("Messages opens its own page over a link it opened that a page now claims, keeping the claim in history", async () => {
+  const { app, link, offers } = await laterClaimedLink();
+  await messagesOverClaimedLink(app, link, offers);
+});
+
+it("Messages opens its own page over Join Community on a link it opened that a page now claims", async () => {
+  const { app, link, offers } = await laterClaimedLink();
+  act(() => app.invites.start(viewer));
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target.join).toBeDefined(),
+  );
+  const join = app.navigation.snapshot().entry.id;
+  // The dialog hides the dock from the accessibility tree in this fixture.
+  fireEvent.click(screen.getByRole("tab", { name: "Messages", hidden: true }));
+  await messagesOpened(app, link, join);
+  expect(claim.seen).toHaveLength(offers);
+  // Back passes the join dialog, which shows once, to the claimed link.
+  while (app.navigation.snapshot().entry.id !== link) {
+    const from = app.navigation.snapshot().entry.id;
+    act(() => app.navigation.back());
+    await waitFor(() =>
+      expect(app.navigation.snapshot().entry.id).not.toBe(from),
+    );
+  }
+  await claimedAt(app, link);
+  expect(claim.seen).toHaveLength(offers + 1);
+});
+
 it("trying a timed-out Messages return again still offers the link to no page", async () => {
   const app = dockFixture({ channel: true });
   claim.mode = "decline";
