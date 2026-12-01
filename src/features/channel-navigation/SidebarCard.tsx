@@ -1,6 +1,9 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -13,7 +16,8 @@ import styles from "../../bundled/channels/Channels.module.css";
 import type { Navigation } from "../navigation/controller";
 import { targetKey, type OpenTarget } from "../navigation/targets";
 import type {
-  RegisteredSidebarSection,
+  RegisteredSidebarCard,
+  SidebarCardRowProps,
   SidebarSections,
 } from "./sidebar-sections-service";
 import { DroppableSidebarSection } from "./ChannelSidebarDnd";
@@ -50,7 +54,10 @@ function isSelectedDestination(destination: OpenTarget, target: OpenTarget) {
   return targetKey({ ...destination, scope: target.scope }) === selectedKey;
 }
 
-export function SidebarContributionSection({
+type Move = { up?: () => void; down?: () => void } | undefined;
+
+/** Every sidebar card's frame: Buzz's own chrome around the card's body. */
+export function SidebarCard({
   entry,
   registry,
   navigator,
@@ -62,23 +69,23 @@ export function SidebarContributionSection({
   move,
   onRowsCommitted,
 }: {
-  entry: RegisteredSidebarSection;
-  registry: SidebarSections;
+  entry: RegisteredSidebarCard;
+  registry: Pick<SidebarSections, "snapshot">;
   navigator: Navigation;
   target: OpenTarget;
   open: boolean;
   onToggle: (open: boolean) => void;
   groupIndex: number;
   reorderable: boolean;
-  move: { up?: () => void; down?: () => void } | undefined;
+  move: Move;
   onRowsCommitted?: () => void;
 }) {
-  // A failed section stops observing its rows; Retry renders it again.
+  // A failed card stops rendering its body; Retry renders it again.
   const [attempt, setAttempt] = useState(0);
   const retry = useRef<HTMLButtonElement>(null);
   const sectionKey = `plugin:${entry.key}`;
   useLayoutEffect(() => {
-    // Retry remounts the section: focus the new Retry, or the recovered header.
+    // Retry remounts the card: focus the new Retry, or the recovered header.
     if (!attempt || document.activeElement !== document.body) return;
     (
       retry.current ??
@@ -87,24 +94,25 @@ export function SidebarContributionSection({
       )
     )?.focus({ preventScroll: true });
   }, [attempt, sectionKey]);
+  const frame = {
+    groupDomain: "contributions",
+    disabled: false,
+    reorderable,
+    groupIndex,
+    sectionKey,
+    title: entry.title,
+    open,
+    onToggle,
+    move,
+    hideMoreActions: !reorderable,
+  };
   return (
     <OwnedContribution
       entry={entry}
       registry={registry}
       resetIdentity={attempt}
       fallback={
-        <DroppableSidebarSection
-          disabled={false}
-          reorderable={reorderable}
-          groupIndex={groupIndex}
-          groupDomain="contributions"
-          sectionKey={sectionKey}
-          title={entry.title}
-          open={open}
-          onToggle={onToggle}
-          move={move}
-          hideMoreActions={!reorderable}
-        >
+        <DroppableSidebarSection {...frame}>
           <p role="alert">
             {entry.title} is unavailable. Other sidebar sections remain
             available.
@@ -119,17 +127,13 @@ export function SidebarContributionSection({
         </DroppableSidebarSection>
       }
     >
-      {(section, active) => (
-        <SectionContents
-          entry={section}
+      {(card, active) => (
+        <CardContents
+          entry={card}
           active={active}
           navigator={navigator}
           target={target}
-          open={open}
-          onToggle={onToggle}
-          groupIndex={groupIndex}
-          reorderable={reorderable}
-          move={move}
+          frame={frame}
           onRowsCommitted={onRowsCommitted}
         />
       )}
@@ -137,35 +141,31 @@ export function SidebarContributionSection({
   );
 }
 
-function SectionContents({
+type CardState = {
+  current: OpenTarget;
+  open: (destination: OpenTarget) => void;
+  onRowsCommitted: (() => void) | undefined;
+};
+const Card = createContext<CardState | undefined>(undefined);
+
+function CardContents({
   entry,
   active,
   navigator,
   target,
-  open,
-  onToggle,
-  groupIndex,
-  reorderable,
-  move,
+  frame,
   onRowsCommitted,
 }: {
-  entry: RegisteredSidebarSection;
+  entry: RegisteredSidebarCard;
   active: () => boolean;
   navigator: Navigation;
   target: OpenTarget;
-  open: boolean;
-  onToggle: (open: boolean) => void;
-  groupIndex: number;
-  reorderable: boolean;
-  move: { up?: () => void; down?: () => void } | undefined;
+  frame: Omit<
+    Parameters<typeof DroppableSidebarSection>[0],
+    "children" | "icon"
+  >;
   onRowsCommitted: (() => void) | undefined;
 }) {
-  const subscribe = useCallback(
-    (listener: () => void) => entry.rows.subscribe(listener),
-    [entry.rows],
-  );
-  const snapshot = useCallback(() => entry.rows.snapshot(), [entry.rows]);
-  const rows = useSyncExternalStore(subscribe, snapshot, snapshot);
   // The sidebar's target names only the open conversation; a row may name a
   // message or thread in it. Elsewhere, as under Settings, keep the target:
   // there a conversation's rows stay current, but a message's do not.
@@ -173,34 +173,27 @@ function SectionContents({
     const open = navigator.snapshot().entry.target;
     return targetKey(sidebarTarget(open)) === targetKey(target) ? open : target;
   });
-  // The external-store update rerenders this child, not the reveal owner.
-  useLayoutEffect(() => {
-    onRowsCommitted?.();
-  });
   const [actionError, setActionError] = useState(false);
-  if (!Array.isArray(rows)) throw new Error("Sidebar rows must be an array");
-  const ids = new Set<string>();
-  for (const row of rows) {
-    if (
-      !row ||
-      typeof row.id !== "string" ||
-      !row.id ||
-      ids.has(row.id) ||
-      typeof row.label !== "string" ||
-      !row.label.trim()
-    )
-      throw new Error("Sidebar rows need unique ids and non-empty labels");
-    ids.add(row.id);
-  }
-  const select = (destination: OpenTarget) => {
-    if (!active()) return;
-    setActionError(false);
-    try {
-      void navigator.open(destination).catch(() => setActionError(true));
-    } catch {
-      setActionError(true);
-    }
-  };
+  const run = useCallback(
+    (action: () => unknown) => {
+      if (!active()) return;
+      setActionError(false);
+      try {
+        void Promise.resolve(action()).catch(() => setActionError(true));
+      } catch {
+        setActionError(true);
+      }
+    },
+    [active],
+  );
+  const openDestination = useCallback(
+    (destination: OpenTarget) => run(() => navigator.open(destination)),
+    [navigator, run],
+  );
+  const state = useMemo(
+    () => ({ current, open: openDestination, onRowsCommitted }),
+    [current, openDestination, onRowsCommitted],
+  );
   const actions = (entry.actions ?? []).map((action) => (
     <IconButton
       key={action.id}
@@ -208,32 +201,14 @@ function SectionContents({
       aria-label={action.label}
       title={action.label}
       icon={action.icon}
-      onClick={() => {
-        if (!active()) return;
-        setActionError(false);
-        try {
-          void Promise.resolve(action.onSelect()).catch(() =>
-            setActionError(true),
-          );
-        } catch {
-          setActionError(true);
-        }
-      }}
+      onClick={() => run(action.onSelect)}
     />
   ));
+  const Body = entry.component;
   return (
     <DroppableSidebarSection
-      groupDomain="contributions"
-      disabled={false}
-      reorderable={reorderable}
-      groupIndex={groupIndex}
-      sectionKey={`plugin:${entry.key}`}
-      title={entry.title}
+      {...frame}
       icon={entry.icon}
-      open={open}
-      onToggle={onToggle}
-      move={move}
-      hideMoreActions={!reorderable}
       headerActions={actions}
       headerNotice={
         actionError && (
@@ -243,41 +218,52 @@ function SectionContents({
         )
       }
     >
-      {rows.map((row) => {
-        const trailing = [
-          row.badge,
-          typeof row.count === "number" && Number.isFinite(row.count)
-            ? new Intl.NumberFormat().format(row.count)
-            : undefined,
-          row.status,
-        ]
-          .filter((value) => typeof value === "string" && value.trim())
-          .join(" · ");
-        const destination = entry.select(row);
-        return (
-          <div key={row.id} className={styles.contributionNavigationItem}>
-            <SpringLoadedNavigationItem
-              label={row.label}
-              icon={row.icon}
-              trailing={
-                trailing ? (
-                  <span className={styles.contributionMetadata}>
-                    {trailing}
-                  </span>
-                ) : undefined
-              }
-              selected={isSelectedDestination(destination, current)}
-              onClick={() => select(destination)}
-              // Only a conversation has a composer for the dragged files.
-              onSpring={
-                destination.kind === "conversation"
-                  ? () => select(destination)
-                  : undefined
-              }
-            />
-          </div>
-        );
-      })}
+      <Card value={state}>
+        <Body
+          target={current}
+          open={openDestination}
+          active={active}
+          Row={SidebarCardRow}
+        />
+      </Card>
     </DroppableSidebarSection>
+  );
+}
+
+/** The host's sidebar row, handed to every card body as `Row`. */
+function SidebarCardRow({
+  label,
+  icon,
+  trailing,
+  destination,
+}: SidebarCardRowProps) {
+  const card = useContext(Card);
+  if (!card) throw new Error("A sidebar card row renders inside its card");
+  const selected = isSelectedDestination(destination, card.current);
+  // A body's own store updates rerender it, not the sidebar that reveals the
+  // open destination: let each committed row retry a pending reveal.
+  useLayoutEffect(() => {
+    card.onRowsCommitted?.();
+  });
+  return (
+    <div className={styles.contributionNavigationItem}>
+      <SpringLoadedNavigationItem
+        label={label}
+        icon={icon}
+        trailing={
+          trailing?.trim() ? (
+            <span className={styles.contributionMetadata}>{trailing}</span>
+          ) : undefined
+        }
+        selected={selected}
+        onClick={() => card.open(destination)}
+        // Only a conversation has a composer for the dragged files.
+        onSpring={
+          destination.kind === "conversation"
+            ? () => card.open(destination)
+            : undefined
+        }
+      />
+    </div>
   );
 }
