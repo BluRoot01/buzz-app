@@ -75,12 +75,15 @@ import type { SidebarSortMode } from "../../features/relay/sidebar-sort";
 import type { SidebarFrame } from "../../features/channel-navigation/SidebarFrame";
 import { Button } from "../../shared/design-system/ui/Button";
 import {
+  createMenuHandle,
   MenuGroup,
   MenuGroupLabel,
   MenuIcon,
   MenuItem,
+  MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuRoot,
   MenuSubmenu,
   MenuSubmenuPopup,
   MenuSubmenuTrigger,
@@ -1517,13 +1520,19 @@ export function ChannelInventory({
     open: openMenu,
     close: closeMenu,
   } = useChannelRowMenu(filteredSections, rowActions);
+  const [actionsMenuHandle] = useState(() => createMenuHandle());
   const openRowMenu = useCallback(
-    (channel: ChannelSummary, sectionKey: string, anchor?: HTMLElement) => {
+    (
+      channel: ChannelSummary,
+      sectionKey: string,
+      anchor?: HTMLElement,
+      triggerId?: string,
+    ) => {
       readAction.reset();
       removedRowFocus.current = undefined;
       // A row whose menu is open stays listed past its section's cap.
       sectionLimits.hold([channel.id]);
-      openMenu(channel, sectionKey, anchor);
+      openMenu(channel, sectionKey, anchor, triggerId);
     },
     [openMenu, readAction.reset, sectionLimits.hold],
   );
@@ -1534,6 +1543,40 @@ export function ChannelInventory({
   const currentRowMenu = useRef(rowMenu);
   // Hidden-state callbacks run in child layout effects, before parent effects.
   currentRowMenu.current = rowMenu;
+  const actionsRowMenu = rowMenu?.triggerId ? rowMenu : undefined;
+  const actionsChannel = actionsRowMenu
+    ? filteredSections
+        .find((section) => section.key === actionsRowMenu.sectionKey)
+        ?.rows.find((channel) => channel.id === actionsRowMenu.channelId)
+    : undefined;
+  const actionsMenuOpen = !!(actionsRowMenu && actionsChannel);
+  const actionsMenuContent =
+    actionsRowMenu && actionsChannel ? (
+      <>
+        {rowActions(actionsChannel, actionsRowMenu.sectionKey)}
+        {readWrite?.pending && <p role="status">Saving…</p>}
+        {readWrite?.error && <p role="alert">{readWrite.error}</p>}
+      </>
+    ) : undefined;
+  const lastActionsMenu = useRef<
+    { channelId: string; label: string; content: ReactNode } | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    if (actionsChannel && actionsMenuContent !== undefined) {
+      lastActionsMenu.current = {
+        channelId: actionsChannel.id,
+        label: `Actions for ${actionsChannel.name}`,
+        content: actionsMenuContent,
+      };
+    }
+  }, [actionsChannel, actionsMenuContent]);
+  const activeActionsMenu = actionsChannel
+    ? {
+        channelId: actionsChannel.id,
+        label: `Actions for ${actionsChannel.name}`,
+        content: actionsMenuContent,
+      }
+    : lastActionsMenu.current;
   const setRowHidden = useCallback(
     (id: string, hidden: boolean) => {
       const registration = {};
@@ -2261,9 +2304,13 @@ export function ChannelInventory({
                                   : undefined;
                               // Every row offers Copy link; build items only for the open
                               // menu. useChannelRowMenu closes a menu left with none.
-                              const menuOpen =
+                              const rowMenuMatches =
                                 rowMenu?.channelId === channel.id &&
                                 rowMenu.sectionKey === section.key;
+                              const contextMenuOpen =
+                                rowMenuMatches && !rowMenu.triggerId;
+                              const rowActionsOpen =
+                                rowMenuMatches && !!rowMenu.triggerId;
                               return (
                                 <ChannelSidebarItem
                                   profile={
@@ -2304,6 +2351,8 @@ export function ChannelInventory({
                                   onOpenWorkingAgent={openWorkingAgent}
                                   onOpenAgentActivity={openAgentActivity}
                                   menuEnabled
+                                  actionsMenuHandle={actionsMenuHandle}
+                                  actionsMenuOpen={rowActionsOpen}
                                   sectionKey={section.key}
                                   selectFrame={
                                     regions.managed.has(channel.id)
@@ -2311,12 +2360,12 @@ export function ChannelInventory({
                                       : DraggableChannel
                                   }
                                   onOpenMenu={openRowMenu}
-                                  menuOpen={menuOpen}
+                                  menuOpen={contextMenuOpen}
                                   menuAnchor={
-                                    menuOpen ? rowMenu.anchor : undefined
+                                    contextMenuOpen ? rowMenu.anchor : undefined
                                   }
                                   menuContent={
-                                    menuOpen ? (
+                                    contextMenuOpen ? (
                                       <>
                                         {rowActions(channel, section.key)}
                                         {readWrite?.pending && (
@@ -2635,6 +2684,48 @@ export function ChannelInventory({
             </Button>
           </ToastNotice>
         )}
+        <MenuRoot
+          handle={actionsMenuHandle}
+          open={actionsMenuOpen}
+          triggerId={actionsMenuOpen ? actionsRowMenu.triggerId : null}
+          onOpenChange={(open, details) => {
+            const trigger =
+              details.trigger instanceof HTMLElement ? details.trigger : null;
+            if (open && trigger) {
+              const sectionKey = trigger.dataset.rowActionSection;
+              const channelId = trigger.dataset.rowActionChannel;
+              const channel =
+                sectionKey && channelId
+                  ? filteredSections
+                      .find((section) => section.key === sectionKey)
+                      ?.rows.find((candidate) => candidate.id === channelId)
+                  : undefined;
+              if (channel && sectionKey && trigger.id)
+                openRowMenu(channel, sectionKey, trigger, trigger.id);
+            } else if (!open && currentRowMenu.current?.triggerId) {
+              closeRowMenu();
+            }
+          }}
+          onOpenChangeComplete={(open) => {
+            if (!open) {
+              const closedId = lastActionsMenu.current?.channelId;
+              lastActionsMenu.current = undefined;
+              if (closedId) rowMenuClosed(closedId);
+            }
+          }}
+        >
+          <MenuPopup
+            align="end"
+            aria-label={activeActionsMenu?.label}
+            finalFocus={() =>
+              activeActionsMenu
+                ? rowMenuFinalFocus(activeActionsMenu.channelId)
+                : false
+            }
+          >
+            {activeActionsMenu?.content}
+          </MenuPopup>
+        </MenuRoot>
       </>
     ),
     dialogs: (

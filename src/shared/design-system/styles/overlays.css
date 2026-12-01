@@ -145,6 +145,13 @@
   .buzz-dialog-backdrop[data-alert-dialog] {
     z-index: var(--layer-dialog);
   }
+  /* A feature's own modal on the dialog layer, such as fullscreen media, marks
+     itself with data-dialog-layer. A dialog opened from it comes later in the
+     page, so on the same layer its backdrop covers that modal. A dialog the
+     modal opened over comes earlier and keeps its backdrop below. */
+  [data-dialog-layer] ~ * .buzz-dialog-backdrop {
+    z-index: var(--layer-dialog);
+  }
   .buzz-dialog[data-placement="right"] {
     inset: 0 0 0 auto;
     transform: none;

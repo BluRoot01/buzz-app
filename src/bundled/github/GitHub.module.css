@@ -28,6 +28,10 @@
   align-items: center;
   gap: var(--space-2);
 }
+.root[data-panel-content-heading] {
+  padding-inline: var(--space-4);
+  scroll-padding-block-start: var(--sheet-header-height);
+}
 .byline {
   flex-wrap: wrap;
 }
@@ -62,6 +66,12 @@
   .titleLink:hover {
     text-decoration: underline;
   }
+}
+.sheetTitle {
+  text-wrap: balance;
+}
+.sheetTitle .titleLink:not(:hover, :focus-visible) {
+  text-decoration: none;
 }
 .identity small,
 .identity strong {
@@ -112,7 +122,7 @@
 .external:hover {
   text-decoration: underline;
 }
-.root h2 {
+.root h2:where(:not(.sheetTitle)) {
   margin: var(--space-4) 0;
   font-size: var(--text-body-lg);
   line-height: var(--text-body-lg--line-height);
@@ -124,6 +134,9 @@
 }
 .pullTitle + .byline {
   margin-bottom: var(--space-6);
+}
+.root[data-panel-content-heading] > .byline {
+  margin-block-end: var(--space-3);
 }
 .state {
   display: inline-flex;
