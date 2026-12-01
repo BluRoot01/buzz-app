@@ -1915,6 +1915,67 @@ test("direct reads do not wait for an index-only transaction", async ({
   expect(result.checkpoint).toBeNull();
 });
 
+test("reads many IDs in one transaction with the results of single reads", async ({
+  page,
+  storageUrl,
+}) => {
+  await open(page, storageUrl);
+  const result = await page.evaluate(async () => {
+    const c = window.artifactTest.open();
+    await c.importBatch({
+      records: [
+        { id: "a", local: { title: "A" } },
+        { id: "b", local: { title: "B" } },
+      ],
+      preferences: [{ id: "b", value: { pinned: true } }],
+    });
+    await window.artifactTest
+      .open("other")
+      .importBatch({ records: [{ id: "elsewhere", local: {} }] });
+    const ids = ["b", "missing", "a", "b", "elsewhere"];
+    let transactions = 0;
+    const transaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function (...args) {
+      transactions++;
+      return transaction.apply(this, args);
+    };
+    let entries;
+    try {
+      entries = await c.getMany(ids);
+    } finally {
+      IDBDatabase.prototype.transaction = transaction;
+    }
+    const reject = (promise) =>
+      promise.then(
+        () => null,
+        (error) => error.name,
+      );
+    return {
+      transactions,
+      entries,
+      singles: await Promise.all(ids.map((id) => c.get(id))),
+      empty: await c.getMany([]),
+      invalid: await reject(c.getMany(["a", {}])),
+      oversized: await reject(
+        c.getMany(Array.from({ length: 1001 }, (_, i) => `task-${i}`)),
+      ),
+    };
+  });
+  expect(result.transactions).toBe(1);
+  expect(result.entries).toEqual(result.singles);
+  expect(result.entries.map((entry) => entry?.record.id)).toEqual([
+    "b",
+    undefined,
+    "a",
+    "b",
+    undefined,
+  ]);
+  expect(result.entries[0].preference).toEqual({ pinned: true });
+  expect(result.empty).toEqual([]);
+  expect(result.invalid).toBe("DataError");
+  expect(result.oversized).toBe("Error");
+});
+
 // Real transaction completion and BroadcastChannel ordering own this contract.
 test("emits only changed IDs after commit and keeps metadata notifications", async ({
   page,
