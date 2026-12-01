@@ -36,6 +36,7 @@ import {
 } from "../../shared/design-system/icons/index";
 import { Button } from "../../shared/design-system/ui/Button";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
+import { Input } from "../../shared/design-system/ui/Input";
 import { PreferenceRow } from "../../shared/design-system/ui/PreferenceRow";
 import { SettingsGroup } from "../../shared/design-system/ui/SettingsGroup";
 import { SwitchPreferenceRow } from "../../shared/design-system/ui/SwitchPreferenceRow";
@@ -634,6 +635,24 @@ function ChannelIdFooter({ id }: { id: string }) {
   const { copy, copied, failed, pending } = useCopyFeedback({
     reportsRefusal: true,
   });
+  const errorId = useId();
+  if (failed) {
+    return (
+      <div className={styles.settingsFooter}>
+        <Input
+          ref={focusChannelIdFallback}
+          aria-label="Channel ID"
+          aria-describedby={errorId}
+          value={id}
+          readOnly
+          onFocus={(event) => event.currentTarget.select()}
+        />
+        <p id={errorId} role="alert" className="text-danger">
+          Couldn’t copy channel ID. Copy the selected text.
+        </p>
+      </div>
+    );
+  }
   const CopyResultIcon = copied ? CheckIcon : CopyIcon;
   return (
     <div className={styles.settingsFooter}>
@@ -645,7 +664,10 @@ function ChannelIdFooter({ id }: { id: string }) {
         aria-description={id}
         disabled={pending}
         focusableWhenDisabled
-        onClick={() => void copy(() => writeClipboardText(id))}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          void copy(() => writeClipboardText(id));
+        }}
       >
         <span className={styles.settingsFooterContent}>
           <span className={styles.settingsFooterCopy}>
@@ -658,14 +680,14 @@ function ChannelIdFooter({ id }: { id: string }) {
         </span>
       </Button>
       <CopyStatus copied={copied} />
-      {failed && (
-        <>
-          <p role="alert" className="text-danger">
-            Couldn’t copy channel ID. Try again or select the ID below.
-          </p>
-          <code className={styles.settingsFooterFallback}>{id}</code>
-        </>
-      )}
     </div>
   );
+}
+
+function focusChannelIdFallback(input: HTMLInputElement | null) {
+  // A late failure should preserve focus if the user moved to another control.
+  if (!input || input.ownerDocument.activeElement !== input.ownerDocument.body)
+    return;
+  input.focus();
+  input.select();
 }

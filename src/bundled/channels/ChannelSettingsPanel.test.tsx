@@ -302,27 +302,45 @@ it("copies the exact channel ID with keyboard access and reports success", async
   expect(copy).toHaveFocus();
 });
 
-it("reveals the full channel ID after clipboard denial and supports retry", async () => {
+it("focuses a read-only field with the full channel ID selected after clipboard denial", async () => {
   const user = userEvent.setup();
-  const write = vi
-    .spyOn(navigator.clipboard, "writeText")
-    .mockRejectedValueOnce(new Error("denied"))
-    .mockResolvedValue();
-  render(idPanel());
+  vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(
+    new Error("denied"),
+  );
+  const id = "11111111-1111-4111-8111-111111111111";
+  render(idPanel(id));
   const copy = screen.getByRole("button", { name: "Copy channel id" });
   await user.click(copy);
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Couldn’t copy channel ID. Try again or select the ID below.",
-  );
-  const fallback = screen.getByRole("code");
-  expect(fallback).toBeVisible();
-  expect(fallback).toHaveTextContent("11111111-1111-4111-8111-111111111111");
-  expect(copy).toBeEnabled();
-  await user.click(copy);
-  expect(screen.getByRole("status")).toHaveTextContent("Copied");
-  expect(fallback).not.toBeInTheDocument();
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  expect(write).toHaveBeenCalledTimes(2);
+  const fallback = await screen.findByRole<HTMLInputElement>("textbox", {
+    name: "Channel ID",
+  });
+  expect(copy).not.toBeInTheDocument();
+  expect(fallback).toHaveValue(id);
+  expect(fallback).toHaveAttribute("readonly");
+  expect(fallback).toHaveFocus();
+  expect(fallback.selectionStart).toBe(0);
+  expect(fallback.selectionEnd).toBe(id.length);
+  expect(fallback).toHaveAccessibleDescription(/Couldn’t copy channel ID/);
+});
+
+it("keeps the newly focused control when a pending copy fails", async () => {
+  const user = userEvent.setup();
+  let reject!: (reason: Error) => void;
+  const pending = new Promise<void>((_resolve, fail) => {
+    reject = fail;
+  });
+  vi.spyOn(navigator.clipboard, "writeText").mockReturnValue(pending);
+  render(idPanel());
+  await user.click(screen.getByRole("button", { name: "Copy channel id" }));
+  const tab = screen.getByRole("tab", { name: "Channel settings" });
+  tab.focus();
+  await act(async () => reject(new Error("denied")));
+  const fallback = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "Channel ID",
+  });
+  expect(tab).toHaveFocus();
+  fallback.focus();
+  expect(fallback.selectionEnd).toBe(fallback.value.length);
 });
 
 it("reports an unavailable clipboard without throwing", async () => {
