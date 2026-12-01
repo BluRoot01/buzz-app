@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { hoverMessage } from "./message-actions.mjs";
 import { test, expect } from "./fixture.mjs";
 import { open } from "./timeline.mjs";
@@ -389,8 +390,8 @@ test("nested replies send, stay open, and reveal through links at readable panel
 });
 
 // Geometry, not presence: each hook must end at its own reply's avatar height,
-// on the avatar for a reply on the line's side and beside the bubble for a
-// reply on the other side, whatever renders around the row.
+// on the avatar for a reply on the line's side and beside what the reply shows
+// there for a reply on the other side, whatever renders around the row.
 async function hookFor(row) {
   return row.evaluate((node) => {
     const item = node.closest("li");
@@ -399,9 +400,15 @@ async function hookFor(row) {
     const avatar = node
       .querySelector('[class*="messageAvatar"], [class*="audienceAvatar"]')
       .getBoundingClientRect();
-    const bubble = item
-      .querySelector('[class*="messageBubble"]')
-      ?.getBoundingClientRect();
+    // What the reply shows at its avatar's height: the last preview or
+    // attachment under its bubble, or else the bubble.
+    const edge = (
+      [
+        ...node.querySelectorAll(
+          "[data-link-previews] > *, [data-message-attachments] > *",
+        ),
+      ].at(-1) ?? item.querySelector('[class*="messageBubble"]')
+    )?.getBoundingClientRect();
     const left = box.left + parseFloat(line.left);
     const top = box.top + parseFloat(line.top);
     return {
@@ -411,7 +418,7 @@ async function hookFor(row) {
       right: left + parseFloat(line.width),
       bottom: top + parseFloat(line.height),
       itemBottom: box.bottom,
-      bubble: bubble && { left: bubble.left, right: bubble.right },
+      edge: edge && { left: edge.left, right: edge.right },
       avatar: {
         left: avatar.left,
         right: avatar.right,
@@ -434,17 +441,17 @@ function expectHookOnAvatar(hook, side) {
   }
 }
 // A reply on the other side from the line: the hook curves in at the avatar's
-// height and stops one token short of the bubble's near edge.
-function expectHookBesideBubble(hook, side) {
+// height and stops one token short of the near edge of what the reply shows.
+function expectHookBesideReply(hook, side) {
   expect(hook.content).toBe('""');
   expect(hook.curved).toBe(true);
   expect(Math.abs(hook.bottom - hook.avatar.center)).toBeLessThan(1);
   if (side === "left") {
-    expect(hook.right).toBeLessThan(hook.bubble.left);
-    expect(hook.bubble.left - hook.right).toBeLessThan(6);
+    expect(hook.right).toBeLessThan(hook.edge.left);
+    expect(hook.edge.left - hook.right).toBeLessThan(6);
   } else {
-    expect(hook.left).toBeGreaterThan(hook.bubble.right);
-    expect(hook.left - hook.bubble.right).toBeLessThan(6);
+    expect(hook.left).toBeGreaterThan(hook.edge.right);
+    expect(hook.left - hook.edge.right).toBeLessThan(6);
   }
 }
 // How far below the end of the line above it a reply's own line starts: the
@@ -474,7 +481,16 @@ async function lineBreakAbove(row) {
 test("branch hooks reach each reply at its avatar's height across sides and row shapes", async ({
   page,
   app,
+  context,
 }) => {
+  await context.route("**/api/relay/primary/media?**", (route) =>
+    route.fulfill({
+      path: fileURLToPath(
+        new URL("../../public/shell-gradient.png", import.meta.url),
+      ),
+      contentType: "image/png",
+    }),
+  );
   const agent = generateSecretKey();
   await page.route("**/agent-library", (route) =>
     route.fulfill({
@@ -515,6 +531,21 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
     viewer.id,
     [],
     viewer.created_at + day,
+  );
+  // A photo is narrower than the row its payload fills.
+  const viewerPhoto = post(
+    "Peer photo on the other side",
+    false,
+    viewer.id,
+    [
+      [
+        "imeta",
+        "url https://primary.example/media/photo.png",
+        "m image/png",
+        "dim 360x240",
+      ],
+    ],
+    viewer.created_at + day + 600,
   );
   const viewerReply = post(
     "Viewer reply",
@@ -579,12 +610,17 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
   }
 
   // Peer- and viewer-started branches hook on their own side; a reply on the
-  // other side gets a hook that stops beside its bubble.
+  // other side gets a hook that stops beside its bubble, or beside the photo
+  // under it.
   await row(peerReply).scrollIntoViewIfNeeded();
   expectHookOnAvatar(await hookFor(row(peerReply)), "left");
-  expectHookBesideBubble(await hookFor(row(peerOwn)), "left");
+  expectHookBesideReply(await hookFor(row(peerOwn)), "left");
   await row(viewerReply).scrollIntoViewIfNeeded();
-  expectHookBesideBubble(await hookFor(row(viewerPeer)), "right");
+  expectHookBesideReply(await hookFor(row(viewerPeer)), "right");
+  await expect(
+    row(viewerPhoto).getByRole("link", { name: "Open image attachment" }),
+  ).toBeVisible();
+  expectHookBesideReply(await hookFor(row(viewerPhoto)), "right");
   expectHookOnAvatar(await hookFor(row(viewerReply)), "right");
   // A day divider does not break the line: not between the branch start and
   // its first reply, nor between two replies.
@@ -599,7 +635,7 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
   for (const [event, check] of [
     [agentPeerReply, (hook) => expectHookOnAvatar(hook, "left")],
     [ownAgentsLeft, (hook) => expectHookOnAvatar(hook, "left")],
-    [ownAgents, (hook) => expectHookBesideBubble(hook, "right")],
+    [ownAgents, (hook) => expectHookBesideReply(hook, "right")],
   ]) {
     const reply = row(event);
     await reply.scrollIntoViewIfNeeded();
