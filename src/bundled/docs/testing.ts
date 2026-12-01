@@ -9,7 +9,7 @@ import {
   type RelayEvent,
 } from "../../features/relay/events";
 import { createRelaySession } from "../../features/relay/session";
-import type { LiveCallbacks } from "../../features/relay/live";
+import type { LiveCallbacks, LiveSnapshot } from "../../features/relay/live";
 import { PublishRejected } from "../../features/relay/outbox";
 import {
   bounds,
@@ -30,6 +30,21 @@ import {
 export async function docsFixture(options: { live?: boolean } = {}) {
   let live: LiveCallbacks | undefined;
   let liveChannels: readonly string[] = [];
+  let liveOverride: LiveSnapshot | undefined;
+  const publishLive = () => {
+    if (options.live)
+      live?.state(
+        liveOverride ?? {
+          status: "connected",
+          routes: liveChannels.map((channelId) => ({
+            id: `channel:${channelId}`,
+            channelId,
+            status: "live",
+            replay: "unknown",
+          })),
+        },
+      );
+  };
   const viewer = keypair(),
     relay = keypair(),
     carl = keypair(),
@@ -348,10 +363,12 @@ export async function docsFixture(options: { live?: boolean } = {}) {
       },
       subscribe(callbacks) {
         live = callbacks;
-        if (options.live) callbacks.state({ status: "connected", routes: [] });
+        publishLive();
         return {
           update(channels) {
+            const changed = channels.join(":") !== liveChannels.join(":");
             liveChannels = channels;
+            if (changed && !liveOverride) publishLive();
           },
           retry() {},
           dispose() {
@@ -455,6 +472,10 @@ export async function docsFixture(options: { live?: boolean } = {}) {
     accepted,
     queries,
     liveChannels: () => liveChannels,
+    setLiveSnapshot(snapshot: LiveSnapshot) {
+      liveOverride = snapshot;
+      publishLive();
+    },
     deliver: (event: RelayEvent) => deliverBatch([event]),
     deliverBatch,
     client,

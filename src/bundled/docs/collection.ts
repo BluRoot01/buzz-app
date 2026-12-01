@@ -33,14 +33,63 @@ export function useDocsCollection(workspace: DocsWorkspace) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [needsRefresh, setNeedsRefresh] = useState(false);
-  const liveInterrupted = useLiveUpdatesInterrupted(
-    workspace.session.live,
-    (channel) => collection.docs.some((doc) => doc.channel === channel),
+  const live = workspace.session.live;
+  const liveInterrupted = useLiveUpdatesInterrupted(live, (channel) =>
+    collection.docs.some((doc) => doc.channel === channel),
   );
   const listing = useRef<AbortController | undefined>(undefined);
   const reading = useRef<AbortController | null>(null);
   const queued = useRef(new Map<string, Doc>());
   const revoked = useRef(new Set<string>());
+  // Observe gaps synchronously, including reconnects batched into one render.
+  const coverage = useRef({
+    version: 0,
+    listedAt: 0,
+    connectionGap: 0,
+    routeGaps: new Map<string, number>(),
+  });
+  useLayoutEffect(() => {
+    let previous = live.snapshot();
+    return live.subscribe(() => {
+      const next = live.snapshot();
+      const record = coverage.current;
+      if (
+        previous.status !== next.status &&
+        (previous.status === "connected" ||
+          next.status === "retrying" ||
+          next.status === "error" ||
+          next.status === "unavailable")
+      )
+        record.connectionGap = ++record.version;
+      if (previous.routes !== next.routes) {
+        const before = new Map(
+          previous.routes.map((route) => [route.channelId, route]),
+        );
+        const after = new Map(
+          next.routes.map((route) => [route.channelId, route]),
+        );
+        const channels = new Set(
+          current.current.docs.map((doc) => doc.channel),
+        );
+        // The in-flight list may return a channel that already had a route.
+        if (listing.current && !listing.current.signal.aborted)
+          for (const channel of before.keys())
+            if (channel) channels.add(channel);
+        for (const channel of channels) {
+          const oldRoute = before.get(channel);
+          const route = after.get(channel);
+          if (
+            (oldRoute?.status === "live" && route?.status !== "live") ||
+            (route?.replay === "limited" && oldRoute?.replay !== "limited") ||
+            (route?.status !== oldRoute?.status &&
+              (route?.status === "limited" || route?.status === "error"))
+          )
+            record.routeGaps.set(channel, ++record.version);
+        }
+      }
+      previous = next;
+    });
+  }, [live]);
   const setCollection = useCallback((change: (page: DocsPage) => DocsPage) => {
     current.current = change(current.current);
     publish(current.current);
@@ -88,6 +137,7 @@ export function useDocsCollection(workspace: DocsWorkspace) {
         queued.current.clear();
       }
       const controller = new AbortController();
+      const startedAt = coverage.current.version;
       listing.current = controller;
       setLoading(true);
       setError("");
@@ -117,7 +167,15 @@ export function useDocsCollection(workspace: DocsWorkspace) {
           (doc) => !!workspace.session.channels.get?.(doc.channel),
         );
         for (const doc of page.docs) revoked.current.delete(doc.channel);
-        if (!more) setNeedsRefresh(false);
+        if (!more) {
+          const record = coverage.current;
+          record.listedAt = startedAt;
+          const listedChannels = new Set(page.docs.map((doc) => doc.channel));
+          for (const [channel, gap] of record.routeGaps)
+            if (gap <= startedAt || !listedChannels.has(channel))
+              record.routeGaps.delete(channel);
+          setNeedsRefresh(false);
+        }
         setCollection((old) => ({
           ...page,
           docs: more
@@ -141,6 +199,7 @@ export function useDocsCollection(workspace: DocsWorkspace) {
                 : "Docs could not be read.",
           );
       } finally {
+        if (listing.current === controller) listing.current = undefined;
         if (!controller.signal.aborted) setLoading(false);
       }
     },
@@ -248,11 +307,21 @@ export function useDocsCollection(workspace: DocsWorkspace) {
   const indexedDoc = (address: DocAddress) => {
     // A live hint may have arrived before the reader subscribed. Let its
     // initial read catch up if the index is still reconciling or missed updates.
+    const snapshot = live.snapshot();
+    const { listedAt, connectionGap, routeGaps } = coverage.current;
     if (
       loading ||
       error ||
       needsRefresh ||
-      liveInterrupted ||
+      snapshot.status !== "connected" ||
+      connectionGap > listedAt ||
+      (routeGaps.get(address.channel) ?? 0) > listedAt ||
+      !snapshot.routes.some(
+        (route) =>
+          route.channelId === address.channel &&
+          route.status === "live" &&
+          route.replay !== "limited",
+      ) ||
       reading.current ||
       queued.current.has(address.channel) ||
       revoked.current.has(address.channel) ||

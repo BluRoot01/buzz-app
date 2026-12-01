@@ -6,6 +6,7 @@ import { composerDOMFixture } from "../../features/messages/composer-testing";
 import { ReadError } from "../../features/relay/errors";
 import { eventDto } from "../../features/relay/events";
 import type { RelaySession } from "../../features/relay/session";
+import type { LiveRoute } from "../../features/relay/live";
 import { DOC_KIND } from "./model";
 import { advance, gate, render, workspaceFixture } from "./ui-testing";
 import { WorkingDocsCommunity } from "./WorkingDocsPage";
@@ -140,6 +141,112 @@ it("opens the current revision while the index is reconciling a live edit", asyn
   } finally {
     await act(async () => pending.release());
   }
+});
+
+it.each([
+  "connecting",
+  "pending",
+  "recovered",
+  "replay limited",
+  "lost during permissions",
+] as const)(
+  "reads the current revision when the index has uncertain live coverage (%s)",
+  async (coverage) => {
+    const authority = gate();
+    let holdAuthority = coverage === "lost during permissions";
+    const f = await workspaceFixture({ live: true }, (session) => ({
+      ...session,
+      snapshotRead: async (filters, options) => {
+        if (
+          holdAuthority &&
+          filters.some((filter) => filter.kinds?.includes(39001))
+        ) {
+          holdAuthority = false;
+          await authority.promise;
+        }
+        return session.snapshotRead?.(filters, options) ?? [];
+      },
+    }));
+    const doc = f.seed("Indexed plan", "Original body");
+    const route = (
+      status: LiveRoute["status"],
+      replay: LiveRoute["replay"] = "unknown",
+    ): LiveRoute => ({
+      id: `channel:${doc.channel}`,
+      channelId: doc.channel,
+      status,
+      replay,
+    });
+    if (coverage === "connecting")
+      f.setLiveSnapshot({ status: "connecting", routes: [] });
+    if (coverage === "pending")
+      f.setLiveSnapshot({ status: "connected", routes: [route("pending")] });
+    render(<WorkingDocsCommunity workspace={f.workspace} />);
+    const row = await screen.findByRole("link", { name: doc.title });
+    await f.edit(f.carl, doc, {
+      title: "Current plan",
+      markdown: "Updated body",
+    });
+    if (coverage === "lost during permissions") {
+      fireEvent.click(row);
+      expect(
+        screen.getByRole("article", { name: "Loading doc" }),
+      ).toBeVisible();
+    }
+    if (coverage === "recovered" || coverage === "lost during permissions")
+      act(() => {
+        f.setLiveSnapshot({ status: "retrying", routes: [] });
+        f.setLiveSnapshot({ status: "connected", routes: [route("live")] });
+      });
+    if (coverage === "replay limited")
+      act(() => {
+        f.setLiveSnapshot({
+          status: "connected",
+          routes: [route("live", "limited")],
+        });
+        f.setLiveSnapshot({ status: "connected", routes: [route("live")] });
+      });
+    if (coverage === "lost during permissions")
+      await act(async () => authority.release());
+    else fireEvent.click(row);
+    expect(
+      await screen.findByRole("article", { name: "Current plan" }),
+    ).toBeVisible();
+  },
+);
+
+it("keeps the current revision when a live edit arrives as the reader subscribes", async () => {
+  let onFollow:
+    | ((listener: Parameters<RelaySession["artifacts"]["follow"]>[1]) => void)
+    | undefined;
+  const f = await workspaceFixture({ live: true }, (session) => ({
+    ...session,
+    artifacts: {
+      ...session.artifacts,
+      follow: (channels, listener, revoked) => {
+        const stop = session.artifacts.follow(channels, listener, revoked);
+        const deliver = onFollow;
+        onFollow = undefined;
+        deliver?.(listener);
+        return stop;
+      },
+    },
+  }));
+  const doc = f.seed("Indexed plan", "Original body");
+  render(<WorkingDocsCommunity workspace={f.workspace} />);
+  const row = await screen.findByRole("link", { name: doc.title });
+  const updated = await f.edit(f.carl, doc, {
+    title: "Live plan",
+    markdown: "Updated body",
+  });
+  onFollow = (listener) => listener([eventDto(updated)]);
+  fireEvent.click(row);
+  expect(
+    await screen.findByRole("article", { name: "Live plan" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Back to docs" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Live plan" }));
+  expect(screen.getByRole("article", { name: "Live plan" })).toBeVisible();
 });
 
 it.each([false, true])(

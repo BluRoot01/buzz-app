@@ -119,6 +119,7 @@ export function DocDocument({
   const [indexedRevision] = useState(() =>
     cachedDraft || created ? undefined : indexedDoc?.(address),
   );
+  const openingRevision = useRef(indexedRevision);
   const [doc, setDoc] = useState(cachedDraft?.base ?? created?.doc);
   const [title, setTitle] = useState(cachedDraft?.title ?? doc?.title ?? "");
   const [markdown, setMarkdown] = useState(
@@ -279,8 +280,8 @@ export function DocDocument({
     unavailable,
     awaitingReceipt,
   };
-  const callbacks = useRef({ onChange, onDirty, onUnavailable });
-  callbacks.current = { onChange, onDirty, onUnavailable };
+  const callbacks = useRef({ onChange, onDirty, onUnavailable, indexedDoc });
+  callbacks.current = { onChange, onDirty, onUnavailable, indexedDoc };
   const community = workspace.session.scope.replace(/:[0-9a-f]{64}$/, "");
   useEffect(() => {
     const key = docKey(address);
@@ -346,11 +347,12 @@ export function DocDocument({
   const refresh = useCallback(
     async ({
       revoked = false,
-      indexed,
+      initial = false,
     }: {
       revoked?: boolean;
-      indexed?: Doc | undefined;
+      initial?: boolean;
     } = {}) => {
+      if (!initial) openingRevision.current = undefined;
       refreshRequest.current?.abort();
       if (revoked) {
         hideDocument();
@@ -374,10 +376,21 @@ export function DocDocument({
           initialSettlement.current = undefined;
         }
         signal.throwIfAborted();
+        let indexed = openingRevision.current;
+        const indexedRoles = indexed
+          ? await workspace.indexedAuthority(address.channel, signal)
+          : undefined;
+        signal.throwIfAborted();
+        // Coverage can be lost during the access read without an artifact event.
+        if (
+          indexed &&
+          callbacks.current.indexedDoc?.(address)?.revision !== indexed.revision
+        )
+          indexed = undefined;
         const current = indexed ?? (await workspace.open(address, signal));
-        const roles = indexed
-          ? await workspace.indexedAuthority(current.channel, signal)
-          : await workspace.authority(current.channel, signal);
+        const roles =
+          (indexed && indexedRoles) ??
+          (await workspace.authority(current.channel, signal));
         signal.throwIfAborted();
         setNeedsRefresh(false);
         setUnavailable(false);
@@ -426,11 +439,6 @@ export function DocDocument({
     },
     [workspace, address, adopt, hideDocument],
   );
-  useEffect(() => {
-    // Wait for the opening mode so the title and body only render once.
-    void refresh({ indexed: indexedRevision });
-    return () => refreshRequest.current?.abort();
-  }, [refresh, indexedRevision]);
   useEffect(() => {
     const roster = () =>
       workspace.session.channels.get?.(address.channel)?.members?.join(":");
@@ -481,27 +489,32 @@ export function DocDocument({
     author === workspace.session.viewer
       ? "You"
       : resolveName(author, profile?.name ?? formatPublicKey(author) ?? author);
-  useLayoutEffect(
-    () =>
-      workspace.session.artifacts.follow(
-        [address.channel],
-        (events) => {
-          if (
-            events.some(
-              (event) =>
-                event.kind !== 45010 ||
-                (event.id !==
-                  (latest.current.doc?.revision ?? indexedRevision?.revision) &&
-                  docTag(event, "d") === address.id &&
-                  docTag(event, "h") === address.channel),
-            )
+  useLayoutEffect(() => {
+    // A synchronous live hint can supersede the opening read as follow starts.
+    void refresh({ initial: true });
+    const stop = workspace.session.artifacts.follow(
+      [address.channel],
+      (events) => {
+        if (
+          events.some(
+            (event) =>
+              event.kind !== 45010 ||
+              (event.id !==
+                (latest.current.doc?.revision ??
+                  openingRevision.current?.revision) &&
+                docTag(event, "d") === address.id &&
+                docTag(event, "h") === address.channel),
           )
-            void refresh();
-        },
-        () => void refresh({ revoked: true }),
-      ),
-    [workspace, address, indexedRevision, refresh],
-  );
+        )
+          void refresh();
+      },
+      () => void refresh({ revoked: true }),
+    );
+    return () => {
+      stop();
+      refreshRequest.current?.abort();
+    };
+  }, [workspace, address, refresh]);
   const run = async (action: () => Promise<void>) => {
     setBlocking(true);
     setError("");
