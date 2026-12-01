@@ -319,11 +319,6 @@ async function fixture(
                   <MessageManagementItems
                     row={row}
                     session={owner.session}
-                    group="share"
-                  />
-                  <MessageManagementItems
-                    row={row}
-                    session={owner.session}
                     group="more"
                   />
                   <MessageManagementItems
@@ -1119,7 +1114,6 @@ it("offers the follow choice only once a restored roster is confirmed", async ()
       <MenuRoot>
         <MenuTrigger>Thread actions</MenuTrigger>
         <MenuPopup>
-          <MessageManagementItems row={row} session={session} group="share" />
           <MessageManagementItems row={row} session={session} group="more" />
           <MessageManagementItems row={row} session={session} group="edit" />
         </MenuPopup>
@@ -1450,7 +1444,6 @@ it.each(["archived", "left"] as const)(
         <MenuRoot>
           <MenuTrigger>Message actions</MenuTrigger>
           <MenuPopup>
-            <MessageManagementItems row={row} session={session} group="share" />
             <MessageManagementItems row={row} session={session} group="more" />
             <MessageManagementItems row={row} session={session} group="edit" />
           </MenuPopup>

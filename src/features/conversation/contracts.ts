@@ -284,7 +284,7 @@ export type MessageAction = Readonly<{
   placement?: "menu" | "toolbar";
   /** Where the action sits in the message menu, beside the host's items:
    * `primary`, the first and most prominent group (mark as unread), `share`
-   * (reply, forward, copy, pin) or `more` (follow thread, view activity),
+   * (reply, forward, copy) or `more` (follow thread, pin, view activity),
    * shown in that order. Defaults to `more`, as does a group the host does
    * not know. */
   group?: MessageActionGroup;

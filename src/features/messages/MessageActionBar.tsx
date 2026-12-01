@@ -95,10 +95,8 @@ type Props = {
   quickControls?: ReactNode;
   toolbarItems?: ReactNode;
   /** Menu items by group. `share` sits between the group's built-in reply
-   * and forward items and its copy items, and `shareEnd` follows them. */
-  menuItems?:
-    | Partial<Record<MessageMenuGroup | "shareEnd", ReactNode>>
-    | undefined;
+   * and forward items and its copy items, which end the group. */
+  menuItems?: Partial<Record<MessageMenuGroup, ReactNode>> | undefined;
 };
 
 // A Base UI context menu on every message row made list renders and scrolling
@@ -479,7 +477,6 @@ function MessageActionBarControls({
             </MenuIcon>
             {contextLink ? "Copy message link" : "Copy link"}
           </MenuItem>
-          {menuItems?.shareEnd}
         </MenuSection>
         <MenuSection>{menuItems?.more}</MenuSection>
         <MenuSection>{menuItems?.edit}</MenuSection>

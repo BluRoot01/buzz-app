@@ -1935,20 +1935,15 @@ it.each(["peer", "own"] as const)(
       expect(await menuGroups()).toEqual(
         author === "own"
           ? [
-              [
-                "Send to channel",
-                "Copy message",
-                "Copy link",
-                "Pin to channel",
-              ],
-              ["Follow thread"],
+              ["Send to channel", "Copy message", "Copy link"],
+              ["Follow thread", "Pin to channel"],
               ["Delete message"],
               ["Report"],
             ]
           : [
               ["Mark as unread"],
-              ["Copy message", "Copy link", "Pin to channel"],
-              ["Follow thread"],
+              ["Copy message", "Copy link"],
+              ["Follow thread", "Pin to channel"],
               ["Report"],
             ],
       );

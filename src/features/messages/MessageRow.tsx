@@ -1084,7 +1084,7 @@ function MessageRowContent({
       />
     </span>
   );
-  const managementItems = (group: "share" | "more" | "edit") =>
+  const managementItems = (group: "more" | "edit") =>
     session && overflowItems === undefined ? (
       <MessageManagementItems row={row} session={session} group={group} />
     ) : undefined;
@@ -1189,7 +1189,6 @@ function MessageRowContent({
           </>
         ),
         share: actionItems("share", !!target),
-        shareEnd: managementItems("share"),
         more: (
           <>
             {managementItems("more")}
