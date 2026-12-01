@@ -326,6 +326,7 @@ export function createRelaySession(
   }
   let revision = 0;
   let accessEpoch = 0;
+  let cancelPendingRosterReads: (() => void) | undefined;
   let cacheClearEpoch = 0;
   let cacheClearing = 0;
   // Access changes update every owned snapshot before invoking subscribers.
@@ -560,6 +561,7 @@ export function createRelaySession(
     revoking++;
     try {
       accessEpoch++;
+      cancelPendingRosterReads?.();
       cancelUploads();
       // Lifecycle work is keyed by channel and rechecks access after every
       // read; with known ids, other channels' permission reads need not die.
@@ -2021,6 +2023,7 @@ export function createRelaySession(
     transport?.memberAdministration,
   );
   startingChannel = (id) => channelWrites.starting(id);
+  cancelPendingRosterReads = channelWrites.cancelPendingRosterReads;
   // Roster authority invalidates in-flight reads, including account-owned
   // preferences. Retry those once at the current epoch, never channel content
   // or a read cancelled by its caller/session/cache clear.
@@ -4311,6 +4314,7 @@ export function createRelaySession(
         catchups.clear();
         catchupQueue.clear();
         dropHintConfirmations();
+        channelWrites.cancelPendingRosterReads();
         requests.invalidate((filters) => !isArchiveRead(filters));
         repositories.clearHomes();
         agentLibrary.clear();
@@ -4494,6 +4498,7 @@ export function createRelaySession(
       cacheClearing++;
       try {
         accessEpoch++;
+        channelWrites.cancelPendingRosterReads();
         cancelUploads();
         cacheClearEpoch++;
         ownerMentionStore?.clear();
@@ -4546,6 +4551,7 @@ export function createRelaySession(
       recovery?.dispose();
       repositories.clearHomes();
       typing.dispose();
+      channelWrites.cancelPendingRosterReads();
       lifetime.abort();
       activity.dispose();
       memories.dispose();
