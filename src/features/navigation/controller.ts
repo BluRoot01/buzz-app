@@ -277,7 +277,13 @@ export function createNavigationController(
         operation.reauthorizing = reauthorize(() =>
           transaction(() => {
             if (active === operation && !disposed)
-              start(operation.attempt.focus, false, operation.attempt.sidebar);
+              start(
+                operation.attempt.focus,
+                false,
+                operation.attempt.sidebar,
+                undefined,
+                operation.attempt.plain,
+              );
           }),
         );
       });
@@ -380,7 +386,9 @@ export function createNavigationController(
     active.attempt = Object.freeze({
       ...attempt,
       entry,
-      ...(entry !== state.current && { address: state.current.target }),
+      // A plain return's link was claimed by no page: its address is not one.
+      ...(entry !== state.current &&
+        !attempt.plain && { address: state.current.target }),
     });
     snapshot = Object.freeze({
       ...snapshot,
@@ -683,8 +691,15 @@ export function createNavigationController(
           })
         );
       }
+      // A retry, like a reconnect's, resumes the same visit as it was opened.
       return transaction(() =>
-        start(snapshot.attempt.focus, false, snapshot.attempt.sidebar),
+        start(
+          snapshot.attempt.focus,
+          false,
+          snapshot.attempt.sidebar,
+          undefined,
+          snapshot.attempt.plain,
+        ),
       );
     },
   });
@@ -747,7 +762,9 @@ export function createNavigationController(
               : parsed;
           if (targetKey(target) === targetKey(snapshot.entry.target))
             return true;
-          if (keepAddress || attempt.address) {
+          // A plain return presents its place without rewriting the link that
+          // history holds for Back and Forward.
+          if (keepAddress || attempt.address || attempt.plain) {
             // A message link must pass live access checks again on traversal.
             presentResolved(Object.freeze({ id: attempt.entry.id, target }));
             return true;

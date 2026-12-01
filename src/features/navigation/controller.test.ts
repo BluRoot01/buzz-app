@@ -1164,4 +1164,90 @@ describe("an open's attempt observer", () => {
     expect(nav.snapshot().attempt.entry).toBe(opener);
     expect(nav.snapshot().attempt.plain).toBeUndefined();
   });
+
+  describe("a plain return to a message link's visit", () => {
+    const address: OpenTarget = {
+      version: 1,
+      kind: "conversation",
+      scope: {
+        viewer: "a".repeat(64),
+        communityOrigin: "https://relay.example",
+      },
+      channelId: "alpha",
+      messageId: "a".repeat(64),
+    };
+    const link: OpenTarget = { ...address, messageLink: true };
+    function plainReturn() {
+      const t = setup();
+      void t.navigation.open(link);
+      const opener = t.navigation.snapshot().entry;
+      void t.navigation.open(draft);
+      t.host.passThrough(t.navigation.snapshot().entry.id, () => true);
+      const returned = t.navigation.open(address);
+      expect(t.navigation.snapshot().attempt).toMatchObject({
+        entry: opener,
+        plain: true,
+      });
+      return { ...t, opener, returned };
+    }
+
+    it("stays plain when a timed-out return is tried again", async () => {
+      const { host, navigation: nav, opener, returned } = plainReturn();
+      host.complete(nav.snapshot().attempt, {
+        status: "failed",
+        reason: "timeout",
+      });
+      await returned;
+      void nav.retry();
+      expect(nav.snapshot().attempt).toMatchObject({
+        entry: opener,
+        plain: true,
+      });
+    });
+
+    it("stays plain when it reopens after sign-in", async () => {
+      const { host, navigation: nav, opener, returned } = plainReturn();
+      const failed = nav.snapshot().attempt;
+      let reopen: (() => void) | undefined;
+      host.complete(failed, {
+        status: "failed",
+        reason: "unavailable",
+        reauthorize: (next) => {
+          reopen = next;
+          return () => {};
+        },
+      });
+      await returned;
+      reopen?.();
+      expect(nav.snapshot().attempt).not.toBe(failed);
+      expect(nav.snapshot().attempt).toMatchObject({
+        entry: opener,
+        plain: true,
+      });
+    });
+
+    it("places its thread inline without rewriting the link history holds, or posing as a page's claim", () => {
+      const { host, navigation: nav, history, opener } = plainReturn();
+      // As Channels places a linked reply's thread inline (routedInline).
+      const { messageId: _messageId, ...channel } = address as Extract<
+        OpenTarget,
+        { kind: "conversation" }
+      >;
+      const inline: OpenTarget = {
+        ...channel,
+        inline: "b".repeat(64),
+        inlineMessage: "a".repeat(64),
+      };
+      expect(host.resolve(nav.snapshot().attempt, inline)).toBe(true);
+      expect(nav.snapshot().entry).toEqual({ id: opener.id, target: inline });
+      expect(nav.snapshot().attempt.plain).toBe(true);
+      expect(nav.snapshot().attempt.address).toBeUndefined();
+      expect(history.snapshot().current).toBe(opener);
+      // Back and Forward replay the link itself.
+      nav.back();
+      nav.forward();
+      expect(nav.snapshot().entry).toBe(opener);
+      expect(nav.snapshot().attempt.plain).toBeUndefined();
+    });
+  });
 });

@@ -865,3 +865,98 @@ it("Messages returns through history to a message link no page claimed without o
   );
   expect(claim.seen).toHaveLength(offers + 1);
 });
+
+it("Messages returns to a plain return's inline thread without offering the link, and history still replays it", async () => {
+  const app = dockFixture({ channel: true });
+  claim.mode = "decline";
+  act(() => {
+    void app.navigation.open(claimedLink, { focus: "preserve" });
+  });
+  await opened(app, claimedLink);
+  await visit(app, passPage);
+  await screen.findByText("Empty draft");
+  const offers = claim.seen.length;
+  claim.mode = "match";
+  const {
+    messageId: _messageId,
+    messageLink: _messageLink,
+    ...channel
+  } = claimedLink as Extract<OpenTarget, { kind: "conversation" }>;
+  const inline: OpenTarget = { ...channel, inline: root.id };
+  // Channels places the return's thread inline while it opens.
+  let placed = false;
+  const stop = app.navigation.subscribe(() => {
+    const now = app.navigation.snapshot();
+    if (placed || now.status !== "opening" || !now.attempt.plain) return;
+    placed = app.navigationHost.resolve(now.attempt, inline);
+  });
+  await userEvent.click(messagesTab());
+  await opened(app, inline);
+  stop();
+  expect(placed).toBe(true);
+  expect(app.navigation.snapshot().attempt.plain).toBe(true);
+  expect(app.navigation.snapshot().attempt.address).toBeUndefined();
+  expect(claim.seen).toHaveLength(offers);
+  // Messages remembers the inline place, not a page's claim of the link.
+  await bestie();
+  claim.mode = "match";
+  await userEvent.click(messagesTab());
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).toEqual(inline),
+  );
+  expect(claim.seen).toHaveLength(offers);
+  // Back past Bestie to the dock return's visit, which history still holds
+  // as the link the person followed: it is offered once.
+  act(() => app.navigation.back());
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).toMatchObject({
+      pluginId: "buzz.bestie",
+    }),
+  );
+  act(() => app.navigation.back());
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { target: { kind: "page", pluginId: "test.claim" } },
+      attempt: { address: claimedLink },
+    }),
+  );
+  expect(claim.seen).toHaveLength(offers + 1);
+});
+
+it("trying a timed-out Messages return again still offers the link to no page", async () => {
+  const app = dockFixture({ channel: true });
+  claim.mode = "decline";
+  act(() => {
+    void app.navigation.open(claimedLink, { focus: "preserve" });
+  });
+  await opened(app, claimedLink);
+  await visit(app, passPage);
+  await screen.findByText("Empty draft");
+  const offers = claim.seen.length;
+  claim.mode = "match";
+  // The return times out before Channels presents it.
+  let timedOut = false;
+  const stop = app.navigation.subscribe(() => {
+    const now = app.navigation.snapshot();
+    if (timedOut || now.status !== "opening" || !now.attempt.plain) return;
+    timedOut = app.navigationHost.complete(now.attempt, {
+      status: "failed",
+      reason: "timeout",
+    });
+  });
+  await userEvent.click(messagesTab());
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "failed",
+      reason: "timeout",
+    }),
+  );
+  stop();
+  act(() => {
+    void app.navigation.retry();
+  });
+  await opened(app, claimedLink);
+  expect(app.navigation.snapshot().attempt.plain).toBe(true);
+  expect(claim.seen).toHaveLength(offers);
+});
