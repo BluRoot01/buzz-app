@@ -388,8 +388,9 @@ test("nested replies send, stay open, and reveal through links at readable panel
   ).toBeEnabled();
 });
 
-// Geometry, not presence: each hook must end on its own reply's avatar, on
-// the reply's side, whatever renders around the row.
+// Geometry, not presence: each hook must end at its own reply's avatar height,
+// on the avatar for a reply on the line's side and beside the bubble for a
+// reply on the other side, whatever renders around the row.
 async function hookFor(row) {
   return row.evaluate((node) => {
     const item = node.closest("li");
@@ -398,6 +399,9 @@ async function hookFor(row) {
     const avatar = node
       .querySelector('[class*="messageAvatar"], [class*="audienceAvatar"]')
       .getBoundingClientRect();
+    const bubble = item
+      .querySelector('[class*="messageBubble"]')
+      ?.getBoundingClientRect();
     const left = box.left + parseFloat(line.left);
     const top = box.top + parseFloat(line.top);
     return {
@@ -407,6 +411,7 @@ async function hookFor(row) {
       right: left + parseFloat(line.width),
       bottom: top + parseFloat(line.height),
       itemBottom: box.bottom,
+      bubble: bubble && { left: bubble.left, right: bubble.right },
       avatar: {
         left: avatar.left,
         right: avatar.right,
@@ -428,10 +433,19 @@ function expectHookOnAvatar(hook, side) {
     expect(hook.left - hook.avatar.right).toBeLessThan(6);
   }
 }
-function expectStraightLine(hook) {
+// A reply on the other side from the line: the hook curves in at the avatar's
+// height and stops one token short of the bubble's near edge.
+function expectHookBesideBubble(hook, side) {
   expect(hook.content).toBe('""');
-  expect(hook.curved).toBe(false);
-  expect(Math.abs(hook.bottom - hook.itemBottom)).toBeLessThan(1);
+  expect(hook.curved).toBe(true);
+  expect(Math.abs(hook.bottom - hook.avatar.center)).toBeLessThan(1);
+  if (side === "left") {
+    expect(hook.right).toBeLessThan(hook.bubble.left);
+    expect(hook.bubble.left - hook.right).toBeLessThan(6);
+  } else {
+    expect(hook.left).toBeGreaterThan(hook.bubble.right);
+    expect(hook.left - hook.bubble.right).toBeLessThan(6);
+  }
 }
 // How far below the end of the line above it a reply's own line starts: the
 // branch start's stub for a first reply, the previous reply's line otherwise.
@@ -457,7 +471,7 @@ async function lineBreakAbove(row) {
   });
 }
 
-test("branch hooks land on each reply's avatar across sides and row shapes", async ({
+test("branch hooks reach each reply at its avatar's height across sides and row shapes", async ({
   page,
   app,
 }) => {
@@ -565,12 +579,12 @@ test("branch hooks land on each reply's avatar across sides and row shapes", asy
   }
 
   // Peer- and viewer-started branches hook on their own side; a reply on the
-  // other side gets a straight line past it.
+  // other side gets a hook that stops beside its bubble.
   await row(peerReply).scrollIntoViewIfNeeded();
   expectHookOnAvatar(await hookFor(row(peerReply)), "left");
-  expectStraightLine(await hookFor(row(peerOwn)));
+  expectHookBesideBubble(await hookFor(row(peerOwn)), "left");
   await row(viewerReply).scrollIntoViewIfNeeded();
-  expectStraightLine(await hookFor(row(viewerPeer)));
+  expectHookBesideBubble(await hookFor(row(viewerPeer)), "right");
   expectHookOnAvatar(await hookFor(row(viewerReply)), "right");
   // A day divider does not break the line: not between the branch start and
   // its first reply, nor between two replies.
@@ -579,12 +593,13 @@ test("branch hooks land on each reply's avatar across sides and row shapes", asy
     expect(await lineBreakAbove(row(reply))).toBeLessThan(1);
   }
 
-  // A final agents reply keeps its hook on the avatar, open or closed. The
-  // viewer's own agents line renders on the left, so it is not right-side.
+  // A final agents reply keeps its hook at its avatar, open or closed. The
+  // viewer's own agents line renders on the left, so in the viewer's branch
+  // the hook stops beside its bubble.
   for (const [event, check] of [
     [agentPeerReply, (hook) => expectHookOnAvatar(hook, "left")],
     [ownAgentsLeft, (hook) => expectHookOnAvatar(hook, "left")],
-    [ownAgents, expectStraightLine],
+    [ownAgents, (hook) => expectHookBesideBubble(hook, "right")],
   ]) {
     const reply = row(event);
     await reply.scrollIntoViewIfNeeded();
