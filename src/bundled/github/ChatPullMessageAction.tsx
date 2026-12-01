@@ -125,6 +125,7 @@ export function ChatPullMessageAction({
       </MenuItem>
     );
   });
+  if (urls.length === 1) return items;
   return (
     <MenuSubmenu>
       <MenuSubmenuTrigger disabled={saving || unavailable}>

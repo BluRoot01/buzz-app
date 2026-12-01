@@ -161,8 +161,9 @@ if that desktop app is up and running.
   chat. Sharing a chat with a channel shares its whole history.
 - **Link a PR to a chat.** With the GitHub plugin on, open a PR message's
   **More message actions (⋯)** in a writable Solo chat you own, then choose
-  **Pull requests → Link PR to chat**. Its status replaces the sidebar chat icon; reopen the
-  menu to unlink it. A message with several PRs lists each separately. This
+  **Link PR to chat**. A message with several distinct PRs lists them in a
+  **Pull requests** submenu. Its status replaces the sidebar chat icon; reopen
+  the menu to unlink it. Repeated links to the same PR count once. This
   works with **Open GitHub links in Buzz** off. A chat links one PR; choosing
   another replaces it.
 - **Channels** are open (anyone can find and join them) or private (invite

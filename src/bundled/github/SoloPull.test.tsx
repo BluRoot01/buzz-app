@@ -602,26 +602,40 @@ it("keeps a large message's distinct PRs in a submenu and replaces or unlinks th
   );
 });
 
-it("keeps a failed message-menu save retryable without changing the linked PR", async () => {
+it("links and unlinks one distinct PR directly and keeps failed saves retryable", async () => {
   const value = relayWith([{ id: chat, channelType: "solo" }]);
   const pulls = fakePulls();
   value.publish.mockRejectedValueOnce(new Error("Save refused"));
-  render(messagePullMenu(value, pulls));
-  await openMessagePulls();
+  render(
+    messagePullMenu(
+      value,
+      pulls,
+      pullMessage(`${pull}\n${pull}/files\n[review](${pull}#discussion_r1)`),
+    ),
+  );
+  expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+  expect(
+    screen.queryByRole("menuitem", { name: "Pull requests" }),
+  ).not.toBeInTheDocument();
   await userEvent.click(
     screen.getByRole("menuitem", { name: "Link PR to chat" }),
   );
   expect(await screen.findByText("Save refused")).toBeVisible();
   expect(pulls.get(chat)).toBeUndefined();
-  await openMessagePulls();
   await userEvent.click(
     screen.getByRole("menuitem", { name: "Link PR to chat" }),
   );
   await waitFor(() => expect(pulls.get(chat)?.url).toBe(pull));
-  await openMessagePulls();
-  expect(
+  await userEvent.click(
     screen.getByRole("menuitem", { name: "Unlink PR from chat" }),
-  ).toBeEnabled();
+  );
+  await waitFor(() => expect(pulls.get(chat)).toBeUndefined());
+  expect(value.publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      content: JSON.stringify({ version: 1, url: null }),
+    }),
+    expect.anything(),
+  );
 });
 
 it("prevents a second message-menu save while publication is pending", async () => {
@@ -633,24 +647,19 @@ it("prevents a second message-menu save while publication is pending", async () 
   });
   value.publish.mockImplementationOnce(() => gate);
   render(messagePullMenu(value, pulls));
-  await openMessagePulls();
   try {
     await userEvent.click(
       screen.getByRole("menuitem", { name: "Link PR to chat" }),
     );
-    const trigger = screen.getByRole("menuitem", { name: "Pull requests" });
-    expect(trigger).toHaveAttribute("aria-disabled", "true");
-    await userEvent.click(trigger);
-    expect(
-      screen.queryByRole("menuitem", { name: "Link PR to chat" }),
-    ).not.toBeInTheDocument();
+    const action = screen.getByRole("menuitem", { name: "Link PR to chat" });
+    expect(action).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(action);
     expect(value.publish).toHaveBeenCalledOnce();
     expect(pulls.get(chat)).toBeUndefined();
     await act(async () => {
       complete();
       await gate;
     });
-    await openMessagePulls();
     expect(
       screen.getByRole("menuitem", { name: "Unlink PR from chat" }),
     ).toBeEnabled();
@@ -667,7 +676,6 @@ it("rejects stale, disconnected and cached message-menu clicks before signing", 
   ]) {
     const value = relayWith([{ id: chat, channelType: "solo" }]);
     const view = render(messagePullMenu(value, fakePulls()));
-    await openMessagePulls();
     const action = screen.getByRole("menuitem", { name: "Link PR to chat" });
     Object.assign(value.relay.snapshot(), change);
     fireEvent.click(action);
