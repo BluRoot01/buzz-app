@@ -509,6 +509,14 @@ export function foldMessages(
           ? { notice: "execution-failure" as const }
           : {}),
         ...(pluginRequest ? { pluginRequest: { id: pluginRequest } } : {}),
+        ...(() => {
+          const data = (edits[0] ?? event).tags.filter(
+            (tag) => tag.length === 2 && tag[0] === "message-data",
+          );
+          return data.length === 1 && data[0]?.[1]
+            ? { messageData: data[0][1] }
+            : {};
+        })(),
         ...(event.kind === 40008
           ? {
               diff: Object.freeze({

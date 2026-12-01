@@ -242,6 +242,7 @@ describe("message fold", () => {
     const a = message(alice, channel, `hello @bob`, 10, [
       ["p", bob.pubkey],
       ["p", "not-a-key"],
+      ["message-data", '{"v":1}'],
     ]);
     const gone = message(alice, channel, "deleted", 11);
     const spoofed = message(alice, channel, "still here", 12);
@@ -271,13 +272,19 @@ describe("message fold", () => {
         kind: 40003,
         content: "edit two",
         created_at: 14,
-        tags: [["e", a.id]],
+        tags: [
+          ["e", a.id],
+          ["message-data", '{"v":2}'],
+        ],
       }),
       signed(bob, {
         kind: 40003,
         content: "not my message",
         created_at: 15,
-        tags: [["e", a.id]],
+        tags: [
+          ["e", a.id],
+          ["message-data", '{"v":3}'],
+        ],
       }),
       signed(bob, {
         kind: 7,
@@ -303,6 +310,7 @@ describe("message fold", () => {
     expect(rows[0]).toMatchObject({
       content: "edit two",
       mentions: [bob.pubkey],
+      messageData: '{"v":2}',
       reactions: [{ content: "👍" }, { content: "🎉" }],
       replyCount: 0,
       participants: [],
