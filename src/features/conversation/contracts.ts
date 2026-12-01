@@ -155,7 +155,17 @@ export type LinkRenderer = Readonly<{
   /** Claim strength when several renderers match a URL; see `MatchOrder`. */
   order?: MatchOrder | undefined;
   className?: string | undefined;
-  component: ComponentType<{ url: string }>;
+  component: ComponentType<{
+    url: string;
+    /** The link's authored label, as in `[label](url)`, which the host's
+     * anchor copies as; undefined for a bare URL. Absent on hosts that predate
+     * it. */
+    label?: string | undefined;
+    /** Whether the link is live in a message, rather than a composer
+     * decoration or preview: read anything for the link only when true.
+     * Absent on hosts that predate it. */
+    interactive?: boolean | undefined;
+  }>;
 }>;
 export type LinkPreviewProps = Readonly<{
   url: string;

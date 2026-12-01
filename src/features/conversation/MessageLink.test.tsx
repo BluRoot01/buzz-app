@@ -740,3 +740,33 @@ it("lets registered renderers own chat link presentation like other links", () =
   const link = screen.getByRole("link", { name: "Chat: Work" });
   expect(link).toHaveTextContent("Link face");
 });
+
+it("tells a registered renderer the link's authored label and whether it is live", () => {
+  const props: Contribution<LinkRenderer> = {
+    ...entry,
+    component: ({ label, interactive }) => (
+      <span>{`${label ?? "bare"} ${interactive ? "live" : "inert"}`}</span>
+    ),
+  };
+  const entries = [props];
+  const registry = { snapshot: () => entries, subscribe: () => () => {} };
+  const view = render(
+    <MessageLink
+      url={url}
+      label="Quarterly numbers"
+      registry={registry}
+      onOpenLink={() => true}
+    />,
+  );
+  expect(screen.getByRole("link")).toHaveTextContent("Quarterly numbers live");
+  view.rerender(
+    <MessageLink
+      url={url}
+      registry={registry}
+      onOpenLink={() => true}
+      interactive={false}
+    />,
+  );
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(screen.getByText("bare inert")).toBeInTheDocument();
+});
