@@ -360,7 +360,6 @@ export function RegionChannelGroup(props: SoloChannelGroupProps) {
           }}
           actions={
             <>
-              {newTaskButton}
               <ChannelHeaderMenu
                 key={channel.id}
                 channel={channel}
@@ -434,6 +433,7 @@ export function RegionChannelGroup(props: SoloChannelGroupProps) {
                   })
                 }
               />
+              {newTaskButton}
             </>
           }
         >

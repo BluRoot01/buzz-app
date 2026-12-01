@@ -857,6 +857,11 @@ appTest.describe("Solo header accessories", () => {
         await channel.hover();
         await expect(actions).toHaveCSS("opacity", "1");
         await expect(newTask).toHaveCSS("opacity", "1");
+        const actionsBox = await actions.boundingBox();
+        const newTaskBox = await newTask.boundingBox();
+        expect(actionsBox.x + actionsBox.width).toBeLessThanOrEqual(
+          newTaskBox.x,
+        );
         const mask = await label.evaluate(
           (element) => getComputedStyle(element).maskImage,
         );
@@ -1006,9 +1011,12 @@ appTest.describe("Solo header accessories", () => {
           await expect(nativeMenu.locator("..")).toHaveCSS("opacity", "0");
           const activityBox = await metadata.boundingBox();
           const menuBox = await nativeMenu.boundingBox();
+          const pencilBox = await pencil.boundingBox();
           expect(activityBox).not.toBeNull();
           expect(menuBox).not.toBeNull();
-          expect(menuBox.x + menuBox.width).toBeGreaterThanOrEqual(
+          expect(pencilBox).not.toBeNull();
+          expect(menuBox.x).toBeLessThan(pencilBox.x);
+          expect(pencilBox.x + pencilBox.width).toBeGreaterThanOrEqual(
             activityBox.x + activityBox.width,
           );
           const restingPositions = await actionPositions();
@@ -1074,10 +1082,10 @@ appTest.describe("Solo header accessories", () => {
           await expect(disclosure).toHaveAttribute("aria-expanded", "false");
           await action.focus();
           await page.keyboard.press("Tab");
-          await expect(pencil).toBeFocused();
+          await expect(nativeMenu).toBeFocused();
           await expect(metadata).toBeHidden();
           await page.keyboard.press("Tab");
-          await expect(nativeMenu).toBeFocused();
+          await expect(pencil).toBeFocused();
         }
       }
       await expect(sidebar.getByRole("button", { name: /^Mark / })).toHaveCount(
