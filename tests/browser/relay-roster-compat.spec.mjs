@@ -144,6 +144,50 @@ function restored(cache, relayAuthor, savedAt) {
   );
 }
 
+test("roster migration releases space in the startup cache budget", async ({
+  caches: { current, at },
+}) => {
+  const result = await current.evaluate(async (cache, at) => {
+    const { keypair, signed } = await import("/src/features/relay/testing.ts");
+    const key = keypair();
+    const viewer = "1".repeat(64);
+    const relayAuthor = key.pubkey;
+    const tags = [["d", "alpha"]];
+    const events = [
+      signed(key, {
+        kind: 39002,
+        created_at: 1,
+        content: "",
+        tags: [...tags, ["p", viewer]],
+      }),
+      signed(key, {
+        kind: 39000,
+        created_at: 1,
+        content: "x".repeat(3 * 1024 * 1024),
+        tags: [...tags, ["name", "Alpha"]],
+      }),
+    ];
+    await cache.writeStartup({
+      discovery: { relayAuthor, savedAt: at, events },
+    });
+    const profile = "y".repeat(6 * 1024 * 1024);
+    await cache.writeProfiles([], [profile]);
+    const before = (await cache.readProfiles()).length;
+    const restored = await cache.roster.read(relayAuthor, at);
+    await cache.writeProfiles([], [profile]);
+    return {
+      before,
+      rosterSize: restored?.length,
+      profileBytes: (await cache.readProfiles())[0]?.length,
+    };
+  }, at);
+  expect(result).toEqual({
+    before: 0,
+    rosterSize: 2,
+    profileBytes: 6 * 1024 * 1024,
+  });
+});
+
 test("fresh evidence can repopulate an already-open candidate after legacy clear", async ({
   caches: { legacy, current, reopen, author, at, alpha, beta, gamma },
 }) => {

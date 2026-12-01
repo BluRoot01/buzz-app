@@ -282,6 +282,30 @@ test("an unchanged sidebar refresh recovers preferences cleared by another conne
       await peer.writeStartup({ verifiedProfiles: null });
       await live.queries.refresh();
       const afterRecreate = await peer.readStartup();
+
+      const { promise: lockHeld, resolve: signalLockHeld } =
+        Promise.withResolvers();
+      const { promise: release, resolve: releaseLock } =
+        Promise.withResolvers();
+      const lock = navigator.locks.request(
+        `buzz-channel-roster:${scope}`,
+        () => {
+          signalLockHeld();
+          return release;
+        },
+      );
+      await lockHeld;
+      const clearing = persistence.clear();
+      try {
+        await live.queries.refresh();
+        // Drain startup transactions that were queued before the roster lock opens.
+        await peer.readStartup();
+      } finally {
+        releaseLock();
+        await Promise.all([lock, clearing]);
+      }
+      const afterQueuedClear = (await peer.readStartup())?.preferences?.data
+        .assignments;
       return {
         before: before.data.assignments,
         healthy,
@@ -290,6 +314,7 @@ test("an unchanged sidebar refresh recovers preferences cleared by another conne
         newer: newer.preferences,
         afterClear,
         afterRecreate,
+        afterQueuedClear,
       };
     } finally {
       legacy?.close();
@@ -307,6 +332,7 @@ test("an unchanged sidebar refresh recovers preferences cleared by another conne
     verifiedProfiles: null,
     preferences: { data: { assignments: { alpha: "work" } } },
   });
+  expect(result.afterQueuedClear).toEqual({ alpha: "work" });
 });
 
 test("cached heads preserve the budget through an aborted save and version 2 cleanup", async ({
