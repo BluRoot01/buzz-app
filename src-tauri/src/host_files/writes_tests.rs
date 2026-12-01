@@ -125,6 +125,11 @@ fn written_and_copied_files_are_user_only() {
             assert_eq!(mode(&to), 0o600);
         }
     }
+    let replaced = base.join("replaced.json");
+    std::fs::write(&replaced, "old").unwrap();
+    std::fs::set_permissions(&replaced, open).unwrap();
+    assert!(copy_file(&from, &replaced, &CopyOptions::default()).unwrap());
+    assert_eq!(mode(&replaced), 0o600);
 }
 
 #[test]
