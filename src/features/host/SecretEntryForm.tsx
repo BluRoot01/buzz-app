@@ -77,9 +77,12 @@ export function SecretEntryForm({ entry }: { entry: CredentialEntry }) {
           level={1}
           title={context.plugin}
           subtitle={
-            <span className="break-all">
-              To {slotPolicy(context.slot).origins.join(", ")}
-            </span>
+            <>
+              <span className="block break-all">{context.id}</span>
+              <span className="block break-all">
+                Sent only to {slotPolicy(context.slot).origins.join(", ")}
+              </span>
+            </>
           }
         />
         <Field label={context.slot.label} error={error}>

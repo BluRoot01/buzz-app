@@ -246,7 +246,7 @@ Declare in `manifest.json` the commands, processes, network origins and files yo
 const items = await ctx.host.request({ url: "https://api.example.com/v1/items", secretSlot: "api" });
 ```
 
-- The request must match the slot exactly: origin, method and directory, written plainly. Dot segments, doubled slashes, encoded separators and fragments are refused, and so is a header the slot sets, `Host` or `Cookie`. Buzz checks the URL as written; it can't know how a server rewrites paths.
+- The request must match the slot exactly: origin, method and directory, written plainly. Dot segments, doubled slashes, encoded separators, semicolons in the path (plain or encoded) and fragments are refused, and so is a header the slot sets, `Host` or `Cookie`. Buzz checks the URL as written; it can't know how a server rewrites paths.
 - Buzz sends it once: no redirects, retries or request without the credential. `requestOnce` works the same way, with its usual POST and `callId`.
 - Only uncompressed text responses up to 16 MiB come back (`text/*`, JSON, XML or form data). Buzz removes `Set-Cookie` and credential headers and replaces plain and percent-encoded echoes of the value, and base64 echoes of a value of 8 bytes or more, with `[REDACTED]`. Other answers are discarded. This is a finite check for a server you trust, not a way to hide the value from it.
 - An error ending in "outcome unknown" means the request may have reached the server. Don't send it again unless repeating it is safe. "Nothing was sent" means it wasn't.

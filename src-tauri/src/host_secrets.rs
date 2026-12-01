@@ -76,7 +76,8 @@ const MISSING: &str = "No credential is saved for this request; nothing was sent
 const UNREADABLE_REQUEST: &str =
     "The saved credential can't be read; check its status in Settings. Nothing was sent";
 pub(crate) const RETIRED: &str = "Plugins or Buzz changed while the request ran";
-pub(crate) const LATE_REQUEST: &str = "Host request timed out";
+/// Timed out before it was handed to the network.
+pub(crate) const LATE_REQUEST: &str = "Host request timed out; nothing was sent";
 
 /// Why native entry can't run in this build, if it can't.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -94,6 +95,8 @@ pub(crate) enum Mode {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Context {
     token: String,
+    /// The plugin's id, as its registry entry names it.
+    id: String,
     plugin: String,
     slot: SecretSlot,
     replace: bool,
@@ -679,6 +682,7 @@ impl HostSecrets {
         self.owns(&session, identity)?;
         Ok(Context {
             token: session.token.clone(),
+            id: session.target.id.clone(),
             plugin: session.target.name.clone(),
             slot: session.target.slot.clone(),
             replace: session.replace,

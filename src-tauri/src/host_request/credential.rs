@@ -84,9 +84,10 @@ impl Prepared {
 }
 
 /// `raw` is spelled one way: `https://`, an authority, then a path with no
-/// dot segment, empty segment, malformed escape or escaped `.`, `/`, `\`,
-/// `?`, `#`, `%` or control byte, and no fragment. URL parsing would quietly
-/// normalize these, and servers decode them differently.
+/// dot segment, empty segment, `;`, malformed escape or escaped `.`, `/`,
+/// `\`, `?`, `#`, `%`, `;` or control byte, and no fragment. URL parsing
+/// would quietly normalize these, and servers decode them differently; some
+/// read `;` as starting path parameters.
 fn plainly_spelled(raw: &str) -> bool {
     let Some(rest) = raw
         .get(..8)
@@ -111,6 +112,7 @@ fn plainly_spelled(raw: &str) -> bool {
     segments.iter().enumerate().all(|(index, segment)| {
         (!segment.is_empty() || index + 1 == segments.len())
             && !matches!(*segment, "." | "..")
+            && !segment.contains(';')
             && plain_escapes(segment.as_bytes())
     })
 }
@@ -121,7 +123,7 @@ fn plain_escapes(segment: &[u8]) -> bool {
         if segment[at] == b'%' {
             let decoded = segment.get(at + 1..at + 3).and_then(decode);
             match decoded {
-                Some(b) if !b.is_ascii_control() && !b"./\\?#%".contains(&b) => at += 3,
+                Some(b) if !b.is_ascii_control() && !b"./\\?#%;".contains(&b) => at += 3,
                 _ => return false,
             }
         } else {
@@ -411,6 +413,7 @@ mod tests {
             "HTTPS://api.example.test/v1/items?q=a%2Fb",
             "https://api.example.test/v1/items%20list/caf%C3%A9",
             "https://api.example.test/v1/?a=../b",
+            "https://api.example.test/v1/items?a=1;b=2",
         ] {
             assert!(plainly_spelled(url), "{url}");
         }
@@ -426,6 +429,10 @@ mod tests {
             "https://api.example.test/v1/%252e%252e/admin",
             "https://api.example.test/v1/%25252e/admin",
             "https://api.example.test/v1/%3F",
+            "https://api.example.test/v1/items;admin",
+            "https://api.example.test/v1;x/items",
+            "https://api.example.test/v1/items%3Badmin",
+            "https://api.example.test/v1/items%3b",
             "https://api.example.test/v1/%0a",
             "https://api.example.test/v1/%zz",
             "https://api.example.test/v1/%2",

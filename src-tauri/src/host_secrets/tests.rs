@@ -401,8 +401,12 @@ async fn only_the_current_forms_own_document_can_save_and_only_once() {
     let (session, context) = f.form().await;
     assert!(!context.replace);
     assert_eq!(
-        (context.plugin.as_str(), context.slot.id.as_str()),
-        ("Example keys", "api")
+        (
+            context.id.as_str(),
+            context.plugin.as_str(),
+            context.slot.id.as_str()
+        ),
+        (PLUGIN, "Example keys", "api")
     );
     // Opening the same form again shows it; nothing else may open meanwhile.
     assert!(matches!(f.open().await, Ok(Opened::Existing(label)) if label == session.label()));

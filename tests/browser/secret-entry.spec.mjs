@@ -103,6 +103,7 @@ async function openForm(
           if (command === "plugin_host_secret_entry_context")
             return {
               token: "native-token",
+              id: "example.keys",
               plugin: "Example keys",
               replace,
               slot: {
@@ -133,14 +134,22 @@ const calls = (page, command) =>
     command,
   );
 
-test("saves a value only through native and shows native's destination", async ({
+test("saves a value only through native and shows native's plugin and destinations", async ({
   page,
   entry,
 }) => {
   const VALUE =
     "A credential must be 1–512 visible ASCII characters, with no spaces";
-  await openForm(page, entry, { refuse: [VALUE] });
-  await expect(page.getByText("To https://api.example.test")).toBeVisible();
+  await openForm(page, entry, {
+    refuse: [VALUE],
+    origins: ["https://uploads.example.test", "https://api.example.test"],
+  });
+  await expect(page.getByText("example.keys", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      "Sent only to https://api.example.test, https://uploads.example.test",
+    ),
+  ).toBeVisible();
   await expect(page.getByText("/v1/")).toHaveCount(0);
   const field = page.getByLabel("API key");
   await expect(field).toBeFocused();
@@ -206,6 +215,7 @@ for (const colorScheme of ["light", "dark"])
     const shot = async (name) => {
       const save = page.getByRole("button", { name: /^(Save|Replace)$/ });
       await expect(save).toBeInViewport({ ratio: 1 });
+      await expect(page.getByLabel("API key")).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole("button", { name: "Cancel" })).toBeInViewport(
         { ratio: 1 },
       );
