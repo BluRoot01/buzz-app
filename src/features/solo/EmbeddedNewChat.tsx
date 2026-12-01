@@ -124,7 +124,7 @@ function EmbeddedNewChatVisit({
         scope={connection.scope}
         visit={bound}
         projectId={initialWorkspaceId}
-        agent={initialAgentPubkey}
+        agent={attempt === 0 ? initialAgentPubkey : undefined}
         extensions={extensions}
         focusRequest={bound.focus === "preserve" ? 0 : bound.signal}
         canStart={live}

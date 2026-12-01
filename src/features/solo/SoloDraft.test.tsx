@@ -4811,16 +4811,25 @@ it("does not create when an embedded visit ends during preparation", async () =>
   });
 });
 
-it("restores a refused embedded start and retries with a fresh chat ID", async () => {
+it("retries a refused embedded start with the selected agent and a fresh chat ID", async () => {
   const t = setup(),
     user = userEvent.setup(),
     fixture = embeddedFixture(t),
     created = vi.fn();
   const refuse = refusedStart(t);
-  writeView("test", "solo:new-draft", taggedDraft("Try again"));
+  writeView("test", "solo:new-draft", "Try again");
   const { EmbeddedNewChat } = await import("./EmbeddedNewChat");
   render(
-    <EmbeddedNewChat {...fixture} extensions={withPill} onCreated={created} />,
+    <EmbeddedNewChat
+      {...fixture}
+      initialAgentPubkey={"a".repeat(64)}
+      extensions={withPill}
+      onCreated={created}
+    />,
+  );
+  expect(sendingTo("Member agent")).toBeInTheDocument();
+  await user.click(
+    screen.getByRole("button", { name: "Send to Outside agent" }),
   );
   await user.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(t.channelWrites.start).toHaveBeenCalledOnce());
@@ -4833,8 +4842,12 @@ it("restores a refused embedded start and retries with a fresh chat ID", async (
   await user.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(created).toHaveBeenCalledOnce());
   expect(t.channelWrites.create).toHaveBeenCalledTimes(2);
-  expect(t.channelWrites.create.mock.calls[1]?.[0]).not.toBe(first);
+  const retry = t.channelWrites.create.mock.calls[1]?.[0];
+  expect(retry).not.toBe(first);
   expect(t.messages.send).toHaveBeenCalledTimes(2);
+  expect(t.messages.send).toHaveBeenLastCalledWith(retry, "Try again", [
+    "b".repeat(64),
+  ]);
 });
 
 it("only mounts one ordinary editor for a slot and transfers its saved draft", async () => {
