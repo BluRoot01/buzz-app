@@ -133,7 +133,11 @@ import {
   type RelayEvent,
   type EventData,
 } from "./events";
-import { accessOnce, eventVisibility } from "./event-access";
+import {
+  accessOnce,
+  eventVisibility,
+  usesTargetVisibility,
+} from "./event-access";
 import { isTransientFailure, ReadError, readErrorKind } from "./errors";
 import {
   PublishRejected,
@@ -332,9 +336,14 @@ export function createRelaySession(
   // A subscriber of one projection may synchronously read any other projection.
   let revoking = 0;
   const notifications = new Set<() => void>();
+  let batchLocal: readonly OutgoingEvent[] | undefined;
   const notify = (listener: () => void) => {
     if (revoking) notifications.add(listener);
-    else listener();
+    else {
+      // A subscriber can open or close retained windows or admit a new batch.
+      batchLocal = undefined;
+      listener();
+    }
   };
   let canAccess: (id: string) => boolean = () => true;
   const typing = createTyping(
@@ -447,7 +456,8 @@ export function createRelaySession(
           },
         )
       : undefined;
-  const rawLocal = () => writes?.local.snapshot() ?? [];
+  const emptyLocal: readonly OutgoingEvent[] = Object.freeze([]);
+  const rawLocal = () => writes?.local.snapshot() ?? emptyLocal;
   let retainedChannelEvents: () => readonly RelayEvent[] = () => [];
   let retainedChannelEvent: (id: string) => RelayEvent | undefined = () =>
     undefined;
@@ -488,13 +498,23 @@ export function createRelaySession(
       canConfirmOwnerMentions(id) && !channels.queries.get?.(id)?.metadataCached
     );
   }
+  // Every visibility pass looks local writes up by ID. The index changes only
+  // with the outbox's snapshot, so it is built once per snapshot.
+  let localIndex:
+    | { raw: readonly OutgoingEvent[]; byId: Map<string, EventData> }
+    | undefined;
+  function localEvidence() {
+    const raw = rawLocal();
+    if (localIndex?.raw !== raw)
+      localIndex = {
+        raw,
+        byId: new Map(raw.map(({ event }) => [event.id, event])),
+      };
+    return localIndex.byId;
+  }
   function visibility(events: readonly EventData[] = [], remote = false) {
-    const evidence = new Map(
-      [...rawLocal().map((item) => item.event), ...events].map((event) => [
-        event.id,
-        event,
-      ]),
-    );
+    const local = localEvidence();
+    const batch = new Map(events.map((event) => [event.id, event]));
     return eventVisibility(
       // Remote visibility filters one accept() batch and is never retained.
       // Remote access builds the channel's discovery summary: read it once.
@@ -502,7 +522,8 @@ export function createRelaySession(
       // Retained view targets survive shared-cache eviction. They are evidence,
       // not an access grant: eventVisibility still checks every referenced target.
       (id) =>
-        evidence.get(id) ??
+        batch.get(id) ??
+        local.get(id) ??
         recent.peek(id)?.event ??
         retainedEvent(id) ??
         unread.event(id),
@@ -522,13 +543,27 @@ export function createRelaySession(
       return false;
     }
   }
+  /** The local writes views may show. An unchanged result keeps its identity,
+   * so a view can tell that nothing it projects from them changed. */
+  let shownLocal = emptyLocal;
   const local = () => {
+    const raw = rawLocal();
+    if (!raw.length) {
+      shownLocal = emptyLocal;
+      return shownLocal;
+    }
     const visible = visibility();
-    return rawLocal().filter(
+    const next = raw.filter(
       ({ event }) =>
         event.kind !== PRODUCT_FEEDBACK_KIND &&
         (visible(event) || ownWorkflowDeletion(event)),
     );
+    if (
+      next.length !== shownLocal.length ||
+      next.some((item, index) => item !== shownLocal[index])
+    )
+      shownLocal = Object.freeze(next);
+    return shownLocal;
   };
   const localViews = writes
     ? { snapshot: local, subscribe: writes.local.subscribe }
@@ -1043,9 +1078,14 @@ export function createRelaySession(
         if (epoch !== accessEpoch) return;
         if (channelTraffic)
           channels.accept(visible, provenance?.phase === "live");
-        for (const listener of observations) {
-          if (closed || epoch !== accessEpoch) return;
-          listener(visible);
+        batchLocal = undefined;
+        try {
+          for (const listener of observations) {
+            if (closed || epoch !== accessEpoch) return;
+            listener(visible);
+          }
+        } finally {
+          batchLocal = undefined;
         }
       },
       visible.length,
@@ -3329,7 +3369,12 @@ export function createRelaySession(
       // shown from a resume must not either, or a reply the relay no longer
       // returns would outlive its refresh.
       if (seed || !resume) thread.receive(retained);
-      observations.add(thread.receive);
+      const receive = (events: readonly RelayEvent[]) => {
+        thread.receive(events);
+        // Retained thread evidence can change without a snapshot notification.
+        batchLocal = undefined;
+      };
+      observations.add(receive);
       const unsubscribe = localViews?.subscribe(thread.localChanged);
       const unsubscribeOwner = profiles.queries.subscribe(thread.ownersChanged);
       let disposed = false;
@@ -3350,7 +3395,7 @@ export function createRelaySession(
         thread.view.dispose();
         unsubscribe?.();
         unsubscribeOwner();
-        observations.delete(thread.receive);
+        observations.delete(receive);
         threads.delete(thread);
         views.delete(dispose);
       };
@@ -3597,17 +3642,34 @@ export function createRelaySession(
         }),
       );
       remote = remote.filter(visibility(remote));
+      let remoteUsesTargets = remote.some(({ kind }) =>
+        usesTargetVisibility(kind),
+      );
+      /** The local writes the snapshot was projected from. */
+      let projected = local();
       let snapshot: EventViewSnapshot = Object.freeze({
         status: "idle",
-        events: projectEvents(remote, local(), filters),
+        events: projectEvents(remote, projected, filters),
       });
       let controller: AbortController | undefined;
       let disposed = false;
       const listeners = new Set<() => void>();
-      const update = (patch: Partial<EventViewSnapshot> = {}) => {
+      const update = (
+        patch: Partial<EventViewSnapshot> = {},
+        nextLocal = local(),
+      ) => {
         if (disposed) return;
         remote = remote.filter(visibility(remote));
-        const events = projectEvents(remote, local(), filters, snapshot.events);
+        remoteUsesTargets = remote.some(({ kind }) =>
+          usesTargetVisibility(kind),
+        );
+        projected = nextLocal;
+        const events = projectEvents(
+          remote,
+          projected,
+          filters,
+          snapshot.events,
+        );
         const next = { ...snapshot, ...patch, events };
         if (
           next.events === snapshot.events &&
@@ -3622,15 +3684,20 @@ export function createRelaySession(
         const matching = incoming.filter((event) =>
           filters.some((filter) => matchesEvent(event, filter)),
         );
+        batchLocal ??= local();
+        const nextLocal = batchLocal;
         if (!matching.length) {
-          update();
+          // An unmatched batch can change local eligibility or evict a target
+          // that a retained reaction or edit needs. Revocation purges all views.
+          if (remoteUsesTargets || nextLocal !== projected)
+            update({}, nextLocal);
           return;
         }
         const merged = new Map(remote.map((event) => [event.id, event]));
         for (const event of matching) merged.set(event.id, event);
         // Each owned view retains its own bounded evidence, independently of shared-cache eviction.
         remote = retainEvents([...merged.values()]);
-        update();
+        update({}, nextLocal);
       };
       observations.add(receive);
       const unsubscribe = writes?.local.subscribe(() => update());

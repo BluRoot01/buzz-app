@@ -23,6 +23,11 @@ const relay = keypair(),
   viewer = keypair(),
   alice = keypair(),
   bob = keypair();
+/** Outbox storage that restores `records` as this device's own writes. */
+const restoring = (records: readonly OutgoingEvent[]): OutboxStorage => ({
+  load: async () => records,
+  save: () => {},
+});
 const owners: ReturnType<typeof createRelaySession>[] = [];
 afterEach(() => {
   for (const owner of owners.splice(0)) owner.dispose();
@@ -426,6 +431,8 @@ it.each([false, true])(
     h.emit([roster(relay, "a", [], 11)]);
     expect(view.snapshot().events).toEqual([]);
     h.emit([roster(relay, "a", [viewer.pubkey], 12)]);
+    if (!asyncLoad)
+      expect(view.snapshot().events.map((e) => e.id)).toEqual([pending.id]);
     if (asyncLoad) release(records);
     await flush();
     assert.exists(h.session.outbox);
@@ -440,6 +447,53 @@ it.each([false, true])(
     expect(records.map((item) => item.event.id)).toEqual([pending.id]);
   },
 );
+
+it("shows a local reaction once a batch its view does not match brings the target", async () => {
+  const target = message(alice, "a", "hello", 10);
+  const reaction = signed(viewer, {
+    kind: 7,
+    content: "+",
+    tags: [
+      ["h", "a"],
+      ["e", target.id],
+    ],
+  });
+  const h = setup({
+    outboxStorage: restoring([
+      { event: reaction, signed: reaction, delivery: "seen" },
+    ]),
+  });
+  await flush();
+  h.emit([roster(relay, "a", [viewer.pubkey], 10)]);
+  const view = h.session.observe([{ kinds: [7], limit: 20 }]);
+  expect(view.snapshot().events).toEqual([]);
+  h.emit([target]);
+  expect(view.snapshot().events.map((e) => e.id)).toEqual([reaction.id]);
+});
+
+it("removes an observed reaction as soon as its only target evidence is evicted", () => {
+  const h = setup();
+  const target = signed(alice, {
+    kind: 30617,
+    content: "Repository",
+    tags: [["d", "repo"]],
+  });
+  const reaction = signed(bob, {
+    kind: 7,
+    content: "+",
+    tags: [["e", target.id]],
+  });
+  const view = h.session.observe([{ kinds: [7], limit: 20 }]);
+  h.emit([target, reaction]);
+  expect(view.snapshot().events.map((e) => e.id)).toEqual([reaction.id]);
+
+  h.emit(
+    Array.from({ length: 9 }, (_, index) =>
+      message(alice, "other", "x".repeat(1024 * 1024), 100 + index),
+    ),
+  );
+  expect(view.snapshot().events).toEqual([]);
+});
 
 it("global explicit denial purges all channel evidence but a transient error does not", async () => {
   const h = setup();
