@@ -66,6 +66,28 @@ const resultKey = (button: HTMLButtonElement | undefined) =>
   button?.getAttribute("aria-label") ??
   button?.querySelector("img")?.getAttribute("alt") ??
   "";
+// Mart indexes words, so a typed symbol also searches its name: `+` finds ➕.
+const SYMBOL_NAMES: Readonly<Record<string, string>> = {
+  "+": "plus",
+  "-": "minus",
+  "=": "equals",
+  "*": "asterisk",
+  "?": "question",
+  "!": "exclamation",
+  $: "dollar",
+  "#": "hash",
+  "%": "percent",
+  "&": "ampersand",
+};
+const SYMBOL = /[+\-=*?!$#%&]/g;
+/** The query with each symbol spelled as a separate word, if it has any. */
+function spellSymbols(value: string) {
+  const spelled = value.replace(
+    SYMBOL,
+    (symbol) => ` ${SYMBOL_NAMES[symbol]} `,
+  );
+  return spelled === value ? undefined : spelled;
+}
 // Mart's skin indexes in menu order: Default, then dark to light.
 const TONE_ORDER = [1, 6, 5, 4, 3, 2];
 const categoryIcons = {
@@ -923,15 +945,24 @@ ${[1, 2, 3, 4, 5, 6].map((tone) => `    .menu .skin-tone-${tone}::before { conte
     close();
   }
   active = dismiss;
-  // Keep Mart's word-prefix results first, then fill its result limit with the
-  // composer's fuzzy shortcode matches (`pointup`, `bufo_pray`, `bfpray`).
+  // Keep Mart's word-prefix results first, then its matches for spelled-out
+  // symbols (`+` as `plus`), then fill its result limit with the composer's
+  // fuzzy shortcode matches (`pointup`, `bufo_pray`, `bfpray`).
   SearchIndex.search = async (value, options) => {
-    const results: { id: string }[] | null | undefined = await martSearch(
+    const literal: { id: string }[] | null | undefined = await martSearch(
       value,
       options,
     );
+    const spelled = spellSymbols(String(value ?? ""));
+    const named: { id: string }[] | null | undefined = spelled
+      ? await martSearch(spelled, options)
+      : undefined;
+    const results =
+      literal || named
+        ? [...new Set([...(literal ?? []), ...(named ?? [])])]
+        : literal;
     const limit = options?.maxResults || 90; // Mart's own default limit
-    if (!results || results.length >= limit) return results;
+    if (!results || results.length >= limit) return results?.slice(0, limit);
     const found = new Set(results.map(({ id }) => id));
     const emojis: Record<string, { id: string; search?: string }> = Data.emojis;
     const candidates = [
