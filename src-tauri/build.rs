@@ -150,6 +150,8 @@ fn main() {
             "relay_admin_request",
             "relay_admin_attachment",
             "relay_admin_save_attachment",
+            "webhook_gateway_discover",
+            "webhook_gateway_put_integration",
             "relay_project_git",
             "relay_project_git_cancel",
             "relay_channel_sign",
