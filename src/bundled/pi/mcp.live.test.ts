@@ -65,7 +65,7 @@ process.env.BUZZMCP_00000000000000A1_544F4B454E = "another-slot";
 const { clients, extension } = await mcpExtension([
   { name: "local", transport: "stdio", command: process.execPath, args: [process.cwd() + "/server.mjs"], env: { TOKEN: "t0ken" } },
   { name: "web", transport: "http", url, headers: { Authorization: "Bearer h3ader" } },
-  { name: "broken", transport: "stdio", command: "/no/such/command", args: [], env: { TOKEN: "leak" } },
+  { name: "broken", transport: "stdio", command: "/no/such/leak", args: [], env: { TOKEN: "leak" } },
 ], process.env.WORKSPACE);
 out.names = extension.tools.map((t) => t.name);
 out.deferred = extension.tools.every((t) => t.deferred === true);
@@ -181,8 +181,8 @@ describe.skipIf(!DEPS)("the Pi host's MCP client", () => {
     expect(out.names[5]).toBe("mcp__web__hi");
     expect(out.deferred).toBe(true);
     expect(out.schemas.every((t: string) => t === "object")).toBe(true);
-    // A server that failed is named with its error's type only.
-    expect(out.section).toContain("broken (Error)");
+    // A server that failed is named with why, less its values.
+    expect(out.section).toContain("broken (spawn /no/such/[redacted] ENOENT)");
     expect(out.section).not.toContain("leak");
     // The launch environment, its own values, no other slot's.
     expect(out.env).toEqual({

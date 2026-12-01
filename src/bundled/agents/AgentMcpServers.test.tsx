@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { NOT_OWNERS } from "../../features/agents/mcp-servers";
+import {
+  type McpList,
+  NOT_OWNERS,
+  reportMcpFailures,
+} from "../../features/agents/mcp-servers";
 import type { Agent, AgentType } from "../../features/agents/service";
 import { AgentMcpServers } from "./AgentMcpServers";
 
@@ -185,4 +189,34 @@ it("splits a whole command line and closes the form when reading values after th
   await waitFor(() =>
     expect(screen.queryByLabelText("Server name")).toBeNull(),
   );
+});
+
+it("says why one of the agent's servers failed to start", async () => {
+  const list: McpList = {
+    servers: [
+      {
+        name: "docs",
+        enabled: true,
+        slot: "00000000000000aa",
+        transport: "http",
+        url: "https://example.com/mcp",
+        headers: [],
+      },
+    ],
+    disabledInherited: [],
+  };
+  render(
+    <AgentMcpServers
+      agents={{ setMcp: vi.fn() }}
+      agent={{ ...agent, config: { mcpServers: list } } as unknown as Agent}
+      capability={{ transports: ["stdio", "http"], label: "Claude Code" }}
+      restartAgent={async () => {}}
+    />,
+  );
+  expect(await screen.findByText("docs")).toBeInTheDocument();
+  expect(screen.queryByText(/Failed to start/)).toBeNull();
+  act(() => {
+    reportMcpFailures(agent.pubkey, list, { docs: "ECONNREFUSED" });
+  });
+  expect(screen.getByText("Failed to start: ECONNREFUSED")).toBeInTheDocument();
 });

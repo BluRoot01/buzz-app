@@ -840,21 +840,40 @@ export async function closeMcp(clients, ms) {
   ]).finally(() => clearTimeout(timer));
 }
 
+/** Why `server` failed to start, without any of its env var or header
+ * values, which a message can carry, on one line and short. */
+export function mcpReason(server, error) {
+  let text = String(
+    error?.cause?.message ||
+      error?.cause?.code ||
+      error?.message ||
+      error?.name ||
+      "Error",
+  );
+  const values = Object.values(
+    (server.transport === "stdio" ? server.env : server.headers) ?? {},
+  ).sort((a, b) => b.length - a.length);
+  for (const value of values)
+    if (value.length >= 4) text = text.split(value).join("[redacted]");
+  text = text.replace(/\s+/g, " ").trim() || "Error";
+  return text.length > 160 ? `${text.slice(0, 159)}…` : text;
+}
+
 /** The `mcp` extension for the agent's servers: each tool of each one that
  * started, found with `tool_search`. A server that fails to start is left
- * out and named in a section, with only its error's type, since a message
- * can carry what the server was given. One that stops later fails its
- * calls; nothing starts it again until its list changes. */
+ * out, and `failed` says why, as a section says to the agent. One that
+ * stops later fails its calls; nothing starts it again until its list
+ * changes. */
 export async function mcpExtension(servers, cwd, connect = connectMcp) {
   const results = await Promise.allSettled(servers.map((s) => connect(s, cwd)));
   const taken = new Set();
   const clients = [];
   const tools = [];
-  const skipped = [];
+  const failed = {};
   results.forEach((result, at) => {
     const server = servers[at];
     if (result.status === "rejected") {
-      skipped.push(`${server.name} (${result.reason?.name ?? "Error"})`);
+      failed[server.name] = mcpReason(server, result.reason);
       return;
     }
     const { client, tools: listed } = result.value;
@@ -897,13 +916,15 @@ export async function mcpExtension(servers, cwd, connect = connectMcp) {
       );
     }
   });
+  const skipped = Object.entries(failed).map(([n, why]) => `${n} (${why})`);
   const text = `MCP server tools are named \`${MCP_PREFIX}<server>__<tool>\`; find them with \`tool_search\`.${
     skipped.length
-      ? ` These MCP servers couldn't start, so their tools are missing: ${skipped.join(", ")}.`
+      ? ` These MCP servers failed to start, so their tools are unavailable: ${skipped.join(", ")}. Tell the person if they need them.`
       : ""
   }`;
   return {
     clients,
+    failed,
     extension: defineExtension({
       name: "mcp",
       sections: [section("mcp-servers", () => text)],
@@ -1847,13 +1868,13 @@ export function serve({
         await closeMcp(old.clients, MCP_CLOSE_MS);
       }
       if (opened.closing || !servers.length) return;
-      const { clients, extension } = await mcpExtension(servers, cwd);
+      const { clients, extension, failed } = await mcpExtension(servers, cwd);
       if (opened.closing) {
         await closeMcp(clients, MCP_CLOSE_MS);
         return;
       }
       opened.install(extension);
-      opened.mcp = { key, clients, extension };
+      opened.mcp = { key, clients, extension, failed };
     });
     // A change that failed as a whole is tried again at the next open. A
     // server that fails to start stays down until the list changes or Pi
@@ -2656,6 +2677,7 @@ export function serve({
         opened.tools = listed;
       }
       if (mcp) await startMcp(opened, mcp);
+      return { mcpFailed: opened.mcp?.failed ?? {} };
     },
     /** The agent's Buzz conversations: each key's Pi conversation, and the
      * newest message it has been shown. Storage opened only to be read runs

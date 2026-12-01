@@ -63,9 +63,11 @@ import {
   startingFolder,
 } from "../../features/agents/conversation-folders";
 import {
+  clearMcpFailures,
   mcpFingerprint,
   mcpGeneration,
   mcpValues,
+  reportMcpFailures,
   startList,
   valuesOf,
 } from "../../features/agents/mcp-servers";
@@ -422,6 +424,7 @@ export class PiRuntime {
     }
     this.agents.delete(pubkey);
     this.mcpSent.delete(pubkey);
+    clearMcpFailures(pubkeyOf(pubkey));
     await this.pi.retire(pubkey);
   }
 
@@ -1745,16 +1748,25 @@ export class PiRuntime {
     const mcp = entry && handle && (await this.mcp(agent, entry, handle));
     // Retired or disposed while its values were read: nothing opens it now.
     if (entry?.closed) return;
-    await this.pi.request("open", {
-      agent,
-      // Pi resumes an unfinished run with it, before any turn brings it.
-      ...(tokens && { compactAt: tokens }),
-      // Whichever host runs the agent fills in its tools' credential.
-      ...(handle && { as: { pubkey: handle.pubkey, relay: handle.relay } }),
-      tools: sessionTools(this.added()),
-      hint: sessionHint(this.added()),
-      ...(mcp && { mcp }),
-    });
+    const reply = await this.pi.request<{ mcpFailed?: Record<string, string> }>(
+      "open",
+      {
+        agent,
+        // Pi resumes an unfinished run with it, before any turn brings it.
+        ...(tokens && { compactAt: tokens }),
+        // Whichever host runs the agent fills in its tools' credential.
+        ...(handle && { as: { pubkey: handle.pubkey, relay: handle.relay } }),
+        tools: sessionTools(this.added()),
+        hint: sessionHint(this.added()),
+        ...(mcp && { mcp }),
+      },
+    );
+    if (handle && entry && !entry.closed)
+      reportMcpFailures(
+        handle.pubkey,
+        startList(entry.config),
+        reply?.mcpFailed ?? {},
+      );
   }
 
   /** The agent's MCP servers, which Pi's host starts and connects to as it

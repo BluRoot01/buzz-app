@@ -286,6 +286,9 @@ if that desktop app is up and running.
   change it while an agent is running, the MCP servers section says so when
   you open it and offers **Restart agent**. Codex picks up changes to its own
   config on its next message.
+- If one of the agent's servers fails to start, its row says **Failed to
+  start** and why, and the agent is told, so it can say which tools are
+  missing.
 - Editing a server keeps its switch as it was. A blank value keeps the saved
   one. If a list can't be used, **Reset MCP servers** clears it.
 - A goose agent starts a new session when its MCP servers, their values or

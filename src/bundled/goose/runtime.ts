@@ -154,6 +154,7 @@ import {
   mcpPaused,
   startList,
   mcpFingerprint,
+  reportMcpFailures,
 } from "../../features/agents/mcp-servers";
 import { mcpPrint, savePrint, startedOn } from "./mcp-print";
 
@@ -2245,7 +2246,12 @@ export class GooseRuntime {
     // matches these off names against them and removes those.
     const list = startList(entry.config);
     const values = list.servers.length ? await mcpValues(handle.pubkey) : {};
-    return { ...list, servers: acpServers(list, values) };
+    return {
+      ...list,
+      servers: acpServers(list, values),
+      onFailures: (failed) =>
+        reportMcpFailures(handle.pubkey, list, failed, values),
+    };
   }
 
   /** The agent's memory, or only entry `slug`, as the owner's reads of its

@@ -36,6 +36,8 @@ export type FakeClaude = {
   headers: (string | undefined)[];
   /** When set, an `apply_flag_settings` that sets env is refused. */
   refuseEnv?: boolean;
+  /** What its `mcp_status` answer lists. */
+  mcpServers?: Record<string, unknown>[];
   /** Control requests of this subtype, or that this picks, go unanswered
    * until `answerLate()`. */
   withhold?:
@@ -260,6 +262,9 @@ export function fakeSpawn(
           response: {
             subtype: "success",
             request_id: message.request_id,
+            ...(request.subtype === "mcp_status"
+              ? { response: { mcpServers: fake.mcpServers ?? [] } }
+              : {}),
             ...(request.subtype === "get_settings"
               ? {
                   response: {

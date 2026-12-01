@@ -8,6 +8,10 @@ import {
 } from "./claude-testing";
 import type { ClaudeProcess, Spawn, ToolServer } from "./claude";
 import {
+  type McpList,
+  mcpFailureNote,
+} from "../../features/agents/mcp-servers";
+import {
   VECTOR_BINDING,
   VECTOR_PROFILE,
 } from "../../features/agents/gateway/vectors";
@@ -58,6 +62,7 @@ function sessions(
     full: boolean;
     room: () => Promise<boolean>;
     nativeMcp: (cwd: string) => Promise<string | undefined>;
+    mcp: { list: McpList; statuses: Record<string, unknown>[] };
   }> = {},
 ) {
   const fake = fakeSpawn(options.known, options.env);
@@ -71,6 +76,7 @@ function sessions(
     const process = fake.spawn(id, spawnOptions);
     const started = fake.processes.at(-1);
     if (options.hold && started) started.hold = true;
+    if (options.mcp && started) started.mcpServers = options.mcp.statuses;
     const { initialized } = options;
     if (!initialized) return process;
     return process.then((host) => ({
@@ -97,6 +103,7 @@ function sessions(
         ...(options.tools ? { tools: options.tools } : {}),
         ...(options.agent ? { agent: options.agent } : {}),
         ...(options.nativeMcp ? { nativeMcp: options.nativeMcp } : {}),
+        ...(options.mcp ? { mcp: options.mcp.list } : {}),
       };
     },
     fingerprint: () => model,
@@ -488,6 +495,36 @@ it("starts no spare again after one dies, until a conversation starts", async ()
   await flush();
   // One for the conversation, and a spare again.
   expect(claudes()).toHaveLength(3);
+});
+
+it("starts each message with the servers that failed to start", async () => {
+  const list: McpList = {
+    servers: [
+      {
+        name: "docs",
+        enabled: true,
+        slot: "00000000000000a1",
+        transport: "http",
+        url: "https://docs.test/mcp",
+        headers: [],
+      },
+    ],
+    disabledInherited: [],
+  };
+  const statuses = [{ name: "docs", status: "failed", error: "refused" }];
+  const agent = { pubkey: "cd".repeat(32), relay: "wss://relay" };
+  const { pool, claudes } = sessions({
+    tools: async () => ({}),
+    agent,
+    mcp: { list, statuses },
+  });
+  await pool.deliver("c/one", "hello", 1);
+  await pool.deliver("c/one", "again", 2);
+  const note = mcpFailureNote({ docs: "refused" });
+  expect(claudes()[0]?.prompts).toEqual([
+    `${note}\n\nhello`,
+    `${note}\n\nagain`,
+  ]);
 });
 
 it("continues a conversation in its own process, apart from others", async () => {

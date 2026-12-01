@@ -234,6 +234,7 @@ export function saveMcp(
         throw new Error("These values couldn't be saved on this device");
     }
     await publish(next);
+    clearMcpFailures(agent);
     const before = current();
     const names = await mcpValueNames(agent).catch(() => undefined);
     const after = current();
@@ -329,4 +330,110 @@ export function acpServers(
       ? { name: s.name, command: s.command, args: s.args, env: pairs(s) }
       : { type: "http" as const, name: s.name, url: s.url, headers: pairs(s) },
   );
+}
+
+// Why each of an agent's servers failed to start in its latest session, by
+// name, kept in memory here only: a harness replaces it each session.
+const failures = new Map<string, Readonly<Record<string, string>>>();
+const listeners = new Set<() => void>();
+const NONE: Readonly<Record<string, string>> = {};
+
+/** Why the agent's servers failed to start, by name. */
+export const mcpFailures = (agent: string) => failures.get(agent) ?? NONE;
+
+export function subscribeMcpFailures(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
+function setFailures(agent: string, next: Readonly<Record<string, string>>) {
+  if (JSON.stringify(next) === JSON.stringify(mcpFailures(agent))) return;
+  if (Object.keys(next).length) failures.set(agent, next);
+  else failures.delete(agent);
+  for (const listener of listeners) listener();
+}
+
+export const clearMcpFailures = (agent: string) => setFailures(agent, NONE);
+
+const MAX_REASON = 160;
+
+/** A harness's start error made safe to show: without the harness's own
+ * prefix, with any of `secrets` (the server's values) redacted, on one line
+ * and short. */
+export function sanitizeMcpError(raw: string, secrets: Iterable<string> = []) {
+  let text = raw.replace(
+    /^MCP client for `[^`]*` failed to start: (MCP startup failed: )?/,
+    "",
+  );
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length))
+    if (secret.length >= 4) text = text.split(secret).join("[redacted]");
+  text = text.replace(/\s+/g, " ").trim() || "unknown error";
+  return text.length > MAX_REASON ? `${text.slice(0, MAX_REASON - 1)}…` : text;
+}
+
+/** Records the failures a harness reported for a session started on
+ * `list`: only the agent's own servers, the one filter every harness
+ * shares, each reason sanitized against `values` (`mcpValues`). */
+export function reportMcpFailures(
+  agent: string,
+  list: McpList,
+  reported: Readonly<Record<string, string>>,
+  values: Readonly<Record<string, string>> = {},
+) {
+  const secrets = Object.values(values);
+  const own = new Set(list.servers.map((s) => s.name));
+  const next = Object.fromEntries(
+    Object.entries(reported)
+      .filter(([name]) => own.has(name))
+      .map(([name, error]) => [name, sanitizeMcpError(error, secrets)]),
+  );
+  setFailures(agent, next);
+  return next;
+}
+
+/** The line that tells an agent which of its servers failed, or "". */
+export function mcpFailureNote(failed: Readonly<Record<string, string>>) {
+  const entries = Object.entries(failed);
+  return entries.length
+    ? `These MCP servers failed to start, so their tools are unavailable: ${entries
+        .map(([name, why]) => `${name} (${why})`)
+        .join(", ")}. Tell the person if they need them.`
+    : "";
+}
+
+/** How long a first turn waits for the agent's servers to start. */
+export const MCP_SETTLE_MS = 3_000;
+
+/** Waits while `starting` holds, for at most `MCP_SETTLE_MS`; `signal`
+ * ends it at once. */
+export async function untilMcpSettled(
+  starting: () => boolean | Promise<boolean>,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let poll: ReturnType<typeof setTimeout> | undefined;
+  let abort = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal?.reason);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+  const over = new Promise<false>((resolve) => {
+    deadline = setTimeout(resolve, MCP_SETTLE_MS, false);
+  });
+  const settled = Promise.race([over, aborted]);
+  settled.catch(() => undefined);
+  try {
+    while (await Promise.race([starting(), settled]))
+      await Promise.race([
+        new Promise((resolve) => {
+          poll = setTimeout(resolve, 250);
+        }),
+        settled,
+      ]);
+  } finally {
+    clearTimeout(deadline);
+    clearTimeout(poll);
+    signal?.removeEventListener("abort", abort);
+  }
 }

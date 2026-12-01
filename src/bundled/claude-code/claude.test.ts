@@ -5,6 +5,7 @@ import {
   createLocalAgentActivity,
   stepText,
 } from "../../features/agents/local-activity";
+import { mcpFailureNote, mcpFailures } from "../../features/agents/mcp-servers";
 import type { AgentHandle } from "../../features/agents/service";
 import { ClaudeProcess, stepLabel } from "./claude";
 import {
@@ -1107,6 +1108,74 @@ it("cancels a Buzz tool that is still running when its process stops", async () 
   expect(signals[0]?.aborted).toBe(false);
   await claude.kill();
   expect(signals[0]?.aborted).toBe(true);
+});
+
+it("tells a new turn which of the agent's servers failed to start, waiting while one starts", async () => {
+  const { spawn, processes } = fakeSpawn();
+  const agent = { pubkey: "ef".repeat(32), relay: "wss://relay" };
+  const mcp = {
+    servers: [
+      {
+        name: "docs",
+        enabled: true,
+        slot: "00000000000000a1",
+        transport: "http" as const,
+        url: "https://docs.test/mcp",
+        headers: ["Authorization"],
+      },
+    ],
+    disabledInherited: [],
+  };
+  const claude = await ClaudeProcess.start(spawn, {
+    ...launch,
+    tools: vi.fn(),
+    mcp,
+    agent,
+  });
+  const fake = processes[0];
+  if (!fake) throw new Error("no process");
+  const config = { headers: { Authorization: "Bearer s3cret" } };
+  fake.mcpServers = [{ name: "docs", status: "pending", config }];
+  setTimeout(() => {
+    fake.mcpServers = [
+      { name: "docs", status: "failed", error: "ECONNREFUSED", config },
+      { name: "github", status: "failed", error: "the user's own" },
+    ];
+  }, 200);
+  const failed = { docs: "ECONNREFUSED" };
+  expect(await claude.mcpNote()).toBe(mcpFailureNote(failed));
+  expect(mcpFailures(agent.pubkey)).toEqual(failed);
+});
+
+it("asks again when its init says a server did not connect", async () => {
+  const { spawn, processes } = fakeSpawn();
+  const agent = { pubkey: "ab".repeat(32), relay: "wss://relay" };
+  const mcp = {
+    servers: [
+      {
+        name: "docs",
+        enabled: true,
+        slot: "00000000000000a1",
+        transport: "http" as const,
+        url: "https://docs.test/mcp",
+        headers: [],
+      },
+    ],
+    disabledInherited: [],
+  };
+  await ClaudeProcess.start(spawn, { ...launch, tools: vi.fn(), mcp, agent });
+  const fake = processes[0];
+  if (!fake) throw new Error("no process");
+  fake.mcpServers = [{ name: "docs", status: "failed", error: "late" }];
+  fake.emit({
+    type: "system",
+    subtype: "init",
+    session_id: "s",
+    mcp_servers: [{ name: "docs", status: "failed" }],
+  });
+  await vi.waitFor(() =>
+    expect(mcpFailures(agent.pubkey)).toEqual({ docs: "late" }),
+  );
 });
 
 it("asks for the values of only the servers in its config that have some", async () => {

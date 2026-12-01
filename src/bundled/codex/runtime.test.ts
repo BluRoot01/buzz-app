@@ -12,7 +12,11 @@ import { createHash } from "node:crypto";
 import { schnorr } from "@noble/curves/secp256k1.js";
 import { bytesToHex } from "nostr-tools/utils";
 import { apply } from "./index";
-import { NOT_OWNERS } from "../../features/agents/mcp-servers";
+import {
+  mcpFailureNote,
+  mcpFailures,
+  NOT_OWNERS,
+} from "../../features/agents/mcp-servers";
 import { CodexSetup, explainTurn } from "./setup";
 import { describe, afterEach, expect, it, vi } from "vitest";
 import {
@@ -185,6 +189,8 @@ function fixture(
   /** Methods the server answers with a JSON-RPC error instead of a result. */
   const failing = new Set<string>();
   const failures = new Map<string, string>();
+  /** Why each of a thread's MCP servers fails to start; the rest start. */
+  const mcpStartup = new Map<string, string>();
   /** Interrupted turns whose completion the test sends separately. */
   const delayedInterruptCompletions = new Set<string>();
   /** Methods the server answers only once their promise settles. */
@@ -316,6 +322,28 @@ function fixture(
         terminals = [];
       }
       emit({ id: request.id, result });
+      // As Codex does, once a thread is up: how each of its servers started.
+      if (
+        request.method === "thread/start" ||
+        request.method === "thread/resume"
+      ) {
+        const { thread: started } = result as { thread: { id: string } };
+        const config = params.config as
+          | { mcp_servers?: Record<string, unknown> }
+          | undefined;
+        // In the background, after the answer.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        for (const name of Object.keys(config?.mcp_servers ?? {}))
+          emit({
+            method: "mcpServer/startupStatus/updated",
+            params: {
+              threadId: started.id,
+              name,
+              status: mcpStartup.has(name) ? "failed" : "ready",
+              error: mcpStartup.get(name) ?? null,
+            },
+          });
+      }
     },
     end: vi.fn(async () => {
       closed = true;
@@ -777,6 +805,7 @@ function fixture(
     voiceCatalog,
     failing,
     failures,
+    mcpStartup,
     delayedInterruptCompletions,
     held,
     emit,
@@ -3342,6 +3371,57 @@ it("starts and resumes a thread with the owner's MCP servers through the saved s
   // The values go in the thread's config, never in the process env.
   expect(f.spawn.mock.calls.some(([, options]) => options?.mcpSlots)).toBe(
     false,
+  );
+  expect(f.starts()[0]?.params).not.toHaveProperty(
+    "additionalContext.buzz\\.mcp",
+  );
+});
+it("tells the agent and its owner which of its servers failed to start", async () => {
+  const f = fixture();
+  f.mcpStartup.set(
+    "docs",
+    "MCP client for `docs` failed to start: MCP startup failed: t0ken refused",
+  );
+  f.mcpStartup.set("company.tools", "the user's own");
+  const mcpServers = {
+    servers: [
+      {
+        name: "docs",
+        enabled: true,
+        slot: "0000000000000001",
+        transport: "http",
+        url: "https://docs.test/mcp",
+        headers: ["TOKEN"],
+      },
+    ],
+    disabledInherited: [],
+  };
+  const d = f.delivery("@Codex first");
+  await f.runtime.run({
+    ...d,
+    config: { ...(d.config as object), mcpServers },
+  });
+  await vi.waitFor(() => expect(f.starts()).toHaveLength(1));
+  const failed = { docs: "[redacted] refused" };
+  expect(mcpFailures(d.agent.pubkey)).toEqual(failed);
+  expect(f.starts()[0]?.params).toMatchObject({
+    additionalContext: {
+      "buzz.mcp": { kind: "application", value: mcpFailureNote(failed) },
+    },
+  }); // Fixed by the next message: its resumed thread starts it again.
+  f.mcpStartup.delete("docs");
+  await f.complete(0, "FIRST");
+  await vi.waitFor(() => expect(f.publish).toHaveBeenCalledTimes(1));
+  const next = f.delivery("@Codex second");
+  await f.runtime.run({
+    ...next,
+    config: { ...(next.config as object), mcpServers },
+  });
+  await vi.waitFor(() => expect(f.starts()).toHaveLength(2));
+  expect(f.sent.some((wire) => wire.method === "thread/resume")).toBe(true);
+  expect(mcpFailures(d.agent.pubkey)).toEqual({});
+  expect(f.starts()[1]?.params).not.toHaveProperty(
+    "additionalContext.buzz\\.mcp",
   );
 });
 it("starts none of the user's servers while the agent's list is paused", async () => {

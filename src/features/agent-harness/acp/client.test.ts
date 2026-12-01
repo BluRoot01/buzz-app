@@ -5,6 +5,7 @@ import {
   flush,
 } from "../../../bundled/goose/goose-testing";
 import { GOOSE } from "../../../bundled/goose/goose";
+import { mcpFailureNote } from "../../agents/mcp-servers";
 import { AgentProcess } from "../../../bundled/goose/sessions";
 import type {
   HostMcpServer,
@@ -1194,6 +1195,53 @@ describe("resuming a saved session", () => {
       expect(harness.sent("_goose/unstable/session/extensions/remove")).toEqual(
         [],
       );
+    });
+
+    it("tells the agent and its owner which servers failed to start", async () => {
+      const prompts: string[] = [];
+      const harness = fakeHarness({
+        answer: (method) =>
+          method === "session/new"
+            ? {
+                result: {
+                  sessionId: "s-1",
+                  _meta: {
+                    extensionResults: [
+                      { name: "docs", success: false, error: "ENOENT" },
+                      { name: "kept", success: true },
+                    ],
+                  },
+                },
+              }
+            : undefined,
+      });
+      const acp = await start(
+        harness,
+        {},
+        {
+          ...HOOKS,
+          systemPrompt: async (_acp, _id, prompt) => void prompts.push(prompt),
+        },
+      );
+      const reported: Record<string, string>[] = [];
+      const session = await acp.open({
+        cwd: "/work",
+        systemPrompt: "Base",
+        mcp: {
+          servers: [{ name: "docs", command: "docs" }],
+          disabledInherited: [],
+          onFailures: (failed) => {
+            reported.push({ ...failed });
+            return failed;
+          },
+        },
+      });
+      expect(reported).toEqual([{ docs: "ENOENT" }]);
+      await acp.reprompt(session, "Newer");
+      expect(prompts).toEqual([
+        `Base\n\n${mcpFailureNote({ docs: "ENOENT" })}`,
+        `Newer\n\n${mcpFailureNote({ docs: "ENOENT" })}`,
+      ]);
     });
 
     it("opens past goose's refusal to remove a reserved extension the session never loaded", async () => {

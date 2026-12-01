@@ -125,6 +125,8 @@ export function fakeSpawn(
     http?: boolean;
     /** Extension keys goose's own config lists. */
     extensions?: readonly string[];
+    /** Why each extension of this name fails as a session opens. */
+    extensionErrors?: Readonly<Record<string, string>>;
     /** Whether goose says it can resume a saved session. */
     load?: boolean;
     home?: string;
@@ -342,6 +344,13 @@ export function fakeSpawn(
           return reply(id, {
             sessionId,
             configOptions: configOptions(sessionId),
+            ...(options.extensionErrors && {
+              _meta: {
+                extensionResults: Object.entries(options.extensionErrors).map(
+                  ([name, error]) => ({ name, success: false, error }),
+                ),
+              },
+            }),
           });
         }
         case "_goose/unstable/session/system-prompt/set": {

@@ -150,6 +150,8 @@ export class AcpSession {
      * system prompt. */
     private preamble = "",
   ) {}
+  /** Says which of its MCP servers failed to start, after its prompt. */
+  mcpNote = "";
 
   /** A retained voice session can run work initiated by the harness. */
   private externalRuns = false;

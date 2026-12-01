@@ -432,6 +432,11 @@ export class AgentSessions {
         if (!chosen) return { ok: true, undelivered: true };
         pick = chosen;
       }
+      // A new turn says which of its MCP servers failed to start.
+      const note =
+        live.process.mcp && !live.process.busy
+          ? await live.process.mcpNote(() => !current || current())
+          : "";
       if (current && !current()) return { ok: true, undelivered: true };
       if (this.disposed)
         return { ok: false, error: "Claude was stopped", undelivered: true };
@@ -470,7 +475,7 @@ export class AgentSessions {
       const answering = this.answer(
         key,
         live,
-        live.process.busy ? steer : text,
+        live.process.busy ? steer : note ? `${note}\n\n${text}` : text,
         activity,
       );
       // Later messages may steer this turn once its prompt has been submitted.
@@ -647,7 +652,16 @@ export class AgentSessions {
       if (text === undefined || this.disposed) return { ok: true };
       if (attribute)
         await abortable(attribute(live.process, undefined), signal);
-      return await abortable(live.process.send(text), signal);
+      const note = live.process.mcp
+        ? await abortable(
+            live.process.mcpNote(() => !over && !signal?.aborted),
+            signal,
+          )
+        : "";
+      return await abortable(
+        live.process.send(note ? `${note}\n\n${text}` : text),
+        signal,
+      );
     } catch (error) {
       if (signal?.aborted) return { ok: false, error: message(signal.reason) };
       console.warn("Claude could not start a one-off session", error);

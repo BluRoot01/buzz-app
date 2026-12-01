@@ -42,11 +42,19 @@ import type { RelayData } from "../../features/relay/service";
 import { fakeSpawn, flush, gated } from "./goose-testing";
 import { REQUEST_TIMEOUT_MS } from "./goose";
 import { openVoice, VOICE_STOP_TIMEOUT_MS } from "./voice";
+vi.mock("../../features/agents/mcp-servers", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../features/agents/mcp-servers")
+  >()),
+  // The value of `docs`'s TOKEN, in slot 00…a1.
+  mcpValues: async () => ({ BUZZMCP_00000000000000A1_544F4B454E: "t0ken" }),
+}));
 vi.mock("./voice", async (actual) => ({
   ...(await actual<typeof import("./voice")>()),
   openVoice: vi.fn(),
 }));
 import { GATEWAY_TOKEN } from "./forwarded";
+import { mcpFailureNote, mcpFailures } from "../../features/agents/mcp-servers";
 import { AcpSession } from "../../features/agent-harness/acp/session";
 import { AgentProcess, AgentSessions, localSessions } from "./sessions";
 import { gooseTurns, marked, unmarked } from "./transcript";
@@ -150,12 +158,17 @@ function setup(
     extensions?: readonly string[];
     /** The agent config's signed `mcpServers`. */
     mcpServers?: unknown;
+    /** Why each extension of this name fails as a session opens. */
+    extensionErrors?: Readonly<Record<string, string>>;
     /** Why the agent config's list is paused. */
     mcpPaused?: string;
   }> = {},
 ) {
   const fake = fakeSpawn({
     ...(options.extensions && { extensions: options.extensions }),
+    ...(options.extensionErrors && {
+      extensionErrors: options.extensionErrors,
+    }),
     hold: options.hold ?? false,
     load: true,
     // As goose lists it: a resumed session is put back on its default.
@@ -1421,6 +1434,40 @@ describe("GooseRuntime", () => {
     expect(spawn.mock.calls.some(([, options]) => options?.mcpSlots)).toBe(
       false,
     );
+  });
+
+  it("tells the agent and its owner which of its servers failed, never one of goose's own of its name", async () => {
+    const server = (name: string, slot: string) => ({
+      name,
+      enabled: true,
+      slot,
+      transport: "http",
+      url: `https://${name}.test/mcp`,
+      headers: ["TOKEN"],
+    });
+    const { deliver, goose } = setup({
+      mcpServers: {
+        servers: [
+          server("docs", "00000000000000a1"),
+          server("kept", "00000000000000b2"),
+        ],
+        disabledInherited: [],
+      },
+      extensions: ["kept"],
+      extensionErrors: {
+        docs: "process quit before initialization: stderr = bad t0ken",
+        kept: "goose's own, unredacted s3cret",
+      },
+    });
+    await deliver(message("1", "@Gander hi"));
+    await flush(100);
+    const failed = {
+      docs: "process quit before initialization: stderr = bad [redacted]",
+    };
+    expect(mcpFailures(self)).toEqual(failed);
+    const prompt = [...(goose()?.prompts.values() ?? [])].join("\n");
+    expect(prompt).toContain(mcpFailureNote(failed));
+    expect(prompt).not.toContain("s3cret");
   });
 
   it("opens a strict session, with none of goose's own extensions, while the list is paused", async () => {

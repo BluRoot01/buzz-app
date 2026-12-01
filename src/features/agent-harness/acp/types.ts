@@ -90,6 +90,11 @@ export type AcpMcp = Readonly<{
   servers: readonly Readonly<Record<string, unknown> & { name: string }>[];
   disabledInherited: readonly string[];
   strict?: boolean;
+  /** Takes the servers the harness says failed to start, by name, with
+   * why, and gives back those to tell the agent about. */
+  onFailures?: (
+    failed: Readonly<Record<string, string>>,
+  ) => Readonly<Record<string, string>>;
 }>;
 
 /** What a harness adds to, or does in place of, plain ACP. Each hook is

@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { DotsThreeIcon, PlusIcon } from "../../shared/design-system/icons";
 import { AlertDialog } from "../../shared/design-system/ui/AlertDialog";
 import { Badge } from "../../shared/design-system/ui/Badge";
@@ -27,12 +33,14 @@ import {
   type McpList,
   type McpServer,
   type McpTransport,
+  mcpFailures,
   mcpStatus,
   mcpValueNames,
   mcpValues,
   NAME,
   newSlot,
   saveMcp,
+  subscribeMcpFailures,
 } from "../../features/agents/mcp-servers";
 import type { Agent, Agents, AgentType } from "../../features/agents/service";
 import styles from "./AgentEnvironment.module.css";
@@ -89,6 +97,9 @@ export function AgentMcpServers({
   const check = mcpStatus(agent.config);
   const list: McpList = check.ok ? check.list : EMPTY_LIST;
   const [inherited, setInherited] = useState<readonly McpInherited[]>([]);
+  const failed = useSyncExternalStore(subscribeMcpFailures, () =>
+    mcpFailures(agent.pubkey),
+  );
   // Whether a running process started on a harness config that has changed.
   const [changed, setChanged] = useState(false);
   const [saved, setSaved] = useState<readonly string[]>([]);
@@ -448,12 +459,19 @@ export function AgentMcpServers({
                     name. Rename this one.
                   </span>
                 ) : (
-                  <span
-                    className="truncate text-caption text-subtle"
-                    title={targetOf(s)}
-                  >
-                    {targetOf(s)}
-                  </span>
+                  <>
+                    <span
+                      className="truncate text-caption text-subtle"
+                      title={targetOf(s)}
+                    >
+                      {targetOf(s)}
+                    </span>
+                    {s.enabled && failed[s.name] && (
+                      <span className="text-caption text-danger">
+                        Failed to start: {failed[s.name]}
+                      </span>
+                    )}
+                  </>
                 )}
               </span>
               <span>

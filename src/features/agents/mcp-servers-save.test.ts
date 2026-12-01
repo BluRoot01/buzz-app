@@ -16,7 +16,9 @@ vi.mock("@tauri-apps/api/core", () => ({
   }),
 }));
 
-const { envName, saveMcp } = await import("./mcp-servers");
+const { envName, mcpFailures, reportMcpFailures, saveMcp } = await import(
+  "./mcp-servers"
+);
 type McpList = import("./mcp-servers").McpList;
 type McpStatus = import("./mcp-servers").McpStatus;
 
@@ -45,6 +47,7 @@ beforeEach(() => {
 });
 
 it("deletes only values neither the save nor the current list uses", async () => {
+  reportMcpFailures(AGENT, list(OLD), { docs: "ENOENT" });
   await saveMcp(
     AGENT,
     list(NEXT),
@@ -56,6 +59,8 @@ it("deletes only values neither the save nor the current list uses", async () =>
   expect([...store].sort()).toEqual(
     [envName(NEXT, "TOKEN"), envName(NEWER, "TOKEN")].sort(),
   );
+  // A changed list says nothing of how the old one started.
+  expect(mcpFailures(AGENT)).toEqual({});
 });
 
 it("deletes nothing when the current list isn't known or changes meanwhile", async () => {

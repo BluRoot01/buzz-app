@@ -3,7 +3,13 @@ import {
   snapshotJSON,
   writeJSON,
 } from "../../features/agent-protection/json-stream";
-import { claudeServers, type McpList } from "../../features/agents/mcp-servers";
+import {
+  claudeServers,
+  type McpList,
+  mcpFailureNote,
+  reportMcpFailures,
+  untilMcpSettled,
+} from "../../features/agents/mcp-servers";
 import { CLAUDE_HOOK_EVENTS, type ClaudeHook } from "./hooks";
 import {
   type Attribution,
@@ -242,6 +248,10 @@ export class ClaudeProcess {
   private pending = 0;
   /** It has begun a turn, so its session loaded. */
   private began = false;
+  /** The agent's own MCP servers it started, for whose failures it reports. */
+  mcp?: Readonly<{ agent: string; list: McpList }>;
+  private mcpFailed: Readonly<Record<string, string>> = {};
+  private mcpChecked = false;
   /** The model the session reported when it began. */
   private reported: string | undefined;
   private waiters: ((settled: Settled) => void)[] = [];
@@ -529,6 +539,8 @@ export class ClaudeProcess {
       launch.hook,
     );
     claude.protection = launch.protection;
+    if (mcp?.servers.length && launch.agent)
+      claude.mcp = { agent: launch.agent.pubkey, list: mcp };
     if (native) claude.nativeMcp = { folder: launch.cwd, print: native };
     // Checked once, only when Buzz first attributes this process.
     let inherited: Promise<boolean | undefined> | undefined;
@@ -930,6 +942,50 @@ export class ClaudeProcess {
     const { written, answer } = this.request(request);
     return written.then(() => answer);
   }
+  /** How the agent's MCP servers started, reporting those that failed:
+   * only each one's name, state and error, never its `config`, which
+   * carries its header values. */
+  private async mcpStarted() {
+    if (!this.mcp || !this.alive) return [];
+    const answer = await this.call({ subtype: "mcp_status" });
+    // An error, or an exit, says nothing of how they started.
+    if (answer.subtype !== "success" || !this.alive) return [];
+    const listed = (answer.response as Message | undefined)?.mcpServers;
+    const servers = (Array.isArray(listed) ? listed : []).map((s: Message) => ({
+      name: String(s?.name),
+      status: String(s?.status),
+      error: typeof s?.error === "string" ? s.error : String(s?.status),
+    }));
+    this.mcpFailed = reportMcpFailures(
+      this.mcp.agent,
+      this.mcp.list,
+      Object.fromEntries(
+        servers
+          .filter((s) => s.status === "failed" || s.status === "needs-auth")
+          .map((s) => [s.name, s.error]),
+      ),
+    );
+    return servers;
+  }
+  /** What a new turn says of the agent's MCP servers that failed to start.
+   * The first waits, briefly, while one is still starting and the turn is
+   * `wanted`. */
+  async mcpNote(wanted: () => boolean = () => true) {
+    if (!this.mcp) return "";
+    if (!this.mcpChecked) {
+      const own = new Set(this.mcp.list.servers.map((s) => s.name));
+      await untilMcpSettled(
+        async () =>
+          wanted() &&
+          (await this.mcpStarted()).some(
+            (s) => own.has(s.name) && s.status === "pending",
+          ),
+      ).catch(() => undefined);
+      // A turn given up checks again with the next.
+      this.mcpChecked = wanted() && this.alive;
+    }
+    return mcpFailureNote(this.mcpFailed);
+  }
   /** Switches model without restarting, as the SDK's `setModel` does. Back to
    * the session's own is the model it was launched with, or the default. A
    * new model misses the prompt cache, which the owner accepts by picking. */
@@ -1043,6 +1099,13 @@ export class ClaudeProcess {
     }
     if (message.type === "system" && message.subtype === "init") {
       this.began = true;
+      // Only states here: a server that failed late is asked about.
+      const listed = message.mcp_servers;
+      if (
+        Array.isArray(listed) &&
+        listed.some((s) => (s as Message)?.status !== "connected")
+      )
+        void this.mcpStarted().catch(() => undefined);
       // A picked model is not the session's own.
       if (typeof message.model === "string" && this.pickedModel === undefined)
         this.reported = message.model;

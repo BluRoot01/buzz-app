@@ -1,15 +1,21 @@
 import { describe, expect, it } from "vitest";
 import {
+  untilMcpSettled,
+  clearMcpFailures,
   claudeServers,
   envName,
   isServer,
   launchList,
+  mcpFailureNote,
+  mcpFailures,
   mcpFingerprint,
   mcpStatus,
   NOT_OWNERS,
   mcpPaused,
   newSlot,
   type McpList,
+  reportMcpFailures,
+  subscribeMcpFailures,
   startList,
 } from "./mcp-servers";
 
@@ -107,4 +113,43 @@ describe("launch", () => {
     expect(isServer({ ...docs, env: ["A", "A"] })).toBe(false);
     expect(isServer({ ...docs, slot: "x" })).toBe(false);
   });
+});
+
+describe("start failures", () => {
+  it("keeps only the agent's own servers, each reason safe to show", () => {
+    const changed: number[] = [];
+    const stop = subscribeMcpFailures(() => changed.push(1));
+    const told = reportMcpFailures(
+      "agent",
+      list,
+      {
+        docs: `MCP client for \`docs\` failed to start: MCP startup failed: bad\ntoken s3cret ${"x".repeat(200)}`,
+        github: "inherited",
+        buzz: "Buzz's own",
+      },
+      { [envName("00000000000000aa", "TOKEN")]: "s3cret" },
+    );
+    expect(Object.keys(told)).toEqual(["docs"]);
+    expect(told.docs).toMatch(/^bad token \[redacted\] x+…$/);
+    expect(told.docs).toHaveLength(160);
+    expect(mcpFailures("agent")).toEqual(told);
+    expect(mcpFailureNote(told)).toContain(`docs (${told.docs})`);
+    expect(mcpFailureNote({})).toBe("");
+    clearMcpFailures("agent");
+    expect(mcpFailures("agent")).toEqual({});
+    expect(changed).toHaveLength(2);
+    stop();
+  });
+});
+
+it("stops waiting for servers to settle as soon as the turn is given up", async () => {
+  const abort = new AbortController();
+  const started = Date.now();
+  const waiting = untilMcpSettled(
+    () => new Promise<boolean>(() => {}),
+    abort.signal,
+  );
+  setTimeout(() => abort.abort(new Error("gone")), 20);
+  await expect(waiting).rejects.toThrow("gone");
+  expect(Date.now() - started).toBeLessThan(1_000);
 });
