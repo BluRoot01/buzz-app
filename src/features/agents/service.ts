@@ -525,26 +525,32 @@ export type AgentAddedTab = Readonly<{
 }>;
 export type RegisteredAgentAddedTab = Contribution<AgentAddedTab>;
 /** A tab a plugin adds to the agent avatar picker, after its own tabs. The
- * source paints the strip under the picker's preview and hands back a picture
- * with `choose`; the host shows it, uploads it on Save and stores the uploaded
- * URL, so a saved avatar stays an ordinary image without the plugin. */
+ * source paints the strip under the picker's preview and picks a seed with
+ * `choose`. The host calls `image` once for that pick, shows the result,
+ * uploads that same result on Save and stores the uploaded URL, so a saved
+ * avatar stays an ordinary image without the plugin. */
 export type AgentAvatarSource = Readonly<{
   id: string;
   /** The tab's accessible name and tooltip. */
   title: string;
   /** The tab's icon. */
   icon: ReactNode;
+  /** The picture for a seed `choose` gave: a PNG, JPEG, GIF or WebP as a
+   * Blob or `data:` URL, under 380 KiB. One seed always gives one picture.
+   * If it rejects or takes too long, Save refuses with its error until the
+   * user picks again. */
+  image(seed: string): Promise<Blob | string>;
   component: ComponentType<{
     /** The agent's name as typed so far. */
     name: string;
-    /** The seed this source last gave `choose` in this picker, if any. */
+    /** This picker's pick from this source, if any: the seed last given to
+     * `choose`, from the moment it was given. */
     seed: string | undefined;
     disabled: boolean;
-    /** A PNG, JPEG, GIF or WebP as a Blob or `data:` URL, plus an optional
-     * seed the host hands back. Ignored once the tab is gone. Pass a promise
-     * for an image still being made: Save waits a few seconds for the newest
-     * pick, and refuses with its error if it rejects or never settles. */
-    choose(image: Blob | string | Promise<Blob | string>, seed?: string): void;
+    /** Picks the avatar for `seed`, of 1 to 256 characters. The newest pick
+     * wins; the same seed again keeps its picture. Ignored once the tab is
+     * gone. */
+    choose(seed: string): void;
   }>;
 }>;
 export type RegisteredAgentAvatarSource = Contribution<AgentAvatarSource>;
@@ -4101,6 +4107,7 @@ export class AgentsService extends Service implements Agents {
       typeof source.title !== "string" ||
       !source.title.trim() ||
       source.title.length > 64 ||
+      typeof source.image !== "function" ||
       // Any ComponentType: a function, or React.memo/forwardRef/lazy.
       !(
         typeof component === "function" ||
@@ -4110,7 +4117,7 @@ export class AgentsService extends Service implements Agents {
       )
     )
       throw new Error(
-        "Avatar sources need an id and a title of up to 64 characters, and a component",
+        "Avatar sources need an id, a title of up to 64 characters, an image function and a component",
       );
     this.avatarSourceContributions.register(this.ctx, source);
   }

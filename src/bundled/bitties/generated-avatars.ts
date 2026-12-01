@@ -210,6 +210,7 @@ export type Bitty = {
     /** Eye shine and teeth, ≥ 1.5:1 on the skin. */
     highlight: string;
     head: keyof typeof bittyHeads;
+    shoulders: "slim" | "broad" | "round";
     top: string;
     eyes: string;
     mouth: string;
@@ -250,14 +251,11 @@ export function bitty(seed: string): Bitty {
   const highlight =
     contrast("#FFFFFF", skin) >= 1.5 ? "#FFFFFF" : darken(skin, 0.3);
 
-  // Shoulders on rows 10–11, neck on row 9.
+  // Shoulders on rows 10–11, neck on row 9. Half-widths, bottom over top:
+  // slim 4 over 3, broad 5 over 4, round 5 sloping to 3.
   const shoulders = r.pick(["slim", "broad", "round"] as const);
   span(11, shoulders === "slim" ? 4 : 5, shirt);
   span(10, shoulders === "broad" ? 4 : 3, shirt);
-  if (shoulders === "round") {
-    span(10, 4, shirt);
-    set(10, 1, null);
-  }
   span(9, 1, shadow);
 
   const head = r.pick(Object.keys(bittyHeads) as (keyof typeof bittyHeads)[]);
@@ -376,6 +374,7 @@ export function bitty(seed: string): Bitty {
       ink: face,
       highlight,
       head,
+      shoulders,
       top,
       eyes,
       mouth,

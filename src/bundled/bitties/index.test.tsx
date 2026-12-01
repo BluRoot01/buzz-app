@@ -1,45 +1,35 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Bitties, apply, bitties } from ".";
+import { Bitties, apply, bitties, bittyImage } from ".";
 import { bittySeed } from "./generated-avatars";
 
-// Encoding is held per seed so a test controls the order files finish in.
-const encoding = new Map<string, (file: File) => void>();
 const failing = new Set<string>();
+const drawn: string[] = [];
 vi.mock("./generated-avatars", async (actual) => ({
   ...(await actual<typeof import("./generated-avatars")>()),
   paintBitty: () => true,
   randomBittySeed: () => "f".repeat(32),
-  bittyFile: (seed: string) =>
-    failing.has(seed)
-      ? Promise.reject(new Error("no canvas"))
-      : new Promise<File>((resolve) => encoding.set(seed, resolve)),
+  bittyFile: async (seed: string) => {
+    drawn.push(seed);
+    if (failing.has(seed)) throw new Error("no canvas");
+    return new File([seed], "avatar.png", { type: "image/png" });
+  },
 }));
-const finish = async (seed: string) => {
-  const resolve = encoding.get(seed);
-  if (!resolve) throw new Error(`nothing is encoding ${seed}`);
-  encoding.delete(seed);
-  await act(async () => resolve(new File([seed], "avatar.png")));
-};
 
 beforeEach(() => {
-  encoding.clear();
   failing.clear();
+  drawn.length = 0;
 });
 afterEach(cleanup);
 
-/** Mounts Bitties as the picker does: `seed` is what it last chose, and
- * only the newest pick lands. */
+/** Mounts Bitties as the picker does: `choose` sets `seed` at once, and the
+ * picture is the host's business, through `image`. */
 function mount(initial: { name: string; disabled?: boolean }) {
-  const choices: { file: string; seed: string | undefined }[] = [];
-  // Every call, as made: the seed, before the encode has finished.
-  const calls: (string | undefined)[] = [];
-  const failures: string[] = [];
-  let newest = 0;
+  const calls: string[] = [];
   let rename: (name: string) => void = () => {};
   let lock: (disabled: boolean) => void = () => {};
   function Host() {
@@ -53,119 +43,89 @@ function mount(initial: { name: string; disabled?: boolean }) {
         name={name}
         seed={seed}
         disabled={disabled}
-        choose={(image, next) => {
+        choose={(next) => {
           if (disabled) return;
           calls.push(next);
-          const token = ++newest;
-          void Promise.resolve(image).then(
-            async (blob) => {
-              const file = await (blob as Blob).text();
-              if (token !== newest) return;
-              choices.push({ file, seed: next });
-              setSeed(next);
-            },
-            (reason: Error) => failures.push(reason.message),
-          );
+          setSeed(next);
         }}
       />
     );
   }
   render(<Host />);
   return {
-    choices,
     calls,
-    failures,
     rename: (name: string) => act(() => rename(name)),
     lock: (disabled: boolean) => act(() => lock(disabled)),
   };
 }
+const lockButton = () =>
+  screen.getByRole("button", {
+    name: "Keep this avatar when the name changes",
+  });
 
-it("registers one Bitties avatar source", () => {
+it("registers one Bitties avatar source that draws with image", () => {
   const registerAvatarSource = vi.fn();
   apply({ agents: { registerAvatarSource } } as never);
   expect(registerAvatarSource).toHaveBeenCalledWith(bitties);
-  expect(bitties).toMatchObject({ id: "bitties", title: "Bitties" });
+  expect(bitties).toMatchObject({
+    id: "bitties",
+    title: "Bitties",
+    image: bittyImage,
+  });
 });
 
 it("chooses the name's Bitty and follows the name until pinned", async () => {
   const host = mount({ name: "Ada" });
-  await finish(bittySeed("Ada"));
-  await waitFor(() =>
-    expect(host.choices).toEqual([
-      { file: bittySeed("Ada"), seed: `name:${bittySeed("Ada")}` },
-    ]),
-  );
+  expect(host.calls).toEqual([`name:${bittySeed("Ada")}`]);
   host.rename("Ada L");
-  await finish(bittySeed("Ada L"));
-  await waitFor(() => expect(host.choices).toHaveLength(2));
-  expect(host.choices[1]?.file).toBe(bittySeed("Ada L"));
+  expect(host.calls.at(-1)).toBe(`name:${bittySeed("Ada L")}`);
 
-  await userEvent.click(
-    screen.getByRole("button", {
-      name: "Keep this avatar when the name changes",
-    }),
-  );
-  await finish(bittySeed("Ada L"));
-  await waitFor(() =>
-    expect(
-      screen.getByRole("button", {
-        name: "Keep this avatar when the name changes",
-      }),
-    ).toHaveAttribute("aria-pressed", "true"),
-  );
+  await userEvent.click(lockButton());
+  expect(lockButton()).toHaveAttribute("aria-pressed", "true");
+  expect(host.calls.at(-1)).toBe(`pin:${bittySeed("Ada L")}`);
+  const pinned = host.calls.length;
   host.rename("Grace");
-  expect(encoding.size).toBe(0);
-  expect(host.choices.at(-1)?.seed).toBe(`pin:${bittySeed("Ada L")}`);
+  expect(host.calls).toHaveLength(pinned);
 
   // Unlocking follows the current name again.
-  await userEvent.click(
-    screen.getByRole("button", {
-      name: "Keep this avatar when the name changes",
-    }),
-  );
-  await finish(bittySeed("Grace"));
-  await waitFor(() =>
-    expect(host.choices.at(-1)).toEqual({
-      file: bittySeed("Grace"),
-      seed: `name:${bittySeed("Grace")}`,
-    }),
-  );
+  await userEvent.click(lockButton());
+  expect(host.calls.at(-1)).toBe(`name:${bittySeed("Grace")}`);
+  // Only the host draws: the component never encodes.
+  expect(drawn).toEqual([]);
 });
 
-it("hands each Bitty to choose as its encode starts", async () => {
-  // So a Save started before an encode ends waits for that Bitty.
-  const host = mount({ name: "A" });
-  expect(host.calls).toEqual([`name:${bittySeed("A")}`]);
-  host.rename("Ab");
-  expect(host.calls).toEqual([
-    `name:${bittySeed("A")}`,
-    `name:${bittySeed("Ab")}`,
-  ]);
-  await finish(bittySeed("Ab"));
-  await finish(bittySeed("A"));
-  await waitFor(() => expect(host.choices).toHaveLength(1));
-  expect(host.choices[0]?.file).toBe(bittySeed("Ab"));
+it("keeps a pin made just before the name changes", async () => {
+  // The seed is the pick from the moment it is chosen, so a rename right
+  // after a click can't send the name's Bitty over the pinned one.
+  const host = mount({ name: "Ada" });
+  const third = bittySeed("Ada", "v3");
+  await userEvent.click(screen.getByRole("button", { name: "Bitty 3" }));
+  host.rename("Ada Lovelace");
+  expect(host.calls).toEqual([`name:${bittySeed("Ada")}`, `pin:${third}`]);
+  await userEvent.click(screen.getByRole("button", { name: "Shuffle" }));
+  host.rename("Grace");
+  expect(host.calls.at(-1)).toBe(`pin:${"f".repeat(32)}`);
+});
+
+it("never sends the same pick again when a Save unlocks it", () => {
+  const host = mount({ name: "Ada" });
+  host.lock(true);
+  host.lock(false);
+  expect(host.calls).toEqual([`name:${bittySeed("Ada")}`]);
 });
 
 it("pins a variant or a shuffle from the strip", async () => {
   const host = mount({ name: "Ada" });
-  await finish(bittySeed("Ada"));
   const third = bittySeed("Ada", "v3");
   await userEvent.click(screen.getByRole("button", { name: "Bitty 3" }));
-  await finish(third);
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Bitty 3" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    ),
+  expect(screen.getByRole("button", { name: "Bitty 3" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
   );
-  expect(host.choices.at(-1)).toEqual({ file: third, seed: `pin:${third}` });
+  expect(host.calls.at(-1)).toBe(`pin:${third}`);
 
   await userEvent.click(screen.getByRole("button", { name: "Shuffle" }));
-  await finish("f".repeat(32));
-  await waitFor(() =>
-    expect(host.choices.at(-1)?.seed).toBe(`pin:${"f".repeat(32)}`),
-  );
+  expect(host.calls.at(-1)).toBe(`pin:${"f".repeat(32)}`);
   expect(screen.getByRole("button", { name: "Bitty 3" })).toHaveAttribute(
     "aria-pressed",
     "false",
@@ -193,26 +153,35 @@ it("makes the strip one Tab stop moved by arrows, Home and End", async () => {
   expect(options[11]?.tabIndex).toBe(-1);
 });
 
-it("waits while disabled and follows the name once enabled", async () => {
+it("waits while disabled and follows the name once enabled", () => {
   const host = mount({ name: "Ada", disabled: true });
-  expect(encoding.size).toBe(0);
+  expect(host.calls).toEqual([]);
   for (const button of screen.getAllByRole("button"))
     expect(button).toBeDisabled();
   host.rename("Grace");
   host.lock(false);
-  await finish(bittySeed("Grace"));
-  await waitFor(() =>
-    expect(host.choices).toEqual([
-      { file: bittySeed("Grace"), seed: `name:${bittySeed("Grace")}` },
-    ]),
-  );
+  expect(host.calls).toEqual([`name:${bittySeed("Grace")}`]);
 });
 
-it("rejects its pick with its own message when a Bitty can't be drawn", async () => {
+it("draws a followed or pinned seed's Bitty as a PNG", async () => {
+  const seed = bittySeed("Ada");
+  const named = await bittyImage(`name:${seed}`);
+  const pinned = await bittyImage(`pin:${seed}`);
+  expect(named).toBeInstanceOf(File);
+  expect(await (named as File).text()).toBe(seed);
+  expect(await (pinned as File).text()).toBe(seed);
+  expect(drawn).toEqual([seed, seed]);
+});
+
+it("rejects with its own message when a Bitty can't be drawn", async () => {
   failing.add(bittySeed("Ada"));
-  const host = mount({ name: "Ada" });
-  await waitFor(() =>
-    expect(host.failures).toEqual(["Couldn't draw this Bitty. Try another."]),
+  await expect(bittyImage(`name:${bittySeed("Ada")}`)).rejects.toThrow(
+    "Couldn't draw this Bitty. Try another.",
   );
-  expect(host.choices).toEqual([]);
+  // A seed it never gave is refused without drawing.
+  await expect(bittyImage("other")).rejects.toThrow(
+    "Couldn't draw this Bitty. Try another.",
+  );
+  await expect(bittyImage("pin:")).rejects.toThrow("Couldn't draw");
+  expect(drawn).toEqual([bittySeed("Ada")]);
 });

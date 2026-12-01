@@ -1220,11 +1220,9 @@ it("asks for a source's pick, then introduces and creates with it as an upload",
       revision: "bundled",
       title: "Faces",
       icon: <svg />,
+      image: async () => new Blob(["png"], { type: "image/png" }),
       component: ({ choose }) => (
-        <button
-          type="button"
-          onClick={() => choose(new Blob(["png"], { type: "image/png" }))}
-        >
+        <button type="button" onClick={() => choose("red")}>
           Red face
         </button>
       ),
@@ -1294,11 +1292,9 @@ it("never writes the agent outside the community its avatar upload went to", asy
       revision: "bundled",
       title: "Faces",
       icon: <svg />,
+      image: async () => new Blob(["png"], { type: "image/png" }),
       component: ({ choose }) => (
-        <button
-          type="button"
-          onClick={() => choose(new Blob(["png"], { type: "image/png" }))}
-        >
+        <button type="button" onClick={() => choose("red")}>
           Red face
         </button>
       ),
@@ -1337,11 +1333,28 @@ it("never writes the agent outside the community its avatar upload went to", asy
   // The scope moves while the upload is held; the write must not follow it.
   view.rerender(dialog("https://b.example"));
   await act(async () => land("https://images.example/face"));
-  // The upload stays in A, so saving again here would be refused.
+  // This Save stops before the write and says the user can save again.
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "The community changed while saving. Switch back to it to create the agent with this avatar, or choose another avatar.",
+    "The community changed while saving. Save again to create the agent here.",
   );
   expect(agents.create).not.toHaveBeenCalled();
+  // A fresh Save in B uploads the kept file to B; A's URL is never used.
+  vi.mocked(uploadAvatar).mockResolvedValueOnce(
+    "https://images.example/b-face",
+  );
+  await user.click(createButton());
+  await waitFor(() =>
+    expect(agents.create).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        picture: "https://images.example/b-face",
+        community: "https://b.example",
+      }),
+    ),
+  );
+  const [first, second] = vi.mocked(uploadAvatar).mock.calls;
+  expect(first?.[1]).toBe("https://a.example");
+  expect(second?.[1]).toBe("https://b.example");
+  expect(await second?.[0].text()).toBe(await first?.[0].text());
 });
 
 it("has the service refuse the write when its community moves before the dialog rerenders", async () => {
@@ -1355,11 +1368,9 @@ it("has the service refuse the write when its community moves before the dialog 
       revision: "bundled",
       title: "Faces",
       icon: <svg />,
+      image: async () => new Blob(["png"], { type: "image/png" }),
       component: ({ choose }) => (
-        <button
-          type="button"
-          onClick={() => choose(new Blob(["png"], { type: "image/png" }))}
-        >
+        <button type="button" onClick={() => choose("red")}>
           Red face
         </button>
       ),
@@ -1404,9 +1415,9 @@ it("has the service refuse the write when its community moves before the dialog 
       }),
     ),
   );
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "The community changed while saving. Switch back to it to create the agent with this avatar, or choose another avatar.",
-  );
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("The community changed while saving.");
+  expect(alert).not.toHaveTextContent(/Switch back/);
 });
 
 it("introduces remote creation with the chosen avatar and preserves the draft on Back and Escape", async () => {
@@ -2529,11 +2540,9 @@ describe("Recommended setup", () => {
         revision: "bundled",
         title: "Faces",
         icon: <svg />,
+        image: async () => new Blob(["png"], { type: "image/png" }),
         component: ({ choose }) => (
-          <button
-            type="button"
-            onClick={() => choose(new Blob(["png"], { type: "image/png" }))}
-          >
+          <button type="button" onClick={() => choose("red")}>
             Red face
           </button>
         ),
@@ -2565,11 +2574,12 @@ describe("Recommended setup", () => {
     holdNext = true;
     await user.click(createButton());
     await waitFor(() => expect(held).toBeDefined());
-    // A to B while readiness is checked: nothing uploads, nothing is written.
+    // A to B while readiness is checked: nothing uploads, nothing is written,
+    // and nothing is stranded in A, so saving again anywhere works.
     view.rerender(dialog("https://b.example"));
     await act(async () => held?.(true));
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The community changed while saving.",
+      /^The community changed while saving\. Save again to create the agent here\.$/,
     );
     expect(uploadAvatar).not.toHaveBeenCalled();
     expect(agents.create).not.toHaveBeenCalled();

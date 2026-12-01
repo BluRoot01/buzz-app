@@ -67,6 +67,54 @@ const savedPixels = async (page) => {
 };
 const selectedSource = (page) =>
   page.getByRole("img", { name: "Selected avatar" }).locator("img");
+// The stored file itself, not a redraw: redraws can drift by engine.
+const storedSave = async (page) => {
+  const saved = page.getByRole("img", { name: "Saved avatar" });
+  await expect(saved).toBeVisible();
+  return saved.evaluate(
+    (image) =>
+      new Promise((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open("GET", image.src);
+        request.responseType = "blob";
+        request.onerror = () => reject(new Error("Could not read the save."));
+        request.onload = () => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.readAsDataURL(request.response);
+        };
+        request.send();
+      }),
+  );
+};
+// Holds the next 480 px encode: it runs now, but its PNG reaches the picker
+// only on `window.releaseBitty()`; `window.heldBitty` is that PNG.
+const holdNextBitty = (page) =>
+  page.evaluate(() => {
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+      if (this.width !== 480) return toBlob.call(this, callback, ...args);
+      HTMLCanvasElement.prototype.toBlob = toBlob;
+      toBlob.call(
+        this,
+        (blob) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            window.heldBitty = reader.result;
+            window.releaseBitty = () => callback(blob);
+          };
+          reader.readAsDataURL(blob);
+        },
+        ...args,
+      );
+    };
+  });
+const heldBitty = async (page) => {
+  await expect
+    .poll(() => page.evaluate(() => typeof window.releaseBitty))
+    .toBe("function");
+  return page.evaluate(() => window.heldBitty);
+};
 
 test("draws the name's Bitty, pins a variant from the keyboard, and saves it", async ({
   page,
@@ -150,57 +198,18 @@ test("saves the Bitty picked just before Save, after its encode finishes", async
   );
   // The preview is the pick's PNG read as a `data:` URL.
   const original = await selectedSource(page).getAttribute("src");
-  // Hold the next 480 px encode, so Save starts before the new preview. The
-  // encode runs now, but its PNG reaches the picker only on release; that
+  // Hold the next encode, so Save starts before the new preview; that
   // PNG's pixels are what Save must store.
-  await page.evaluate(() => {
-    const toBlob = HTMLCanvasElement.prototype.toBlob;
-    HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
-      if (this.width !== 480) return toBlob.call(this, callback, ...args);
-      HTMLCanvasElement.prototype.toBlob = toBlob;
-      toBlob.call(
-        this,
-        (blob) => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            window.heldBitty = reader.result;
-            window.releaseBitty = () => callback(blob);
-          };
-          reader.readAsDataURL(blob);
-        },
-        ...args,
-      );
-    };
-  });
+  await holdNextBitty(page);
   await page.getByRole("button", { name: "Bitty 3", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await expect
-    .poll(() => page.evaluate(() => typeof window.releaseBitty))
-    .toBe("function");
-  const held = await page.evaluate(() => window.heldBitty);
+  const held = await heldBitty(page);
   expect(held).toMatch(/^data:image\/png;base64,/);
   expect(held).not.toBe(original);
   await page.getByRole("button", { name: "Save" }).click();
   // Save waits for the held Bitty rather than saving the one shown.
   await page.evaluate(() => window.releaseBitty());
-  const saved = page.getByRole("img", { name: "Saved avatar" });
-  await expect(saved).toBeVisible();
-  // Read the stored file itself, not a redraw: redraws can drift by engine.
-  const stored = await saved.evaluate(
-    (image) =>
-      new Promise((resolve, reject) => {
-        const request = new XMLHttpRequest();
-        request.open("GET", image.src);
-        request.responseType = "blob";
-        request.onerror = () => reject(new Error("Could not read the save."));
-        request.onload = () => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.readAsDataURL(request.response);
-        };
-        request.send();
-      }),
-  );
+  const stored = await storedSave(page);
   // The upload drops the PNG's metadata, so compare the decoded pixels.
   const [savedImage, heldImage, originalImage] = [stored, held, original].map(
     pngPixels,
@@ -213,4 +222,63 @@ test("saves the Bitty picked just before Save, after its encode finishes", async
     held: true,
     original: false,
   });
+});
+
+test("keeps a Bitty pinned just before the name changes, and saves it", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/agent-avatar-picker.html?bitties");
+  await page.getByRole("tab", { name: "Bitties", exact: true }).click();
+  await expect(selectedSource(page)).toHaveAttribute(
+    "src",
+    /^data:image\/png;base64,/,
+  );
+  // Bitty 3 is pinned, and the name changes before its picture lands.
+  await holdNextBitty(page);
+  await page.getByRole("button", { name: "Bitty 3", exact: true }).click();
+  const held = await heldBitty(page);
+  await page.getByRole("textbox", { name: "Name" }).fill("Nova Prime");
+  await expect(
+    page.getByRole("button", {
+      name: "Keep this avatar when the name changes",
+    }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.evaluate(() => window.releaseBitty());
+  await expect(selectedSource(page)).toHaveAttribute("src", held);
+  await page.getByRole("button", { name: "Save" }).click();
+  const [saved, pinned] = [await storedSave(page), held].map(pngPixels);
+  expect(saved.pixels.equals(pinned.pixels)).toBe(true);
+});
+
+test("insets the selected tab's pill inside the avatar type track", async ({
+  page,
+}) => {
+  await page.goto("/tests/fixtures/agent-avatar-picker.html?bitties");
+  const tabs = page.getByRole("tablist", { name: "Avatar type" });
+  for (const name of ["Gloopies", "Bitties"]) {
+    await tabs.getByRole("tab", { name, exact: true }).click();
+    await expect(tabs.getByRole("tab", { name, exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    // The pill matches its tab, the hover shape, not the padded track.
+    await expect
+      .poll(() =>
+        tabs.evaluate((list) => {
+          const tab = list
+            .querySelector('[role="tab"][aria-selected="true"]')
+            .getBoundingClientRect();
+          const pill = list
+            .querySelector(".buzz-tabs-indicator")
+            .getBoundingClientRect();
+          return [
+            pill.top - tab.top,
+            pill.bottom - tab.bottom,
+            pill.left - tab.left,
+            pill.width - tab.width,
+          ].map(Math.round);
+        }),
+      )
+      .toEqual([0, 0, 0, 0]);
+  }
 });

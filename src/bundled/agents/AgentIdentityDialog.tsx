@@ -11,6 +11,7 @@ import {
 import { uncropped } from "../../features/profiles/avatar-upload";
 import {
   AgentAvatarPicker,
+  avatarChoice,
   effectiveAvatar,
   useAvatarSources,
   type AvatarSelection,
@@ -49,9 +50,12 @@ export function AgentIdentityDialog({
   const avatarRef = useRef<{
     prepare(destination: string | undefined): Promise<string>;
   }>(null);
-  const avatar = effectiveAvatar(draft, avatarSources);
+  // A source's tab with no pick yet changes nothing: Save stays off, Escape
+  // closes and Remove avatar stays for the picture beneath.
+  const avatar = avatarChoice(effectiveAvatar(draft, avatarSources));
   const { zoom, x, y } = (avatar.kind === "image" && avatar.crop) || uncropped;
   const changed =
+    avatar.kind === "source" ||
     avatar.kind === "emoji" ||
     zoom !== 1 ||
     !!x ||
@@ -104,7 +108,9 @@ export function AgentIdentityDialog({
         return changed;
       }}
       leadingActions={
-        (avatar.kind === "emoji" || avatar.picture) && (
+        (avatar.kind === "emoji" ||
+          avatar.kind === "source" ||
+          avatar.picture) && (
           <Button
             disabled={pending || avatarBusy}
             onClick={() => {

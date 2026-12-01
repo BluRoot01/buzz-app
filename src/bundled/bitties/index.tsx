@@ -54,18 +54,13 @@ export const Bitties: AgentAvatarSource["component"] = ({
   const current = pinned ?? named;
   const [variant, setVariant] = useState(0);
   const strip = useRef<HTMLFieldSetElement>(null);
-  // The encode goes to the host at once, so a Save started before it ends
-  // waits for this Bitty; the host keeps only the newest pick.
+  // The host takes the seed at once and draws it with `image`, so `seed`
+  // already says what was picked, pin included, before the picture lands.
   const send = (next: string, pin: boolean) =>
-    choose(
-      bittyFile(next).catch(() => {
-        throw new Error("Couldn't draw this Bitty. Try another.");
-      }),
-      `${pin ? pinning : following}${next}`,
-    );
+    choose(`${pin ? pinning : following}${next}`);
   const sendRef = useRef(send);
   sendRef.current = send;
-  // An unpinned Bitty follows the name, including after a Save unlocks.
+  // An unpinned Bitty follows the name.
   useEffect(() => {
     if (disabled || pinned !== undefined) return;
     if (seed !== `${following}${named}`) sendRef.current(named, false);
@@ -147,10 +142,24 @@ export const Bitties: AgentAvatarSource["component"] = ({
   );
 };
 
+/** The Bitty a seed names, as the PNG the host shows and uploads. */
+export const bittyImage: AgentAvatarSource["image"] = async (seed) => {
+  const bare = seed.startsWith(pinning)
+    ? seed.slice(pinning.length)
+    : seed.startsWith(following)
+      ? seed.slice(following.length)
+      : "";
+  if (!bare) throw new Error("Couldn't draw this Bitty. Try another.");
+  return bittyFile(bare).catch(() => {
+    throw new Error("Couldn't draw this Bitty. Try another.");
+  });
+};
+
 export const bitties: AgentAvatarSource = {
   id: "bitties",
   title: "Bitties",
   icon: <BittyArtwork seed={iconSeed} />,
+  image: bittyImage,
   component: Bitties,
 };
 

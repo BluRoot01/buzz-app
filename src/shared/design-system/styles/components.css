@@ -1465,6 +1465,10 @@
     margin: calc(var(--space-1) * -1);
     scroll-padding-inline: var(--space-1);
   }
+  /* The pill spans its tab, the hover shape, not the list's block inset. */
+  .buzz-tabs[data-variant="segmented-icons"] .buzz-tabs-indicator {
+    inset-block: var(--space-1);
+  }
   /* They still share a wide track, as segmented tabs do, but never shrink
      below their icon: past the track's width, the list scrolls. */
   .buzz-tabs[data-variant="segmented-icons"] .buzz-tabs-tab {

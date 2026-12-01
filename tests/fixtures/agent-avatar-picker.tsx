@@ -54,13 +54,19 @@ function Fixture() {
     picture: randomAgentAvatar().url,
   }));
   const [saved, setSaved] = useState<string>();
+  const [name, setName] = useState("Nova");
   const avatarRef = useRef<{
     prepare(destination: string | undefined): Promise<string>;
   }>(null);
   return (
     <main data-buzz-ui="" className="mx-auto max-w-sm space-y-4 p-4">
+      <input
+        aria-label="Name"
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+      />
       <AgentAvatarPicker
-        name="Nova"
+        name={name}
         selection={selection}
         disabled={false}
         community={community}

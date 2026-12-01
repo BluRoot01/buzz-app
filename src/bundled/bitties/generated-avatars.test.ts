@@ -112,6 +112,25 @@ it("keeps the version-1 grammar stable", () => {
   `);
 });
 
+it("gives each shoulder shape its own silhouette", () => {
+  // Half-widths of rows 11 and 10; slim and broad are as they have always
+  // been, so only seeds with round shoulders draw differently.
+  const widths = new Map<string, string>();
+  for (let index = 0; widths.size < 3 && index < 500; index++) {
+    const art = bitty(bittySeed(`shoulders ${index}`));
+    const painted = (row: number) =>
+      (art.grid[row] as (string | null)[])
+        .slice(0, 6)
+        .filter((cell) => cell === art.traits.shirt).length;
+    widths.set(art.traits.shoulders, `${painted(11)}/${painted(10)}`);
+  }
+  expect(Object.fromEntries(widths)).toEqual({
+    slim: "4/3",
+    broad: "5/4",
+    round: "5/3",
+  });
+});
+
 it("meets every contrast and shape rule over 2,000 names", () => {
   const skins = new Set<string>(bittySkins.map(([base]) => base));
   const lowest = {

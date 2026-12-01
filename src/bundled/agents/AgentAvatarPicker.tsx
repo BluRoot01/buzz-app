@@ -5,6 +5,7 @@ import { animatedImage } from "../../features/messages/prepare-attachment";
 import { AgentAvatarBackdrop } from "./AgentAvatarBackdrop";
 import { EmojiSwap } from "./EmojiSwap";
 import {
+  Suspense,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -94,32 +95,43 @@ type BuiltInSelection =
   | { kind: "image"; picture: string; crop?: AvatarCrop };
 export type AvatarSelection =
   | BuiltInSelection
-  // A plugin's pick: a displayable `data:` preview and the validated file
-  // Save uploads, tied to the exact registration that gave it, never to an id.
-  // The host owns both once chosen; the source is never asked again. The
-  // choice it replaced returns when that registration goes, unless a Save
-  // has started: then `attempt` holds what that Save sends, and where.
+  // A plugin's pick: the seed the user chose, tied to the exact registration
+  // that gave it, never to an id, and the one call of its `image` for that
+  // seed. Preview and Save share that render's validated result, so Save
+  // uploads the picture shown. The choice it replaced returns when that
+  // registration goes, unless a Save has started: then `attempt` holds the
+  // file that Save sends.
   | {
       kind: "source";
       entry: RegisteredAgentAvatarSource;
+      /** The newest render's picture once it lands; until then, this
+       * source's last one, shown but never saved. */
       picture: string;
+      /** The newest render's file, once it lands. */
       file?: File;
       seed?: string;
+      render?: SourceRender;
       previous: BuiltInSelection;
       attempt?: AvatarAttempt;
-      /** Why the source's newest pick failed. Save refuses with it, rather
-       * than saving the avatar shown from before, until a pick lands or
-       * another avatar is chosen. Present means failed, whatever its text. */
+      /** Why the newest render failed or stalled. Save refuses with it until
+       * that render lands or another avatar is chosen. Present means failed,
+       * whatever its text. */
       failed?: { message: string };
     };
-/** One Save of a source's pick, frozen at Save start: the preview, upload,
- * retry and the agent write all use it, and only in its community. */
+/** One call of a source's `image` for one pick. Its promise never rejects:
+ * it settles with the validated picture, or with why it can't be used. */
+type SourceRender = Readonly<{
+  seed: string;
+  done: Promise<Readonly<{ picture: string; file: File }> | Error>;
+}>;
+/** What a Save of a source's pick sends, frozen when the first Save took it.
+ * It holds no destination: every Save uploads it to the community that Save
+ * captured, and no uploaded URL carries over. */
 type AvatarAttempt = Readonly<{
   entry: RegisteredAgentAvatarSource;
   file: File;
   picture: string;
   seed?: string;
-  community: string;
 }>;
 type SourceSelection = Extract<AvatarSelection, { kind: "source" }>;
 
@@ -134,6 +146,13 @@ export const effectiveAvatar = (
   sources.includes(selection.entry)
     ? selection
     : selection.previous;
+
+/** The avatar a Save would change to: a source's tab with no pick yet is
+ * still the choice beneath it. */
+export const avatarChoice = (selection: AvatarSelection): AvatarSelection =>
+  selection.kind === "source" && !selection.render && !selection.attempt
+    ? selection.previous
+    : selection;
 
 type EmojiSelection = Extract<AvatarSelection, { kind: "emoji" }>;
 
@@ -152,7 +171,7 @@ const sourceTab = (key: string) => `source:${key}`;
 // the shared avatar parser's inline cap: 512 KiB of base64 text.
 const maxPickBytes = 380 * 1024;
 const pickError = "Choose a PNG, JPEG, GIF or WebP image under 380 KiB.";
-/** How long Save waits for a source's newest pick to arrive and decode. */
+/** How long Save waits for a source's newest render to land and decode. */
 export const PICK_WAIT_MS = 8_000;
 /** A reason's own text, or `fallback` when it has none worth showing: a
  * blank `Error`, or a rejection with no `Error` at all. */
@@ -184,9 +203,8 @@ async function sourcePicture(image: unknown) {
   if (bytes.length > maxPickBytes) throw new Error(pickError);
   return { picture, file: new File([bytes], "avatar", { type }) };
 }
-const validSeed = (seed: unknown): seed is string | undefined =>
-  seed === undefined ||
-  (typeof seed === "string" && seed.length > 0 && seed.length <= 256);
+const validSeed = (seed: unknown): seed is string =>
+  typeof seed === "string" && seed.length > 0 && seed.length <= 256;
 
 // The emoji's center stays inside the frame.
 const emojiCenter = (value: number) => Math.min(0.5, Math.max(-0.5, value));
@@ -244,33 +262,28 @@ export function AgentAvatarPicker({
     sourcePicks.current.set(pick.entry, pick);
   const latest = useRef(selection);
   latest.current = selection;
-  /** Marks the source's draft with its newest pick's failure, which every
-   * Save refuses with until a pick lands or another avatar is chosen. */
-  const markFailed = (entry: RegisteredAgentAvatarSource, message: string) => {
+  /** Marks the source's draft with its newest render's failure, which every
+   * Save refuses with until that render lands or another avatar is chosen. */
+  const markFailed = (
+    entry: RegisteredAgentAvatarSource,
+    render: SourceRender | undefined,
+    message: string,
+  ) => {
     const now = latest.current;
-    if (now.kind !== "source" || now.entry !== entry) return;
+    if (now.kind !== "source" || now.entry !== entry || now.render !== render)
+      return;
     const next = { ...now, failed: { message } };
     keepPick(next);
     latest.current = next;
     onChange(next);
   };
-  // Only the newest pick may land: a new pick, a tab change or the end of
-  // Save's wait retires every pick still on its way.
-  const pickToken = useRef(0);
-  // The newest pick still on its way, which Save waits for. Its promise
-  // never rejects: it settles with the pick, or with why it can't be used.
-  const landing = useRef<
-    | {
-        entry: RegisteredAgentAvatarSource;
-        token: number;
-        done: Promise<SourceSelection | Error | undefined>;
-        /** Ends the wait at once, as when its source goes. */
-        retire(error: Error): void;
-      }
-    | undefined
+  // While Save waits on a render, a failed render is Save's error, shown
+  // once by its owner; `stop` ends the wait at once, as when its source goes.
+  const saveWait = useRef<
+    { entry: RegisteredAgentAvatarSource; stop(error: Error): void } | undefined
   >(undefined);
-  // While Save waits, a failed pick is Save's error, shown once by its owner.
-  const saveWaiting = useRef(false);
+  // A render that lands after the picker closes changes nothing.
+  const closed = useRef(false);
   const sourcesRef = useRef(sources);
   sourcesRef.current = sources;
   const live = () => (liveSources ?? (() => sourcesRef.current))();
@@ -287,13 +300,12 @@ export function AgentAvatarPicker({
     tabs?.addEventListener("focusin", note);
     return () => tabs?.removeEventListener("focusin", note);
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a pick on its way stops when its source goes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a Save waiting on a render stops when its source goes.
   useEffect(() => {
-    const waiting = landing.current;
+    const waiting = saveWait.current;
     if (!waiting || live().includes(waiting.entry)) return;
-    pickToken.current += 1;
-    landing.current = undefined;
-    waiting.retire(
+    saveWait.current = undefined;
+    waiting.stop(
       new Error("This avatar's source is off. Choose another avatar."),
     );
   }, [sources]);
@@ -389,7 +401,10 @@ export function AgentAvatarPicker({
   // unchanged avatar stays unchanged.
   const fallback = draft !== selection ? selection : undefined;
   useEffect(() => {
-    if (fallback) onChange(fallback);
+    if (!fallback) return;
+    onChange(fallback);
+    // A gone source's alert would sit under the choice that replaced it.
+    setError("");
   }, [fallback, onChange]);
   const [slots, setSlots] = useState(() =>
     agentAvatars
@@ -524,57 +539,79 @@ export function AgentAvatarPicker({
   useEffect(
     () => () => {
       pending.current?.abort();
-      // A pick that arrives after the picker closes changes nothing.
-      pickToken.current += 1;
-      landing.current = undefined;
+      closed.current = true;
       if (kept.current) URL.revokeObjectURL(kept.current.url);
     },
     [],
   );
   const shown = local?.picture === picture ? local?.url : undefined;
   const cropping = shown && !local?.fixed ? shown : undefined;
+  /** The file a Save of this pick sends: its attempt's, or, on the first
+   * Save, its render's once it lands. A render that fails, stalls or loses
+   * its source refuses Save; choosing again starts a new one. */
+  const sourceFile = async (
+    selection: SourceSelection,
+    signal: AbortSignal,
+  ) => {
+    const { entry, render } = selection;
+    if (selection.attempt) return selection.attempt.file;
+    if (!render) throw new Error(`Choose an avatar in ${entry.title}.`);
+    // A render that failed or stalled refuses at once, every time.
+    if (selection.failed !== undefined)
+      throw new Error(selection.failed.message);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await Promise.race([
+      render.done,
+      new Promise<"late">((resolve) => {
+        timer = setTimeout(() => resolve("late"), PICK_WAIT_MS);
+      }),
+      new Promise<Error>((resolve) => {
+        saveWait.current = { entry, stop: resolve };
+      }),
+    ]).finally(() => {
+      clearTimeout(timer);
+      saveWait.current = undefined;
+    });
+    signal.throwIfAborted();
+    if (outcome === "late") {
+      const message = `${entry.title} didn't finish this avatar. Choose it again, then save.`;
+      markFailed(entry, render, message);
+      throw new Error(message);
+    }
+    if (outcome instanceof Error) throw outcome;
+    const now = latest.current;
+    // The picker is locked while Save runs, so the pick shown is this one.
+    if (now.kind !== "source" || now.render !== render)
+      throw new Error("The avatar changed while saving. Save again.");
+    const attempt: AvatarAttempt = Object.freeze({
+      entry,
+      file: outcome.file,
+      picture: outcome.picture,
+      seed: render.seed,
+    });
+    const held = { ...now, ...outcome, attempt };
+    keepPick(held);
+    latest.current = held;
+    onChange(held);
+    return attempt.file;
+  };
   useImperativeHandle(avatarRef, () => ({
     async prepare(destination) {
       const image = cropImage.current;
       const request = new AbortController();
       pending.current = request;
       try {
-        // Save is for the pick last made, so a pick still on its way is
-        // waited for, briefly; one that fails or never comes refuses Save.
-        for (
-          let waiting = landing.current;
-          waiting &&
-          waiting.token === pickToken.current &&
-          live().includes(waiting.entry);
-          waiting = landing.current
-        ) {
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          saveWaiting.current = true;
-          const outcome = await Promise.race([
-            waiting.done,
-            new Promise<"late">((resolve) => {
-              timer = setTimeout(() => resolve("late"), PICK_WAIT_MS);
-            }),
-          ]).finally(() => {
-            clearTimeout(timer);
-            saveWaiting.current = false;
-          });
-          request.signal.throwIfAborted();
-          if (outcome === "late") {
-            pickToken.current += 1;
-            if (landing.current === waiting) landing.current = undefined;
-            markFailed(
-              waiting.entry,
-              `${waiting.entry.title} didn't finish this avatar. Choose it again, then save.`,
-            );
-          }
-          // Its source went while Save waited: there is no tab to choose in.
-          if (outcome instanceof Error && !live().includes(waiting.entry))
-            throw outcome;
-        }
         const selection = latest.current;
-        if (selection.kind === "source" && selection.failed !== undefined)
-          throw new Error(selection.failed.message);
+        // A source's pick uploads the file its render made, the picture
+        // shown, to this Save's community; a Save elsewhere uploads again.
+        if (selection.kind === "source") {
+          if (!selection.attempt && !selection.render)
+            throw new Error(`Choose an avatar in ${selection.entry.title}.`);
+          if (!destination)
+            throw new Error("Select a community to use this avatar.");
+          const file = await sourceFile(selection, request.signal);
+          return await uploadAvatar(file, destination, request.signal);
+        }
         // Default framing keeps the original upload.
         if (cropping)
           await image?.decode().catch(() => {
@@ -583,42 +620,10 @@ export function AgentAvatarPicker({
               throw new Error("Couldn't frame the image. Try again.");
           });
         request.signal.throwIfAborted();
-        pickToken.current += 1;
         const framed =
           cropping && image?.naturalWidth
             ? avatarCropBox(image.naturalWidth / image.naturalHeight, crop).crop
             : uncropped;
-        // Save sends the attempt made when the first Save began: the source
-        // is not called, and a retry sends the same file to the same
-        // community, or nowhere.
-        if (selection.kind === "source") {
-          if (!selection.file)
-            throw new Error(`Choose an avatar in ${selection.entry.title}.`);
-          if (selection.attempt && selection.attempt.community !== destination)
-            throw new Error(
-              "This avatar's upload started in another community. Switch back to it to try again, or choose another avatar.",
-            );
-          if (!destination)
-            throw new Error("Select a community to use this avatar.");
-          let attempt = selection.attempt;
-          if (!attempt) {
-            attempt = Object.freeze({
-              entry: selection.entry,
-              file: selection.file,
-              picture: selection.picture,
-              ...(selection.seed === undefined ? {} : { seed: selection.seed }),
-              community: destination,
-            });
-            const held = { ...selection, attempt };
-            keepPick(held);
-            onChange(held);
-          }
-          return await uploadAvatar(
-            attempt.file,
-            attempt.community,
-            request.signal,
-          );
-        }
         const paint =
           selection.kind === "emoji"
             ? () =>
@@ -707,62 +712,65 @@ export function AgentAvatarPicker({
   const locked = disabled || busy;
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
+  /** Lands a render: in this source's kept pick, and in the draft if it is
+   * still the newest pick there. An older render never replaces either. */
+  const land = (
+    entry: RegisteredAgentAvatarSource,
+    render: SourceRender,
+    outcome: Readonly<{ picture: string; file: File }> | Error,
+  ) => {
+    if (closed.current) return;
+    const settle = (pick: SourceSelection): SourceSelection => {
+      if (outcome instanceof Error)
+        return { ...pick, failed: { message: outcome.message } };
+      const { failed: _failed, ...rest } = pick;
+      return { ...rest, ...outcome };
+    };
+    const kept = sourcePicks.current.get(entry);
+    if (kept?.render === render) keepPick(settle(kept));
+    const now = latest.current;
+    if (now.kind !== "source" || now.render !== render) return;
+    const next = settle(now);
+    latest.current = next;
+    onChange(next);
+    // A Save waiting on this render shows its failure itself.
+    if (!(outcome instanceof Error)) setError("");
+    else if (saveWait.current?.entry !== entry) setError(outcome.message);
+  };
   const chooseFrom =
     (entry: RegisteredAgentAvatarSource, active: () => boolean) =>
-    (image: unknown, seed?: unknown) => {
-      // Observed at once, so a promise the host ignores never rejects
-      // unhandled.
-      const arriving = Promise.resolve(image);
-      arriving.catch(() => {});
-      if (lockedRef.current || !active()) return;
-      const token = ++pickToken.current;
+    (seed: unknown) => {
+      if (lockedRef.current || !active() || !live().includes(entry)) return;
+      const now = latest.current;
+      if (now.kind !== "source" || now.entry !== entry) return;
       if (!validSeed(seed)) {
         const message = "That avatar source gave an invalid seed.";
-        markFailed(entry, message);
+        markFailed(entry, now.render, message);
         setError(message);
         return;
       }
-      // A pick lands only if it is still the newest and its contribution is
-      // live in the registry. Save waits for it, then retires what follows.
-      const current = () =>
-        token === pickToken.current && active() && live().includes(entry);
-      let retire: (error: Error) => void = () => {};
-      const retired = new Promise<Error>((resolve) => (retire = resolve));
-      const made: Promise<SourceSelection | Error | undefined> = arriving
-        .then(sourcePicture)
-        .then(
-          ({ picture, file }) => {
-            const now = latest.current;
-            if (!current() || now.kind !== "source" || now.entry !== entry)
-              return undefined;
-            const next: SourceSelection = {
-              kind: "source",
-              entry,
-              picture,
-              file,
-              ...(seed === undefined ? {} : { seed }),
-              previous: now.previous,
-            };
-            keepPick(next);
-            // Save may read it before the next render.
-            latest.current = next;
-            setError("");
-            onChange(next);
-            return next;
-          },
-          (reason: unknown) => {
-            // A retired pick's failure is dropped; it never reaches Save.
-            if (!current()) return undefined;
-            const failed = new Error(reasonText(reason, pickError));
-            markFailed(entry, failed.message);
-            if (!saveWaiting.current) setError(failed.message);
-            return failed;
-          },
-        );
-      const done = Promise.race([made, retired]).finally(() => {
-        if (landing.current?.done === done) landing.current = undefined;
+      // One render per pick: the same seed again keeps it, unless it failed.
+      if (now.render?.seed === seed && now.failed === undefined) return;
+      const render: SourceRender = Object.freeze({
+        seed,
+        done: Promise.resolve()
+          .then(() => entry.image(seed))
+          .then(sourcePicture)
+          .catch((reason: unknown) => new Error(reasonText(reason, pickError))),
       });
-      landing.current = { entry, token, done, retire };
+      // The seed is the pick at once; its picture follows when it lands.
+      const next: SourceSelection = {
+        kind: "source",
+        entry,
+        picture: now.picture,
+        seed,
+        render,
+        previous: now.previous,
+      };
+      keepPick(next);
+      latest.current = next;
+      onChange(next);
+      void render.done.then((outcome) => land(entry, render, outcome));
     };
   const emojiPan = useAvatarPan(
     crop,
@@ -835,7 +843,8 @@ export function AgentAvatarPicker({
                 label: item.title,
                 icon: (
                   <ContributionBoundary fallback={null}>
-                    {item.icon}
+                    {/* A lazy icon waits here, not past the dialog. */}
+                    <Suspense fallback={null}>{item.icon}</Suspense>
                   </ContributionBoundary>
                 ),
                 disabled: locked,
@@ -844,7 +853,6 @@ export function AgentAvatarPicker({
             onValueChange={(next) => {
               swap.current?.();
               swap.current = undefined;
-              pickToken.current += 1;
               setAnimateBackdrop(false);
               setAnimateColor(false);
               if (next === "image") {
@@ -1083,12 +1091,16 @@ export function AgentAvatarPicker({
                   }
                 >
                   {(entry, active) => (
-                    <entry.component
-                      name={avatarSourceName(name)}
-                      seed={sourcePicks.current.get(entry)?.seed}
-                      disabled={locked}
-                      choose={chooseFrom(entry, active)}
-                    />
+                    // A lazy component loads inside its tab, not past the
+                    // dialog.
+                    <Suspense fallback={null}>
+                      <entry.component
+                        name={avatarSourceName(name)}
+                        seed={sourcePicks.current.get(entry)?.seed}
+                        disabled={locked}
+                        choose={chooseFrom(entry, active)}
+                      />
+                    </Suspense>
                   )}
                 </OwnedContribution>
               </fieldset>
@@ -1219,9 +1231,14 @@ export function AgentAvatarPicker({
       {!community && (
         <p
           className="m-0 text-body-sm text-secondary"
-          style={{ visibility: mode === "emoji" ? "visible" : "hidden" }}
+          style={{
+            visibility:
+              mode === "emoji" || mode === "source" ? "visible" : "hidden",
+          }}
         >
-          Select a community to use an emoji avatar.
+          {mode === "source"
+            ? "Select a community to use this avatar."
+            : "Select a community to use an emoji avatar."}
         </p>
       )}
     </>

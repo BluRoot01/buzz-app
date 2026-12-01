@@ -16502,6 +16502,7 @@ it("lists plugins' avatar sources in key order while each plugin is on", async (
     id: "faces",
     title: "Faces",
     icon: null,
+    image: async () => "",
     component: () => null,
   };
   const listener = vi.fn();
@@ -16530,6 +16531,8 @@ it("lists plugins' avatar sources in key order while each plugin is on", async (
     { ...source, title: "x".repeat(65) },
     { ...source, component: undefined as never },
     { ...source, component: {} as never },
+    { ...source, image: undefined as never },
+    { ...source, image: "data:image/png;base64,AA" as never },
     { ...source, id: ["faces"] as never },
   ])
     expect(() => owner("buzz.other").agents.registerAvatarSource(bad)).toThrow(

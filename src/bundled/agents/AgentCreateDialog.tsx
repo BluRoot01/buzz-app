@@ -590,13 +590,12 @@ export function AgentCreateDialog({
     }
     setPending(true);
     setError("");
-    // The avatar uploads to the community bound when Save began; the agent
-    // is written there too, or not at all. The service checks its own
-    // selection at the write, since this prop can lag behind it.
+    // One destination per Save: the avatar uploads to the community bound
+    // when Save was clicked, and the agent is written there too, or not at
+    // all. A switch stops this Save; a new one uploads again where it runs,
+    // never reusing this one's URL. The service checks its own selection at
+    // the write, since this prop can lag behind it.
     const scope = liveCommunity.current;
-    // A source's upload stays in its community, so saving again elsewhere
-    // is refused; other avatars upload again wherever Save runs.
-    const held = shownAvatar.kind === "source";
     try {
       // The pick was ready when found; it may have been signed out since.
       // A check that fails or takes too long counts as not ready.
@@ -658,11 +657,7 @@ export function AgentCreateDialog({
     } catch (reason) {
       setPending(false);
       if (settings) throw reason;
-      setError(
-        reason instanceof Error && reason.name === "CommunityChanged" && held
-          ? "The community changed while saving. Switch back to it to create the agent with this avatar, or choose another avatar."
-          : message(reason),
-      );
+      setError(message(reason));
     }
   };
   const saveSettings: AgentViewProps["save"] = (config) =>
