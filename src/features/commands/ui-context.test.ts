@@ -18,7 +18,9 @@ afterEach(async () => {
 });
 
 const flushMutations = () =>
-  new Promise<void>((resolve) => setTimeout(resolve, 0));
+  new Promise<void>((resolve) =>
+    setTimeout(() => requestAnimationFrame(() => resolve()), 0),
+  );
 
 describe("UiContextService", () => {
   it("reports modalOpen, menuOpen, suggestionOpen, and activePane", () => {

@@ -50,6 +50,7 @@ function browser(apple = true) {
         preventDefault() {
           Object.defineProperty(this, "defaultPrevented", { value: true });
         },
+        stopPropagation() {},
         ...init,
       } as KeyboardEvent;
       captureListeners.get("keydown")?.(event);

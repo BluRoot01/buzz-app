@@ -108,7 +108,7 @@ describe("host commands", () => {
   });
 
   it("drives message navigation, actions, and thread opening without exposing DOM handles", () => {
-    const { pluginCtx } = setup();
+    const { root, pluginCtx } = setup();
     const list = document.createElement("div");
     const rows = [message("m1"), message("m2"), message("m3")];
     const openedActions = vi.fn();
@@ -160,13 +160,23 @@ describe("host commands", () => {
     expect(pluginCtx.commands.run("message.openActions")).toBe(true);
     expect(openedActions).toHaveBeenCalledWith("m2");
 
-    // A plugin keymap scope that swallows all keys must not intercept
-    // message.openActions' synthetic Shift+F10.
+    // An active keymap scope that swallows all keys must still intercept normal
+    // Shift+F10, while message.openActions' synthetic Shift+F10 bypasses it.
     const swallowAll = vi.fn(() => true);
-    const popScope = pluginCtx.shortcuts.pushScope(swallowAll);
+    const popScope = root.shortcuts.pushScope(swallowAll);
+    const manualKey = new KeyboardEvent("keydown", {
+      key: "F10",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    document.activeElement?.dispatchEvent(manualKey);
+    expect(swallowAll).toHaveBeenCalledTimes(1);
+    expect(openedActions).toHaveBeenCalledTimes(1);
+
     expect(pluginCtx.commands.run("message.openActions")).toBe(true);
     expect(openedActions).toHaveBeenCalledTimes(2);
-    expect(swallowAll).not.toHaveBeenCalled();
+    expect(swallowAll).toHaveBeenCalledTimes(1);
     popScope();
 
     expect(pluginCtx.commands.run("message.openThread")).toBe(true);

@@ -66,6 +66,7 @@ export class UiContextService extends Service implements UiContext {
     current: UiContextSnapshot;
     notified: UiContextSnapshot;
     stopObserving: (() => void) | undefined;
+    scheduled: number | undefined;
   };
 
   constructor(
@@ -81,15 +82,25 @@ export class UiContextService extends Service implements UiContext {
       current: initial,
       notified: initial,
       stopObserving: undefined,
+      scheduled: undefined,
     };
     ctx.effect(() => () => {
+      this.cancelScheduled();
       this.state.stopObserving?.();
       this.state.stopObserving = undefined;
       this.listeners.clear();
     });
   }
 
+  private cancelScheduled() {
+    if (this.state.scheduled !== undefined) {
+      this.host?.cancelAnimationFrame(this.state.scheduled);
+      this.state.scheduled = undefined;
+    }
+  }
+
   private refresh = () => {
+    this.state.scheduled = undefined;
     const next = readSnapshot(this.host?.document);
     if (!sameSnapshot(this.state.current, next)) this.state.current = next;
     if (sameSnapshot(this.state.notified, next)) return;
@@ -103,16 +114,30 @@ export class UiContextService extends Service implements UiContext {
     }
   };
 
+  private scheduleRefresh = () => {
+    if (this.state.scheduled !== undefined) return;
+    if (this.host?.requestAnimationFrame) {
+      this.state.scheduled = this.host.requestAnimationFrame(this.refresh);
+    } else {
+      queueMicrotask(this.refresh);
+    }
+  };
+
   private attach() {
     if (this.state.stopObserving || !this.host) return;
     const host = this.host;
-    const stopOverlays = observeOverlays(this.refresh, host.document.body);
-    host.addEventListener("focusin", this.refresh, true);
-    host.addEventListener("focusout", this.refresh, true);
+    const stopOverlays = observeOverlays(
+      this.scheduleRefresh,
+      host.document.body,
+    );
+    const onFocusOut = () => queueMicrotask(this.scheduleRefresh);
+    host.addEventListener("focusin", this.scheduleRefresh, true);
+    host.addEventListener("focusout", onFocusOut, true);
     this.state.stopObserving = () => {
+      this.cancelScheduled();
       stopOverlays();
-      host.removeEventListener("focusin", this.refresh, true);
-      host.removeEventListener("focusout", this.refresh, true);
+      host.removeEventListener("focusin", this.scheduleRefresh, true);
+      host.removeEventListener("focusout", onFocusOut, true);
     };
   }
 

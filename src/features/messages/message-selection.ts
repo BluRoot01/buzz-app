@@ -238,8 +238,8 @@ export function moveMessageStep(direction: "next" | "prev"): boolean {
 export function selectBoundaryMessage(edge: "first" | "last"): boolean {
   const state = activeListAndRows();
   if (!state || state.rows.length === 0) return false;
-  if (edge === "last" && selectNewestMessage(state.owner)) return true;
-  const target = edge === "first" ? state.rows[0] : state.rows.at(-1);
+  if (edge === "last") return selectNewestMessage(state.owner);
+  const target = state.rows[0];
   if (!target) return false;
   selectMessage(target);
   return true;

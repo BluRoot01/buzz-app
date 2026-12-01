@@ -29,9 +29,10 @@ export type HostShortcut = NormalizedShortcut &
   Pick<HostShortcutDefinition, "whenKeyboard"> &
   Readonly<{ local: boolean }>;
 /** Keymap scope handler pushed onto `ctx.shortcuts.pushScope`. Return `true`
- * (or call `event.preventDefault()`) to consume the key before lower scopes
- * and normal shortcut dispatch run. */
-export type KeymapScopeHandler = (event: KeyboardEvent) => boolean | undefined;
+ * (or call `event.preventDefault()`) to consume the key before lower scopes,
+ * target handlers, and normal shortcut dispatch run. */
+// biome-ignore lint/suspicious/noConfusingVoidType: allows preventDefault-only handlers with void return type
+export type KeymapScopeHandler = (event: KeyboardEvent) => boolean | void;
 export type Shortcuts = {
   register(shortcut: Shortcut): void;
   /** Push a keymap scope onto the priority stack (topmost runs first, in
@@ -140,6 +141,7 @@ export class ShortcutsService extends Service implements Shortcuts {
           const handled = entry.handler(event);
           if (handled === true || event.defaultPrevented) {
             event.preventDefault();
+            event.stopPropagation();
             return;
           }
         } catch (error) {
@@ -149,6 +151,7 @@ export class ShortcutsService extends Service implements Shortcuts {
     };
     const dispatch = (event: KeyboardEvent) => {
       if (
+        hostDispatchedEvents.has(event) ||
         event.defaultPrevented ||
         event.isComposing ||
         event.keyCode === 229 ||
