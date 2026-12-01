@@ -4,6 +4,10 @@ import { hostComposerProvenance } from "./mention-draft";
 import { useComposerScope } from "./composer-overlay";
 import { useSheetReady, useSheetReveal } from "./sheet-reveal";
 import { AgentConnectionSetup } from "../agents/AgentConnectionSetup";
+import {
+  OverflowBatchContext,
+  flushOverflowChecks,
+} from "../markdown/code-blocks";
 import { TypingIndicator, useLiveConversationAgents } from "./TypingIndicator";
 import { ActivityExpansion } from "./ActivityExpansion";
 import { ActivityGroupPreview } from "./ActivityGroupPreview";
@@ -89,6 +93,7 @@ import { useKnownAgentPubkeys } from "../agents/use-known";
 import { JumpToLatestButton } from "./JumpToLatestButton";
 import { correctScrollTop } from "./scroll-correction";
 import { contentSelector } from "./useFloatingActionBar";
+import { markThreadRoot } from "./missing-thread-roots";
 
 export type ThreadPanelProps = {
   intro?: ReactNode;
@@ -106,6 +111,9 @@ export type ThreadPanelProps = {
   /** Display and compose only within this invocation's branch. */
   subthreadId?: string | undefined;
   sourceThreadId?: string | undefined;
+  /** The root the opening named for this thread, a hint only: see
+   * createThreadView's `openedRoot`. A conversation navigation names its own. */
+  threadRootId?: string | undefined;
   /** Channel workspaces retain the editor across same-thread link navigation. */
   retainThread?: boolean | undefined;
   /** The hosting tab strip owns the title, close and Escape. */
@@ -289,6 +297,16 @@ type ThreadPlace = {
 };
 const THREAD_PLACE = "thread";
 /** Reader lifetime follows the open thread; navigation owns only a reveal request. */
+/** The root an opening named: its navigation's, or else its host's. */
+function openedRoot(
+  navigation: PageNavigation | undefined,
+  threadRootId: string | undefined,
+) {
+  return navigation?.target.kind === "conversation" &&
+    navigation.target.threadRootId
+    ? navigation.target.threadRootId
+    : threadRootId;
+}
 function RetainedThreadPanel(props: ThreadPanelProps) {
   type Opening = {
     view: ThreadView;
@@ -329,6 +347,7 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
     revealSelected,
     revealRequest,
     unreadRequest,
+    threadRootId,
   } = props;
   const retryNavigation = useCallback(() => {
     retrying.current = true;
@@ -417,6 +436,7 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
             navigation.target.threadRootId !== messageId);
         const view = session.thread(channelId, messageId, {
           exact,
+          openedRoot: openedRoot(navigation, threadRootId),
           reading: true,
         });
         prior?.view.dispose();
@@ -453,6 +473,7 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
     revealSelected,
     revealRequest,
     unreadRequest,
+    threadRootId,
     attempt,
   ]);
   return (
@@ -498,6 +519,7 @@ function OwnedThreadPanel({
   messageId,
   subthreadId,
   sourceThreadId,
+  threadRootId,
   navigation,
   linkNavigation,
   onOpenLink,
@@ -537,6 +559,7 @@ function OwnedThreadPanel({
           navigation.target.threadRootId !== messageId);
       const owned = session.thread(channelId, subthreadId ?? messageId, {
         exact,
+        openedRoot: openedRoot(navigation, threadRootId),
         reading: true,
         ...(subthreadId ? { subthread: true } : {}),
       });
@@ -567,6 +590,7 @@ function OwnedThreadPanel({
     messageId,
     subthreadId,
     sourceThreadId,
+    threadRootId,
     attempt,
     navigation,
     revealSelected,
@@ -737,6 +761,14 @@ function ThreadMessages({
   const resolvedRoot = snapshot.root?.id;
   const reportRoot = useRef(onResolvedRoot);
   reportRoot.current = onResolvedRoot;
+  // The relay answering without this thread's root confirms it missing, so a
+  // channel copy of one of its replies offers its own thread instead.
+  const rootMissing = !!snapshot.missing && !snapshot.root;
+  useEffect(() => {
+    if (rootMissing) markThreadRoot(session.scope, channelId, messageId, false);
+    else if (resolvedRoot)
+      markThreadRoot(session.scope, channelId, resolvedRoot, true);
+  }, [rootMissing, resolvedRoot, session.scope, channelId, messageId]);
   // Read the current root only when sharing; paging must not invalidate every reply row.
   const getThreadRoot = useCallback(() => {
     const current = view.snapshot();
@@ -783,6 +815,9 @@ function ThreadMessages({
     new Set(),
   );
   const activityVisit = useRef<unknown[]>([]);
+  useLayoutEffect(() => {
+    flushOverflowChecks();
+  });
   useLayoutEffect(() => {
     if (!messageId || !snapshot.replies.some((row) => row.id === messageId))
       return;
@@ -2681,104 +2716,115 @@ function ThreadMessages({
             newMessageCount={newMessageCount}
             onClick={jumpToLatest}
           />
-          <MessageContextMenus>
-            <div
-              ref={rowsRef}
-              data-thread-rows=""
-              data-activity-history-scope=""
-              inert={positioning}
-            >
-              {snapshot.root && intro}
-              {snapshot.root ? (
-                <MessageRow
-                  viewer={session.viewer}
-                  extensions={extensions}
-                  session={session}
-                  scope={scope}
-                  onReply={soloConversation ? undefined : focusReply}
-                  stackNext={joinsLive && snapshot.root.id === lastMessage?.id}
-                  row={snapshot.root}
-                  representedAgents={stableActivity.agents(
-                    snapshot.root.id,
-                    rootPresentation.representedAgents.get(snapshot.root.id),
-                  )}
-                  repliedAgents={stableActivity.agents(
-                    `replied:${snapshot.root.id}`,
-                    rootReplies.repliedAgents.get(snapshot.root.id),
-                  )}
-                  recordedActivity={stableActivity.activity(
-                    snapshot.root.id,
-                    rootActivity,
-                    "history",
-                  )}
-                  profile={profiles.get(snapshot.root.authorId)}
-                  participantProfiles={profiles}
-                  agentPubkeys={agentPubkeys}
-                  media={session.media}
-                  onOpenLink={onOpenLink}
-                  canOpenLink={canOpenLink}
-                  day={false}
-                  layout="thread"
-                  retry={session.messages.retry}
-                  mediaMode="thread"
-                  {...(mediaSeek
-                    ? {
-                        mediaSeekTo: mediaSeek.seconds,
-                        mediaSeekRequest: mediaSeek.request,
-                      }
-                    : {})}
-                  {...(onOpenMediaReview
-                    ? { onOpenMediaReview: openRootMedia }
-                    : {})}
-                />
-              ) : snapshot.status !== "loading" ? (
-                targetUnavailable ? (
-                  // One notice, with its recovery beside it, when nothing loaded.
-                  <div className={styles.threadNotice}>
-                    <p role="status">This message isn’t available.</p>
-                    {!historyError && (
-                      <Button type="button" onClick={() => void view.refresh()}>
+          <OverflowBatchContext value={true}>
+            <MessageContextMenus>
+              <div
+                ref={rowsRef}
+                data-thread-rows=""
+                data-activity-history-scope=""
+                inert={positioning}
+              >
+                {snapshot.root && intro}
+                {snapshot.root ? (
+                  <MessageRow
+                    viewer={session.viewer}
+                    extensions={extensions}
+                    session={session}
+                    scope={scope}
+                    onReply={soloConversation ? undefined : focusReply}
+                    stackNext={
+                      joinsLive && snapshot.root.id === lastMessage?.id
+                    }
+                    row={snapshot.root}
+                    representedAgents={stableActivity.agents(
+                      snapshot.root.id,
+                      rootPresentation.representedAgents.get(snapshot.root.id),
+                    )}
+                    repliedAgents={stableActivity.agents(
+                      `replied:${snapshot.root.id}`,
+                      rootReplies.repliedAgents.get(snapshot.root.id),
+                    )}
+                    recordedActivity={stableActivity.activity(
+                      snapshot.root.id,
+                      rootActivity,
+                      "history",
+                    )}
+                    profile={profiles.get(snapshot.root.authorId)}
+                    participantProfiles={profiles}
+                    agentPubkeys={agentPubkeys}
+                    media={session.media}
+                    onOpenLink={onOpenLink}
+                    canOpenLink={canOpenLink}
+                    day={false}
+                    layout="thread"
+                    retry={session.messages.retry}
+                    mediaMode="thread"
+                    {...(mediaSeek
+                      ? {
+                          mediaSeekTo: mediaSeek.seconds,
+                          mediaSeekRequest: mediaSeek.request,
+                        }
+                      : {})}
+                    {...(onOpenMediaReview
+                      ? { onOpenMediaReview: openRootMedia }
+                      : {})}
+                  />
+                ) : snapshot.status !== "loading" ? (
+                  targetUnavailable ? (
+                    // One notice, with its recovery beside it, when nothing loaded.
+                    <div className={styles.threadNotice}>
+                      <p role="status">This message isn’t available.</p>
+                      {!historyError && (
+                        <Button
+                          type="button"
+                          onClick={() => void view.refresh()}
+                        >
+                          Try again
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className={styles.empty}>
+                      Original message unavailable.
+                    </p>
+                  )
+                ) : null}
+                <ol ref={listRef} className={styles.threadList}>
+                  {showOlderPageStatus && snapshot.error && (
+                    <li className={styles.threadHistoryPageStatus}>
+                      <p role="alert">{snapshot.error}</p>
+                      <Button type="button" onClick={retryThread}>
                         Try again
                       </Button>
-                    )}
-                  </div>
-                ) : (
-                  <p className={styles.empty}>Original message unavailable.</p>
-                )
-              ) : null}
-              <ol ref={listRef} className={styles.threadList}>
-                {showOlderPageStatus && snapshot.error && (
-                  <li className={styles.threadHistoryPageStatus}>
-                    <p role="alert">{snapshot.error}</p>
-                    <Button type="button" onClick={retryThread}>
-                      Try again
-                    </Button>
-                  </li>
+                    </li>
+                  )}
+                  {renderReplies(undefined)}
+                </ol>
+                {!preview && !positioning && composerRoot && (
+                  <AgentConnectionSetup
+                    key={`${channelId}:${rootId}`}
+                    session={session}
+                    channel={session.channels?.get?.(channelId)}
+                    rows={rows}
+                  />
                 )}
-                {renderReplies(undefined)}
-              </ol>
-              {!preview && !positioning && composerRoot && (
-                <AgentConnectionSetup
-                  key={`${channelId}:${rootId}`}
-                  session={session}
-                  channel={session.channels?.get?.(channelId)}
-                  rows={rows}
-                />
-              )}
-              {!positioning && rootId && (
-                <TypingIndicator
-                  audience="agents"
-                  inFlow
-                  session={session}
-                  channelId={channelId}
-                  threadRootId={rootId}
-                  previousAuthor={joinsLive ? lastMessage?.authorId : undefined}
-                  openActivity={onOpenLink}
-                  canOpenActivity={canOpenLink}
-                />
-              )}
-            </div>
-          </MessageContextMenus>
+                {!positioning && rootId && (
+                  <TypingIndicator
+                    audience="agents"
+                    inFlow
+                    session={session}
+                    channelId={channelId}
+                    threadRootId={rootId}
+                    previousAuthor={
+                      joinsLive ? lastMessage?.authorId : undefined
+                    }
+                    openActivity={onOpenLink}
+                    canOpenActivity={canOpenLink}
+                  />
+                )}
+              </div>
+            </MessageContextMenus>
+          </OverflowBatchContext>
           {requireReadyRoot &&
             snapshot.root &&
             snapshot.root.id !== messageId && (

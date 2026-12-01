@@ -370,6 +370,10 @@ export type Agent<Config = unknown> = Readonly<{
   /** A hosted agent its provider made whose setup has not finished; `finish`
    * continues it. */
   unfinished?: true;
+  /** Why its last Delete stopped after it was archived (or its community
+   * archives nothing) and its provider couldn't remove it; `removeFromBuzz`
+   * then takes it out of Buzz without its provider. */
+  strandedError?: string;
   /** Imported, but whether it is still archived in its community could not
    * be checked; `unarchive` tries again. */
   archiveUnchecked?: true;
@@ -2286,6 +2290,11 @@ export type Agents = {
   /** Deletes the agent from a community Delete cannot reach without leaving
    * it there: it may stay in that community's channels. */
   forget(agent: AgentKey): Promise<void>;
+  /** Takes a hosted agent out of Buzz without its provider, as Delete does
+   * after its provider removes it: unshared, its record deleted and its setup
+   * dropped. Refused unless a Delete here archived it and its provider
+   * couldn't remove it, so its provider may still hold it. */
+  removeFromBuzz(agent: AgentKey): Promise<void>;
   /** The owner's agents on this device that the selected community can add:
    * each in one of its other communities, by its home there. */
   joinable(): readonly Agent[];
@@ -2927,6 +2936,9 @@ export class AgentsService extends Service implements Agents {
   private unarchiving: Set<AgentKey>;
   /** Each Delete running, by pubkey, so pressing it again joins it. */
   private deleting = new Map<string, Promise<void>>();
+  /** Why each hosted agent's provider couldn't remove it after its Delete
+   * archived it, by session scope, then pubkey. */
+  private stranded = new Map<string, Map<string, string>>();
   /** The synced settings head each agent last tried to take its type from. */
   private followedType = new Map<string, string>();
   /** Agents whose type is changing here. No community attaches them
@@ -6332,6 +6344,8 @@ export class AgentsService extends Service implements Agents {
       ...(setup.config !== undefined ? { config: setup.config } : {}),
       signal,
     });
+    // Live at its provider, it no longer offers what a failed Delete did.
+    this.strand(binding.scope, pubkey);
     const { picture } = setup;
     await this.writeListing(origin, binding, {
       pubkey,
@@ -7449,19 +7463,34 @@ export class AgentsService extends Service implements Agents {
   }
 
   /** A hosted agent shown now, its provider, and its community's live session. */
-  private hosted(pubkey: string, unfinished = false) {
+  private hosted(pubkey: string) {
+    const { agent, remote, origin, binding } = this.hostedListing(pubkey);
+    if (agent.unfinished) throw new Error("Finish the agent's setup first");
+    if (!remote) throw new Error("No such agent on this device");
+    return { agent, remote, origin, binding };
+  }
+  /** A hosted agent shown now, finished or not, and its provider when its
+   * type is installed: an unfinished setup's may not be. */
+  private hostedListing(pubkey: string) {
     const agent = this.state.agents.find(
       (entry) => entry.pubkey === pubkey && entry.place === "hosted",
     );
-    if (agent?.unfinished && !unfinished)
-      throw new Error("Finish the agent's setup first");
-    const remote =
-      agent && this.types().find((entry) => entry.key === agent.type)?.remote;
     const origin = agent && originOf(agent.relay);
     const binding = agent && this.bindingOf(agent);
-    if (!agent || !remote || !origin || !binding)
+    if (!agent || !origin || !binding)
       throw new Error("No such agent on this device");
+    const remote = this.types().find(
+      (entry) => entry.key === agent.type,
+    )?.remote;
     return { agent, remote, origin, binding };
+  }
+  private strand(scope: string, pubkey: string, error?: string) {
+    const stranded = this.stranded.get(scope) ?? new Map<string, string>();
+    if (error) stranded.set(pubkey, error);
+    else if (!stranded.delete(pubkey)) return;
+    if (stranded.size) this.stranded.set(scope, stranded);
+    else this.stranded.delete(scope);
+    this.update();
   }
 
   async retype(
@@ -8230,17 +8259,22 @@ export class AgentsService extends Service implements Agents {
     )
       throw new Error("Delete it on the device that runs it");
     return this.exclusive(pubkey, async () => {
-      const { agent, remote, origin, binding } = this.hosted(pubkey, true);
+      const { agent, remote, origin, binding } = this.hostedListing(pubkey);
+      this.strand(binding.scope, pubkey);
       const { signal } = binding.controller;
-      // Only an owner proves ownership with a proof issued now. Its key is
-      // its provider's, so a profile that lacks one can't be republished.
-      const owner: OwnerConsent | undefined =
-        agent.owner === binding.viewer ? { issue: this.authorize } : undefined;
+      const owner = this.consent(agent, binding);
       // Archived before its provider removes it, which can't be undone, so
       // nothing offers it once it is gone. A retry finds it archived.
-      let archive: "archived" | "skipped";
+      let archive: "archived" | "skipped" | "unprofiled";
       try {
-        archive = await archiveAgent(binding.session, pubkey, signal, owner);
+        // An unfinished setup's provider may never have published its profile.
+        archive = await archiveAgent(
+          binding.session,
+          pubkey,
+          signal,
+          owner,
+          !!agent.unfinished,
+        );
       } catch (error) {
         console.warn(`Agent ${agent.name} was not archived`, error);
         throw new Error(
@@ -8250,37 +8284,99 @@ export class AgentsService extends Service implements Agents {
         );
       }
       try {
+        // Only an unfinished setup is listed here without its provider.
+        if (!remote) throw new Error("it isn't installed in this app");
         await remote.remove({ pubkey, community: agent.relay, signal });
       } catch (error) {
         console.warn(`Agent ${agent.name} was not removed`, error);
-        throw new Error(
+        const reason = `its provider couldn't remove it: ${message(error).replace(/\.$/, "")}.${agent.unfinished ? "" : " It may still be running."}`;
+        // A disconnect aborts it; that is no failure of its provider's.
+        const strands =
+          !signal.aborted && this.bound.get(origin)?.binding === binding;
+        const next = strands
+          ? "Delete it again, or remove it from Buzz anyway."
+          : "Delete it again.";
+        const stranded =
           archive === "archived"
-            ? `${agent.name} is archived and hidden, but its provider couldn't remove it, so it may still be running. Delete it again.`
-            : `${agent.name} wasn't deleted: its provider couldn't remove it, so it may still be running. This community advertises no archive authority, so it wasn't archived. Delete it again.`,
-        );
+            ? `${agent.name} is archived and hidden, but ${reason} ${next}`
+            : archive === "skipped"
+              ? `${agent.name} wasn't deleted: ${reason} This community advertises no archive authority, so it wasn't archived. ${next}`
+              : `${agent.name} wasn't deleted: ${reason} ${next}`;
+        if (strands) this.strand(binding.scope, pubkey, stranded);
+        throw new Error(stranded);
       }
-      // Before its record goes, so a failure leaves it listed to Delete again.
-      await unshare(binding.session, binding.viewer, pubkey, signal);
-      // An unfinished one may have published its profile before setup failed.
-      await removeRelayAgent(
-        binding.session,
-        binding.viewer,
-        pubkey,
-        signal,
-        owner,
-      );
-      this.unlist(origin, pubkey);
-      await this.writeUnfinished(
-        this.unfinished.filter((setup) => setup.pubkey !== pubkey),
-      );
-      try {
-        await handOnMainAgent(binding.session, pubkey);
-      } catch {
-        throw new Error(
-          `${agent.name} was deleted, but Buzz couldn't clear it as your Bestie. Open Bestie to choose another.`,
-        );
-      }
+      await this.dropHosted(agent, origin, binding, owner);
+      await this.handOnHosted(agent, binding);
     });
+  }
+  removeFromBuzz(key: AgentKey) {
+    const pubkey = pubkeyOf(key);
+    return this.exclusive(pubkey, async () => {
+      const { agent, origin, binding } = this.hostedListing(pubkey);
+      if (!this.stranded.get(binding.scope)?.has(pubkey))
+        throw new Error(`Delete ${agent.name} first`);
+      try {
+        await this.dropHosted(
+          agent,
+          origin,
+          binding,
+          this.consent(agent, binding),
+        );
+      } catch (error) {
+        console.warn(`Agent ${agent.name} was not removed from Buzz`, error);
+        throw new Error(
+          `${agent.name} wasn't removed from Buzz: ${message(error).replace(/\.$/, "")}. Try again.`,
+        );
+      }
+      await this.handOnHosted(agent, binding);
+    });
+  }
+  /** Only an owner proves ownership with a proof issued now. Its key is its
+   * provider's, so a profile that lacks one can't be republished. */
+  private consent(
+    agent: Pick<Agent, "owner">,
+    binding: Pick<Binding, "viewer">,
+  ): OwnerConsent | undefined {
+    return agent.owner === binding.viewer
+      ? { issue: this.authorize }
+      : undefined;
+  }
+  /** Takes a hosted agent its provider no longer holds out of its community
+   * and this device. Its record goes last, so a failure leaves it listed for
+   * Delete to be tried again. */
+  private async dropHosted(
+    agent: Agent,
+    origin: string,
+    binding: Binding,
+    owner: OwnerConsent | undefined,
+  ) {
+    const { pubkey } = agent;
+    const { signal } = binding.controller;
+    // Before its record goes, so a failure leaves it listed to Delete again.
+    await unshare(binding.session, binding.viewer, pubkey, signal);
+    // An unfinished one may have published its profile before setup failed.
+    await removeRelayAgent(
+      binding.session,
+      binding.viewer,
+      pubkey,
+      signal,
+      owner,
+      !!agent.unfinished,
+    );
+    this.unlist(origin, pubkey);
+    await this.writeUnfinished(
+      this.unfinished.filter((setup) => setup.pubkey !== pubkey),
+    );
+    this.strand(binding.scope, pubkey);
+  }
+  private async handOnHosted({ name, pubkey }: Agent, binding: Binding) {
+    try {
+      await handOnMainAgent(binding.session, pubkey);
+    } catch {
+      throw new Error(
+        `${name} was deleted, but Buzz couldn't clear it as your Bestie. Open Bestie to choose another.`,
+      );
+    }
   }
   private async exclusive<T>(pubkey: string, step: () => Promise<T>) {
     if (this.busy.has(pubkey))
@@ -8956,6 +9052,12 @@ export class AgentsService extends Service implements Agents {
       | "protectionRevision"
     >,
   ): Agent {
+    const origin = originOf(fields.relay);
+    const scope = origin && this.bound.get(origin)?.binding?.scope;
+    const strandedError =
+      fields.place === "hosted" && scope
+        ? this.stranded.get(scope)?.get(fields.pubkey)
+        : undefined;
     const prior = this.shown.get(fields.pubkey);
     if (
       prior &&
@@ -8967,11 +9069,13 @@ export class AgentsService extends Service implements Agents {
       prior.place === fields.place &&
       prior.unfinished === fields.unfinished &&
       prior.protectionRevision === fields.protectionRevision &&
-      prior.protection === fields.protection
+      prior.protection === fields.protection &&
+      prior.strandedError === strandedError
     )
       return prior;
     const agent: Agent = Object.freeze({
       ...fields,
+      ...(strandedError ? { strandedError } : {}),
       // One not run here is keyed by its pubkey alone.
       key: fields.pubkey,
       attention: EMPTY,
@@ -9703,6 +9807,7 @@ export class AgentsService extends Service implements Agents {
   private unbind(origin: string) {
     const entry = this.bound.get(origin);
     this.forgetReload(entry?.binding?.session);
+    if (entry?.binding) this.stranded.delete(entry.binding.scope);
     this.bound.delete(origin);
     this.listings.delete(origin);
     this.edits.delete(origin);
@@ -9737,6 +9842,7 @@ export class AgentsService extends Service implements Agents {
       entry.binding?.scope !== live?.scope;
     if (changed) {
       this.forgetReload(entry.binding?.session);
+      if (entry.binding) this.stranded.delete(entry.binding.scope);
       entry.binding?.stopLive();
       entry.binding?.attending?.stop();
       entry.binding?.controller.abort();

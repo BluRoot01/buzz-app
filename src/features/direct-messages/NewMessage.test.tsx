@@ -648,14 +648,20 @@ it("orders typed matches by exact name, earlier choice, relationship, then usage
   );
 });
 
-it("matches accented names the way the directory finds them", async () => {
+it("matches accented names and handles the way the directory finds them", async () => {
   const t = setup();
   const jose = { pubkey: "a".repeat(64), name: "José" };
   const joseph = { pubkey: "b".repeat(64), name: "Joseph" };
   const paros = { pubkey: "c".repeat(64), name: "ΠΑΡΟΣ" };
   const parosKostas = { pubkey: "d".repeat(64), name: "παρος Κώστας" };
+  // The relay also finds people by their profile handle.
+  const handled = {
+    pubkey: "e".repeat(64),
+    name: "J. S.",
+    username: "josesmith",
+  };
   t.directMessages.people.mockResolvedValue({
-    people: [joseph, jose, parosKostas, paros],
+    people: [joseph, jose, parosKostas, paros, handled],
     hasMore: false,
   });
   t.mount();
@@ -666,7 +672,7 @@ it("matches accented names the way the directory finds them", async () => {
       screen
         .getAllByRole("option")
         .map((row) => row.getAttribute("aria-label")),
-    ).toEqual(["José", "Joseph"]),
+    ).toEqual(["José", "Joseph", "J. S."]),
   );
   expect(
     screen.getByRole("option", { name: "José" }).querySelector("mark"),

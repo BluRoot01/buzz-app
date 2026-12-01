@@ -6,6 +6,8 @@ import type { RelaySession } from "../../features/relay/session";
 import { WorkingDocPanel, WorkingDocsPage } from "./WorkingDocsPage";
 import { DocsUiProvider } from "./ui";
 import { workingRoute } from "./working-route";
+import { DocLink } from "./DocLink";
+import styles from "../../shared/InlineReference.module.css";
 
 export const inject = [
   "pages",
@@ -55,6 +57,14 @@ export const apply: PluginModule["apply"] = (ctx) => {
       : undefined;
   }))
     ctx.agents.addTool(tool);
+  ctx.conversation.registerLink({
+    id: "doc",
+    title: "Doc links",
+    matches: (url) => !!parseDocUrl(url),
+    order: -10,
+    className: styles.link,
+    component: ({ url }) => <DocLink url={url} getWorkspace={getWorkspace} />,
+  });
   ctx.panels.register({
     id: "doc",
     addressable: true,

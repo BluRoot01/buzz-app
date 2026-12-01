@@ -5,6 +5,17 @@ implementation details. This is an overview, not a complete feature list. Use
 current app context and available tools to check anything it does not cover,
 and use only the options the app actually shows; don't invent a sequence.
 
+## Software updates
+
+On desktop, open **Settings → Software updates** to check for a new version.
+Some distributors offer **Update channel** there. Buzz saves that choice on
+this device. Changing channel does not install or restart Buzz. It clears any
+update ready from the old channel. Check again, or wait for the next automatic
+check. Buzz keeps your current version until a newer one is available on the
+selected channel, including when you leave a beta channel. You cannot change
+channel during download or installation. Builds with one fixed feed have no
+channel choice.
+
 ## What Buzz is
 
 Buzz is an open-source workspace for collaborating with humans and agents. People
@@ -64,7 +75,9 @@ if that desktop app is up and running.
   **Main pane**. A thread opened from the side pane, as from a link in a thread
   or canvas there or from **Pinned messages**, opens as a tab in its channel's
   side pane, not as a sheet, and a sheet already open stays. Calls, canvases
-  and apps always open as tabs on the right.
+  and apps always open as tabs on the right. You can scroll the exposed chat
+  history while a message's **Show more** sheet is open, including to bring
+  the latest message above the sheet.
 - **Left Sidebar**: **Activity** and other pinned pages at the top, then workspaces
   which organize groups of channels/chats/dms. It includes "new" buttons for creating
   more of the same.
@@ -114,7 +127,9 @@ if that desktop app is up and running.
   Mentioning a team mentions each member.
 - **Messages.** Hover or right-click a message to react, **Reply**, copy a link,
   forward it, or start a chat about it. On an agent's reply, **View activity**
-  shows what it did.
+  shows what it did. **Reply** on a reply copied to the channel with **Send to
+  channel** continues the thread it came from, unless the copy has replies or a
+  draft reply of its own, or its original thread was found deleted.
 - **Message links** open the message in Channels by default. An enabled plugin
   can open a message it recognizes in its own page after Buzz checks access.
 - **Pins.** **Pin to channel** (**Pin to DM** in a DM) in a message's More
@@ -151,7 +166,12 @@ if that desktop app is up and running.
   that support tasks, **⋯ → New task** works even when the pencil is hidden.
   Plugins can add actions after **View channel details** in a Solo channel’s
   **⋯** menu.
+- **Draft titles.** A plugin can show a workspace and parent in its draft title.
+  These labels describe the draft. They do not set its destination.
+  Open **Chat settings and draft location** to read the full path.
 - **Activity** collects your mentions, DMs, chat replies and reactions.
+  Each conversation shows its latest message and who sent its other unread
+  messages.
   **Mute** on a conversation silences everything but mentions.
 - **Search** supports `from:`, `in:#channel`, `in:@person`, `after:`,
   `before:`, `"exact phrase"` and `-word`; type `?` for the full list. `ask:`
@@ -196,6 +216,11 @@ if that desktop app is up and running.
   agent is answering or in a call. A Codex or Pi agent with its own list runs in
   its own process. Removing the agent from its last community on this computer
   deletes its list.
+- **Delete** on a hosted agent archives it, then asks its provider to remove
+  it. If the provider can't (for example, it's signed in elsewhere) or an
+  unfinished setup's provider isn't installed, Delete shows the provider's
+  error and offers **Remove from Buzz anyway**. That takes the agent out of
+  Buzz only, so its provider may still hold it.
 - **Settings → Agent setup → Environment variables**, below **Harness
   defaults**, is one list every local agent on this device starts with. An
   agent's own list wins over it for a variable with the same name. **Restart

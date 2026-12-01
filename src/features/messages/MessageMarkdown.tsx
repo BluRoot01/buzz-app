@@ -30,7 +30,12 @@ import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { remarkSpoilers } from "./remark-spoilers";
 import type { ConversationExtensions } from "../conversation/contracts";
-import { CodeFence, observeTableOverflow } from "../markdown/code-blocks";
+import {
+  CodeFence,
+  OverflowBatchContext,
+  observeTableOverflow,
+  observeTableOverflowBatched,
+} from "../markdown/code-blocks";
 import { InlineText } from "../conversation/InlineText";
 import type { ChannelMessage, Profile } from "../relay/contracts";
 import {
@@ -497,9 +502,15 @@ const markdownComponents: Components = {
   img: (props) => useMessageComponents().img(props),
   span: (props) => useMessageComponents().span(props),
   pre: (props) => useMessageComponents().pre(props),
-  table: ({ node: _node, ...props }) => (
-    <table ref={observeTableOverflow} {...props} />
-  ),
+  table: function MessageTable({ node: _node, ...props }) {
+    const batched = useContext(OverflowBatchContext);
+    return (
+      <table
+        ref={batched ? observeTableOverflowBatched : observeTableOverflow}
+        {...props}
+      />
+    );
+  },
 };
 
 export function MessageMarkdown({
