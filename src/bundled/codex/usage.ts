@@ -63,20 +63,20 @@ function buzzStart(prompt: string) {
   // Before agents joined several communities, every thread was its home's.
   const agent = str(context?.agent) || undefined;
   const root = str(context?.session_thread);
-  let title = "";
-  for (const { body } of sections) {
-    const event = readEventBody(body);
-    if (event) {
-      title = event.request.split("\n")[0]?.trim() ?? "";
+  // Its event's request, else an older input's bare `Request:` line.
+  let request = sections
+    .map(({ body }) => readEventBody(body)?.request)
+    .find((value) => value !== undefined);
+  if (request === undefined)
+    for (const { body } of sections) {
+      const quoted = /^Request: (".*")$/m.exec(body)?.[1];
+      if (!quoted) continue;
+      try {
+        request = str(JSON.parse(quoted));
+      } catch {}
       break;
     }
-    const request = /^Request: (".*")$/m.exec(body)?.[1];
-    if (!request) continue;
-    try {
-      title = str(JSON.parse(request)).split("\n")[0]?.trim() ?? "";
-    } catch {}
-    break;
-  }
+  const title = request?.split("\n")[0]?.trim() ?? "";
   return {
     agent,
     place: {

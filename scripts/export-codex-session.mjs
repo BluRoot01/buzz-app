@@ -30,16 +30,22 @@ const contextLabel = (role, body) =>
 // with `Request: "<json string>"`. Show that instead of context.
 function buzzRequest(value) {
   const event = value.match(
-    /^<(buzz-event|new-message-arrived-while-you-were-working)>\n(\{.*\})\n<\/\1>$/m,
+    /^<(buzz-event|new-message-arrived-while-you-were-working)>\n(\{.*\})(?:\nRequest: (".*"))?\n<\/\1>$/m,
   );
+  try {
+    if (event) {
+      if (event[3]) return JSON.parse(event[3]);
+      const parsed = JSON.parse(event[2]);
+      if (
+        typeof parsed?.kind === "number" &&
+        typeof parsed.content === "string"
+      )
+        return parsed.content;
+    }
+  } catch {}
   const match = value.match(/^Request: (".*")$/m);
   try {
-    if (match) return JSON.parse(match[1]);
-    const parsed = event && JSON.parse(event[2]);
-    return typeof parsed?.kind === "number" &&
-      typeof parsed.content === "string"
-      ? parsed.content
-      : undefined;
+    return match ? JSON.parse(match[1]) : undefined;
   } catch {
     return undefined;
   }
