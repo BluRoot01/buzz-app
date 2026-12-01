@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { focusWithKeyboard } from "../../shared/design-system/useKeyboardFocusVisibility";
 import { markHostKeyEvent } from "../shortcuts/service";
 import type { ChannelMessage } from "../relay/contracts";
@@ -169,7 +169,7 @@ export function replyTrigger(element: HTMLElement) {
  * Up at the oldest rendered row stays native so history can load, as does
  * Down at the last rendered row while newer ones are unmounted.
  */
-export function moveMessageSelection(event: KeyboardEvent<HTMLElement>) {
+export function moveMessageSelection(event: ReactKeyboardEvent<HTMLElement>) {
   if (
     event.defaultPrevented ||
     event.altKey ||
@@ -215,6 +215,16 @@ function activeListAndRows() {
   return { owner, rows, selected };
 }
 
+/** Whether stepping message selection in `direction` has a target row. */
+export function canMoveMessageStep(direction: "next" | "prev"): boolean {
+  const state = activeListAndRows();
+  if (!state || state.rows.length === 0) return false;
+  if (!state.selected) return true;
+  const index = state.rows.indexOf(state.selected.element);
+  if (index === -1) return false;
+  return !!state.rows[index + (direction === "next" ? 1 : -1)];
+}
+
 /** Step message selection forward (newer) or backward (older) in the active list. */
 export function moveMessageStep(direction: "next" | "prev"): boolean {
   const state = activeListAndRows();
@@ -231,6 +241,14 @@ export function moveMessageStep(direction: "next" | "prev"): boolean {
   const target = state.rows[index + (direction === "next" ? 1 : -1)];
   if (!target) return false;
   selectMessage(target);
+  return true;
+}
+
+/** Whether selecting the first or last (newest) message can act right now. */
+export function canSelectBoundaryMessage(edge: "first" | "last"): boolean {
+  const state = activeListAndRows();
+  if (!state || state.rows.length === 0) return false;
+  if (edge === "last") return showsNewest(state.owner);
   return true;
 }
 
@@ -286,7 +304,7 @@ export function openSelectedMessageActions(): boolean {
   const selected = selectedMessage();
   if (!selected) return false;
   const target = focusTarget(selected.element);
-  const event = new KeyboardEvent("keydown", {
+  const event = new globalThis.KeyboardEvent("keydown", {
     key: "F10",
     shiftKey: true,
     bubbles: true,

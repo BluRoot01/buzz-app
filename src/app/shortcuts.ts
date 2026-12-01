@@ -12,7 +12,9 @@ import type { Appearance } from "../shared/theme/service";
 import { statusShortcut } from "../features/user-status/status-shortcut";
 import {
   activeMessageList,
+  canMoveMessageStep,
   canOpenSelectedMessageThread,
+  canSelectBoundaryMessage,
   moveMessageStep,
   openSelectedMessageActions,
   openSelectedMessageThread,
@@ -25,7 +27,6 @@ import {
 } from "../features/messages/message-selection";
 import {
   adjacentConversation,
-  conversationRows,
   stepConversation,
 } from "../bundled/channels/conversation-rows";
 import {
@@ -281,14 +282,14 @@ function registerHostCommands(
       id: "conversation.next",
       title: "Next conversation",
       forPlugins: true,
-      when: () => conversationRows().length > 0,
+      when: () => !!adjacentConversation("next", false),
       run: () => stepConversation("next", false),
     }),
     commands.registerHost({
       id: "conversation.prev",
       title: "Previous conversation",
       forPlugins: true,
-      when: () => conversationRows().length > 0,
+      when: () => !!adjacentConversation("previous", false),
       run: () => stepConversation("previous", false),
     }),
     commands.registerHost({
@@ -340,7 +341,7 @@ function registerHostCommands(
       id: "message.focusNext",
       title: "Focus next message",
       forPlugins: true,
-      when: () => !!selectedMessage() || !!activeMessageList(),
+      when: () => canMoveMessageStep("next"),
       run: () => {
         moveMessageStep("next");
       },
@@ -349,7 +350,7 @@ function registerHostCommands(
       id: "message.focusPrev",
       title: "Focus previous message",
       forPlugins: true,
-      when: () => !!selectedMessage() || !!activeMessageList(),
+      when: () => canMoveMessageStep("prev"),
       run: () => {
         moveMessageStep("prev");
       },
@@ -358,7 +359,7 @@ function registerHostCommands(
       id: "message.focusFirst",
       title: "Focus first message",
       forPlugins: true,
-      when: () => !!selectedMessage() || !!activeMessageList(),
+      when: () => canSelectBoundaryMessage("first"),
       run: () => {
         selectBoundaryMessage("first");
       },
@@ -367,7 +368,7 @@ function registerHostCommands(
       id: "message.focusLast",
       title: "Focus last message",
       forPlugins: true,
-      when: () => !!selectedMessage() || !!activeMessageList(),
+      when: () => canSelectBoundaryMessage("last"),
       run: () => {
         selectBoundaryMessage("last");
       },
@@ -376,7 +377,7 @@ function registerHostCommands(
       id: "message.pageUp",
       title: "Page up in messages",
       forPlugins: true,
-      when: () => !!selectedMessage() || !!activeMessageList(),
+      when: () => canMoveMessageStep("prev"),
       run: () => {
         pageMessageSelection("up");
       },
@@ -385,7 +386,7 @@ function registerHostCommands(
       id: "message.pageDown",
       title: "Page down in messages",
       forPlugins: true,
-      when: () => !!selectedMessage() || !!activeMessageList(),
+      when: () => canMoveMessageStep("next"),
       run: () => {
         pageMessageSelection("down");
       },
