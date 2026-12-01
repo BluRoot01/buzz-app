@@ -16,6 +16,7 @@ import { hexToBytes } from "nostr-tools/utils";
 import { CANVAS_MAX_EVENT_BYTES } from "../features/channel-templates/canvas-limits.ts";
 import { eventsDto } from "../features/relay/events";
 import { openKey, sealKey } from "../features/tables/file";
+import type { TableWorker } from "../features/tables/run";
 import {
   effectiveEditDto,
   effectiveEditFilter,
@@ -95,6 +96,7 @@ export function nodeClient(
     root: string;
     /** Where fetched media is saved; a temporary directory by default. */
     media?: string;
+    tableWorker?: () => TableWorker;
   }>,
 ): BuzzClient {
   const secret = options.key.startsWith("nsec1")
@@ -205,6 +207,7 @@ export function nodeClient(
         );
       return relayInfoOf(await response.json());
     },
+    ...(options.tableWorker && { tableWorker: options.tableWorker }),
     tableKeys: {
       seal: async (key) => sealKey(secret, key),
       open: async (sealed) => openKey(secret, sealed),

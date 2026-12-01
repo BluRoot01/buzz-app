@@ -44,6 +44,7 @@ export type PublishOptions = Readonly<{
   managedAttachments?: readonly ManagedAttachment[];
 }>;
 export type { RelayInfo } from "../features/relay/relay-info";
+import type { TableWorker } from "../features/tables/run";
 import type { RelayInfo } from "../features/relay/relay-info";
 export type Filter = Readonly<Record<string, unknown>>;
 /** The community's description of an uploaded blob. */
@@ -164,6 +165,9 @@ export interface BuzzClient {
     seal(key: Uint8Array): Promise<string>;
     open(sealed: string): Promise<Uint8Array>;
   }>;
+  /** Starts a worker for one table call's SQL, which a deadline can stop.
+   * Without it, table SQL runs in the caller. */
+  readonly tableWorker?: () => TableWorker;
   /** The agent's owner, as its host records it. */
   readonly owner?: string | undefined;
   /** Trusted connection authorities, never inferred from query results. */

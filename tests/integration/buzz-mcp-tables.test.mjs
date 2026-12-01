@@ -17,7 +17,7 @@ import initSqlJs from "sql.js";
 
 // The built single-file MCP server opens and queries a table: SQLite must load
 // from inside the bundle, with no sql.js files beside it.
-test("the packaged MCP server reads a table's fields and rows", async (t) => {
+test("the packaged MCP server reads a table's fields and rows, and stops a runaway query", async (t) => {
   const out = mkdtempSync(join(tmpdir(), "buzz-mcp-tables-"));
   t.after(() => rmSync(out, { recursive: true, force: true }));
   const build = spawnSync(
@@ -158,5 +158,21 @@ test("the packaged MCP server reads a table's fields and rows", async (t) => {
       }),
     ),
     { rows: [{ title: "Ship the demo" }], more: false, version: head.id },
+  );
+
+  // A runaway query is stopped from outside its worker at the deadline, and
+  // the next call runs in a fresh worker.
+  const started = Date.now();
+  const runaway = await tool("table_query", {
+    table: "t1",
+    sql: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c",
+  });
+  assert.match(runaway, /ran longer than 5 seconds and was stopped/);
+  assert.ok(Date.now() - started < 8_000);
+  assert.deepEqual(
+    JSON.parse(
+      await tool("table_query", { table: "t1", sql: "SELECT id FROM goals" }),
+    ).rows,
+    [{ id: "g1" }],
   );
 });

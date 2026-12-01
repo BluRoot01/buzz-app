@@ -1,4 +1,3 @@
-import type { Database } from "sql.js";
 import {
   newTableKey,
   openTable,
@@ -12,12 +11,17 @@ import {
   digestId,
   tablesChannel,
 } from "../features/tables/channel";
-import { sqlite } from "../features/tables/sqlite";
+import {
+  MAX_ROWS,
+  settleTableJob,
+  type TableJob,
+  type TableResult,
+} from "../features/tables/engine";
+import { runTableSql } from "../features/tables/run";
 import type { BuzzClient, BuzzEvent, RelayInfo } from "./client";
 
 type Args = Record<string, unknown>;
 
-const MAX_ROWS = 200;
 const PAGE = 100;
 const MAX_TABLES = 10_000;
 /** The desktop signer refuses event content larger than this. */
@@ -104,7 +108,7 @@ export const TABLE_HANDLERS: Readonly<
         ["title", name],
         ["op", "create"],
       ],
-      sealTable(key, await build(sql)),
+      sealTable(key, (await tableSql(client, { op: "build", sql }, "")).bytes),
     );
     const relay = await client.relayInfo?.();
     for (const event of grant ? [file, grant] : [file])
@@ -170,47 +174,19 @@ export const TABLE_HANDLERS: Readonly<
   },
 
   async table_fields(client, args) {
-    return withTable(client, args, (db) => {
-      const tables = db.exec(
-        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-      );
-      const fields = (tables[0]?.values ?? []).map(([name]) => ({
-        table: String(name),
-        columns: rows(db, `PRAGMA table_info(${quote(String(name))})`).map(
-          (column) => ({
-            name: column.name,
-            type: column.type,
-            required: column.notnull === 1,
-            primaryKey: column.pk !== 0,
-          }),
-        ),
-      }));
-      return JSON.stringify(fields);
-    });
+    const { bytes } = await openTableFor(client, required(args.table, "table"));
+    const { fields } = await tableSql(client, { op: "fields", bytes }, "");
+    return JSON.stringify(fields);
   },
 
   async table_query(client, args) {
-    const sql = text(args.sql);
-    if (!sql) throw new Error("sql is required.");
-    return withTable(client, args, (db, file) => {
-      db.run("PRAGMA query_only = ON");
-      const statement = db.prepare(sql);
-      refuseAttach(statement.getSQL());
-      try {
-        if (!statement.getColumnNames().length)
-          throw new Error("table_query runs one SELECT; nothing was changed.");
-        const result = [];
-        while (result.length <= MAX_ROWS && statement.step())
-          result.push(statement.getAsObject());
-        return JSON.stringify({
-          rows: result.slice(0, MAX_ROWS),
-          more: result.length > MAX_ROWS,
-          version: file.id,
-        });
-      } finally {
-        statement.free();
-      }
-    });
+    const sql = required(args.sql, "sql");
+    const { file, bytes } = await openTableFor(
+      client,
+      required(args.table, "table"),
+    );
+    const found = await tableSql(client, { op: "query", bytes, sql }, "");
+    return JSON.stringify({ ...found, version: file.id });
   },
 
   async table_save(client, args) {
@@ -226,17 +202,11 @@ export const TABLE_HANDLERS: Readonly<
     }
     if (expected && expected !== file.id)
       return `conflict: table ${d} is at version ${file.id}, not ${expected}. Nothing was saved; read it again and retry.`;
-    const db = new (await sqlite()).Database(bytes);
-    let next: Uint8Array;
-    try {
-      next = change(db, sql);
-    } catch (error) {
-      throw new Error(
-        `The table's SQL failed, so nothing was saved: ${errorText(error)}`,
-      );
-    } finally {
-      db.close();
-    }
+    const { bytes: next } = await tableSql(
+      client,
+      { op: "change", bytes, sql },
+      ", so nothing was saved",
+    );
     const version = artifact(
       [
         ["d", d],
@@ -318,32 +288,6 @@ const keyGrant = async (
     await keys.seal(key),
   );
 
-async function withTable(
-  client: BuzzClient,
-  args: Args,
-  read: (db: Database, file: BuzzEvent) => string,
-) {
-  const d = text(args.table);
-  if (!d) throw new Error("table is required.");
-  const { file, bytes } = await openTableFor(client, d);
-  const db = new (await sqlite()).Database(bytes);
-  try {
-    return read(db, file);
-  } catch (error) {
-    throw new Error(`The table's SQL failed: ${errorText(error)}`);
-  } finally {
-    db.close();
-  }
-}
-
-function rows(db: Database, sql: string) {
-  const [result] = db.exec(sql);
-  if (!result) return [];
-  return result.values.map((values) =>
-    Object.fromEntries(result.columns.map((c, i) => [c, values[i]])),
-  );
-}
-
 function refusal(message: string) {
   const body = message.replace(/^\d{3} /, "");
   let reason = body;
@@ -362,41 +306,9 @@ function refusal(message: string) {
   );
 }
 
-/** Applies `sql` with foreign keys enforced and returns the compacted file.
- * The check after it also catches SQL that turned enforcement off. */
-function change(db: Database, sql: string) {
-  db.run("PRAGMA foreign_keys = ON");
-  runEach(db, sql);
-  if (db.exec("PRAGMA foreign_key_check").length)
-    throw new Error("A row refers to a row that does not exist.");
-  db.run("VACUUM");
-  return db.export();
-}
-
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
-/** Runs `sql` one statement at a time, as SQLite itself splits it. */
-function runEach(db: Database, sql: string) {
-  for (const statement of db.iterateStatements(sql)) {
-    try {
-      refuseAttach(statement.getSQL());
-      while (statement.step());
-    } finally {
-      statement.free();
-    }
-  }
-}
-
-/** The SQLite runtime's in-memory files outlive a call, so an attached file
- * could carry one table's rows into another call. Nothing else in this
- * build reads files, so refusing ATTACH keeps each call to its own table. */
-function refuseAttach(statement: string) {
-  if (/^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*attach\b/i.test(statement))
-    throw new Error("Tables cannot attach other databases.");
-}
-
-const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const tag = (event: BuzzEvent | undefined, name: string) =>
   event?.tags.find((t) => t[0] === name)?.[1];
 
@@ -406,17 +318,27 @@ const artifact = (tags: string[][], content: string) => ({
   tags: [["ar", "1"], ...tags],
 });
 
-async function build(sql: string) {
-  const SQL = await sqlite();
-  const db = new SQL.Database();
-  try {
-    db.run("PRAGMA page_size=512");
-    return change(db, sql);
-  } catch (error) {
-    throw new Error(`The table's SQL failed: ${errorText(error)}`);
-  } finally {
-    db.close();
-  }
+/** Runs one table call's SQL, in a worker the deadline can stop where the
+ * host has one. A failure names what the call did not do. */
+async function tableSql<J extends TableJob>(
+  client: BuzzClient,
+  job: J,
+  outcome: string,
+): Promise<TableResult<J>> {
+  if (client.tableWorker)
+    return runTableSql(client.tableWorker, job).catch((error: unknown) => {
+      throw new Error(`The table's SQL failed${outcome}: ${errorText(error)}`);
+    });
+  const reply = await settleTableJob(job);
+  if (!reply.ok)
+    throw new Error(`The table's SQL failed${outcome}: ${reply.error}`);
+  return reply.result as TableResult<J>;
+}
+
+function required(value: unknown, name: string) {
+  const found = text(value);
+  if (!found) throw new Error(`${name} is required.`);
+  return found;
 }
 
 /** An existing creation's result, when `head` is this agent's own table:

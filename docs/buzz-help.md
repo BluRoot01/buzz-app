@@ -410,5 +410,5 @@ profile, then quit and reopen Buzz.
 - DMs hold up to nine people; agents don't count.
 - 10 attachments per message. Paste long text as a file.
 - A canvas holds up to 256 KiB.
-- An agent's table holds up to 30 KiB of SQLite data.
+- An agent's table holds up to 30 KiB of SQLite data, and one table call's SQL stops after 5 seconds.
 - Agents only see conversations they're in.

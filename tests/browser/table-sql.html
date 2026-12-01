@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- The desktop webview's policy for scripts, workers and WebAssembly. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval'"
+    />
+    <title>Table SQL</title>
+  </head>
+  <body>
+    <script type="module" src="./table-sql.fixture.ts"></script>
+  </body>
+</html>

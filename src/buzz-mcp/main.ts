@@ -5,6 +5,11 @@
 // directory `path` and `files` may read (default: the working directory).
 import { fromJsonSchema, McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { isMainThread } from "node:worker_threads";
+import {
+  nodeTableWorker,
+  serveTableJobs,
+} from "../features/tables/node-worker";
 import { nodeClient, relayAuthorityLookup } from "./node";
 import { content, errorText } from "./rpc";
 import { BUZZ_HELP_PROMPT } from "./prompt";
@@ -15,72 +20,81 @@ import {
 } from "./solo-worker";
 import { callTool, TOOLS } from "./tools";
 
-const env = (name: string) => {
-  const value = process.env[name]?.trim();
-  if (!value) throw new Error(`${name} is required`);
-  return value;
-};
+// This same script runs each table call's SQL in a worker of its own.
+if (isMainThread) serve();
+else serveTableJobs();
 
-const auth = process.env.BUZZ_AUTH_TAG?.trim();
-const channel = process.env.BUZZ_CHANNEL?.trim();
-const relay = env("BUZZ_RELAY_URL");
-const relayAuthorLookup = relayAuthorityLookup(relay);
-const client = nodeClient({
-  relay,
-  key: env("BUZZ_PRIVATE_KEY"),
-  ...(auth ? { auth } : {}),
-  root: process.env.BUZZ_MCP_ROOT?.trim() || process.cwd(),
-});
-const context = channel ? { channel } : {};
+function serve() {
+  const env = (name: string) => {
+    const value = process.env[name]?.trim();
+    if (!value) throw new Error(`${name} is required`);
+    return value;
+  };
 
-serveStdio(() => {
-  const server = new McpServer(
-    { name: "buzz", version: "1" },
-    { capabilities: { tools: {} }, instructions: BUZZ_HELP_PROMPT },
-  );
-  const tools: readonly (
-    | (typeof TOOLS)[number]
-    | (typeof SOLO_WORKER_TOOLS)[number]
-  )[] = [...TOOLS, ...SOLO_WORKER_TOOLS];
-  for (const tool of tools)
-    server.registerTool(
-      tool.name,
-      {
-        title: tool.title,
-        description: tool.description,
-        inputSchema: fromJsonSchema<Record<string, unknown>>(tool.inputSchema),
-        ...("annotations" in tool ? { annotations: tool.annotations } : {}),
-      },
-      async (args) => {
-        try {
-          return {
-            content: content(
-              await (isSoloWorkerTool(tool.name)
-                ? callSoloWorkerTool(
-                    {
-                      ...client,
-                      relayAuthor: await relayAuthorLookup().catch(
-                        () => undefined,
-                      ),
-                    },
-                    tool.name,
-                    args,
-                  )
-                : callTool(
-                    { ...client, relayAuthorLookup },
-                    context,
-                    tool.name,
-                    args,
-                  )),
-            ),
-          };
-        } catch (error) {
-          return {
-            content: [{ type: "text", text: errorText(error) }],
-            isError: true,
-          };
-        }
-      },
+  const auth = process.env.BUZZ_AUTH_TAG?.trim();
+  const channel = process.env.BUZZ_CHANNEL?.trim();
+  const relay = env("BUZZ_RELAY_URL");
+  const relayAuthorLookup = relayAuthorityLookup(relay);
+  const client = nodeClient({
+    relay,
+    key: env("BUZZ_PRIVATE_KEY"),
+    ...(auth ? { auth } : {}),
+    root: process.env.BUZZ_MCP_ROOT?.trim() || process.cwd(),
+    tableWorker: nodeTableWorker(new URL(import.meta.url)),
+  });
+  const context = channel ? { channel } : {};
+
+  serveStdio(() => {
+    const server = new McpServer(
+      { name: "buzz", version: "1" },
+      { capabilities: { tools: {} }, instructions: BUZZ_HELP_PROMPT },
     );
-  return server;
-});
+    const tools: readonly (
+      | (typeof TOOLS)[number]
+      | (typeof SOLO_WORKER_TOOLS)[number]
+    )[] = [...TOOLS, ...SOLO_WORKER_TOOLS];
+    for (const tool of tools)
+      server.registerTool(
+        tool.name,
+        {
+          title: tool.title,
+          description: tool.description,
+          inputSchema: fromJsonSchema<Record<string, unknown>>(
+            tool.inputSchema,
+          ),
+          ...("annotations" in tool ? { annotations: tool.annotations } : {}),
+        },
+        async (args) => {
+          try {
+            return {
+              content: content(
+                await (isSoloWorkerTool(tool.name)
+                  ? callSoloWorkerTool(
+                      {
+                        ...client,
+                        relayAuthor: await relayAuthorLookup().catch(
+                          () => undefined,
+                        ),
+                      },
+                      tool.name,
+                      args,
+                    )
+                  : callTool(
+                      { ...client, relayAuthorLookup },
+                      context,
+                      tool.name,
+                      args,
+                    )),
+              ),
+            };
+          } catch (error) {
+            return {
+              content: [{ type: "text", text: errorText(error) }],
+              isError: true,
+            };
+          }
+        },
+      );
+    return server;
+  });
+}
