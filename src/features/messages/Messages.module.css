@@ -2353,6 +2353,12 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
     inline-size: auto;
   }
 }
+/* A reply that starts a new day leads with its day divider. Keep the divider's
+   margin inside the item, so the thread line, drawn from the item's box, has
+   no break beside it. */
+.replyBranchPanel > ol > .replyItem {
+  display: flow-root;
+}
 /* Stacked bubbles share the last one's avatar, so only that row hooks in.
    Match the row's own marker, not rows nested inside an agents disclosure. */
 .replyBranchPanel
