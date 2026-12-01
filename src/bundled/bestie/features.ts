@@ -415,26 +415,56 @@ export function withFeature(
       : `${block(feature)}\n`;
   }
   const parts = instructions.split(sections(feature));
-  return parts.length === 1 ? instructions : joined(parts);
+  return parts.length === 1 ? instructions : joined(parts, feature);
 }
 
 /** The text around the sections taken out, `parts`, joined again: each blank
  * line that set a section apart goes, and text on a marker's line keeps its
- * own line. */
-function joined(parts: readonly string[]) {
+ * own line. Where that text is a marker's words alone on the new line, and
+ * with another such line it would read as a section whose comments were
+ * taken off, it goes in backticks, so it stays the owner's words. */
+function joined(parts: readonly string[], feature: Feature) {
   const last = parts.at(-1) ?? "";
-  const kept = parts
-    .map((part, index) => {
-      let kept = part;
-      // Text on a marker's line keeps its own line.
-      if (index > 0)
-        kept = /^\s*\n/.test(kept)
-          ? kept.replace(/^\s*\n/, "")
-          : kept.replace(/^[ \t]+/, "");
-      if (index < parts.length - 1)
-        kept = kept.replace(/\r?\n\s*$/, "").replace(/[ \t]+$/, "");
-      return kept;
-    })
+  // Each part's lines, and which of them were on a marker's line.
+  const pieces = parts.map((part, index) => {
+    let kept = part;
+    // Text on a marker's line keeps its own line.
+    if (index > 0)
+      kept = /^\s*\n/.test(kept)
+        ? kept.replace(/^\s*\n/, "")
+        : kept.replace(/^[ \t]+/, "");
+    if (index < parts.length - 1)
+      kept = kept.replace(/\r?\n\s*$/, "").replace(/[ \t]+$/, "");
+    const lines = kept.split("\n");
+    const firstLine = part.split("\n")[0] ?? "";
+    const lastLine = part.split("\n").at(-1) ?? "";
+    const moved = new Set<number>();
+    if (index > 0 && firstLine.trim()) moved.add(0);
+    if (index < parts.length - 1 && lastLine.trim())
+      moved.add(lines.length - 1);
+    return { lines, moved };
+  });
+  const kind = (line: string) => {
+    const [match, other] = markers(line, feature, true);
+    if (!match || other || match[1] || match[0].endsWith("-->")) return;
+    return match[2] ? "closing" : "opening";
+  };
+  const found = pieces.flatMap(({ lines, moved }, piece) =>
+    lines.flatMap((line, at) => {
+      const which = kind(line);
+      return which ? [{ piece, at, which, moved: moved.has(at) }] : [];
+    }),
+  );
+  found.forEach(({ piece, at, which, moved }, index) => {
+    const paired =
+      which === "closing"
+        ? found.slice(0, index).some((other) => other.which === "opening")
+        : found.slice(index + 1).some((other) => other.which === "closing");
+    const lines = pieces[piece]?.lines;
+    if (moved && paired && lines) lines[at] = `\`${lines[at]?.trim()}\``;
+  });
+  const kept = pieces
+    .map(({ lines }) => lines.join("\n"))
     .filter((part) => part.trim())
     .join("\n\n");
   // A section at the end gives back the line ending that came after it.
@@ -505,7 +535,9 @@ export function restoredFeature(instructions: string, feature: Feature) {
     `${held.slice(starts[from], first.index)}${block(feature)}${held.slice(end, (starts[to] ?? 0) + (parts[to]?.length ?? 0))}`,
     ...parts.slice(to + 1),
   ];
-  return restored.length === 1 ? (restored[0] ?? "") : joined(restored);
+  return restored.length === 1
+    ? (restored[0] ?? "")
+    : joined(restored, feature);
 }
 
 /** The Interest's instructions as the feature saves them: between its

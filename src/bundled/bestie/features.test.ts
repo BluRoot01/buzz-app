@@ -136,6 +136,16 @@ it("restores an edited section only where its markers show it was", () => {
       memory,
     ),
   ).toBeUndefined();
+  // A whole copy taken out with the owner's references on its marker lines
+  // leaves them quoted, so the restored section reads as on.
+  const section = withFeature("", memory, true).trimEnd();
+  const copy = `buzz:bestie/memory v2 ${section} /buzz:bestie/memory`;
+  const damaged = section.replace("<!-- buzz", "<!--  buzz");
+  const fixed = restoredFeature(`${copy}\n\n${damaged}`, memory);
+  expect(fixed).toBe(
+    `\`buzz:bestie/memory v2\`\n\n\`/buzz:bestie/memory\`\n\n${section}`,
+  );
+  expect(featureState(fixed ?? "", memory)).toBe("on");
   const other = withFeature("", v1CheckIn, true);
   expect(
     restoredFeature(

@@ -115,8 +115,12 @@ a lesson to its card, or to `mem/hypotheses` if it is a guess. The switch is on 
 there, whatever you edit inside it or type next to its markers. Off removes
 it with your edits inside it, and keeps text you put before its opening
 marker or after its closing one. If you edit, remove or copy one of its
-markers, the row says the section was edited instead of showing a switch, so
-it never adds a second one. **Restore** puts back the original section in
+marker comments, or take the comments off both its markers, the row says the
+section was edited instead of showing a switch, so it never adds a second one.
+A marker's words alone on a line, with no comment and no other such line to
+pair with as an opening and a closing, read as your words. Text you put on a
+marker's line that Off leaves on lines of its own stays yours: where two such
+lines would pair like that, Off puts them in backticks. **Restore** puts back the original section in
 place of its two markers and what lies between them, when they still show
 where it starts and ends; otherwise fix its markers in Instructions. Off
 deletes no memory, and the agent's core memory is still in every prompt; to

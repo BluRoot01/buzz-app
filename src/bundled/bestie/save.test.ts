@@ -278,6 +278,44 @@ it("turns memory off and on again with the owner's reference on a marker's line,
   }
 });
 
+it("turns memory off with the owner's references on both marker lines, quoting them so they read as theirs, not a section", async () => {
+  const opening = "buzz:bestie/memory v2";
+  const closing = "/buzz:bestie/memory";
+  const section = withFeature("", memory, true).trimEnd();
+  const cases = [
+    // Before the opening comment and after the closing one.
+    [`${opening} ${section} ${closing}`, `\`${opening}\`\n\n\`${closing}\``],
+    // Across two whole sections with the owner's text between them.
+    [
+      `${opening} ${section}\n\nMine.\n\n${section} ${closing}`,
+      `\`${opening}\`\n\nMine.\n\n\`${closing}\``,
+    ],
+    // Only the moved one is quoted; the owner's own line stays as written.
+    [
+      `${opening} ${section}\n\nMine.\n\n${closing}`,
+      `\`${opening}\`\n\nMine.\n\n${closing}`,
+    ],
+  ] as const;
+  for (const [instructions, off] of cases) {
+    const saves: string[] = [];
+    const agents = {
+      save: vi.fn<Agents["save"]>(async (_key, change) => {
+        const config = change.config as { instructions?: string } | undefined;
+        if (config?.instructions !== undefined) saves.push(config.instructions);
+      }),
+      types: () => [],
+    };
+    expect(featureState(instructions, memory)).toBe("on");
+    await saveFeature(agents, ada({}, instructions), memory, false);
+    expect(saves).toEqual([off]);
+    expect(featureState(off, memory)).toBe("off");
+    await saveFeature(agents, ada({}, off), memory, true);
+    const on = saves[1] ?? "";
+    expect(featureState(on, memory)).toBe("on");
+    expect(withFeature(on, memory, false)).toBe(off);
+  }
+});
+
 it("refuses to turn memory on beside a section whose comments were taken off", async () => {
   const save = vi.fn<Agents["save"]>(async () => {});
   const agents = { save, types: () => [] };
