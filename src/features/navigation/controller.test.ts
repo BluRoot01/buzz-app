@@ -1127,4 +1127,41 @@ describe("an open's attempt observer", () => {
     await expect(tracked.result).resolves.toEqual({ status: "opened" });
     await expect(returned).resolves.toEqual({ status: "opened" });
   });
+
+  it("a return by its plain address to a message link's visit offers it to no page, and history still replays the link", () => {
+    const { host, navigation: nav, history } = setup();
+    const address: OpenTarget = {
+      version: 1,
+      kind: "conversation",
+      scope: {
+        viewer: "a".repeat(64),
+        communityOrigin: "https://relay.example",
+      },
+      channelId: "alpha",
+      messageId: "a".repeat(64),
+    };
+    const link: OpenTarget = { ...address, messageLink: true };
+    void nav.open(link);
+    const opener = nav.snapshot().entry;
+    void nav.open(draft);
+    host.passThrough(nav.snapshot().entry.id, () => true);
+    // This driver lands inside returnTo(), before open() returns.
+    void nav.open(address);
+    expect(nav.snapshot().attempt).toMatchObject({
+      entry: opener,
+      plain: true,
+    });
+    // Only that attempt is plain: the visit stays the link in history.
+    expect(history.snapshot().current).toBe(opener);
+    nav.back();
+    nav.forward();
+    expect(nav.snapshot().entry).toBe(opener);
+    expect(nav.snapshot().attempt.plain).toBeUndefined();
+    // The link itself, from a passing visit, is not plain.
+    void nav.open(draft);
+    host.passThrough(nav.snapshot().entry.id, () => true);
+    void nav.open(link);
+    expect(nav.snapshot().attempt.entry).toBe(opener);
+    expect(nav.snapshot().attempt.plain).toBeUndefined();
+  });
 });

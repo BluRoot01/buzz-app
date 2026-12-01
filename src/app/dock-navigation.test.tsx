@@ -848,16 +848,20 @@ it("Messages returns through history to a message link no page claimed without o
   await opened(app, place);
   expect(claim.seen).toHaveLength(offers);
   expect(window.history.length).toBe(length);
-  // History now holds the visit as that address: Back and Forward return to
-  // it without offering the link again either.
+  // Only the dock's return is plain: history still holds the link the person
+  // followed, so Forward replays it, offering it once to the page that now
+  // claims it.
   act(() => app.navigation.back());
   await waitFor(() =>
     expect(app.navigation.snapshot().entry.target).not.toMatchObject(place),
   );
   act(() => app.navigation.forward());
   await waitFor(() =>
-    expect(app.navigation.snapshot().entry.target).toEqual(place),
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { target: { kind: "page", pluginId: "test.claim" } },
+      attempt: { address: claimedLink },
+    }),
   );
-  await new Promise((done) => setTimeout(done, 50));
-  expect(claim.seen).toHaveLength(offers);
+  expect(claim.seen).toHaveLength(offers + 1);
 });

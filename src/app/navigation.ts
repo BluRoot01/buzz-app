@@ -448,6 +448,7 @@ export function useAppNavigation(
       owner.attempt.address;
     const source = inlineProjection || visitTarget;
     const link =
+      !owner.attempt.plain &&
       source.kind === "conversation" &&
       source.messageLink &&
       !source.context &&

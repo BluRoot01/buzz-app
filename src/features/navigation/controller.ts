@@ -83,6 +83,10 @@ export type OpenAttempt = Readonly<{
   sidebar?: "preserve";
   /** History traversal returned to a visit it already held; not opened again. */
   traversal?: true;
+  /** A return to a message link's visit by its plain address, as the dock
+   * reopens a link no page claimed: this attempt offers the link to no page.
+   * The visit stays a link in history, so Back and Forward replay it. */
+  plain?: true;
 }>;
 /** Whether two attempts are one open: resolving a destination's address
  * replaces the attempt object but keeps its id and signal. */
@@ -284,6 +288,7 @@ export function createNavigationController(
     traversal = false,
     sidebar?: "preserve",
     onAttempt?: AttemptObserver,
+    plain = false,
   ): Promise<OpenResult> {
     if (disposed) return Promise.resolve({ status: "cancelled" });
     ingressRetry = undefined;
@@ -303,6 +308,7 @@ export function createNavigationController(
       focus,
       ...(sidebar && { sidebar }),
       ...(traversal && { traversal }),
+      ...(plain && { plain }),
     });
     let resolve: (result: OpenResult) => void = () => {};
     const promise = new Promise<OpenResult>((settle) => {
@@ -391,9 +397,8 @@ export function createNavigationController(
     | {
         entryId: string;
         onAttempt?: AttemptObserver;
-        /** The address the return asked for, when the visit it lands on was
-         * a message link: it presents that address, not the link again. */
-        address?: OpenTarget;
+        /** The return asked for a message link's visit by its plain address. */
+        plain?: true;
       }
     | undefined;
   const unsubscribe = history.attach(() => {
@@ -464,16 +469,8 @@ export function createNavigationController(
           !opening && !!snapshot.retainedVisits?.includes(state.current.id),
           sidebar,
           onAttempt,
+          landed?.plain,
         );
-        if (landed?.address) {
-          // The visit keeps its place in history as the plain address.
-          resolving = active;
-          try {
-            history.resolve(landed.address);
-          } finally {
-            resolving = undefined;
-          }
-        }
       }
     });
   });
@@ -576,28 +573,28 @@ export function createNavigationController(
             options?.dismiss ||
             (!coversWorkspace(target) && passes(history.snapshot().current.id));
           const previous = history.snapshot().previous;
-          // Returning to a message link's visit by its plain address, as the
-          // dock reopens a link no page claimed, presents the address: the
-          // link is not offered to pages again.
-          const address =
-            previous && isMessageLink(previous.target) && !isMessageLink(target)
-              ? target
-              : undefined;
           if (
             dismiss &&
             previous &&
-            targetKey(previous.target) === targetKey(target) &&
-            history.returnTo(previous.id)
+            targetKey(previous.target) === targetKey(target)
           ) {
+            // Returning to a message link's visit by its plain address, as the
+            // dock reopens a link no page claimed, offers the link to no page.
+            const plain =
+              isMessageLink(previous.target) && !isMessageLink(target);
+            // Set before returning: a driver may land inside returnTo().
             if (openingFocus) returningFocus = openingFocus;
             if (openingSidebar) returningSidebar = openingSidebar;
-            if (openingOnAttempt || address)
+            if (openingOnAttempt || plain)
               returning = {
                 entryId: previous.id,
                 ...(openingOnAttempt && { onAttempt: openingOnAttempt }),
-                ...(address && { address }),
+                ...(plain && { plain: true as const }),
               };
-            return active.promise;
+            if (history.returnTo(previous.id)) return active.promise;
+            returningFocus = undefined;
+            returningSidebar = undefined;
+            returning = undefined;
           }
           if (options?.replace || dismiss) history.replace(target);
           else {
