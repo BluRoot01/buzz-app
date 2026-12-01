@@ -1980,6 +1980,11 @@ export class GooseRuntime {
         conversation &&
         !entry.forwarding.has(conversation) &&
         entry.sessions.current(conversation);
+      const turn =
+        current &&
+        (() => {
+          if (!current()) throw new Error("The Goose turn has ended");
+        });
       const signal = AbortSignal.any([
         entry.lifetime.signal,
         workSignal ?? AbortSignal.abort(new Error("The turn has ended")),
@@ -1989,11 +1994,9 @@ export class GooseRuntime {
         appClient(handle, {
           signal,
           callSignal: signal,
-          ...(current && {
-            check: () => {
-              if (!current()) throw new Error("The Goose turn has ended");
-            },
-          }),
+          // Operation-backed tools need a native call. A forwarded turn's
+          // session runs outside `sessions`, so it gets neither.
+          ...(turn && { check: turn, nativeCall: turn }),
           // Each message it posts carries its session's context size.
           contextTokens: () => contextTokens,
           // Its pre-tool check reviews every call, Buzz's extension included.
