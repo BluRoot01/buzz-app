@@ -1954,6 +1954,22 @@ it("keeps Restore for version 3 whose steps name a newer version in a sentence",
   expect(screen.queryByText(/set by a newer Buzz/i)).toBeNull();
 });
 
+it("reads a newer version named on version 3's closing line as current", () => {
+  const { relay } = community(ada.pubkey);
+  const { agents } = host();
+  const Tab = bestieTab(relay, agents, navigation, settingsCards).component;
+  render(
+    <Tab
+      agent={dreaming(`${interestText(dream)} buzz:bestie/dream.nightly v4`)}
+    />,
+  );
+  expect(
+    screen.getByText(`Dreaming is version ${dream.version}`),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+  expect(screen.queryByText(/set by a newer Buzz/i)).toBeNull();
+});
+
 it("offers nothing to do to a Dreaming a newer Buzz set, not even Undo", async () => {
   const user = userEvent.setup();
   const { relay } = community(ada.pubkey);

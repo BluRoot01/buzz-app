@@ -13,6 +13,7 @@ import {
   shippedSteps,
   updatedInterest,
   withoutMarkers,
+  withWordsKept,
 } from "./features";
 import type { FeatureAgents } from "./save";
 
@@ -290,11 +291,16 @@ export function adoptPlan(text: string, feature: Feature) {
   return { closest, parts };
 }
 
-/** The latest version, with the additions in `keep` above or below it. */
+/** The latest version, with the additions in `keep` above or below it.
+ * Words that sat on a marker's line go back on the line next to them, so
+ * that alone they don't read as a marker. */
 export function adopted(feature: Feature, keep: readonly AdoptPart[]) {
   const above = keep.filter((part) => part.above).map(({ text }) => text);
   const below = keep.filter((part) => !part.above).map(({ text }) => text);
-  return [...above, interestText(feature), ...below].join("\n\n");
+  return withWordsKept(
+    [...above, interestText(feature), ...below].join("\n\n"),
+    feature,
+  );
 }
 
 export const bytes = (text: string) => new TextEncoder().encode(text).length;

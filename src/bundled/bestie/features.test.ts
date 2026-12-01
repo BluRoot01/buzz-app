@@ -145,6 +145,24 @@ it("restores an edited section only where its markers show it was", () => {
   ).toBeUndefined();
 });
 
+it("judges what is left of a marker on its line as the owner wrote it", () => {
+  const on = withFeature("Be brief.", memory, true);
+  // Next to a whole section's marker, the name is the owner's words.
+  expect(featureState(`${on} buzz:bestie/memory`, memory)).toBe("on");
+  expect(featureState(`buzz:bestie/memory ${on}`, memory)).toBe("on");
+  expect(featureState(`${on}\nbuzz:bestie/memory`, memory)).toBe("edited");
+  // Restore puts them back beside the text, not alone on a line.
+  const edited = on
+    .replace(CLOSE, "<!-- /buzz:bestie/memory--> Also French.")
+    .replace("Be brief.", "Mine.");
+  const restored =
+    restoredFeature(`${edited}\n\n${on} buzz:bestie/memory`, memory) ?? "";
+  expect(restored).toBe(
+    `${on.replace("Be brief.", "Mine.")} Also French.\n\nBe brief. buzz:bestie/memory`,
+  );
+  expect(featureState(restored, memory)).toBe("on");
+});
+
 it("leaves the owner's text when it removes every section", () => {
   const on = withFeature("Be brief.", memory, true);
   const twice = `${on}\n${OPEN}\ncopy\n${CLOSE}\n\n    indented code`;

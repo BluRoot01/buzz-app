@@ -636,6 +636,68 @@ it("keeps a sentence naming a newer version beside the steps whole", async () =>
   });
 });
 
+it("reads a newer version named on a marker's line as the owner's words, and keeps them there", async () => {
+  const words = "buzz:bestie/dream.nightly v4";
+  // After version 3's closing marker, or before its opening, on its line.
+  const after = `${v3} ${words}`;
+  expect(interestState(after, dream)).toEqual({
+    state: "current",
+    version: 3,
+  });
+  expect(interestState(`${words} ${v3}`, dream)).toEqual({
+    state: "current",
+    version: 3,
+  });
+  // On its own line below, it is what is left of a marker.
+  expect(interestState(`${v3}\n${words}`, dream)).toEqual({
+    state: "ahead",
+    version: 4,
+  });
+  // Update keeps it on the closing line, and Undo is still there.
+  const old = `${marked(2, v2)} ${words}`;
+  const here = attentionHere(old);
+  const receipts = receiptsHere();
+  const apply = (op: Parameters<typeof applyInterest>[3]) =>
+    applyInterest(here.agents, here.agent(), dream, op, receipts);
+  const update = await apply({ action: "update" });
+  expect(here.live()).toBe(after);
+  expect(undoable(receipts, dream)?.id).toBe(update.id);
+  await apply({ action: "undo", receipt: update });
+  expect(here.live()).toBe(old);
+  // Adopt keeps the words beside the line they were on, not alone, so
+  // what it saves is version 3 and its Undo works.
+  const mine = `${marked(2, `${v2}\nMine.`)} ${words}`;
+  expect(interestState(mine, dream)).toEqual({
+    state: "customized-old",
+    version: 2,
+  });
+  const { parts } = adoptPlan(mine, dream);
+  const additions = parts.filter(({ kind }) => kind === "addition");
+  expect(additions).toEqual([
+    { kind: "addition", text: `Mine.\n${words}`, above: false },
+  ]);
+  here.agentWrites(mine);
+  const adopt = await apply({
+    action: "adopt",
+    text: adopted(dream, additions),
+  });
+  expect(here.live()).toBe(`${v3}\n\nMine. ${words}`);
+  expect(interestState(here.live(), dream)).toEqual({
+    state: "current",
+    version: 3,
+  });
+  expect(undoable(receipts, dream)?.id).toBe(adopt.id);
+  await apply({ action: "undo", receipt: adopt });
+  expect(here.live()).toBe(mine);
+  // Alone in what Adopt keeps, the words go back on the marker's line.
+  expect(
+    adopted(dream, [{ kind: "addition", text: words, above: false }]),
+  ).toBe(after);
+  expect(adopted(dream, [{ kind: "addition", text: words, above: true }])).toBe(
+    `${words} ${v3}`,
+  );
+});
+
 it("saves again with Restore previous text, whose Undo puts back the text from before it", async () => {
   const here = attentionHere(marked(2, v2));
   const receipts = receiptsHere();

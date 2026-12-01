@@ -242,6 +242,41 @@ function markers(text: string, feature: Feature) {
   });
 }
 
+/** `text` with each line that reads as what is left of a marker of the
+ * feature, though it has no `<!--` or `-->`, put back on the line before it,
+ * or after it when it comes first. Such a line can only be the owner's words
+ * from a marker's line, which a marker taken out left alone. */
+export function withWordsKept(text: string, feature: Feature) {
+  const lines = text.split("\n");
+  const alone = (line: string) =>
+    markers(line, feature).some(
+      ([whole, opening]) => !opening && !whole.endsWith("-->"),
+    );
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] ?? "";
+    if (!alone(line)) continue;
+    const near = (step: number) => {
+      let at = index + step;
+      while (at >= 0 && at < lines.length && !lines[at]?.trim()) at += step;
+      return at >= 0 && at < lines.length ? at : -1;
+    };
+    const before = near(-1);
+    const after = before === -1 ? near(1) : -1;
+    if (before !== -1) {
+      lines.splice(
+        before,
+        index - before + 1,
+        `${lines[before]} ${line.trim()}`,
+      );
+      index = before;
+    } else if (after !== -1) {
+      lines.splice(index, after - index + 1, `${line.trim()} ${lines[after]}`);
+      index--;
+    }
+  }
+  return lines.join("\n");
+}
+
 /** Takes each match out of `text` with the spaces around it, leaving one
  * space where it was between two words, so they stay apart. */
 function cut(text: string, matches: readonly RegExpMatchArray[]) {
@@ -281,6 +316,11 @@ function newestMarker(text: string, feature: Feature) {
   );
 }
 
+/** Stands in for each whole section while the markers left around them are
+ * found, so a fragment is judged on its line as the owner wrote it: next to
+ * a section's marker it is the owner's words, not a marker alone. */
+const HOLE = "\u0000";
+
 /** Whether `instructions` hold the feature's section: `on` for one or more
  * whole sections, `edited` when a marker of it was changed, removed or added
  * by hand, so where it starts or ends is the owner's to say. */
@@ -288,9 +328,9 @@ export function featureState(
   instructions: string,
   feature: Feature,
 ): "on" | "off" | "edited" {
-  const rest = instructions.replace(sections(feature), "");
-  if (markers(rest, feature).length > 0) return "edited";
-  return rest === instructions ? "off" : "on";
+  const parts = instructions.split(sections(feature));
+  if (markers(parts.join(HOLE), feature).length > 0) return "edited";
+  return parts.length === 1 ? "off" : "on";
 }
 
 /** Whether `instructions` hold the feature's section, whole. */
@@ -325,7 +365,13 @@ export function withFeature(
       : `${block(feature)}\n`;
   }
   const parts = instructions.split(sections(feature));
-  if (parts.length === 1) return instructions;
+  return parts.length === 1 ? instructions : joined(parts);
+}
+
+/** The text around the sections taken out, `parts`, joined again: each blank
+ * line that set a section apart goes, and text on a marker's line keeps its
+ * own line. */
+function joined(parts: readonly string[]) {
   const last = parts.at(-1) ?? "";
   const kept = parts
     .map((part, index) => {
@@ -378,8 +424,9 @@ export function upgradedFeature(instructions: string, feature: Feature) {
  * closing, with no other Bestie section's marker between them. Only the
  * markers and what lies between them are replaced. */
 export function restoredFeature(instructions: string, feature: Feature) {
-  const rest = withFeature(instructions, feature, false);
-  const found = markers(rest, feature);
+  const parts = instructions.split(sections(feature));
+  const held = parts.join(HOLE);
+  const found = markers(held, feature);
   const [first, last] = found;
   if (
     found.length !== 2 ||
@@ -387,13 +434,32 @@ export function restoredFeature(instructions: string, feature: Feature) {
     first[2] ||
     !last?.[1] ||
     !last[2] ||
-    rest
+    held
       .slice(first.index + first[0].length, last.index)
       .includes("buzz:bestie/")
   )
     return undefined;
   const end = last.index + last[0].length;
-  return `${rest.slice(0, first.index)}${block(feature)}${rest.slice(end)}`;
+  // Where each part starts in `held`, one HOLE after the part before it.
+  const starts: number[] = [];
+  parts.reduce((start, part) => {
+    starts.push(start);
+    return start + part.length + HOLE.length;
+  }, 0);
+  const partAt = (index: number) =>
+    starts.filter((start) => start <= index).length - 1;
+  const from = partAt(first.index);
+  const to = partAt(end - 1);
+  const restored = [
+    ...parts.slice(0, from),
+    `${held.slice(starts[from], first.index)}${block(feature)}${held.slice(end, (starts[to] ?? 0) + (parts[to]?.length ?? 0))}`,
+    ...parts.slice(to + 1),
+  ];
+  // Words on a whole copy's marker line, which kept their own line, go
+  // back beside the text before them.
+  return restored.length === 1
+    ? (restored[0] ?? "")
+    : withWordsKept(joined(restored), feature);
 }
 
 /** The Interest's instructions as the feature saves them: between its
