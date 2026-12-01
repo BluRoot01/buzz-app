@@ -11,6 +11,8 @@ import {
   channelState,
   digestId,
   findTablesChannel,
+  inspectTablesChannels,
+  ownTablesChannel,
   type ReadEvents,
   type TablesChannels,
   tablesChannels,
@@ -126,8 +128,8 @@ export const TABLE_HANDLERS: Readonly<
     };
     // Everything is checked against the channel it should land in before
     // any channel is made.
-    const planned = await prepare(await plannedChannel(client, me, channels));
-    const h = await claimTablesChannel(client, me, channels);
+    const planned = await prepare(await plannedChannel(client, channels));
+    const h = await claimTablesChannel(client, channels);
     const { file, grant } = h === planned.h ? planned : await prepare(h);
     // The key first: a file is only published once this agent can open it,
     // so an interruption never leaves a table nobody can read.
@@ -383,19 +385,14 @@ const channelsOf = (client: BuzzClient, keys: TableKeys) =>
   tablesChannels(client.pubkey, () => keys.channelSeed());
 
 /** The channel a new table should land in, read without making any: the
- * agent's own channel, else its usual one while nobody has it, else its
- * fallback. */
-async function plannedChannel(
-  client: BuzzClient,
-  me: string,
-  channels: TablesChannels,
-) {
-  const read = reader(client);
+ * agent's own channel, else its fallback when its usual one is shown to be
+ * someone else's, else its usual one. */
+async function plannedChannel(client: BuzzClient, channels: TablesChannels) {
+  const inspection = await inspectTablesChannels(reader(client), channels);
+  const { usual, fallback } = inspection;
   return (
-    (await findTablesChannel(read, me, channels)) ??
-    ((await channelState(read, channels.usual)).exists
-      ? await channels.fallback()
-      : channels.usual)
+    ownTablesChannel(inspection, client.pubkey) ??
+    (usual.state.exists && usual.state.rosterKnown ? fallback.h : usual.h)
   );
 }
 
@@ -405,20 +402,22 @@ async function plannedChannel(
  * as taken. Anything less certain fails, so a retry decides again. */
 async function claimTablesChannel(
   client: BuzzClient,
-  me: string,
   channels: TablesChannels,
 ) {
-  const read = reader(client);
-  const found = await findTablesChannel(read, me, channels);
-  if (found) return found;
-  if (
-    !(await channelState(read, channels.usual)).exists &&
-    (await createTablesChannel(client, channels.usual, me)) === "ours"
-  )
-    return channels.usual;
-  const fallback = await channels.fallback();
-  if ((await createTablesChannel(client, fallback, me)) === "ours")
-    return fallback;
+  const me = client.pubkey;
+  const inspection = await inspectTablesChannels(reader(client), channels);
+  const own = ownTablesChannel(inspection, me);
+  if (own) return own;
+  const { usual, fallback } = inspection;
+  // A readable roster without the agent shows the usual channel is someone
+  // else's. Otherwise, as it may be another session's channel whose roster
+  // is not out yet, trying to make it decides.
+  const usualTaken =
+    (usual.state.exists && usual.state.rosterKnown) ||
+    (await createTablesChannel(client, usual.h, me)) === "taken";
+  if (!usualTaken) return usual.h;
+  if ((await createTablesChannel(client, fallback.h, me)) === "ours")
+    return fallback.h;
   throw new Error(
     "Both of your tables channels belong to someone else. No table data was published.",
   );
@@ -456,7 +455,8 @@ async function createTablesChannel(
     if (!channelProblem(state, me)) return "ours";
     if (state.rosterKnown && state.members.length) return "taken";
   }
-  if (refusal.includes("duplicate:") && !state?.exists) return "taken";
+  // The relay refuses a create for an id that is in use or was ever used.
+  if (refusal.includes("duplicate:")) return "taken";
   throw new Error(
     `Your tables channel ${h} could not be confirmed (${refusal || "no members yet"}). No table data was published; try again.`,
   );

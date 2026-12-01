@@ -558,13 +558,62 @@ it("a refused deletion keeps the tables and a retry deletes them", async () => {
   expect(h in fixture.channels).toBe(false);
 });
 
-it("leaves the tables and fails Delete when it cannot read who owns them", async () => {
+it("keeps a tables channel whose members it cannot read, which is not its own", async () => {
   const { fixture, h, retire } = await tables(
     { [agent.pubkey]: "owner" },
     true,
     false,
   );
-  await expect(retire()).rejects.toThrow("could not be read");
+  expect(await retire()).toBe("kept");
   expect(fixture.published).toEqual([]);
   expect(h in fixture.channels).toBe(true);
+});
+
+it("deletes its fallback when its usual channel is someone else's it cannot read", async () => {
+  const usual = await tablesChannel(agent.pubkey);
+  const fallback = await fallbackTablesChannel(SEED);
+  const { fixture, instance } = setup(viewer, { [fallback]: [agent.pubkey] });
+  const read = async (filters: readonly Readonly<Record<string, unknown>>[]) =>
+    filters.flatMap((filter) => {
+      const h = (filter["#d"] as string[])[0];
+      const kind = (filter.kinds as number[])[0] ?? 0;
+      // The usual channel shows only that it exists.
+      if (h === usual)
+        return kind === 39000
+          ? [
+              signed(relay, {
+                kind,
+                content: "",
+                tags: [["d", h], ["private"]],
+              }),
+            ]
+          : [];
+      if (h !== fallback || !(h in fixture.channels)) return [];
+      return [
+        signed(relay, {
+          kind,
+          content: "",
+          tags:
+            kind === 39000
+              ? [["d", h], ["private"]]
+              : [
+                  ["d", h],
+                  ["p", agent.pubkey, "", "owner"],
+                ],
+        }),
+      ];
+    });
+  expect(
+    await deleteAgentTables(
+      instance.session,
+      read,
+      agent.pubkey,
+      async () => SEED,
+      new AbortController().signal,
+    ),
+  ).toBe("deleted");
+  expect(fixture.published.map((event) => event.tags)).toEqual([
+    [["h", fallback], expect.anything()],
+  ]);
+  expect(fallback in fixture.channels).toBe(false);
 });

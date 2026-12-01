@@ -1,6 +1,6 @@
 import {
-  channelProblem,
-  channelState,
+  inspectTablesChannels,
+  ownTablesChannel,
   type ReadEvents,
   tablesChannels,
 } from "../tables/channel";
@@ -205,32 +205,28 @@ export async function deleteAgentTables(
   seed: () => Promise<string>,
   signal: AbortSignal,
 ): Promise<"deleted" | "kept" | "none"> {
-  const channels = await tablesChannels(pubkey, seed);
-  const outcomes = [];
-  // Its usual channel and its fallback, each deleted only when it is the
-  // agent's alone.
-  for (const h of [channels.usual, await channels.fallback()])
-    outcomes.push(await deleteTablesChannel(session, read, pubkey, h, signal));
-  return outcomes.includes("deleted")
-    ? "deleted"
-    : outcomes.includes("kept")
-      ? "kept"
-      : "none";
+  const inspection = await inspectTablesChannels(
+    read,
+    await tablesChannels(pubkey, seed),
+  );
+  signal.throwIfAborted();
+  const own = ownTablesChannel(inspection, pubkey);
+  // Only the one that is the agent's alone is deleted; any other, shared,
+  // someone else's or unreadable to it, keeps its data.
+  if (own) {
+    await deleteTablesChannel(session, own, signal);
+    return "deleted";
+  }
+  return inspection.usual.state.exists || inspection.fallback.state.exists
+    ? "kept"
+    : "none";
 }
 
 async function deleteTablesChannel(
   session: Pick<RelaySession, "outbox">,
-  read: ReadEvents,
-  pubkey: string,
   h: string,
   signal: AbortSignal,
-): Promise<"deleted" | "kept" | "none"> {
-  const state = await channelState(read, h);
-  signal.throwIfAborted();
-  if (!state.exists) return "none";
-  if (!state.rosterKnown)
-    throw new Error("Its tables channel's members could not be read.");
-  if (channelProblem(state, pubkey)) return "kept";
+) {
   const outbox = session.outbox;
   if (!outbox?.supports(9008))
     throw new Error("This community cannot delete the agent's tables.");
@@ -258,7 +254,6 @@ async function deleteTablesChannel(
     "The agent's tables were not deleted. Retry.",
   );
   await outbox.dismiss(id);
-  return "deleted";
 }
 
 /** Base Buzz `removeAgentFromAllChannels` over the relay's rosters for this

@@ -90,36 +90,44 @@ export const tablesChannels = async (
   fallback: async () => fallbackTablesChannel(await seed()),
 });
 
-/** Where an agent's tables are now: its usual channel when that is its own,
- * else its fallback when that is. `undefined` when neither is yet; a channel
- * whose roster cannot be read stops the search, as it settles nothing. */
+/** Both of an agent's tables channels as it reads them now. The agent
+ * reads as itself, and a member always reads its channel's roster, so one
+ * whose roster it cannot read is not its own. */
+export async function inspectTablesChannels(
+  read: ReadEvents,
+  channels: TablesChannels,
+) {
+  const fallback = await channels.fallback();
+  const [usualState, fallbackState] = await Promise.all([
+    channelState(read, channels.usual),
+    channelState(read, fallback),
+  ]);
+  return {
+    usual: { h: channels.usual, state: usualState },
+    fallback: { h: fallback, state: fallbackState },
+  };
+}
+
+export type TablesInspection = Awaited<
+  ReturnType<typeof inspectTablesChannels>
+>;
+
+/** Which of the two is the agent's own, if either: private, with the agent
+ * as its only member and owner. */
+export function ownTablesChannel(
+  { usual, fallback }: TablesInspection,
+  agent: string,
+) {
+  if (!channelProblem(usual.state, agent)) return usual.h;
+  if (!channelProblem(fallback.state, agent)) return fallback.h;
+  return undefined;
+}
+
+/** Where an agent's tables are now, or `undefined` before it has any. */
 export async function findTablesChannel(
   read: ReadEvents,
   agent: string,
   channels: TablesChannels,
 ) {
-  for (const h of [channels.usual, await channels.fallback()]) {
-    const state = await settledState(read, h);
-    if (state.exists && !state.rosterKnown)
-      throw new Error(
-        `Your tables channel ${h}'s members could not be read. Try again.`,
-      );
-    if (!channelProblem(state, agent)) return h;
-  }
-  return undefined;
-}
-
-/** The channel's state once its roster is readable: a channel another
- * session is creating publishes its metadata before its roster. */
-export async function settledState(read: ReadEvents, h: string) {
-  let state = await channelState(read, h);
-  for (
-    let attempt = 0;
-    attempt < 9 && state.exists && !state.rosterKnown;
-    attempt++
-  ) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    state = await channelState(read, h);
-  }
-  return state;
+  return ownTablesChannel(await inspectTablesChannels(read, channels), agent);
 }

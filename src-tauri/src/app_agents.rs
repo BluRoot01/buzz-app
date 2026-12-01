@@ -1648,16 +1648,26 @@ async fn post(
             reason(status, &body)
         ));
     }
+    receipt(&event_id, &body)?;
+    Ok(signed)
+}
+
+/// The relay's answer for `event_id`: accepted, refused with its reason, or,
+/// when it names another event or says neither, unconfirmed.
+fn receipt(event_id: &str, body: &[u8]) -> Result<(), String> {
     let receipt: Value =
         serde_json::from_slice(&body[..body.len().min(16 * 1024)]).unwrap_or(Value::Null);
-    if receipt.get("accepted").and_then(Value::as_bool) != Some(true)
-        || receipt.get("event_id").and_then(Value::as_str) != Some(event_id.as_str())
-    {
-        return Err(format!(
+    let answered = receipt.get("event_id").and_then(Value::as_str) == Some(event_id);
+    match receipt.get("accepted").and_then(Value::as_bool) {
+        Some(true) if answered => Ok(()),
+        Some(false) if answered => Err(format!(
+            "The community refused the agent event: {}",
+            reason(reqwest::StatusCode::OK, body)
+        )),
+        _ => Err(format!(
             "Agent event {event_id} unconfirmed; it may or may not have been accepted"
-        ));
+        )),
     }
-    Ok(signed)
 }
 
 #[cfg(test)]
@@ -1776,6 +1786,29 @@ mod tests {
             second.join().unwrap().unwrap();
         });
         assert_eq!(shown.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_refusal_in_an_ok_receipt_keeps_the_relays_reason() {
+        let id = "a".repeat(64);
+        let answer = |accepted: bool, message: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "event_id": id, "accepted": accepted, "message": message
+            }))
+            .unwrap()
+        };
+        assert_eq!(receipt(&id, &answer(true, "")), Ok(()));
+        assert_eq!(
+            receipt(&id, &answer(false, "duplicate: channel already exists")),
+            Err("The community refused the agent event: duplicate: channel already exists".into())
+        );
+        assert_eq!(
+            receipt(&"b".repeat(64), &answer(false, "blocked")),
+            Err(format!(
+                "Agent event {} unconfirmed; it may or may not have been accepted",
+                "b".repeat(64)
+            ))
+        );
     }
 
     #[test]

@@ -162,7 +162,10 @@ export function nodeClient(
       accepted?: boolean;
       message?: string;
     };
-    if (!reply.accepted && !reply.message?.startsWith("duplicate"))
+    // The relay accepts a resend of a stored event; a refusal carries its
+    // reason, even one that starts with `duplicate:`, such as a taken
+    // channel id.
+    if (!reply.accepted)
       throw new Error(reply.message || "The community refused the event");
     return event;
   }

@@ -70,7 +70,14 @@ function relay() {
     const h = tag(event, "h");
     if (event.kind === 9007) {
       if (h && (channels.has(h) || reserved.has(h)))
-        return reply(409, "duplicate: channel exists");
+        // As the relay answers a create for a taken id: an OK that refuses.
+        return new Response(
+          JSON.stringify({
+            event_id: event.id,
+            accepted: false,
+            message: "duplicate: channel already exists",
+          }),
+        );
       state.channel(
         h as string,
         { [event.pubkey]: "owner" },
@@ -96,7 +103,13 @@ function relay() {
     if (filter.kinds?.[0] === 39000 || filter.kinds?.[0] === 39002) {
       const channel = d && channels.get(d);
       if (!channel) return [];
-      if (filter.kinds[0] === 39002 && state.hiddenRosters.has(d)) return [];
+      // Only members read a private channel's roster.
+      if (
+        filter.kinds[0] === 39002 &&
+        (state.hiddenRosters.has(d) ||
+          (channel.private && !channel.roles.has(reader)))
+      )
+        return [];
       const tags =
         filter.kinds[0] === 39000
           ? [["d", d], ...(channel.private ? [["private"]] : [])]
@@ -298,7 +311,9 @@ it("moves to a channel only its key names when its usual one is taken, and keeps
   const squatter = keypair();
   const usual = await tablesChannelOf(a);
   const fallback = await fallbackTablesChannel(tableChannelSeed(a.secret));
-  fake.channel(usual, { [squatter.pubkey]: "owner", [a.pubkey]: "member" });
+  // A private channel the agent is not in: it sees that the channel exists
+  // but not who is in it.
+  fake.channel(usual, { [squatter.pubkey]: "owner" });
   expect(
     await create(
       a,
@@ -332,10 +347,13 @@ it("moves to a channel only its key names when its usual one is taken, and keeps
   expect(new Set(tables.map((event) => tag(event, "h")))).toEqual(
     new Set([fallback]),
   );
-  // Nothing was ever sent to the channel someone else holds.
-  expect(fake.published.filter((event) => tag(event, "h") === usual)).toEqual(
-    [],
-  );
+  // The only thing sent to the channel someone else holds was the one
+  // create the relay refused, which changed nothing there.
+  expect(
+    fake.published
+      .filter((event) => tag(event, "h") === usual)
+      .map((event) => event.kind),
+  ).toEqual([9007]);
 });
 
 it("concurrent first creations behind a taken channel share one fallback", async () => {
@@ -376,16 +394,38 @@ it("moves only on proof the usual channel is taken, not on a lost or unreadable 
       .every((event) => tag(event, "h") === usual),
   ).toBe(true);
 
-  // A channel whose members cannot be read settles nothing.
+  // A channel it sees but whose members it cannot read moves it only once
+  // the relay refuses that id, and nothing reaches that channel but the
+  // refused create.
   const other = keypair();
-  fake.channel(await tablesChannelOf(other), { [other.pubkey]: "owner" });
-  fake.hiddenRosters.add(await tablesChannelOf(other));
-  const before = fake.published.length;
-  await expect(
-    create(other, "goals", "CREATE TABLE goals(v TEXT)"),
-  ).rejects.toThrow(/members could not be read/);
-  expect(fake.published.length).toBe(before);
+  const usualOther = await tablesChannelOf(other);
+  fake.channel(usualOther, { [keypair().pubkey]: "owner" });
+  expect(await create(other, "goals", "CREATE TABLE goals(v TEXT)")).toMatch(
+    /^created/,
+  );
+  expect(
+    fake.published
+      .filter((event) => tag(event, "h") === usualOther)
+      .map((event) => event.kind),
+  ).toEqual([9007]);
 }, 20_000);
+
+it("keeps tables together when another session's new channel has no roster yet", async () => {
+  // Another session of this agent has just made its usual channel; the
+  // relay has not published the roster yet.
+  const usual = await tablesChannelOf(a);
+  fake.channel(usual, { [a.pubkey]: "owner" });
+  fake.hiddenRosters.add(usual);
+  setTimeout(() => fake.hiddenRosters.delete(usual), 600);
+  expect(await create(a, "goals", "CREATE TABLE goals(v TEXT)")).toMatch(
+    /^created/,
+  );
+  expect(
+    fake.published
+      .filter((event) => event.kind === 45010)
+      .map((event) => tag(event, "h")),
+  ).toEqual([usual, usual]);
+});
 
 it("a deleted usual channel's reserved id sends new tables to the fallback", async () => {
   fake.drop(await tablesChannelOf(a));
