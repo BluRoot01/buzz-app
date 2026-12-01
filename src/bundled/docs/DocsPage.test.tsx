@@ -117,6 +117,26 @@ it("quietly offers refresh when a live doc update cannot be read", async () => {
   expect(refresh()).toBeNull();
 });
 
+it("opens the current revision after the index fails to reconcile a live edit", async () => {
+  const f = await workspaceFixture({ live: true });
+  const doc = f.seed("Research plan", "Original body");
+  render(<WorkingDocsCommunity workspace={f.workspace} />);
+  const row = await screen.findByRole("link", { name: doc.title });
+  const updated = await f.edit(f.carl, doc, {
+    title: "Revised plan",
+    markdown: "Updated body",
+  });
+  vi.spyOn(f.workspace, "reconcile").mockRejectedValueOnce(
+    new ReadError("unavailable", "Relay read failed (503)", 503),
+  );
+  await act(async () => f.deliver(eventDto(updated)));
+  expect(screen.getByRole("button", { name: "Refresh docs" })).toBeVisible();
+  fireEvent.click(row);
+  expect(
+    await screen.findByRole("article", { name: "Revised plan" }),
+  ).toBeVisible();
+});
+
 it("opens the current revision while the index is reconciling a live edit", async () => {
   const f = await workspaceFixture({ live: true });
   const doc = f.seed("Research plan", "Original body");
@@ -146,6 +166,7 @@ it("opens the current revision while the index is reconciling a live edit", asyn
 it.each([
   "connecting",
   "pending",
+  "retrying",
   "recovered",
   "replay limited",
   "lost during permissions",
@@ -198,6 +219,8 @@ it.each([
         f.setLiveSnapshot({ status: "retrying", routes: [] });
         f.setLiveSnapshot({ status: "connected", routes: [route("live")] });
       });
+    if (coverage === "retrying")
+      act(() => f.setLiveSnapshot({ status: "retrying", routes: [] }));
     if (coverage === "replay limited")
       act(() => {
         f.setLiveSnapshot({
