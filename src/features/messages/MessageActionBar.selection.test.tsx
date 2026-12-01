@@ -86,8 +86,8 @@ function setup({
                     primary: (
                       <MenuItem onClick={markUnread}>Mark unread</MenuItem>
                     ),
-                    more: <MenuItem>Follow thread</MenuItem>,
                     edit: <MenuItem>Delete message</MenuItem>,
+                    more: <MenuItem>Follow thread</MenuItem>,
                   }}
                 >
                   <div data-message-id="one" data-layout="timeline">
@@ -192,8 +192,8 @@ it("prepends selection actions to the message menu, including over a selected li
     "Forward message",
     "Copy message",
     "Copy message link",
-    "Follow thread",
     "Delete message",
+    "Follow thread",
   ]);
   await user.click(
     await screen.findByRole("menuitem", { name: "Mark unread" }),

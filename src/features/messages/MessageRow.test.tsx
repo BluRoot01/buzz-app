@@ -1936,8 +1936,8 @@ it.each(["peer", "own"] as const)(
         author === "own"
           ? [
               ["Send to channel", "Copy message", "Copy link"],
-              ["Follow thread", "Pin to channel"],
               ["Delete message"],
+              ["Follow thread", "Pin to channel"],
               ["Report"],
             ]
           : [

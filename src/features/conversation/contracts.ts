@@ -285,7 +285,8 @@ export type MessageAction = Readonly<{
   /** Where the action sits in the message menu, beside the host's items:
    * `primary`, the first and most prominent group (mark as unread), `share`
    * (reply, forward, copy) or `more` (follow thread, pin, view activity),
-   * shown in that order. Defaults to `more`, as does a group the host does
+   * shown in that order, with the host's edit and delete items between
+   * `share` and `more`. Defaults to `more`, as does a group the host does
    * not know. */
   group?: MessageActionGroup;
   /** Sorts the action among the other plugin actions of its group, and among

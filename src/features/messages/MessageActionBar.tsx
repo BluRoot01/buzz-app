@@ -75,7 +75,7 @@ const keepsNativeMenu = (target: EventTarget, selected?: boolean) =>
 /** The message menu's groups, in display order, after any text-selection
  * items. `primary` holds the most important items, so it comes first. A
  * divider separates the groups that have items. */
-export type MessageMenuGroup = "primary" | "share" | "more" | "edit" | "report";
+export type MessageMenuGroup = "primary" | "share" | "edit" | "more" | "report";
 
 type Props = {
   /** A coordination row is the context-menu target instead of a toolbar. */
@@ -478,8 +478,8 @@ function MessageActionBarControls({
             {contextLink ? "Copy message link" : "Copy link"}
           </MenuItem>
         </MenuSection>
-        <MenuSection>{menuItems?.more}</MenuSection>
         <MenuSection>{menuItems?.edit}</MenuSection>
+        <MenuSection>{menuItems?.more}</MenuSection>
         <MenuSection>{menuItems?.report}</MenuSection>
       </AfterMenuClose.Provider>
     </MenuPopup>
