@@ -214,11 +214,6 @@ if that desktop app is up and running.
   only the community's results, newest first.
   People search ignores word order: `okafor in` finds "Ines Okafor". `@`
   mentions still match from the start of a name.
-- **Finder.** With the Finder plugin on (it's off by default), ⌘P (Ctrl+P)
-  finds a message in the channel you're in from any piece you remember, and
-  ⌘⇧P (Ctrl+Shift+P) searches all of Buzz; a switch under the field changes
-  between them. Letters don't need to be next to each other: `dplyrlbk` finds
-  "deploy rollback". While typing in a text field, ⌘⇧P stays Spoiler.
 - **Charts.** With the Charts plugin on, a `buzz-chart` code block of JSON
   draws a chart, for example
   `{"version":1,"type":"bar","title":"…","x":"team","y":"issues","data":[…]}`.
