@@ -1,3 +1,4 @@
+import { expectThreadOwners } from "./thread-owners.mjs";
 import { test, expect } from "./fixture.mjs";
 import { open } from "./timeline.mjs";
 
@@ -94,7 +95,7 @@ test("ordinary thread reveals its first content already positioned at the bottom
   await expect(history.locator("[data-thread-rows]")).not.toHaveAttribute(
     "inert",
   );
-  await expect(history.locator("[data-message-id]")).toHaveCount(81);
+  await expectThreadOwners(history, 80);
   await expect
     .poll(() => page.evaluate(() => window.firstThreadFrame))
     .toBeTruthy();

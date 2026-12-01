@@ -1,3 +1,4 @@
+import { expectThreadOwners } from "./thread-owners.mjs";
 import { hoverMessage } from "./message-actions.mjs";
 import { pluginAction } from "./plugin-settings.mjs";
 import { openChannelDetails } from "./channel-details.mjs";
@@ -89,7 +90,7 @@ test("old root and reply beyond the first thread page open exactly; reclick and 
           exact: true,
         }),
       ).toHaveCount(0); // Edited-body names cannot inherit original signed recipients.
-      await expect(thread(page).locator("[data-message-id]")).toHaveCount(81);
+      await expectThreadOwners(thread(page), 80);
       await expect(
         page.getByRole("textbox", { name: "Reply to thread", exact: true }),
       ).toBeVisible();
@@ -423,9 +424,7 @@ for (const nested of [false, true])
             release();
           }
           try {
-            await expect(thread(page).locator("[data-message-id]")).toHaveCount(
-              81,
-            );
+            await expectThreadOwners(thread(page), nested ? 79 : 80);
             if (nested)
               await expect(
                 thread(page).getByText(
@@ -445,9 +444,7 @@ for (const nested of [false, true])
               // A later arrival cannot close or refocus an already revealed branch.
               await close.focus();
               app.reply(app.exact.root.id);
-              await expect(
-                thread(page).getByText("New peer reply", { exact: true }),
-              ).toBeVisible();
+              await expectThreadOwners(thread(page), 80);
               await expect(row).toBeVisible();
               await expect(close).toBeFocused();
               await expect(
@@ -651,7 +648,7 @@ test("post-success membership loss removes the thread and live updates do not sn
   const channelButton = page.locator(
     '.buzz-tabs-item:has([data-tab-value^="thread:"][aria-selected="true"]) > button[aria-label^="Close "], button[aria-label="Close thread"]',
   );
-  await expect(region.locator("[data-message-id]")).toHaveCount(81);
+  await expectThreadOwners(region, 80);
   // A shorter edit can legitimately clamp a bottom-aligned scroll offset.
   // Force that geometry instead of depending on the platform's text wrapping.
   const exact = region.locator(`[data-message-id="${app.exact.target.id}"]`);
@@ -917,7 +914,7 @@ readTest(
       release();
     }
     await page.clock.resume();
-    await expect(thread(page).locator("[data-message-id]")).toHaveCount(81);
+    await expectThreadOwners(thread(page), 80);
     await expect(
       thread(page).locator(`[data-message-id="${app.exact.target.id}"]`),
     ).toBeFocused();
@@ -1057,7 +1054,7 @@ for (const movedFocus of [false, true])
         status: "opened",
       });
       const region = thread(page);
-      await expect(region.locator("[data-message-id]")).toHaveCount(82);
+      await expectThreadOwners(region, 81);
       await expect(region.getByText("Loading thread…")).toHaveCount(0);
       const row = region.locator(`[data-message-id="${parent.id}"]`);
       await row.getByRole("button", { name: "Reveal spoiler" }).click();
@@ -1135,11 +1132,14 @@ liveTest(
     await expect.poll(() => app.relay.hasRoute("primary", "alpha")).toBe(true);
     expect(await openTarget(page, target(app))).toEqual({ status: "opened" });
     const region = thread(page);
-    await expect(region.locator("[data-message-id]")).toHaveCount(81);
+    await expectThreadOwners(region, 80);
     await expect(region.getByText("Loading thread…")).toHaveCount(0);
     const readingRow = region.locator(
       `[data-message-id="${app.exact.replies[40].id}"]`,
     );
+    await region.evaluate((el) => {
+      el.scrollTop = el.scrollHeight / 2;
+    });
     await readingRow.scrollIntoViewIfNeeded();
     await region.dispatchEvent("wheel", { deltaY: -1 });
     const composer = page.getByRole("textbox", {
@@ -1186,17 +1186,14 @@ liveTest(
         .toBe(true);
       publicationGate = undefined;
       pendingPublication.resolve();
-      await expect(region.locator("[data-message-id]")).toHaveCount(81);
+      await expectThreadOwners(region, 80);
       await expect(composer).toBeFocused();
       expect(await region.evaluate((element) => element.scrollTop)).toBeCloseTo(
         before,
         0,
       );
       held.resolve();
-      await expect(
-        region.locator(`[data-message-id="${missedReply.id}"]`),
-      ).toBeAttached();
-      await expect(region.locator("[data-message-id]")).toHaveCount(82);
+      await expectThreadOwners(region, 81);
       // Arrival count updates only after the retained traversal is ready and
       // exhausted, including its empty final page. Paint alone can precede it.
       await expect(
@@ -1214,6 +1211,10 @@ liveTest(
         0,
       );
       await expect(readingRow).toBeInViewport();
+      await region.locator("[data-jump-to-latest]").click();
+      await expect(
+        region.locator(`[data-message-id="${missedReply.id}"]`),
+      ).toBeInViewport();
     } finally {
       publicationGate = undefined;
       pendingPublication.resolve();
@@ -1229,7 +1230,7 @@ liveTest(
     await open(page, app);
     expect(await openTarget(page, target(app))).toEqual({ status: "opened" });
     const region = thread(page);
-    await expect(region.locator("[data-message-id]")).toHaveCount(81);
+    await expectThreadOwners(region, 80);
     app.deleteTarget();
     await expect(
       region.locator(`[data-message-id="${app.exact.target.id}"]`),
@@ -1237,7 +1238,7 @@ liveTest(
     await expect(
       region.locator(`[data-message-id="${app.exact.root.id}"]`),
     ).toBeAttached();
-    await expect(region.locator("[data-message-id]")).toHaveCount(80);
+    await expectThreadOwners(region, 79);
     await expect(region).toBeFocused();
     await expect(region).toHaveAttribute("tabindex", "0");
     app.append(

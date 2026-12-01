@@ -14,6 +14,7 @@ export function useMessageSelection(
   rows: readonly ChannelMessage[],
   session: RelaySession,
   conversationId: string | undefined,
+  scrollNearest?: (row: HTMLElement) => void,
 ) {
   const editScope = useMessageEditScope();
   const actions = useMessageKeyActions(session);
@@ -39,6 +40,7 @@ export function useMessageSelection(
     };
     const unregister = registerMessageList(element, {
       scope: session.scope,
+      scrollNearest,
       row: (id) =>
         latest.current.rows.find((row) => row.id === id && !row.membership),
       newest: () =>
@@ -65,13 +67,14 @@ export function useMessageSelection(
       unregister();
       if (editScope?.list.current === element) editScope.list.current = null;
     };
-  }, [list, editScope, session, conversationId]);
+  }, [list, editScope, session, conversationId, scrollNearest]);
 }
 
 /** For lists that render their own edit scope provider. */
 export function MessageSelection(props: {
   list: RefObject<HTMLElement | null>;
   rows: readonly ChannelMessage[];
+  scrollNearest?: (row: HTMLElement) => void;
   session: RelaySession;
   conversationId: string | undefined;
 }) {
@@ -80,6 +83,7 @@ export function MessageSelection(props: {
     props.rows,
     props.session,
     props.conversationId,
+    props.scrollNearest,
   );
   return null;
 }

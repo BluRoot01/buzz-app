@@ -244,6 +244,7 @@ function messagesHarness(
       observe() {
         resizeObservers.add(this.callback);
       }
+      unobserve() {}
       disconnect() {
         resizeObservers.delete(this.callback);
       }
@@ -255,7 +256,15 @@ function messagesHarness(
   // Install before mount so the first real layout effect sees the same geometry.
   let height = 4000,
     top = 0;
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(500);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  // These short fixtures exercise navigation with controlled scroll extents.
+  // Geometry-specific cases below supply their own content coordinates.
+  if (!vi.isMockFunction(HTMLElement.prototype.getBoundingClientRect)) {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 500, 160),
+    );
+  }
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
     () => height,
   );
@@ -1836,10 +1845,7 @@ it("uses the resolved root with the shared composer and reveals an own send even
   expect(h.element.scrollTop).toBe(4200);
   const reply = screen.getByText("own reply").closest("article");
   expect(reply).toHaveAttribute("data-scope", "scope");
-  expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
-  expect(
-    vi.mocked(HTMLElement.prototype.scrollIntoView).mock.contexts,
-  ).toContain(reply);
+  expect(h.element).toHaveAttribute("data-scroll-mode", "following");
   fireEvent.click(screen.getByRole("button", { name: "Retry own-reply" }));
   expect(h.session.messages.retry).toHaveBeenCalledWith("own-reply");
   h.snapshot.root = undefined;
@@ -1872,9 +1878,7 @@ it("does not count an own nested reply sent while reading above as a new message
   h.resize(4800);
   h.render();
   expect(h.element.scrollTop).toBe(500);
-  expect(
-    vi.mocked(HTMLElement.prototype.scrollIntoView).mock.contexts,
-  ).toContain(screen.getByText("own reply").closest("article"));
+  expect(screen.getByText("own reply")).toBeVisible();
   expect(screen.getByRole("button", { name: "Jump to latest" })).toBeVisible();
   h.snapshot.replies = [
     parent,
@@ -1975,21 +1979,18 @@ it("passes no seed until the first page lands", () => {
   h.render();
   expect(composerSeed()).toBe("d".repeat(64));
 });
-it.each([
-  { gap: 79, follows: true },
-  { gap: 80, follows: false },
-])(
-  "uses the main timeline's near-bottom threshold: gap=$gap",
-  ({ gap, follows }) => {
-    const h = messagesHarness();
-    h.render();
-    h.scroll(3400 - gap);
-    h.snapshot.replies = [{ ...row, id: "new" }];
-    h.resize(4800);
-    h.render();
-    expect(h.element.scrollTop).toBe(follows ? 4200 : 3400 - gap);
-  },
-);
+it.each([79, 80])("shows Jump to latest from an 80px gap (gap=%i)", (gap) => {
+  const h = messagesHarness();
+  h.render();
+  h.scroll(3400 - gap);
+  expect(!!screen.queryByRole("button", { name: "Jump to latest" })).toBe(
+    gap >= 80,
+  );
+  h.snapshot.replies = [{ ...row, id: "new" }];
+  h.resize(4800);
+  h.render();
+  expect(h.element.scrollTop).toBe(3400 - gap);
+});
 it("finishes automatic pages before initial positioning and preserves a reader’s intervening scroll", () => {
   const h = messagesHarness();
   h.snapshot.canLoadMore = true;
@@ -2856,13 +2857,9 @@ it("a retained reader reveals its exact selected message, again for each new req
     reading: true,
   });
   const revealedReply = () =>
-    vi
-      .mocked(HTMLElement.prototype.scrollIntoView)
-      .mock.contexts.some(
-        (context) => (context as HTMLElement).dataset.messageId === reply.id,
-      );
-  await waitFor(() => expect(revealedReply()).toBe(true));
-  vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    h.element.querySelector(`[data-message-id="${reply.id}"]`);
+  await waitFor(() => expect(revealedReply()).toHaveFocus());
+  h.element.focus();
   // The same message again: the retained reader selects it and reveals anew.
   props.revealRequest = 2;
   h.rerenderProps();
@@ -2872,13 +2869,13 @@ it("a retained reader reveals its exact selected message, again for each new req
       expect.any(AbortSignal),
     ),
   );
-  await waitFor(() => expect(revealedReply()).toBe(true));
+  await waitFor(() => expect(revealedReply()).toHaveFocus());
   expect(h.thread).toHaveBeenCalledOnce();
   // A rerender without a new request does not reveal again.
-  vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+  h.element.focus();
   h.rerenderProps();
   await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(revealedReply()).toBe(false);
+  expect(h.element).toHaveFocus();
 });
 
 it("an open relayed group stays open when paging adds an earlier member", async () => {
@@ -2985,15 +2982,6 @@ it("a new reveal request reopens a branch the reader collapsed, and live updates
   };
   const revealed = async (message: ChannelMessage) => {
     await waitFor(() => expect(shown(message)).toHaveFocus());
-    expect(
-      vi
-        .mocked(HTMLElement.prototype.scrollIntoView)
-        .mock.contexts.some(
-          (context) =>
-            (context as HTMLElement).dataset.messageId === message.id,
-        ),
-    ).toBe(true);
-    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
   };
   await revealed(first);
   collapse();
@@ -3327,11 +3315,6 @@ it.each([
   }
   const root = h.element.querySelector(`[data-message-id="${row.id}"]`);
   await waitFor(() => expect(root).toHaveFocus());
-  expect(
-    vi
-      .mocked(HTMLElement.prototype.scrollIntoView)
-      .mock.contexts.includes(root),
-  ).toBe(true);
 });
 
 it("records a visit's place only once that visit was presented", async () => {

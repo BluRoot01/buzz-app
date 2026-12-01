@@ -7,7 +7,7 @@ import { cpus, hostname, loadavg, release } from "node:os";
 import { Session } from "node:inspector/promises";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { it, vi } from "vitest";
+import { beforeEach, it, vi } from "vitest";
 import { ThreadPanel } from "./ThreadPanel";
 import {
   threadData,
@@ -27,10 +27,20 @@ vi.mock("./use-reading", () => ({
 }));
 
 // jsdom has no layout observer; browser resize behavior is covered in Playwright.
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(640);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return new DOMRect(0, 0, 640, this.hasAttribute("data-owner") ? 72 : 20);
+    },
+  );
+});
 vi.stubGlobal(
   "ResizeObserver",
   class {
     observe() {}
+    unobserve() {}
     disconnect() {}
   },
 );
@@ -81,12 +91,24 @@ function mount(session: RelaySession, channelId: string, messageId: string) {
       const ready = () => {
         const rows = container.querySelectorAll("[data-message-id]");
         const expected = [owned.snapshot().root, ...owned.snapshot().replies];
-        if (rows.length !== expected.length) return false;
+        const list = container.querySelector<HTMLElement>(
+          "ol[data-total-top-level]",
+        );
         if (
-          !expected.every(
-            (row, i) =>
-              row && rows[i]?.getAttribute("data-message-id") === row.id,
-          )
+          Number(list?.dataset.totalTopLevel) !== expected.length - 1 ||
+          rows.length < 2
+        )
+          return false;
+        const ids = Array.from(rows, (row) =>
+          row.getAttribute("data-message-id"),
+        );
+        const mounted = new Set(ids);
+        const ordered = expected
+          .map((row) => row?.id)
+          .filter((id) => id && mounted.has(id));
+        if (
+          ordered.length !== ids.length ||
+          ordered.some((id, i) => id !== ids[i])
         )
           return false;
         return container.textContent?.includes("Author 7") === true;

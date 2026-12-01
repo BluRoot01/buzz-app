@@ -13,6 +13,7 @@ export type MessageList = Readonly<{
   row(id: string): ChannelMessage | undefined;
   /** The conversation's newest message, rendered or not. */
   newest(): string | undefined;
+  scrollNearest?: ((row: HTMLElement) => void) | undefined;
   canEdit(row: ChannelMessage): boolean;
   edit(row: ChannelMessage): void;
   /** Your own messages, through the menu's delete confirmation. */
@@ -73,7 +74,9 @@ export function selectMessage(row: HTMLElement) {
   const target = focusTarget(row);
   if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
   focusWithKeyboard(target);
-  target.scrollIntoView?.({ block: "nearest" });
+  const nearest = messageListOf(row)?.list.scrollNearest;
+  if (nearest) nearest(target);
+  else target.scrollIntoView?.({ block: "nearest" });
 }
 
 /**

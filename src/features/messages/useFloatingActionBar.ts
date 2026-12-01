@@ -17,9 +17,7 @@ import {
   observeOverlays,
 } from "../../shared/design-system/overlayLayer";
 
-/** A row's rendered message content, without its byline or day divider. */
-export const contentSelector =
-  "[data-message-action-anchor], [data-message-attachments] > *";
+import { contentSelector } from "./message-landmark";
 
 const floatingQuery = "(hover: hover) and (pointer: fine)";
 // One MediaQueryList for every row: `matchMedia` allocates and evaluates the

@@ -61,7 +61,7 @@ import { readView, writeView } from "../../shared/view-state";
 import styles from "./Messages.module.css";
 import { correctScrollTop } from "./scroll-correction";
 import { rowsSettled } from "./rows-settled";
-import { contentSelector } from "./useFloatingActionBar";
+import { contentSelector } from "./message-landmark";
 import {
   readingDocumentActive,
   readingPositioned,

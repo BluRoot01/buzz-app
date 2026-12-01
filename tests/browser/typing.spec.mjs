@@ -1,3 +1,4 @@
+import { expectThreadOwners } from "./thread-owners.mjs";
 import { test, expect } from "./fixture.mjs";
 import { open, end, edge, keyScroll } from "./timeline.mjs";
 
@@ -308,7 +309,7 @@ for (const scope of ["channel", "thread"]) {
         .locator(`[data-channel-timeline] [data-message-id="${root.id}"]`)
         .getByRole("button", { name: /^View thread:/ })
         .click();
-      await expect(history.locator("[data-message-id]")).toHaveCount(33);
+      await expectThreadOwners(history, 32);
     }
     await edge(page, 1, history);
     // Created after the app's observers, so it reports each resize as painted.

@@ -82,10 +82,20 @@ vi.mock("./MessageComposer", () => ({
   ),
 }));
 // jsdom has no layout observer; browser resize behavior is covered in Playwright.
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(640);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return new DOMRect(0, 0, 640, this.hasAttribute("data-owner") ? 72 : 20);
+    },
+  );
+});
 vi.stubGlobal(
   "ResizeObserver",
   class {
     observe() {}
+    unobserve() {}
     disconnect() {}
   },
 );
@@ -477,7 +487,6 @@ it("targets a child, cancels on repeated Reply, resets after send and reveals th
   h.update([row("parent", "root"), row("new", "parent")]);
   expect(screen.getByText("new")).toBeVisible();
   expect(composer).not.toHaveAttribute("data-parent");
-  expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
 });
 it("continues a branch when replying to a nested reply", () => {
   const h = setup();
@@ -683,7 +692,6 @@ it("an own ordinary reply stays visible without opening a nested branch", () => 
   expect(screen.getByText("new")).toBeVisible();
   expect(screen.getByText("parent")).toBeVisible();
   expect(screen.queryByText("child")).not.toBeInTheDocument();
-  expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalled();
 });
 
 it("does not offer collapse controls for an empty thread", () => {

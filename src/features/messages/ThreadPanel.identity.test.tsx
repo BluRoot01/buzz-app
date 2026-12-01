@@ -9,7 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { StrictMode } from "react";
-import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ChannelMessage } from "../relay/contracts";
 import { createRelaySession } from "../relay/session";
 import type { LiveCallbacks } from "../relay/live";
@@ -44,6 +44,15 @@ class TestResizeObserver {
   unobserve() {}
   disconnect() {}
 }
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(640);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      return new DOMRect(0, 0, 640, this.hasAttribute("data-owner") ? 72 : 20);
+    },
+  );
+});
 vi.stubGlobal("ResizeObserver", TestResizeObserver);
 
 afterAll(() => {

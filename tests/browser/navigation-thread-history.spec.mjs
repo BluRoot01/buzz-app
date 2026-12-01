@@ -1,3 +1,4 @@
+import { expectThreadOwners } from "./thread-owners.mjs";
 import { activityRow } from "./navigation.mjs";
 import { readFileSync } from "node:fs";
 import { test, expect } from "./fixture.mjs";
@@ -204,7 +205,7 @@ for (const reading of [false, true]) {
       await trigger.click();
       await expect.poll(() => requested).toBe(true);
       // One of the 50 loaded replies is a collapsed descendant.
-      await expect(region.locator("[data-message-id]")).toHaveCount(50);
+      await expectThreadOwners(region, 49);
       await expect(
         region.getByText("Broadcast descendant", { exact: true }),
       ).toHaveCount(0);
@@ -239,7 +240,7 @@ for (const reading of [false, true]) {
         );
       }
       release();
-      await expect(region.locator("[data-message-id]")).toHaveCount(123);
+      await expectThreadOwners(region, 122);
       await expect(
         region.getByText("Loading thread…", { exact: true }),
       ).toHaveCount(0);
@@ -268,9 +269,7 @@ for (const reading of [false, true]) {
         ).toBeFocused();
       }
       const live = app.reply(root.id);
-      await expect(
-        region.locator(`[data-message-id="${live.id}"]`),
-      ).toBeVisible();
+      await expectThreadOwners(region, 123);
       if (reading) {
         expect(await region.evaluate((node) => node.scrollTop)).toBe(position);
         const jumpToLatest = region.locator("button[data-jump-to-latest]");
@@ -325,14 +324,15 @@ for (const reading of [false, true]) {
           region.locator(`[data-message-id="${live.id}"]`),
         ).toBeInViewport();
       }
-      // Expansion changes visibility, not the loaded-history count.
+      // Return to the parent at the beginning of the thread to expand it.
+      await region.evaluate((el) => {
+        el.scrollTop = 0;
+      });
       await region.getByRole("button", { name: /^View 1 reply/ }).click();
       await expect(
         region.getByText("Broadcast descendant", { exact: true }),
       ).toBeInViewport();
-      await expect(region.locator("[data-message-id]")).toHaveCount(
-        reading ? 126 : 125,
-      );
+      await expectThreadOwners(region, reading ? 124 : 123);
     } finally {
       release();
       await page.unroute(routePattern);

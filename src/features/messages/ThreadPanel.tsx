@@ -57,10 +57,7 @@ import { diffPreview, rowProfileIds } from "../relay/membership";
 import { plainText } from "../notifications/content";
 import { MessageRow, type MessageLinkOrigin } from "./MessageRow";
 import { MessageContextMenus } from "./MessageActionBar";
-import {
-  continuesMessageGroup,
-  publicMessageNeighbor,
-} from "./message-grouping";
+import { publicMessageNeighbor } from "./message-grouping";
 import { MessageComposer, type MessageComposerProps } from "./MessageComposer";
 import { ChannelJoinNotice } from "./ChannelJoinNotice";
 import { useListedChannel } from "../relay/listed-channel";
@@ -81,8 +78,8 @@ import type { PageNavigation } from "../navigation/service";
 import { messageViewKey } from "./view-key";
 import { useKnownAgentPubkeys } from "../agents/use-known";
 import { JumpToLatestButton } from "./JumpToLatestButton";
-import { correctScrollTop } from "./scroll-correction";
-import { contentSelector } from "./useFloatingActionBar";
+import { threadReplyItems, type ThreadReplyItem } from "./thread-reply-items";
+import { useThreadVirtualList } from "./use-thread-virtual-list";
 
 export type ThreadPanelProps = {
   intro?: ReactNode;
@@ -711,17 +708,6 @@ function ThreadMessages({
     () => replyTree(snapshot.replies, snapshot.root?.id),
     [snapshot.replies, snapshot.root?.id],
   );
-  const branchReplies = useMemo(() => {
-    const branches = new Map<string, ChannelMessage[]>();
-    for (const reply of snapshot.replies) {
-      for (const ancestor of tree.ancestors(reply.id)) {
-        const replies = branches.get(ancestor) ?? [];
-        replies.push(reply);
-        branches.set(ancestor, replies);
-      }
-    }
-    return branches;
-  }, [tree, snapshot.replies]);
   const subscribeUnread = useCallback(
     (listener: () => void) =>
       session.unread.subscribe(
@@ -818,57 +804,8 @@ function ThreadMessages({
   const scroller = useRef<HTMLElement>(null);
   const positioned = useRef(false);
   const positionedLatestRequest = useRef<AbortSignal | undefined>(undefined);
-  const shown = useRef(active);
   const readingSettled = useRef(false);
   const [initialPositioned, setInitialPositioned] = useState(false);
-  const follow = useRef(true);
-  // Where a placed unread line, or an older page the reader asked for, and the
-  // panel's own corrections since left the scroller; a scroll landing there is
-  // not the reader's.
-  const lineTop = useRef<number | undefined>(undefined);
-  // Whether it was the line: only a reader still at a placed line holds it.
-  const atLine = useRef(false);
-  const resizePosition = useRef<
-    | {
-        width: number;
-        height: number;
-        contentHeight: number;
-        scrollTop: number;
-        anchor?: { element: HTMLElement; top: number };
-        line?: number;
-      }
-    | undefined
-  >(undefined);
-  const captureResizePosition = useCallback(() => {
-    const element = scroller.current;
-    if (!element || !positioned.current || !element.clientHeight) return;
-    const top = element.getBoundingClientRect().top;
-    const row = [
-      ...element.querySelectorAll<HTMLElement>("[data-message-id]"),
-    ].find((row) => row.getBoundingClientRect().bottom > top);
-    const line = element.querySelector<HTMLElement>(
-      "[data-new-messages-boundary]",
-    );
-    resizePosition.current = {
-      width: element.clientWidth,
-      height: element.clientHeight,
-      contentHeight: element.scrollHeight,
-      scrollTop: element.scrollTop,
-      ...(row
-        ? {
-            anchor: {
-              element: row,
-              top: row.getBoundingClientRect().top - top,
-            },
-          }
-        : {}),
-      ...(line ? { line: line.getBoundingClientRect().top - top } : {}),
-    };
-  }, []);
-  const jumpingToLatest = useRef(false);
-  const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
   const previousReplies = useRef({
     ids: new Set(snapshot.replies.map((reply) => reply.id)),
     latestCreatedAt: Math.max(
@@ -877,14 +814,7 @@ function ThreadMessages({
     ),
     complete: snapshot.status === "ready" && !snapshot.canLoadMore,
   });
-  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const [newMessageCount, setNewMessageCount] = useState(0);
-  useEffect(
-    () => () => {
-      if (jumpTimer.current !== undefined) clearTimeout(jumpTimer.current);
-    },
-    [],
-  );
   // Back/Forward to a visit with a recorded place returns there instead of
   // replaying its opening, unless that place can no longer be shown.
   const [lostPlace, setLostPlace] = useState<AbortSignal>();
@@ -908,40 +838,7 @@ function ThreadMessages({
     if (group)
       setExpandedActivity((current) => new Set([...current, ...group]));
   }, [tree, navigation?.signal]);
-  // The row holding the reader's place through an older page, and whether the
-  // page was read unasked, so that a reader at the latest reply follows still.
-  const olderAnchor = useRef<
-    | {
-        id: string;
-        top: number;
-        ancestors: readonly string[];
-        following: boolean;
-      }
-    | undefined
-  >(undefined);
   const olderDemand = useRef(false);
-  // The reading anchor's id while its row is detached, until it remounts.
-  const remounted = useRef<{ id: string; top: number } | undefined>(undefined);
-  const targetAnchor = useRef<number | undefined>(undefined);
-  // Opening details in place is reading intent, as opening a reply branch is:
-  // stop following the latest reply so the start of what opened stays in view.
-  const expandDetails = useCallback(() => {
-    follow.current = false;
-    targetAnchor.current = undefined;
-  }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new target request retires the previous reveal anchor, not the reader's state.
-  useLayoutEffect(() => {
-    targetAnchor.current = undefined;
-  }, [messageId, navigation?.signal, revealRequest]);
-  const selectedRow = useCallback(
-    () =>
-      [
-        ...(scroller.current?.querySelectorAll<HTMLElement>(
-          "[data-message-id]",
-        ) ?? []),
-      ].find((row) => row.dataset.messageId === messageId),
-    [messageId],
-  );
   // A late ancestor reparents the exact row. Transfer only focus owned at detach,
   // within this commit/layout expansion; a later user expansion must not restore it.
   const selectedBranchRef = useMemo(() => {
@@ -972,28 +869,6 @@ function ThreadMessages({
       };
     };
   }, [messageId, navigation?.signal]);
-  const selectedOffset = useCallback(() => {
-    const row = selectedRow();
-    const container = scroller.current;
-    return row && container
-      ? row.getBoundingClientRect().top -
-          container.getBoundingClientRect().top +
-          container.scrollTop
-      : undefined;
-  }, [selectedRow]);
-  const completeTarget = useCallback(() => {
-    // Exact lookup can finish before context. Preserve this row's reading
-    // position through prepended history without refocusing it after opening.
-    targetAnchor.current = selectedOffset();
-    setInitialPositioned(true);
-    captureResizePosition();
-    readingSettled.current = true;
-    readingPositioned(scroller.current);
-    navigation?.complete({ status: "opened" });
-  }, [captureResizePosition, navigation, selectedOffset]);
-  const prepareTarget = useCallback(() => {
-    follow.current = false;
-  }, []);
   // Each request reveals its ancestors once; a branch the reader then
   // collapses stays closed until the next request.
   const revealedAncestors = useRef({
@@ -1100,6 +975,129 @@ function ThreadMessages({
   // The line stays with a reply that moved under its late parent.
   const lineRow = tree.parents.get(shownBoundary ?? "") ?? shownBoundary;
   const placed = useRef<typeof boundary>(undefined);
+  const [sent, setSent] = useState<string>();
+  const rootId = snapshot.root?.id;
+  const rootPresentation = useMemo(
+    () =>
+      activityPresentation(
+        snapshot.root?.audience === "agents"
+          ? [snapshot.root, ...snapshot.replies]
+          : snapshot.replies,
+        activitySnapshot,
+        agentPubkeys,
+        rootId,
+      ),
+    [snapshot.root, snapshot.replies, activitySnapshot, agentPubkeys, rootId],
+  );
+  const rootActivity = rootId ? rootPresentation.byRow.get(rootId) : undefined;
+  // A stopped note may follow only a reply that is always shown: collapsed
+  // branches do not mount their rows.
+  // Each displayed level is projected alone, but a signed claim may name a
+  // request loaded at another level.
+  const rootReplies = useMemo(
+    () =>
+      activityPresentation(
+        tree.children.get(undefined) ?? [],
+        activitySnapshot,
+        agentPubkeys,
+        rootId,
+        undefined,
+        rows,
+      ),
+    [tree, activitySnapshot, agentPubkeys, rootId, rows],
+  );
+  const liveAgents = useLiveConversationAgents(session, channelId, rootId);
+  const lastMessage = publicMessageNeighbor(rows, rows.length, -1);
+  const joinsLive =
+    !!lastMessage &&
+    !lastMessage.membership &&
+    lastMessage.audience !== "agents" &&
+    lastMessage.authorId === liveAgents[0];
+
+  const unreadAtOpening = useCallback(
+    (id: string) => {
+      // A read receipt can change the branch summary without replacing its messages.
+      void threadUnread;
+      return session.unread.attention(channelId, id, unreadRequest?.readThrough)
+        .unread;
+    },
+    [threadUnread, session.unread, channelId, unreadRequest?.readThrough],
+  );
+  const projection = useMemo(
+    () =>
+      threadReplyItems({
+        root: snapshot.root,
+        tree,
+        rows,
+        activity: activitySnapshot,
+        agents: agentPubkeys,
+        expanded,
+        expandedActivity,
+        boundary: lineRow,
+        unread: unreadAtOpening,
+        liveNeighbor: joinsLive ? lastMessage?.id : undefined,
+        name: (id) =>
+          resolveName(id, profiles.get(id)?.name ?? formatPublicKey(id) ?? id),
+      }),
+    [
+      snapshot.root,
+      tree,
+      rows,
+      activitySnapshot,
+      agentPubkeys,
+      expanded,
+      expandedActivity,
+      lineRow,
+      unreadAtOpening,
+      joinsLive,
+      lastMessage?.id,
+      profiles,
+      resolveName,
+    ],
+  );
+  const restore =
+    returning && restoredVisit.current !== navigation?.signal
+      ? (navigation?.position(THREAD_PLACE) as ThreadPlace | undefined)?.anchor
+      : undefined;
+  const [inlineReveal, setInlineReveal] = useState<AbortSignal>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each reveal request needs its own signal.
+  useEffect(() => {
+    if (!revealSelected) return;
+    const request = new AbortController();
+    setInlineReveal(request.signal);
+    return () => request.abort();
+  }, [revealSelected, revealRequest]);
+  const revealSignal =
+    inlineReveal ?? (positionedVisit ? undefined : navigation?.signal);
+  const [revealedRequest, setRevealedRequest] = useState<AbortSignal>();
+  const virtual = useThreadVirtualList({
+    session,
+    channelId,
+    view,
+    scroller,
+    projection,
+    active: !!active,
+    pins: [
+      placed.current !== boundary ? lineRow : undefined,
+      revealSignal && revealSignal !== revealedRequest ? messageId : undefined,
+      restore?.id,
+      ...(restore?.ancestors ?? []),
+      sent,
+    ].filter((id): id is string => !!id),
+  });
+  const { controller, frame } = virtual;
+  const expandDetails = controller.read;
+  const showJumpToLatest = frame.showJump;
+  useEffect(() => {
+    if (!showJumpToLatest) setNewMessageCount(0);
+  }, [showJumpToLatest]);
+  const completeTarget = useCallback(() => {
+    setInitialPositioned(true);
+    setRevealedRequest(revealSignal);
+    readingSettled.current = true;
+    readingPositioned(scroller.current);
+    navigation?.complete({ status: "opened" });
+  }, [navigation, revealSignal]);
   // Focus as this panel opened, and whether pointer or keyboard input has
   // come since: either way the person owns focus now.
   const opened = useRef<{ focused: Element | null; interacted?: true }>({
@@ -1129,7 +1127,7 @@ function ThreadMessages({
         !snapshot.recovering
       )
         setBoundary(
-          follow.current
+          controller.following
             ? { opening: boundary.opening }
             : { opening: boundary.opening, id: null },
         );
@@ -1238,6 +1236,7 @@ function ThreadMessages({
     }
     setBoundary({ ...boundary, id: first?.id ?? null });
   }, [
+    controller.following,
     boundary,
     active,
     unreadRequest,
@@ -1254,16 +1253,6 @@ function ThreadMessages({
     view,
     threadUnread,
   ]);
-  const [inlineReveal, setInlineReveal] = useState<AbortSignal>();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each reveal request needs its own signal.
-  useEffect(() => {
-    if (!revealSelected) return;
-    const request = new AbortController();
-    setInlineReveal(request.signal);
-    return () => request.abort();
-  }, [revealSelected, revealRequest]);
-  const revealSignal =
-    inlineReveal ?? (positionedVisit ? undefined : navigation?.signal);
   const revealed = useMessageReveal({
     scroller,
     focus:
@@ -1282,7 +1271,8 @@ function ThreadMessages({
     ready:
       snapshot.targetStatus === "ready" && snapshot.target?.id === messageId,
     complete: completeTarget,
-    prepare: prepareTarget,
+    prepare: controller.read,
+    place: controller.reveal,
   });
   // Leaving a visit once it was presented, by navigating on, hiding or
   // unmounting, records where the reader was. A return counts only once
@@ -1307,20 +1297,18 @@ function ThreadMessages({
           revealed.current === navigation.signal;
       if (!presented) return;
       const record = () => {
-        const reading = resizePosition.current;
-        if (!reading) return;
-        const id = reading.anchor?.element.dataset.messageId;
+        const anchor = controller.place;
         navigation.savePosition(
           THREAD_PLACE,
-          follow.current || !reading.anchor || !id
-            ? {}
-            : {
+          !controller.following && anchor
+            ? {
                 anchor: {
-                  id,
-                  top: reading.anchor.top,
-                  ancestors: leftTree.current.ancestors(id),
+                  id: anchor.id,
+                  top: anchor.top,
+                  ancestors: leftTree.current.ancestors(anchor.id),
                 },
-              },
+              }
+            : {},
         );
       };
       record();
@@ -1333,7 +1321,7 @@ function ThreadMessages({
     // Each failure is shown in the thread, next to its own Try again.
     navigation.complete({ status: "failed", reason: failure, presented: true });
   }, [navigation, failure]);
-  const [sent, setSent] = useState<string>();
+
   const [replyFocus, setReplyFocus] = useState(0);
   useEffect(() => {
     if (!joining || (channelAccess !== "member" && channelAccess !== "guest"))
@@ -1382,48 +1370,6 @@ function ThreadMessages({
     seconds: number;
     request: number;
   }>();
-  const rootId = snapshot.root?.id;
-  const rootPresentation = useMemo(
-    () =>
-      activityPresentation(
-        snapshot.root?.audience === "agents"
-          ? [snapshot.root, ...snapshot.replies]
-          : snapshot.replies,
-        activitySnapshot,
-        agentPubkeys,
-        rootId,
-      ),
-    [snapshot.root, snapshot.replies, activitySnapshot, agentPubkeys, rootId],
-  );
-  const rootActivity = rootId ? rootPresentation.byRow.get(rootId) : undefined;
-  // A stopped note may follow only a reply that is always shown: collapsed
-  // branches do not mount their rows.
-  // Each displayed level is projected alone, but a signed claim may name a
-  // request loaded at another level.
-  const loadedRows = useMemo(
-    () =>
-      snapshot.root ? [snapshot.root, ...snapshot.replies] : snapshot.replies,
-    [snapshot.root, snapshot.replies],
-  );
-  const rootReplies = useMemo(
-    () =>
-      activityPresentation(
-        tree.children.get(undefined) ?? [],
-        activitySnapshot,
-        agentPubkeys,
-        rootId,
-        undefined,
-        loadedRows,
-      ),
-    [tree, activitySnapshot, agentPubkeys, rootId, loadedRows],
-  );
-  const liveAgents = useLiveConversationAgents(session, channelId, rootId);
-  const lastMessage = publicMessageNeighbor(rows, rows.length, -1);
-  const joinsLive =
-    !!lastMessage &&
-    !lastMessage.membership &&
-    lastMessage.audience !== "agents" &&
-    lastMessage.authorId === liveAgents[0];
   const hasMediaComments =
     (snapshot.root?.replyCount ?? 0) > 0 ||
     snapshot.replies.length > 0 ||
@@ -1528,10 +1474,14 @@ function ThreadMessages({
         ),
         complete: true,
       };
-    if (arrivals > 0 && !follow.current)
+    if (arrivals > 0 && !controller.following)
       setNewMessageCount((count) => count + arrivals);
-  }, [snapshot.status, snapshot.canLoadMore, snapshot.replies]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Rendered rows/profiles change scroll height; sending is explicit navigation intent.
+  }, [
+    controller.following,
+    snapshot.status,
+    snapshot.canLoadMore,
+    snapshot.replies,
+  ]);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element || navigation?.signal.aborted) return;
@@ -1558,6 +1508,7 @@ function ThreadMessages({
       revealed.current = navigation.signal;
       navigation.complete({ status: "opened" });
     }
+    if (!controller.visible) return;
     const openLatest =
       active &&
       element.clientHeight > 0 &&
@@ -1576,32 +1527,12 @@ function ThreadMessages({
       (!positioned.current && unreadBoundary === undefined && !openLatest)
     )
       return;
-    // Native scroll anchoring is off here, so this panel owns ordinary reading
-    // too. With no explicit anchor, keep the saved first visible row in place
-    // through this commit's layout shift. A scroll since that save is newer
-    // reader intent and wins. A drop in scrollTop while the scroll range shrank
-    // is the browser clamping it during this commit's layout, not the reader;
-    // nor is any change while the reader was hidden, where WebKit drops the
-    // offset under display: none and would show the reader at its top.
-    const reading = resizePosition.current;
-    const clamped =
-      reading !== undefined &&
-      element.scrollTop < reading.scrollTop &&
-      element.scrollHeight - element.clientHeight <
-        reading.contentHeight - reading.height;
-    const reshown = active && !shown.current;
-    shown.current = active;
     // Back/Forward returns once to where this visit was left: its row, with
     // the branch holding it reopened, or else its nearest ancestor shown.
     // When neither is loaded the visit opens again as it first did.
     if (openLatest) {
       positionedLatestRequest.current = latestRequest;
-      targetAnchor.current = undefined;
-      olderAnchor.current = undefined;
-      remounted.current = undefined;
-      lineTop.current = undefined;
-      jumpingToLatest.current = false;
-      follow.current = true;
+      controller.followLatest();
     } else if (
       navigation &&
       returning &&
@@ -1625,6 +1556,14 @@ function ThreadMessages({
         setExpandedActivity((current) => new Set([...current, ...folded]));
         return;
       }
+      if (
+        anchor &&
+        [anchor.id, ...anchor.ancestors].some((id) => {
+          const owner = projection.ownerOf.get(id);
+          return owner && !element.querySelector(`[data-owner="${owner}"]`);
+        })
+      )
+        return;
       const row =
         anchor &&
         [anchor.id, ...anchor.ancestors]
@@ -1638,7 +1577,6 @@ function ThreadMessages({
         return;
       }
       restoredVisit.current = navigation.signal;
-      lineTop.current = undefined;
       const restoredId = row?.dataset.messageId;
       restoredRow.current = restoredId
         ? {
@@ -1647,130 +1585,28 @@ function ThreadMessages({
             grouped: !!foldedGroupOf(tree, restoredId),
           }
         : undefined;
-      targetAnchor.current = undefined;
-      follow.current = !row;
-      if (row && anchor)
-        element.scrollTop += readingDrift(
-          element,
-          shownAnchor({ element: row, top: anchor.top }),
-        );
-    } else if (
-      !olderAnchor.current &&
-      targetAnchor.current === undefined &&
-      !follow.current &&
-      !jumpingToLatest.current &&
-      reading &&
-      (reading.scrollTop === element.scrollTop || clamped || reshown)
-    ) {
-      // While the reader still starts at a placed line, the line holds its
-      // offset: replies around it can fold away, the first unread one too.
-      const line =
-        atLine.current &&
-        lineTop.current !== undefined &&
-        reading.line !== undefined
-          ? element.querySelector<HTMLElement>("[data-new-messages-boundary]")
-          : null;
-      // A row remounted in place, as when a group folds and then opens around
-      // it, keeps the saved offset on its replacement. The commit between may
-      // anchor on another row; the remounted one still wins when it returns.
-      const saved = reading.anchor;
-      const id = saved?.element.dataset.messageId;
-      if (saved && id && !element.contains(saved.element))
-        remounted.current = { id, top: saved.top };
-      const pending = remounted.current;
-      const row =
-        pending &&
-        element.querySelector<HTMLElement>(`[data-message-id="${pending.id}"]`);
-      if (row) remounted.current = undefined;
-      const anchor =
-        pending && row
-          ? { element: row, top: pending.top }
-          : saved && element.contains(saved.element)
-            ? saved
-            : undefined;
-      if (line && reading.line !== undefined) {
-        correctScrollTop(
-          element,
-          Math.round(
-            line.getBoundingClientRect().top -
-              element.getBoundingClientRect().top -
-              reading.line,
-          ),
-        );
-        lineTop.current = element.scrollTop;
-      } else if (anchor) {
-        correctScrollTop(element, readingDrift(element, shownAnchor(anchor)));
-        if (lineTop.current !== undefined) lineTop.current = element.scrollTop;
-      }
-    }
-    // An exact target holds its own place through a page: a second anchor
-    // would correct for the same page again.
-    if (targetAnchor.current !== undefined) olderAnchor.current = undefined;
-    if (olderAnchor.current) {
-      const anchor = olderAnchor.current;
-      const added = tree
-        .ancestors(anchor.id)
-        .filter((id) => !anchor.ancestors.includes(id));
-      if (added.every((id) => expanded.has(id))) {
-        const row = [
-          ...element.querySelectorAll<HTMLElement>("[data-message-id]"),
-        ].find((row) => row.dataset.messageId === anchor.id);
-        if (row) {
-          correctScrollTop(element, contentTop(row) - anchor.top);
-          // The scroll this correction reports is not the reader's either. A
-          // reader who asked for the page had left any placed line.
-          if (!anchor.following && lineTop.current === undefined)
-            atLine.current = false;
-          if (!anchor.following || lineTop.current !== undefined)
-            lineTop.current = element.scrollTop;
-        }
-        if (snapshot.status !== "loading") {
-          // Only a page that leaves its reader at the latest reply has them
-          // follow it again.
-          if (!anchor.following)
-            follow.current =
-              element.scrollHeight - element.clientHeight - element.scrollTop <
-              1;
-          olderAnchor.current = undefined;
-        }
-      }
-    }
-    if (targetAnchor.current !== undefined) {
-      const offset = selectedOffset();
-      if (offset !== undefined) {
-        correctScrollTop(element, offset - targetAnchor.current);
-        targetAnchor.current = offset;
-        follow.current = false;
-      }
-      if (snapshot.status !== "loading" && !snapshot.canLoadMore)
-        targetAnchor.current = undefined;
+      if (row && anchor) controller.placeRow(row, anchor.top);
+      else controller.followLatest();
     }
     // Initial positioning waits for one strict page or the legacy bounded walk.
     // subsequent live changes follow only while the reader is at the bottom.
     // Each opening's line is placed once, when decided.
     const placing = unreadBoundary !== undefined && placed.current !== boundary;
-    if (placing) placed.current = boundary;
     const line =
       !openLatest && placing && unreadBoundary
         ? element.querySelector<HTMLElement>("[data-new-messages-boundary]")
         : null;
+    if (
+      placing &&
+      unreadBoundary &&
+      !openLatest &&
+      !line &&
+      projection.ownerOf.has(unreadBoundary)
+    )
+      return;
+    if (placing) placed.current = boundary;
     if (line) {
-      // Below any header the reader scrolls under, as a thread sheet's, by
-      // the line's own scroll margin.
-      const cover =
-        (Number.parseFloat(getComputedStyle(element).scrollPaddingTop) || 0) +
-        (Number.parseFloat(getComputedStyle(line).scrollMarginTop) || 0);
-      correctScrollTop(
-        element,
-        line.getBoundingClientRect().top -
-          element.getBoundingClientRect().top -
-          cover,
-      );
-      // Only a line that leaves the reader at the latest reply follows it.
-      follow.current =
-        element.scrollHeight - element.clientHeight - element.scrollTop < 1;
-      lineTop.current = element.scrollTop;
-      atLine.current = true;
+      controller.placeUnread(line);
       // Like a revealed message, the line is where a first opening's reading
       // starts, so content-focused navigation moves focus in: from where the
       // opening or navigation left it, not from where the person has since
@@ -1789,67 +1625,14 @@ function ThreadMessages({
       )
         element.focus({ preventScroll: true });
     }
-    if (follow.current) element.scrollTop = element.scrollHeight;
+    if (controller.mode === "positioning") controller.followLatest();
     positioned.current = true;
     if (!routePending) {
       setInitialPositioned(true);
-      readingPositioned(element);
+      if (!initialPositioned || placing || openLatest)
+        readingPositioned(element);
     }
-    if (jumpingToLatest.current) {
-      setShowJumpToLatest(false);
-    } else {
-      const bottom =
-        element.scrollHeight - element.clientHeight - element.scrollTop < 80;
-      setShowJumpToLatest(!bottom);
-      if (bottom) setNewMessageCount(0);
-    }
-    captureResizePosition();
-  }, [
-    captureResizePosition,
-    active,
-    latestRequest,
-    revealSelected,
-    inlineReveal,
-    revealSignal,
-    snapshot.status,
-    snapshot.targetStatus,
-    snapshot.target,
-    snapshot.canLoadMore,
-    snapshot.direction,
-    snapshot.root,
-    messageId,
-    rows,
-    profiles,
-    sent,
-    navigation,
-    routePending,
-    rootTarget,
-    returning,
-    revealed,
-    selectedOffset,
-    tree,
-    expanded,
-    expandedActivity,
-    boundary,
-  ]);
-  // The effect above re-pins only when thread data changes. A growing composer
-  // shrinks this viewport, late media grows rows and a join error grows the end
-  // spacer's preview lane; keep a bottom reader there.
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    const content = element?.querySelector("[data-thread-rows]");
-    const end = element?.querySelector("[data-thread-end]");
-    if (!element || !content || !end || typeof ResizeObserver === "undefined")
-      return;
-    const observer = new ResizeObserver(() => {
-      if (positioned.current && follow.current && !jumpingToLatest.current)
-        element.scrollTop = element.scrollHeight;
-    });
-    observer.observe(element);
-    observer.observe(content);
-    observer.observe(end);
-    return () => observer.disconnect();
-  }, []);
+  });
   // Main's retained presentation can be usable before the initial history walk
   // finishes. That is not yet automatic reading intent. Exact revealed targets
   // remain individually readable; later background refreshes keep earned readiness.
@@ -1878,373 +1661,220 @@ function ThreadMessages({
     snapshot,
     unreadBoundary,
   ]);
-  // An own send can land in the middle of a branch, not at the list bottom.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Retry DOM lookup after history or branch visibility changes.
   useLayoutEffect(() => {
     if (!sent) return;
-    const row = [
-      ...(scroller.current?.querySelectorAll<HTMLElement>(
-        "[data-message-id]",
-      ) ?? []),
-    ].find((element) => element.dataset.messageId === sent);
+    const row = scroller.current?.querySelector<HTMLElement>(
+      `[data-message-id="${sent}"]`,
+    );
     if (row) {
-      row.scrollIntoView({ block: "nearest" });
-      captureResizePosition();
+      if (!controller.following) controller.nearest(row);
       setSent(undefined);
     }
-  }, [sent, snapshot.replies, expanded, captureResizePosition]);
-  // Parent commits already position history, exact targets and own sends. Save
-  // their result; only child-only reflow and viewport resizing need correction.
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    const content = element?.querySelector("[data-thread-rows]");
-    const end = element?.querySelector("[data-thread-end]");
-    if (!active || !initialPositioned || !element || !content || !end) return;
-    const observer = new ResizeObserver(() => {
-      const previous = resizePosition.current;
-      if (!previous || !element.clientHeight || jumpingToLatest.current) return;
-      if (
-        previous.width === element.clientWidth &&
-        previous.height === element.clientHeight &&
-        previous.contentHeight === element.scrollHeight
-      )
-        return;
-      if (follow.current) {
-        element.scrollTop = element.scrollHeight;
-      } else if (previous.anchor && element.contains(previous.anchor.element)) {
-        correctScrollTop(
-          element,
-          readingDrift(element, shownAnchor(previous.anchor)),
-        );
-        if (lineTop.current !== undefined) lineTop.current = element.scrollTop;
-      }
-      // Exact-history restoration must start from this corrected geometry,
-      // rather than applying the same child-only height delta a second time.
-      if (targetAnchor.current !== undefined)
-        targetAnchor.current = selectedOffset();
-      if (olderAnchor.current) {
-        const row = element.querySelector<HTMLElement>(
-          `[data-message-id="${olderAnchor.current.id}"]`,
-        );
-        if (row) olderAnchor.current.top = contentTop(row);
-      }
-      captureResizePosition();
-    });
-    observer.observe(element);
-    observer.observe(content);
-    observer.observe(end);
-    return () => observer.disconnect();
-  }, [active, initialPositioned, captureResizePosition, selectedOffset]);
-  const jumpToLatest = () => {
-    const element = scroller.current;
-    if (!element) return;
-    targetAnchor.current = undefined;
-    positioned.current = true;
-    follow.current = true;
-    jumpingToLatest.current = true;
-    element.focus({ preventScroll: true });
-    setShowJumpToLatest(false);
-    setNewMessageCount(0);
-    element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
-    if (jumpTimer.current !== undefined) clearTimeout(jumpTimer.current);
-    jumpTimer.current = setTimeout(() => {
-      jumpTimer.current = undefined;
-      const current = scroller.current;
-      if (!current || !jumpingToLatest.current) return;
-      current.scrollTop = current.scrollHeight;
-      jumpingToLatest.current = false;
-      captureResizePosition();
-    }, 1000);
-  };
+  });
   const keepReadingPosition = () => {
-    jumpingToLatest.current = false;
-    remounted.current = undefined;
-    if (jumpTimer.current !== undefined) {
-      clearTimeout(jumpTimer.current);
-      jumpTimer.current = undefined;
-    }
+    controller.input();
     olderDemand.current = true;
-    targetAnchor.current = undefined;
     setInitialPositioned(true);
-    // A new reader gesture supersedes any queued resize restoration.
-    captureResizePosition();
-    if (positioned.current) return;
     positioned.current = true;
-    follow.current = false;
   };
-  let previousReply: ChannelMessage | undefined = snapshot.root;
-  let previousParent: string | undefined;
-  let previousDay = snapshot.root
-    ? new Date(snapshot.root.createdAt * 1000).toDateString()
-    : undefined;
-  function renderReplies(parent: string | undefined, depth = 0): ReactNode {
-    const chronologicalSiblings = tree.children.get(parent) ?? [];
-    // Outcome captions stay within one displayed level, so a collapsed branch
-    // cannot hide the reply that owns a request's outcome.
-    const requestRows = new Map(
-      chronologicalSiblings.map((row) => [row.id, row]),
-    );
-    if (parent === undefined && snapshot.root)
-      requestRows.set(snapshot.root.id, snapshot.root);
-    const presentation = activityPresentation(
-      chronologicalSiblings,
-      activitySnapshot,
-      agentPubkeys,
-      parent ?? rootId,
-      // A failure with replies needs its own visible branch controls.
-      (failure) => !tree.children.get(failure.id)?.length,
-      loadedRows,
-    );
-    const groups = [
-      ...presentation.groups,
-      ...relayedRuns(chronologicalSiblings, lineRow ?? undefined),
-    ].filter((group) =>
-      group.ids.every((id) => !tree.children.get(id)?.length),
-    );
-    const siblings = chronologicalSiblings;
-    const groupsByFirst = new Map(groups.map((group) => [group.ids[0], group]));
-    const groupedIds = new Set(groups.flatMap((group) => group.ids));
-    // A group stays open while any of its rows was opened, so one that gains
-    // an earlier row from paging keeps the reader's choice.
-    const open = (ids: readonly string[]) =>
-      ids.some((id) => expandedActivity.has(id));
-    const hidden = new Set(
-      groups.flatMap((group) => (open(group.ids) ? [] : group.ids)),
-    );
-    return siblings.map((row, index) => {
-      const group = groupsByFirst.get(row.id);
-      if (hidden.has(row.id) && !group) return null;
-      const nextRow =
-        row.audience === "agents"
-          ? siblings[index + 1]
-          : publicMessageNeighbor(siblings, index, 1);
-      const children = tree.children.get(row.id);
-      const continuation =
-        !!previousReply &&
-        previousReply !== snapshot.root &&
-        previousParent === parent &&
-        continuesMessageGroup(
-          row.audience === "agents"
-            ? previousReply
-            : publicMessageNeighbor(siblings, index, -1),
-          row,
-        );
-      // A collapsed branch breaks bubble grouping, not calendar continuity.
-      const currentDay = new Date(row.createdAt * 1000).toDateString();
-      const day = previousDay !== currentDay;
-      previousDay = currentDay;
-      previousReply =
-        children?.length && !expanded.has(row.id) ? undefined : row;
-      previousParent = parent;
-      const descendants = branchReplies.get(row.id) ?? [];
-      const unreadCount = descendants.filter(
-        (reply) =>
-          session.unread.attention(
-            channelId,
-            reply.id,
-            unreadRequest?.readThrough,
-          ).unread,
-      ).length;
-      const unreadLabel = unreadCount
-        ? `${unreadCount} new in available replies`
-        : undefined;
-      const renderMessage = (row: ChannelMessage, inside = false) => {
-        const recordedActivity = presentation.byRow.get(row.id);
-        const requestId = presentation.replyRequests.get(row.id);
-        return (
-          <MessageRow
-            representedAgents={stableActivity.agents(
-              row.id,
-              presentation.representedAgents.get(row.id),
-            )}
-            repliedAgents={stableActivity.agents(
-              `replied:${row.id}`,
-              presentation.repliedAgents.get(row.id),
-            )}
-            stoppedRequest={requestId ? requestRows.get(requestId) : undefined}
-            recordedActivity={stableActivity.activity(
-              row.id,
-              recordedActivity,
-              groupedIds.has(row.id) ? "history" : recordedActivity?.container,
-            )}
-            viewer={session.viewer}
-            extensions={extensions}
-            session={session}
-            scope={scope}
-            onReply={
-              snapshot.root && !soloConversation ? targetReply : undefined
-            }
-            row={row}
-            getThreadRoot={getThreadRoot}
-            stackPrevious={inside || continuation}
-            stackNext={
-              inside ||
-              presentation.bubbleAnchors.has(row.id) ||
-              (joinsLive && row.id === lastMessage?.id) ||
-              (!!nextRow &&
-                continuesMessageGroup(row, nextRow) &&
-                !children?.length)
-            }
-            profile={profiles.get(row.authorId)}
-            participantProfiles={profiles}
-            agentPubkeys={agentPubkeys}
-            media={session.media}
-            onOpenLink={onOpenLink}
-            canOpenLink={canOpenLink}
-            day={!inside && day}
-            layout={continuation ? "continuation" : "thread"}
-            compactAvatar={depth > 0}
-            retry={session.messages.retry}
-            onExpandDetails={expandDetails}
-            {...(canSeekVideo ? { onMediaTime: handleMediaTime } : {})}
-            {...(onOpenMediaReview && rootId
-              ? { onOpenMediaReview: openRootMedia }
-              : {})}
-          />
-        );
-      };
-      const renderHistory = (entry: ChannelMessage) => (
-        <div ref={entry.id === messageId ? selectedBranchRef : undefined}>
-          {renderMessage(entry, true)}
-        </div>
-      );
-      const toggleGroup = () => {
-        follow.current = false;
-        targetAnchor.current = undefined;
-        setExpandedActivity((current) => {
-          const next = new Set(current);
-          const ids = group?.ids ?? [row.id];
-          const opened = ids.some((id) => next.has(id));
-          for (const id of ids) {
-            if (opened) next.delete(id);
-            else next.add(id);
-          }
-          return next;
-        });
-      };
-      const message = (
-        <ActivityExpansion
-          open={!hidden.has(row.id) && !groupedIds.has(row.id)}
-          enabled={row.audience === "agents" || !!row.relayedFrom?.verified}
-        >
-          {renderMessage(row)}
-        </ActivityExpansion>
-      );
+  function renderReply(
+    item: ThreadReplyItem,
+    position?: { top: number; index: number },
+  ): ReactNode {
+    const { row, group, presentation, requestRows, continuation, day, depth } =
+      item;
+    const parent = tree.parents.get(row.id);
+    const children = tree.children.get(row.id);
+    const descendants = children ?? [];
+    const unreadCount = item.unreadCount;
+    const unreadLabel = unreadCount
+      ? `${unreadCount} new in available replies`
+      : undefined;
+    const renderMessage = (row: ChannelMessage, inside = false) => {
+      const recordedActivity = presentation.byRow.get(row.id);
+      const requestId = presentation.replyRequests.get(row.id);
       return (
-        <li
-          key={row.id}
-          ref={
-            row.id === messageId && !groupedIds.has(row.id)
-              ? selectedBranchRef
-              : undefined
-          }
-          className={styles.replyItem}
-          data-layout={continuation ? "continuation" : "thread"}
-        >
-          {!parent && row.id === lineRow && (
-            <div className={styles.newMessages} data-new-messages-boundary>
-              <hr className="sr-only select-none" aria-label="New messages" />
-              <span className="select-none" aria-hidden="true">
-                New messages
-              </span>
-            </div>
+        <MessageRow
+          representedAgents={stableActivity.agents(
+            row.id,
+            presentation.representedAgents.get(row.id),
           )}
-          {/* Not while the root, or history that may hold the parent, loads. */}
-          {!parent &&
-            rootId &&
-            !snapshot.seeking &&
-            row.replyParentId &&
-            row.replyParentId !== rootId &&
-            !requestRows.has(row.replyParentId) && (
-              <p className={styles.threadNote}>
-                Earlier reply unavailable in loaded history.
-              </p>
-            )}
+          repliedAgents={stableActivity.agents(
+            `replied:${row.id}`,
+            presentation.repliedAgents.get(row.id),
+          )}
+          stoppedRequest={requestId ? requestRows.get(requestId) : undefined}
+          recordedActivity={stableActivity.activity(
+            row.id,
+            recordedActivity,
+            group ? "history" : recordedActivity?.container,
+          )}
+          viewer={session.viewer}
+          extensions={extensions}
+          session={session}
+          scope={scope}
+          onReply={snapshot.root && !soloConversation ? targetReply : undefined}
+          row={row}
+          getThreadRoot={getThreadRoot}
+          stackPrevious={inside || continuation}
+          stackNext={inside || item.stackNext}
+          profile={profiles.get(row.authorId)}
+          participantProfiles={profiles}
+          agentPubkeys={agentPubkeys}
+          media={session.media}
+          onOpenLink={onOpenLink}
+          canOpenLink={canOpenLink}
+          day={!inside && day}
+          layout={continuation ? "continuation" : "thread"}
+          compactAvatar={depth > 0}
+          retry={session.messages.retry}
+          onExpandDetails={expandDetails}
+          {...(canSeekVideo ? { onMediaTime: handleMediaTime } : {})}
+          {...(onOpenMediaReview && rootId
+            ? { onOpenMediaReview: openRootMedia }
+            : {})}
+        />
+      );
+    };
+    const renderHistory = (entry: ChannelMessage) => (
+      <div ref={entry.id === messageId ? selectedBranchRef : undefined}>
+        {renderMessage(entry, true)}
+      </div>
+    );
+    const toggleGroup = () => {
+      controller.read();
+      setExpandedActivity((current) => {
+        const next = new Set(current);
+        const ids = group?.ids ?? [row.id];
+        const opened = ids.some((id) => next.has(id));
+        for (const id of ids) {
+          if (opened) next.delete(id);
+          else next.add(id);
+        }
+        return next;
+      });
+    };
+    const message = (
+      <ActivityExpansion
+        open={!group}
+        enabled={row.audience === "agents" || !!row.relayedFrom?.verified}
+      >
+        {renderMessage(row)}
+      </ActivityExpansion>
+    );
+    return (
+      <li
+        key={row.id}
+        data-owner={position ? row.id : undefined}
+        data-first-owner={position?.index === 0 || undefined}
+        aria-setsize={position ? projection.items.length : undefined}
+        aria-posinset={position ? position.index + 1 : undefined}
+        style={position ? { top: position.top } : undefined}
+        ref={row.id === messageId && !group ? selectedBranchRef : undefined}
+        className={styles.replyItem}
+        data-layout={continuation ? "continuation" : "thread"}
+      >
+        {item.unread && (
+          <div className={styles.newMessages} data-new-messages-boundary>
+            <hr className="sr-only select-none" aria-label="New messages" />
+            <span className="select-none" aria-hidden="true">
+              New messages
+            </span>
+          </div>
+        )}
+        {/* Not while the root, or history that may hold the parent, loads. */}
+        {!parent &&
+          rootId &&
+          !snapshot.seeking &&
+          row.replyParentId &&
+          row.replyParentId !== rootId &&
+          !requestRows.has(row.replyParentId) && (
+            <p className={styles.threadNote}>
+              Earlier reply unavailable in loaded history.
+            </p>
+          )}
 
-          {group && (
-            <>
-              {/* A relayed run lists its lines without their own dividers. */}
-              {day && ("relayed" in group || hidden.has(row.id)) && (
-                <DayDivider createdAt={row.createdAt} />
-              )}
-              {"relayed" in group ? (
-                <RelayedRunPreview
-                  session={session}
-                  run={group}
-                  renderHistory={renderHistory}
-                  profiles={profiles}
-                  agentPubkeys={agentPubkeys}
-                  media={session.media}
-                  expanded={open(group.ids)}
-                  onToggle={toggleGroup}
-                  extensions={extensions}
-                  scope={scope}
-                  onOpenLink={openViewLink}
-                  layout="thread"
-                />
-              ) : (
-                <ActivityGroupPreview
-                  session={session}
-                  group={group}
-                  openActivity={openViewLink}
-                  canOpenActivity={canOpenLink}
-                  renderHistory={renderHistory}
-                  profiles={profiles}
-                  media={session.media}
-                  layout="thread"
-                  expanded={open(group.ids)}
-                  onToggle={toggleGroup}
-                />
-              )}
-            </>
-          )}
-          <ReplyBranch
-            message={message}
-            hasReplies={!!children?.length}
-            layout={continuation ? "continuation" : "thread"}
-            label={`View ${descendants.length} ${descendants.length === 1 ? "reply" : "replies"}${unreadLabel ? `. ${unreadLabel}` : ""}`}
-            summary={
-              <ReplySummary
-                count={descendants.length}
-                participants={[
-                  ...new Set(
-                    descendants.map((reply) => reply.authorId).reverse(),
-                  ),
-                ]}
+        {group && (
+          <>
+            {/* A relayed run lists its lines without their own dividers. */}
+            {day && ("relayed" in group || !item.openHistory) && (
+              <DayDivider createdAt={row.createdAt} />
+            )}
+            {"relayed" in group ? (
+              <RelayedRunPreview
+                session={session}
+                run={group}
+                renderHistory={renderHistory}
                 profiles={profiles}
                 agentPubkeys={agentPubkeys}
-                resolveName={resolveName}
                 media={session.media}
-                unreadLabel={unreadLabel}
-                unreadCount={unreadCount}
+                expanded={item.openHistory}
+                onToggle={toggleGroup}
+                extensions={extensions}
+                scope={scope}
+                onOpenLink={openViewLink}
+                layout="thread"
               />
-            }
-            depth={depth}
-            open={expanded.has(row.id)}
-            onExpand={() => {
-              follow.current = false;
-              targetAnchor.current = undefined;
-              setExpanded((current) => new Set([...current, row.id]));
-            }}
-            collapseLabel={`Collapse ${descendants.length} ${descendants.length === 1 ? "reply" : "replies"}`}
-            onCollapse={() => {
-              follow.current = false;
-              targetAnchor.current = undefined;
-              setExpanded(
-                (current) =>
-                  new Set([...current].filter((id) => id !== row.id)),
-              );
-            }}
-          >
-            {expanded.has(row.id) && (
-              <ol className={styles.threadList}>
-                {renderReplies(row.id, depth + 1)}
-              </ol>
+            ) : (
+              <ActivityGroupPreview
+                session={session}
+                group={group}
+                openActivity={openViewLink}
+                canOpenActivity={canOpenLink}
+                renderHistory={renderHistory}
+                profiles={profiles}
+                media={session.media}
+                layout="thread"
+                expanded={item.openHistory}
+                onToggle={toggleGroup}
+              />
             )}
-          </ReplyBranch>
-        </li>
-      );
-    });
+          </>
+        )}
+        <ReplyBranch
+          scrollNearest={controller.nearest}
+          message={message}
+          hasReplies={!!children?.length}
+          layout={continuation ? "continuation" : "thread"}
+          label={`View ${descendants.length} ${descendants.length === 1 ? "reply" : "replies"}${unreadLabel ? `. ${unreadLabel}` : ""}`}
+          summary={
+            <ReplySummary
+              count={descendants.length}
+              participants={[
+                ...new Set(
+                  descendants.map((reply) => reply.authorId).reverse(),
+                ),
+              ]}
+              profiles={profiles}
+              agentPubkeys={agentPubkeys}
+              resolveName={resolveName}
+              media={session.media}
+              unreadLabel={unreadLabel}
+              unreadCount={unreadCount}
+            />
+          }
+          depth={depth}
+          open={expanded.has(row.id)}
+          onExpand={() => {
+            controller.read();
+            setExpanded((current) => new Set([...current, row.id]));
+          }}
+          collapseLabel={`Collapse ${descendants.length} ${descendants.length === 1 ? "reply" : "replies"}`}
+          onCollapse={() => {
+            controller.read();
+            setExpanded(
+              (current) => new Set([...current].filter((id) => id !== row.id)),
+            );
+          }}
+        >
+          {expanded.has(row.id) && (
+            <ol className={styles.threadList}>
+              {item.children.map((child) => renderReply(child))}
+            </ol>
+          )}
+        </ReplyBranch>
+      </li>
+    );
   }
   const selectedParent = snapshot.replies.find((row) => row.id === replyParent);
   // A target kept from an earlier reader is judged once this one has read the
@@ -2269,36 +1899,6 @@ function ThreadMessages({
         : plainText(selectedParent?.content ?? ""),
     [selectedParent?.diff, selectedParent?.content],
   );
-  const captureOlderAnchor = (element: HTMLElement, following = false) => {
-    follow.current &&= following;
-    const row = [
-      ...element.querySelectorAll<HTMLElement>("ol [data-message-id]"),
-    ].find(
-      (row) =>
-        row.getBoundingClientRect().bottom >
-        element.getBoundingClientRect().top,
-    );
-    olderAnchor.current = row?.dataset.messageId
-      ? {
-          id: row.dataset.messageId,
-          top: contentTop(row),
-          ancestors: tree.ancestors(row.dataset.messageId),
-          following,
-        }
-      : undefined;
-  };
-  // A page read for a missing parent lands with no gesture: hold the reader's
-  // place through it as through a page scrolled for, still following. Every
-  // commit may have used the anchor or moved its row.
-  useLayoutEffect(() => {
-    if (
-      snapshot.seeking &&
-      !olderAnchor.current &&
-      positioned.current &&
-      scroller.current
-    )
-      captureOlderAnchor(scroller.current, true);
-  });
   const loadOlder = () => {
     const element = scroller.current;
     if (
@@ -2312,7 +1912,7 @@ function ThreadMessages({
     )
       return;
     olderDemand.current = false;
-    captureOlderAnchor(element);
+    controller.holdFirstReply();
     void view.loadMore();
   };
   const selectionNotice =
@@ -2381,14 +1981,12 @@ function ThreadMessages({
       filled.current !== messageId &&
       !revealSelected &&
       !snapshot.seeking &&
-      !olderAnchor.current &&
       snapshot.direction === "older" &&
       snapshot.status === "ready" &&
       snapshot.canLoadMore &&
       element.scrollHeight - element.clientHeight < element.clientHeight
     ) {
       filled.current = messageId;
-      captureOlderAnchor(element, true);
       void view.loadMore();
       return;
     }
@@ -2396,7 +1994,6 @@ function ThreadMessages({
       reveal &&
       (snapshot.status === "ready" || snapshot.status === "error") &&
       !positioning &&
-      !olderAnchor.current &&
       (!composerExpected || composerRoot)
     )
       reveal.ready();
@@ -2404,7 +2001,7 @@ function ThreadMessages({
   const sourceRootId = subthreadId ? composerRoot?.threadRootId : undefined;
   const retryThread = () => {
     if (showOlderPageStatus) {
-      if (scroller.current) captureOlderAnchor(scroller.current);
+      controller.holdFirstReply();
       void view.loadMore();
     } else void view.refresh();
   };
@@ -2452,52 +2049,10 @@ function ThreadMessages({
           aria-busy={positioning}
           data-positioning={positioning || undefined}
           data-jump-visible={showJumpToLatest || undefined}
-          onScroll={(event) => {
-            if (!positioned.current) return;
-            const element = event.currentTarget;
-            if (olderAnchor.current) {
-              const anchor = olderAnchor.current;
-              const row = [
-                ...element.querySelectorAll<HTMLElement>("[data-message-id]"),
-              ].find((row) => row.dataset.messageId === anchor.id);
-              if (row) anchor.top = contentTop(row);
-            }
-            // A browser-generated scroll during reflow must not replace the
-            // reading intent before ResizeObserver has corrected the new geometry.
-            const previous = resizePosition.current;
-            if (
-              previous &&
-              (previous.width !== element.clientWidth ||
-                previous.height !== element.clientHeight ||
-                previous.contentHeight !== element.scrollHeight)
-            )
-              return;
-            const bottom =
-              element.scrollHeight - element.clientHeight - element.scrollTop <
-              80;
-            if (jumpingToLatest.current) return;
-            captureResizePosition();
-            if (element.scrollTop !== lineTop.current) {
-              // A reader waiting on older replies they asked for is not at
-              // the latest one, however short the loaded history leaves them
-              // of it, until they scroll all the way back to it.
-              if (
-                olderAnchor.current &&
-                element.scrollHeight -
-                  element.clientHeight -
-                  element.scrollTop <
-                  1
-              )
-                olderAnchor.current.following = true;
-              follow.current =
-                bottom &&
-                (!olderAnchor.current || olderAnchor.current.following);
-              lineTop.current = undefined;
-            }
-            setShowJumpToLatest(!bottom);
-            if (bottom) setNewMessageCount(0);
-            loadOlder();
-          }}
+          data-scroll-mode={frame.mode}
+          data-scroll-shift={frame.shift}
+          data-mounted-top-level={frame.rows.length}
+          onScroll={loadOlder}
           onWheel={(event) => {
             keepReadingPosition();
             if (event.deltaY < 0) loadOlder();
@@ -2534,7 +2089,7 @@ function ThreadMessages({
           <JumpToLatestButton
             visible={showJumpToLatest}
             newMessageCount={newMessageCount}
-            onClick={jumpToLatest}
+            onClick={controller.jumpToLatest}
           />
           <MessageContextMenus>
             <div
@@ -2542,95 +2097,116 @@ function ThreadMessages({
               data-activity-history-scope=""
               inert={positioning}
             >
-              {snapshot.root && intro}
-              {snapshot.root ? (
-                <MessageRow
-                  viewer={session.viewer}
-                  extensions={extensions}
-                  session={session}
-                  scope={scope}
-                  onReply={soloConversation ? undefined : focusReply}
-                  stackNext={joinsLive && snapshot.root.id === lastMessage?.id}
-                  row={snapshot.root}
-                  representedAgents={stableActivity.agents(
-                    snapshot.root.id,
-                    rootPresentation.representedAgents.get(snapshot.root.id),
-                  )}
-                  repliedAgents={stableActivity.agents(
-                    `replied:${snapshot.root.id}`,
-                    rootReplies.repliedAgents.get(snapshot.root.id),
-                  )}
-                  recordedActivity={stableActivity.activity(
-                    snapshot.root.id,
-                    rootActivity,
-                    "history",
-                  )}
-                  profile={profiles.get(snapshot.root.authorId)}
-                  participantProfiles={profiles}
-                  agentPubkeys={agentPubkeys}
-                  media={session.media}
-                  onOpenLink={onOpenLink}
-                  canOpenLink={canOpenLink}
-                  day={false}
-                  layout="thread"
-                  retry={session.messages.retry}
-                  mediaMode="thread"
-                  {...(mediaSeek
-                    ? {
-                        mediaSeekTo: mediaSeek.seconds,
-                        mediaSeekRequest: mediaSeek.request,
-                      }
-                    : {})}
-                  {...(onOpenMediaReview
-                    ? { onOpenMediaReview: openRootMedia }
-                    : {})}
-                />
-              ) : snapshot.status !== "loading" ? (
-                targetUnavailable ? (
-                  // One notice, with its recovery beside it, when nothing loaded.
-                  <div className={styles.threadNotice}>
-                    <p role="status">This message isn’t available.</p>
-                    {!historyError && (
-                      <Button type="button" onClick={() => void view.refresh()}>
-                        Try again
-                      </Button>
+              <div ref={virtual.header}>
+                {snapshot.root && intro}
+                {snapshot.root ? (
+                  <MessageRow
+                    viewer={session.viewer}
+                    extensions={extensions}
+                    session={session}
+                    scope={scope}
+                    onReply={soloConversation ? undefined : focusReply}
+                    stackNext={
+                      joinsLive && snapshot.root.id === lastMessage?.id
+                    }
+                    row={snapshot.root}
+                    representedAgents={stableActivity.agents(
+                      snapshot.root.id,
+                      rootPresentation.representedAgents.get(snapshot.root.id),
                     )}
-                  </div>
-                ) : (
-                  <p className={styles.empty}>Original message unavailable.</p>
-                )
-              ) : null}
-              <ol className={styles.threadList}>
+                    repliedAgents={stableActivity.agents(
+                      `replied:${snapshot.root.id}`,
+                      rootReplies.repliedAgents.get(snapshot.root.id),
+                    )}
+                    recordedActivity={stableActivity.activity(
+                      snapshot.root.id,
+                      rootActivity,
+                      "history",
+                    )}
+                    profile={profiles.get(snapshot.root.authorId)}
+                    participantProfiles={profiles}
+                    agentPubkeys={agentPubkeys}
+                    media={session.media}
+                    onOpenLink={onOpenLink}
+                    canOpenLink={canOpenLink}
+                    day={false}
+                    layout="thread"
+                    retry={session.messages.retry}
+                    mediaMode="thread"
+                    {...(mediaSeek
+                      ? {
+                          mediaSeekTo: mediaSeek.seconds,
+                          mediaSeekRequest: mediaSeek.request,
+                        }
+                      : {})}
+                    {...(onOpenMediaReview
+                      ? { onOpenMediaReview: openRootMedia }
+                      : {})}
+                  />
+                ) : snapshot.status !== "loading" ? (
+                  targetUnavailable ? (
+                    // One notice, with its recovery beside it, when nothing loaded.
+                    <div className={styles.threadNotice}>
+                      <p role="status">This message isn’t available.</p>
+                      {!historyError && (
+                        <Button
+                          type="button"
+                          onClick={() => void view.refresh()}
+                        >
+                          Try again
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className={styles.empty}>
+                      Original message unavailable.
+                    </p>
+                  )
+                ) : null}
                 {showOlderPageStatus && snapshot.error && (
-                  <li className={styles.threadHistoryPageStatus}>
+                  <div className={styles.threadHistoryPageStatus}>
                     <p role="alert">{snapshot.error}</p>
                     <Button type="button" onClick={retryThread}>
                       Try again
                     </Button>
-                  </li>
+                  </div>
                 )}
-                {renderReplies(undefined)}
+              </div>
+              <ol
+                ref={virtual.list}
+                className={styles.threadList}
+                data-total-top-level={projection.items.length}
+                style={{ height: frame.height }}
+              >
+                {frame.rows.map((position) => {
+                  const item = virtual.byId.get(position.id);
+                  return item && renderReply(item, position);
+                })}
               </ol>
-              {!preview && !positioning && composerRoot && (
-                <AgentConnectionSetup
-                  key={`${channelId}:${rootId}`}
-                  session={session}
-                  channel={session.channels?.get?.(channelId)}
-                  rows={rows}
-                />
-              )}
-              {!positioning && rootId && (
-                <TypingIndicator
-                  audience="agents"
-                  inFlow
-                  session={session}
-                  channelId={channelId}
-                  threadRootId={rootId}
-                  previousAuthor={joinsLive ? lastMessage?.authorId : undefined}
-                  openActivity={onOpenLink}
-                  canOpenActivity={canOpenLink}
-                />
-              )}
+              <div ref={virtual.tail}>
+                {!preview && composerRoot && (
+                  <AgentConnectionSetup
+                    key={`${channelId}:${rootId}`}
+                    session={session}
+                    channel={session.channels?.get?.(channelId)}
+                    rows={rows}
+                  />
+                )}
+                {rootId && (
+                  <TypingIndicator
+                    audience="agents"
+                    inFlow
+                    session={session}
+                    channelId={channelId}
+                    threadRootId={rootId}
+                    previousAuthor={
+                      joinsLive ? lastMessage?.authorId : undefined
+                    }
+                    openActivity={onOpenLink}
+                    canOpenActivity={canOpenLink}
+                  />
+                )}
+              </div>
             </div>
           </MessageContextMenus>
           {requireReadyRoot &&
@@ -2687,6 +2263,7 @@ function ThreadMessages({
       {/* After the scroller, so its ref is attached when this registers. */}
       <MessageSelection
         list={scroller}
+        scrollNearest={controller.nearest}
         rows={rows}
         session={session}
         conversationId={rootId}
@@ -2776,9 +2353,9 @@ function ThreadMessages({
           onDraftSaved={onDraftSaved}
           onSend={(id) => {
             onSend?.(id);
-            targetAnchor.current = undefined;
             positioned.current = true;
-            follow.current = !selectedParent;
+            if (selectedParent) controller.read();
+            else controller.followLatest();
             // Never count this composer's own send as a new arrival.
             previousReplies.current.ids.add(id);
             if (selectedParent)
@@ -2799,36 +2376,4 @@ function ThreadMessages({
       )}
     </MessageEditScope>
   );
-}
-/** Holds the thread's area with the Buzz mark until its first page can show. */
-// How far a saved reading row has moved from its saved viewport offset. WebKit
-// quantizes scrollTop: round instead of letting tiny negative fractions lose a
-// whole pixel on every animation frame.
-function readingDrift(
-  element: HTMLElement,
-  anchor: { element: HTMLElement; top: number },
-) {
-  return Math.round(
-    anchor.element.getBoundingClientRect().top -
-      element.getBoundingClientRect().top -
-      anchor.top,
-  );
-}
-
-// A saved row that has since shrunk, as a reply does when it becomes a group's
-// line, keeps its offset only while part of it stays shown. Otherwise its top
-// meets the viewport's. A row without a laid-out box keeps its offset.
-function shownAnchor(anchor: { element: HTMLElement; top: number }) {
-  const { height } = anchor.element.getBoundingClientRect();
-  return !height || anchor.top + height > 0
-    ? anchor
-    : { element: anchor.element, top: 0 };
-}
-
-// Where a row's content starts. An older page can take the day divider and
-// byline above it, or move the row into a branch: the content holds the
-// reader's place, not the row's edges.
-function contentTop(row: HTMLElement) {
-  return (row.querySelector(contentSelector) ?? row).getBoundingClientRect()
-    .top;
 }
