@@ -162,3 +162,53 @@ it("keeps only the current plugin's answers and refreshes when Buzz regains focu
     slot: "api",
   });
 });
+
+it("checks one credential at a time and folds repeated refreshes into one more pass", async () => {
+  const pending: Array<{
+    revision: string;
+    slot: string;
+    answer(state: "saved"): void;
+  }> = [];
+  const native = credentials(
+    ({ revision, slot }) =>
+      new Promise((answer) => {
+        pending.push({ revision, slot, answer });
+      }),
+  );
+  const slots = Array.from({ length: 16 }, (_, n) =>
+    slot(`key${n}`, `Key ${n}`),
+  );
+  const view = (revision: string) => (
+    <PluginCredentials
+      id="example.keys"
+      revision={revision}
+      slots={slots}
+      credentials={native}
+      onRevealed={() => {}}
+    />
+  );
+  const { rerender } = render(view("one"));
+  const answerNext = async () => {
+    expect(pending).toHaveLength(1);
+    await act(async () => pending.shift()?.answer("saved"));
+  };
+  for (const n of slots.keys()) {
+    if (n === 3) {
+      for (let i = 0; i < 5; i++) fireEvent.focus(window);
+    }
+    await answerNext();
+  }
+  expect(screen.getAllByText("Saved")).toHaveLength(16);
+  // The focus storm asked for one more pass, no more.
+  for (const _ of slots) await answerNext();
+  expect(pending).toHaveLength(0);
+  expect(native.status).toHaveBeenCalledTimes(32);
+
+  // Showing another plugin's revision stops the old pass dispatching.
+  fireEvent.focus(window);
+  expect(pending.map((p) => p.revision)).toEqual(["one"]);
+  rerender(view("two"));
+  await act(async () => pending.shift()?.answer("saved"));
+  expect(pending.map((p) => [p.revision, p.slot])).toEqual([["two", "key0"]]);
+  expect(screen.queryByText("Saved")).toBeNull();
+});

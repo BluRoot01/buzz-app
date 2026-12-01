@@ -16,6 +16,8 @@ const STATE: Record<SecretStatus, string> = {
   unreadable: "Can’t be read",
 };
 type Row = Readonly<{ state?: SecretStatus; error?: string }>;
+/** One shown plugin's status checks; `current` ends with it. */
+type Pass = { current: boolean; running: boolean; again: boolean };
 
 function failure(reason: unknown) {
   return typeof reason === "string"
@@ -45,32 +47,46 @@ export function PluginCredentials({
   const [working, setWorking] = useState<string>();
   const [confirmReset, setConfirmReset] = useState(false);
   const [resetError, setResetError] = useState<string>();
-  const refreshes = useRef(0);
+  const pass = useRef<Pass>(undefined);
   const slotIds = slots.map((slot) => slot.id).join("\n");
 
+  // One slot at a time, so Settings never crowds out native's few workers;
+  // a refresh asked for mid-pass runs once more after it.
   const refresh = useCallback(() => {
-    const generation = ++refreshes.current;
-    for (const slot of slotIds.split("\n")) {
-      credentials.status({ id, revision, slot }).then(
-        (state) => {
-          if (generation !== refreshes.current) return;
-          setRows((rows) => ({ ...rows, [slot]: { state } }));
-        },
-        (reason) => {
-          if (generation !== refreshes.current) return;
-          setRows((rows) => ({ ...rows, [slot]: { error: failure(reason) } }));
-        },
-      );
+    const run = pass.current;
+    if (!run?.current) return;
+    if (run.running) {
+      run.again = true;
+      return;
     }
+    run.running = true;
+    void (async () => {
+      do {
+        run.again = false;
+        for (const slot of slotIds.split("\n")) {
+          let row: Row;
+          try {
+            row = { state: await credentials.status({ id, revision, slot }) };
+          } catch (reason) {
+            row = { error: failure(reason) };
+          }
+          if (!run.current) return;
+          setRows((rows) => ({ ...rows, [slot]: row }));
+        }
+      } while (run.again);
+      run.running = false;
+    })();
   }, [credentials, id, revision, slotIds]);
 
   useEffect(() => {
+    const run: Pass = { current: true, running: false, again: false };
+    pass.current = run;
     setRows({});
     refresh();
     // The native form is its own window; coming back refreshes what it saved.
     window.addEventListener("focus", refresh);
     return () => {
-      refreshes.current++;
+      run.current = false;
       window.removeEventListener("focus", refresh);
     };
   }, [refresh]);
