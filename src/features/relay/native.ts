@@ -499,6 +499,9 @@ export async function connectNativeTransport(
   const soloMemberRoleUpdates =
     Array.isArray(info.supported_extensions) &&
     info.supported_extensions.includes("buzz-solo-member-role");
+  const groups =
+    Array.isArray(info.supported_extensions) &&
+    info.supported_extensions.includes("buzz-groups");
   const artifactSupport =
     Array.isArray(info.supported_extensions) &&
     info.supported_extensions.includes("nip-ar");
@@ -1066,6 +1069,7 @@ export async function connectNativeTransport(
     uploadAttachment: (file, signal, progress) =>
       nativeAttachmentUpload(origin, file, signal, progress),
     ...(channelIdentity ? { channelIdentity: true as const } : {}),
+    ...(groups ? { groups: true as const } : {}),
     ...(searchSort ? { searchSort: true as const } : {}),
     ...(artifactSync ? { artifactSync: true as const } : {}),
     verifiedProfiles: verifiedProfileAuthority(info),

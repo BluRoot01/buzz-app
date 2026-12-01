@@ -352,6 +352,10 @@ async function relayAuthority(fetch, relay) {
     soloMemberRoleUpdates:
       Array.isArray(nip11.supported_extensions) &&
       nip11.supported_extensions.includes("buzz-solo-member-role"),
+    // The relay keeps groups: open `group` channels of people.
+    groups:
+      Array.isArray(nip11.supported_extensions) &&
+      nip11.supported_extensions.includes("buzz-groups"),
     // NIP-AR sync: REQ with `"artifact": "current"` keeps a set current.
     artifactSync: nip11.artifacts?.sync?.version === 1,
     artifactSupport:
@@ -1792,6 +1796,7 @@ export function relayBrokerPlugin({
               sidebarMuteWrites: true,
               channelKit: true,
               channelIdentity: (await getAuthority(relay)).channelIdentity,
+              groups: (await getAuthority(relay)).groups,
               readState: true,
               sidebarPreferenceWrites: true,
               sidebarSectionRemoval: true,
