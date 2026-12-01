@@ -73,3 +73,51 @@ it("closing one join leaves another opening over the same view", () => {
   history.back();
   expect(history.snapshot().current.id).toBe(first);
 });
+
+const link: OpenTarget = {
+  version: 1,
+  kind: "conversation",
+  scope: { viewer: "a".repeat(64), communityOrigin: "https://relay.example" },
+  channelId: "general",
+  messageId: "b".repeat(64),
+  messageLink: true,
+};
+const linkPlace = (() => {
+  const { messageLink: _messageLink, ...place } = link as Extract<
+    OpenTarget,
+    { kind: "conversation" }
+  >;
+  return place as OpenTarget;
+})();
+
+it("closing to a named visit doesn't replay an equivalent stored link", () => {
+  const history = createMemoryHistory(page);
+  history.push(link);
+  const stored = history.snapshot().current.id;
+  history.push(settings);
+  const between = history.snapshot().current.id;
+  history.push(link);
+  const named = history.snapshot().current.id;
+  history.push({ ...settings, section: "identity" });
+  const closing = history.snapshot().current.id;
+  // The visits ahead of the stored link close: it survives first behind them.
+  expect(history.dismiss([between, named, closing], linkPlace, named)).toBe(
+    false,
+  );
+  // The place, as a new visit: not the other visit holding the link.
+  expect(history.snapshot().current.id).not.toBe(stored);
+  expect(history.snapshot().current.target).toEqual(linkPlace);
+  // Deliberate Back still reaches the stored link.
+  history.back();
+  expect(history.snapshot().current).toEqual({ id: stored, target: link });
+});
+
+it("closing to a named visit still returns to it when it holds a link", () => {
+  const history = createMemoryHistory(page);
+  history.push(link);
+  const named = history.snapshot().current;
+  history.push(settings);
+  const closing = history.snapshot().current.id;
+  expect(history.dismiss([closing], linkPlace, named.id)).toBe(true);
+  expect(history.snapshot().current).toEqual(named);
+});

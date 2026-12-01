@@ -1147,6 +1147,95 @@ it("closing Settings after its sections pushed a plain return's visit out of his
   stop();
 });
 
+/** A plain dock return to a declined link that stays in the conversation. */
+async function conversationPlainReturn() {
+  const app = dockFixture({ channel: true });
+  claim.mode = "decline";
+  act(() => {
+    void app.navigation.open(claimedLink, { focus: "preserve" });
+  });
+  await opened(app, claimedLink);
+  const link = app.navigation.snapshot().entry.id;
+  await visit(app, passPage);
+  await screen.findByText("Empty draft");
+  const offers = claim.seen.length;
+  claim.mode = "match";
+  const { messageLink: _messageLink, ...place } = claimedLink as Extract<
+    OpenTarget,
+    { kind: "conversation" }
+  >;
+  await userEvent.click(messagesTab());
+  await opened(app, place);
+  expect(app.navigation.snapshot().entry.id).toBe(link);
+  expect(app.navigation.snapshot().attempt.plain).toBe(true);
+  expect(claim.seen).toHaveLength(offers);
+  return { app, offers, place, link };
+}
+
+/** The visit Settings closed to is the conversation, holding no link, and
+ * stays there: no page's claim replaces it. */
+async function stayedAt(app: AppServices, place: OpenTarget) {
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target).toEqual(place),
+  );
+  await act(() => new Promise((settle) => setTimeout(settle, 100)));
+  expect(app.navigation.snapshot().entry.target).toEqual(place);
+  expect(app.navigation.snapshot().attempt.address).toBeUndefined();
+}
+
+it("closing Settings over Join Community over a plain return's conversation stays there, offering the link to no page", async () => {
+  const { app, offers, place, link } = await conversationPlainReturn();
+  act(() => app.invites.start(viewer));
+  await waitFor(() =>
+    expect(app.navigation.snapshot().entry.target.join).toBeDefined(),
+  );
+  const join = app.navigation.snapshot().entry.id;
+  act(() => {
+    void app.navigation.open(personalSettings, { focus: "preserve" });
+  });
+  await closeSettings(app);
+  await stayedAt(app, place);
+  expect(screen.queryByText("Claimed destination")).toBeNull();
+  expect(claim.seen).toHaveLength(offers);
+  // History still holds the link the person followed: going back to it on
+  // purpose offers it once, to the page that now claims it.
+  while (app.navigation.snapshot().entry.id !== join) {
+    const from = app.navigation.snapshot().entry.id;
+    act(() => app.navigation.back());
+    await waitFor(() =>
+      expect(app.navigation.snapshot().entry.id).not.toBe(from),
+    );
+  }
+  expect(claim.seen).toHaveLength(offers);
+  act(() => app.navigation.back());
+  await waitFor(() =>
+    expect(app.navigation.snapshot()).toMatchObject({
+      status: "opened",
+      entry: { id: link, target: { kind: "page", pluginId: "test.claim" } },
+      attempt: { address: claimedLink },
+    }),
+  );
+  expect(claim.seen).toHaveLength(offers + 1);
+});
+
+it("closing Settings after its sections pushed a plain return's conversation out of history stays there, offering the link to no page", async () => {
+  const { app, offers, place, link } = await conversationPlainReturn();
+  act(() => {
+    for (let visit = 0; visit <= HISTORY_CAPACITY; visit++)
+      void app.navigation.open(
+        { ...personalSettings, section: visit % 2 ? "identity" : "appearance" },
+        { focus: "preserve" },
+      );
+  });
+  await waitFor(() =>
+    expect(app.navigation.snapshot().retainedVisits).not.toContain(link),
+  );
+  await closeSettings(app);
+  await stayedAt(app, place);
+  expect(screen.queryByText("Claimed destination")).toBeNull();
+  expect(claim.seen).toHaveLength(offers);
+});
+
 it("trying a timed-out Messages return again still offers the link to no page", async () => {
   const app = dockFixture({ channel: true });
   claim.mode = "decline";

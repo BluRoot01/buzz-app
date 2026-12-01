@@ -21,6 +21,15 @@ import type {
  */
 const isMessageLink = (target: OpenTarget) =>
   target.kind === "conversation" && target.messageLink === true;
+/** The place a link opened, without the link a visit holds for its replay. */
+function withoutLink(input: OpenTarget): OpenTarget {
+  const target = parseOpenTarget(input);
+  if (!isMessageLink(target)) return target;
+  const { messageLink: _messageLink, ...place } = target as OpenTarget & {
+    messageLink?: true;
+  };
+  return place as OpenTarget;
+}
 
 export const NAVIGATION_ABORTED = new DOMException(
   "Navigation attempt aborted",
@@ -716,10 +725,11 @@ export function createNavigationController(
         }
         // Closing back to the place the plain return shows. When history
         // returns to that very visit, its landing stays plain; any other
-        // visit, or the fallback in its place, is an ordinary landing.
+        // visit, or the fallback in its place, is an ordinary landing. That
+        // place is never the link: a replacement for the visit offers nothing.
         // Set before dismissing: a driver may land inside dismiss().
         returning = { entryId: covered.entryId, plain: true };
-        if (!history.dismiss(named, fallback, covered.entryId))
+        if (!history.dismiss(named, withoutLink(fallback), covered.entryId))
           returning = undefined;
       });
     },

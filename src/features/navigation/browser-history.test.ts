@@ -762,3 +762,35 @@ it("a return to the opener through deferred browser traversal delivers the attem
   expect(onAttempt).toHaveBeenCalledOnce();
   host.dispose();
 });
+
+it("closing to a named visit doesn't replay an equivalent stored link", () => {
+  const b = browser();
+  const driver = createBrowserHistory(b.host);
+  const link: OpenTarget = {
+    version: 1,
+    kind: "conversation",
+    scope: { viewer: "a".repeat(64), communityOrigin: "https://relay.example" },
+    channelId: "general",
+    messageId: "b".repeat(64),
+    messageLink: true,
+  };
+  const { messageLink: _messageLink, ...place } = link as Extract<
+    OpenTarget,
+    { kind: "conversation" }
+  >;
+  driver.push(link);
+  const stored = driver.snapshot().current.id;
+  driver.push(settings);
+  const between = driver.snapshot().current.id;
+  driver.push(link);
+  const named = driver.snapshot().current.id;
+  driver.push({ ...settings, section: "identity" });
+  const closing = driver.snapshot().current.id;
+  // The visits ahead of the stored link close: it survives first behind them.
+  expect(driver.dismiss([between, named, closing], place, named)).toBe(false);
+  expect(driver.snapshot().current.id).not.toBe(stored);
+  expect(driver.snapshot().current.target).toEqual(place);
+  driver.back();
+  expect(driver.snapshot().current).toEqual({ id: stored, target: link });
+  driver.dispose();
+});

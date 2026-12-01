@@ -3,6 +3,7 @@ import {
   navigationEntry,
   homeTarget,
   dismissalOf,
+  placeMatches,
   type NavigationEntry,
   type NavigationHistory,
   type HistorySnapshot,
@@ -439,10 +440,7 @@ export function createBrowserHistory(host: Window): NavigationHistory {
         const previous = adjacent(stamp.index, -1);
         const entry = known.get(previous);
         const named = !!beneath && entry?.id === beneath;
-        if (
-          entry &&
-          (named || targetKey(entry.target) === targetKey(fallback))
-        ) {
+        if (entry && (named || placeMatches(entry.target, fallback, beneath))) {
           // Retirement can keep changing while this native return is pending.
           // Its pop handler will skip any newly retired destination in turn.
           if (returning) return returning === beneath;

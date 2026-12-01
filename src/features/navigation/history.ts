@@ -64,8 +64,10 @@ export interface NavigationHistory {
    * Explicit dismissal retires visits; traversal alone never retires one.
    * Closing the current visit returns to the first visit that survives
    * behind it when that is the `fallback` place, or the visit `beneath` names
-   * by ID; otherwise the fallback replaces the current visit. Returns whether
-   * it returns to `beneath`.
+   * by ID; otherwise the fallback replaces the current visit. With `beneath`,
+   * a visit that holds a message link is reached only by its ID: matching the
+   * fallback's place would replay the link. Returns whether it returns to
+   * `beneath`.
    */
   dismiss(
     visits: DismissedVisits,
@@ -76,6 +78,19 @@ export interface NavigationHistory {
   forward(): void;
   returnTo(entryId: string): boolean;
   dispose(): void;
+}
+/**
+ * Whether a dismissal's fallback names this surviving visit's place. With a
+ * named visit beneath, a stored link is never a place match.
+ */
+export function placeMatches(
+  target: OpenTarget,
+  fallback: OpenTarget,
+  beneath?: string,
+): boolean {
+  if (beneath && target.kind === "conversation" && target.messageLink === true)
+    return false;
+  return targetKey(target) === targetKey(fallback);
 }
 export const homeTarget = Object.freeze({ version: 1, kind: "home" } as const);
 export function navigationEntry(target: OpenTarget): NavigationEntry {
@@ -168,7 +183,7 @@ export function createMemoryHistory(
         returned = !!beneath && entry?.id === beneath;
         if (
           entry &&
-          (returned || targetKey(entry.target) === targetKey(fallback))
+          (returned || placeMatches(entry.target, fallback, beneath))
         )
           index = previous;
         else entries[index] = navigationEntry(fallback);
