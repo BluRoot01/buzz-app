@@ -27,7 +27,10 @@ import { Avatar } from "../../shared/design-system/ui/Avatar";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { useReturnHighlight } from "../../features/messages/use-return-highlight";
 import { useMessageOpening } from "../../features/messages/use-message-opening";
-import { usePendingRequest } from "../../features/messages/use-pending-request";
+import {
+  useInputSince,
+  usePendingRequest,
+} from "../../features/messages/use-pending-request";
 import { ChannelBody } from "./ChannelBody";
 import { InlineThreadSheet } from "./InlineThreadSheet";
 import {
@@ -1264,6 +1267,10 @@ function ChannelWorkspace({
     !requestedThread &&
     !routedThread &&
     (!requestedMessage || cached || !!current?.cached || !!exact);
+  // Input while the opening loads hands focus to the person instead.
+  const composerOpeningInterrupted = useInputSince(
+    navigation?.focus === "composer" ? navigation.entryId : undefined,
+  );
   // The conversation already shown keeps its composer mounted, so autofocus
   // cannot take it; request it once per visit. A session rebinding the same
   // visit is not a new opening.
@@ -1272,6 +1279,7 @@ function ChannelWorkspace({
     if (
       navigation?.focus !== "composer" ||
       navigation.signal.aborted ||
+      composerOpeningInterrupted ||
       composerVisit.current === navigation.entryId ||
       !currentId ||
       currentId !== requestedChannel ||
@@ -1280,7 +1288,13 @@ function ChannelWorkspace({
       return;
     composerVisit.current = navigation.entryId;
     setComposerFocus((value) => value + 1);
-  }, [navigation, currentId, requestedChannel, composerOwnsOpening]);
+  }, [
+    navigation,
+    currentId,
+    requestedChannel,
+    composerOwnsOpening,
+    composerOpeningInterrupted,
+  ]);
   // Open in channel also shows the thread's root in the timeline, reading
   // older pages to find it. The thread keeps focus; Members covers both.
   // The target alone decides, so the list is held from the visit's start.
@@ -3081,7 +3095,7 @@ function ChannelWorkspace({
               ) &&
               !current.readOnly &&
               (openingFocus === "composer"
-                ? composerOwnsOpening
+                ? composerOwnsOpening && !composerOpeningInterrupted
                 : openingFocus !== "preserve" &&
                   !requestedMessage &&
                   !requestedThread &&

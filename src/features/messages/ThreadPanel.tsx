@@ -80,7 +80,7 @@ import { useTrailingSheet } from "./use-trailing-sheet";
 import { useMessageReveal } from "./use-message-reveal";
 import { useArrivalAnnouncement } from "./ArrivalAnnouncement";
 import { useMessageLinkOffer } from "./use-message-link-offer";
-import { usePendingRequest } from "./use-pending-request";
+import { useInputSince, usePendingRequest } from "./use-pending-request";
 import {
   replyTarget,
   retireReplyTarget,
@@ -1582,12 +1582,17 @@ function ThreadMessages({
   useEffect(() => {
     if (focusRequest) setReplyFocus((value) => value + 1);
   }, [focusRequest]);
+  // Input while the thread loads hands focus to the person instead.
+  const replyOpeningInterrupted = useInputSince(
+    navigation?.focus === "composer" ? navigation.entryId : undefined,
+  );
   // Once per visit: a session rebinding the same visit is not a new opening.
   const composerVisit = useRef<string>(undefined);
   useEffect(() => {
     if (
       !navigation ||
       !replyFocused ||
+      replyOpeningInterrupted ||
       navigation.signal.aborted ||
       !active ||
       composerVisit.current === navigation.entryId
@@ -1595,7 +1600,7 @@ function ThreadMessages({
       return;
     composerVisit.current = navigation.entryId;
     setReplyFocus((value) => value + 1);
-  }, [navigation, active, replyFocused]);
+  }, [navigation, active, replyFocused, replyOpeningInterrupted]);
   const pendingReplyFocus = usePendingRequest(replyFocus);
   const [mediaSeek, setMediaSeek] = useState<{
     seconds: number;

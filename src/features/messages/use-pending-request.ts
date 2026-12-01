@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 
 const actions = ["pointerdown", "keydown"];
 
@@ -16,4 +16,20 @@ export function usePendingRequest(request: number | undefined) {
     };
   }, [request]);
   return request === expired ? undefined : request;
+}
+
+/** Whether the person has clicked or pressed a key since `opening` began, so a
+ * request made only once its target is ready leaves focus where they moved it. */
+export function useInputSince(opening: string | undefined) {
+  const [input, setInput] = useState<string>();
+  useLayoutEffect(() => {
+    if (opening === undefined) return;
+    const interact = () => setInput(opening);
+    for (const type of actions) document.addEventListener(type, interact, true);
+    return () => {
+      for (const type of actions)
+        document.removeEventListener(type, interact, true);
+    };
+  }, [opening]);
+  return opening !== undefined && input === opening;
 }
