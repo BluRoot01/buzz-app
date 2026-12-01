@@ -3,8 +3,9 @@ import { workflowOwner } from "./workflow-attribution";
 import type { CustomEmoji } from "./emoji";
 import { validatedBlurhash } from "./blurhash";
 import { threadReference } from "./thread-reference";
-import { agentAudience } from "./audience";
+import { messageAudience } from "./audience";
 import { relayedFromClaim, relayNotice } from "./relayed-from";
+import { threadTitleClaim } from "./thread-title";
 import { pluginRequestId } from "./plugin-request";
 import { emojiTags } from "./emoji";
 import { objectBody } from "./body";
@@ -437,6 +438,7 @@ export function foldMessages(
         : author;
     });
     const forward = readForward({ ...event, content });
+    const audience = messageAudience(event);
     const relayed = relayedFromClaim(event);
     rows.push(
       Object.freeze({
@@ -468,7 +470,7 @@ export function foldMessages(
         ...(forward ? { forward } : {}),
         ...(projected.content !== content ? { sourceContent: content } : {}),
         ...(event.kind === 40002 ? { agentEnvelope: true as const } : {}),
-        ...(agentAudience(event) ? { audience: "agents" as const } : {}),
+        ...(audience ? { audience } : {}),
         // Only the signer's own agent: an attributed author signed nothing here.
         ...(relayed && relayed.agent !== event.pubkey
           ? {
@@ -484,6 +486,7 @@ export function foldMessages(
               }),
             }
           : {}),
+        ...(threadTitleClaim(event) ? { threadTitle: true as const } : {}),
         ...(() => {
           // One exact id, or none: conflicting claims bind no request.
           const ids = new Set(

@@ -37,11 +37,7 @@ import { UnreadBadge } from "./UnreadBadge";
 import { useUnreadChannelIds } from "./useSidebarFilters";
 import { compareRecent } from "./sidebar-sections";
 import { SoloWorkspaces, type ChatListItem } from "./SoloWorkspaces";
-import {
-  soloSharedMarkId,
-  useSharedWithPeople,
-  useSoloOwner,
-} from "./ChatSharedMark";
+import { soloSharedMarkId, useSharedWithPeople } from "./ChatSharedMark";
 import { useChannelList } from "../../features/relay/react";
 import type { RelaySession } from "../../features/relay/session";
 import type { ChannelSummary } from "../../features/relay/contracts";
@@ -616,8 +612,7 @@ function SoloConversationRow({
     working,
   );
   // Describe only by a mark that renders, using the same Shared evidence.
-  const owner = useSoloOwner(session, channel);
-  const shared = useSharedWithPeople(session, channel) || !!owner;
+  const shared = useSharedWithPeople(session, channel);
   return (
     <ChannelActivityPopover
       session={session}
