@@ -3,6 +3,134 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 export const MAX_MARKDOWN_LENGTH = 100_000;
 export const MAX_MARKDOWN_DEPTH = 100;
 
+const MAX_STRIKETHROUGH_WORK = 100_000;
+const MAX_LAZY_CONTINUATION_WORK = 200_000;
+const TILDE_RUN = /\\.|(~+)/g;
+const THEMATIC_BREAK = /^ {0,3}([-*])(?: *\1){2,} *$/;
+const CONTAINER_OPEN =
+  /^( {0,3})(?:(> ?)|([-*+]|(\d{1,9})[.)])( +|$)|(\[\^(?:\\.|[^\s[\]\\])+\]:) *)/;
+
+function expandTabs(line: string): string {
+  let out = "";
+  for (let i = 0; i < line.length; i++) {
+    out += line[i] === "\t" ? " ".repeat(4 - (out.length % 4)) : line[i];
+  }
+  return out;
+}
+
+/** O(N) pre-parse guard against quadratic paths in `micromark` (lazy
+ * continuations inside open containers) and `micromark-extension-gfm-strikethrough`
+ * (per-block 1- and 2-tilde runs), plus excessive single-line container nesting. */
+export function exceedsMarkdownParseBudget(content: string): boolean {
+  if (!content) return false;
+  const hasTilde = content.includes("~");
+  const stack: number[] = []; // 0 = blockquote, >0 = required indent columns
+  let paragraphLines = 0;
+  let tildeRuns = 0;
+  let strikethroughWork = 0;
+  let lazyWork = 0;
+
+  for (const rawLine of content.split(/\r\n|\r|\n/)) {
+    const line = rawLine.includes("\t") ? expandTabs(rawLine) : rawLine;
+    let pos = 0;
+    let continued = 0;
+
+    for (const need of stack) {
+      if (need === 0) {
+        const match = /^ {0,3}> ?/.exec(line.slice(pos));
+        if (!match) break;
+        pos += match[0].length;
+      } else {
+        if (!line.startsWith(" ".repeat(need), pos)) break;
+        pos += need;
+      }
+      continued++;
+    }
+
+    if (line.slice(pos).trim() === "") {
+      paragraphLines = 0;
+      tildeRuns = 0;
+      const firstQuote = stack.indexOf(0, continued);
+      if (firstQuote !== -1) stack.length = firstQuote;
+      continue;
+    }
+
+    let opened = false;
+    let interrupting = paragraphLines > 0;
+    let notRule = "";
+    for (;;) {
+      const rest = line.slice(pos);
+      const match = CONTAINER_OPEN.exec(rest);
+      if (!match) break;
+      const [, lead = "", quote, list, digits, spaces = "", footnote] = match;
+      let next: number | undefined;
+      let advance = match[0].length;
+      if (quote) {
+        next = 0;
+      } else if (footnote) {
+        next = 4;
+      } else if (list) {
+        const empty = advance === rest.length;
+        const isRule =
+          (list === "-" || list === "*") &&
+          !notRule.includes(list) &&
+          THEMATIC_BREAK.test(rest);
+        if (isRule) break;
+        if (list === "-" || list === "*") notRule += list;
+        if (
+          interrupting &&
+          (empty || (digits !== undefined && Number(digits) !== 1))
+        )
+          break;
+        next =
+          empty || spaces.length >= 5 ? lead.length + list.length + 1 : advance;
+        advance = Math.min(advance, next);
+      }
+      if (next === undefined) break;
+      if (!opened) {
+        stack.length = continued;
+        opened = true;
+      }
+      stack.push(next);
+      if (stack.length > MAX_MARKDOWN_DEPTH) return true;
+      pos += advance;
+      interrupting = false;
+    }
+
+    if (opened) {
+      tildeRuns = 0;
+      paragraphLines = line.slice(pos).trim() === "" ? 0 : 1;
+    } else if (continued < stack.length) {
+      if (paragraphLines > 0) {
+        lazyWork += paragraphLines;
+        if (lazyWork > MAX_LAZY_CONTINUATION_WORK) return true;
+        paragraphLines++;
+      } else {
+        stack.length = continued;
+        paragraphLines = 1;
+      }
+    } else {
+      paragraphLines++;
+    }
+
+    if (hasTilde && line.includes("~", pos)) {
+      TILDE_RUN.lastIndex = pos;
+      for (
+        let match = TILDE_RUN.exec(line);
+        match;
+        match = TILDE_RUN.exec(line)
+      ) {
+        const len = match[1]?.length ?? 0;
+        if (len === 1 || len === 2) {
+          strikethroughWork += ++tildeRuns;
+          if (strikethroughWork > MAX_STRIKETHROUGH_WORK) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /** Active links accept credential-free HTTP(S) destinations. */
 export function safeLinkUrl(value: string): string | undefined {
   try {
@@ -80,6 +208,14 @@ function hasUnsafeAttachmentNameCharacter(value: string): boolean {
 
 /** Parse once and bound attacker-controlled nesting before recursive render stages. */
 export function scanMarkdown(content: string): MarkdownScan {
+  if (exceedsMarkdownParseBudget(content))
+    return {
+      tree: { type: "root", children: [] },
+      tooDeep: true,
+      definitions: new Map(),
+      images: [],
+      links: [],
+    };
   const tree = fromMarkdown(content) as MarkdownNode;
   const definitions = new Map<string, string>();
   const images: MarkdownNode[] = [];

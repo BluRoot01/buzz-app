@@ -37,10 +37,31 @@ describe("prepareMarkdown", () => {
     expect(prepareMarkdown(content)).toEqual({ kind: "plain", content });
   });
 
-  it("falls back at both attacker-controlled boundaries", () => {
+  it("falls back at attacker-controlled length, depth, and quadratic parse boundaries", () => {
     expect(prepareMarkdown("a".repeat(MAX_MARKDOWN_LENGTH + 1)).kind).toBe(
       "plain",
     );
     expect(prepareMarkdown(`${"> ".repeat(20_000)}deep`).kind).toBe("plain");
+    expect(
+      prepareMarkdown(`${"~x ~~x ".repeat(500)}core${" x~~ x~".repeat(500)}`)
+        .kind,
+    ).toBe("plain");
+    expect(
+      prepareMarkdown(`${">".repeat(102)}a${"\rx".repeat(12_000)}`).kind,
+    ).toBe("plain");
+    expect(prepareMarkdown(`> a${"\nx".repeat(2_000)}`).kind).toBe("plain");
+    expect(prepareMarkdown(`- a\n\n  b${"\nx".repeat(2_000)}`).kind).toBe(
+      "plain",
+    );
+    // Ordinary large documents stay within budget.
+    expect(prepareMarkdown("> quoted line\n".repeat(3_000)).kind).toBe(
+      "markdown",
+    );
+    expect(prepareMarkdown("- [x] ~~done~~\n".repeat(2_000)).kind).toBe(
+      "markdown",
+    );
+    expect(
+      prepareMarkdown(`- item\n${"  continued\n".repeat(3_000)}`).kind,
+    ).toBe("markdown");
   });
 });

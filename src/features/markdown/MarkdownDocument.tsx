@@ -22,6 +22,7 @@ import {
   flushOverflowChecks,
   observeTableOverflowBatched,
 } from "./code-blocks";
+import { exceedsMarkdownParseBudget } from "../relay/message-content";
 import type { MarkdownProfile } from "./profiles";
 import styles from "./Markdown.module.css";
 
@@ -116,6 +117,8 @@ export function MarkdownDocument({
   useLayoutEffect(() => {
     flushOverflowChecks();
   });
+  if (exceedsMarkdownParseBudget(content))
+    return <MarkdownSource content={content} className={className} />;
   const transform = urlTransform ?? profile.urlTransform;
   return (
     <div

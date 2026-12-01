@@ -2,7 +2,11 @@ import type { RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
-import { visibleHtmlSource } from "./message-content";
+import {
+  exceedsMarkdownParseBudget,
+  MAX_MARKDOWN_LENGTH,
+  visibleHtmlSource,
+} from "./message-content";
 
 /** Only a message's tags decide its audience. */
 type Tagged = Readonly<{ tags: readonly (readonly string[])[] }>;
@@ -35,12 +39,19 @@ const rendersInPlace = (block: RootContent) =>
   block.type !== "footnoteDefinition" &&
   (block.type !== "html" || visibleHtmlSource(block.value).trim() !== "");
 
+const BLANK_LINE = /(?:\r\n|\r(?!\n)|\n)[ \t]*(?:\r\n|\r(?!\n)|\n)/;
+
 /** What the chat shows of a details message before it opens: its first
  * block, after a leading heading when an older message has one. Blocks are
  * Markdown's, parsed with GFM as the chat renders them, so a heading, list or
  * fence that starts without a blank line still ends the brief, and blocks the
  * chat doesn't render there, such as comments and definitions, are skipped. */
 export function detailsBrief(content: string) {
+  if (
+    content.length > MAX_MARKDOWN_LENGTH ||
+    exceedsMarkdownParseBudget(content)
+  )
+    return content.trim().split(BLANK_LINE, 1)[0]?.trimEnd() ?? "";
   const blocks = fromMarkdown(content, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],

@@ -117,3 +117,17 @@ it("guards size, depth and expanded table cells with the profile's syntax", () =
     }).children.some((node) => node.type === "table"),
   ).toBe(true);
 });
+
+it("falls back to source text when content exceeds the parse budget", () => {
+  const payload = `${"~x ~~x ".repeat(500)}core${" x~~ x~".repeat(500)}`;
+  const { container } = render(
+    <MarkdownDocument
+      content={payload}
+      profile={DOCUMENT_PROFILE}
+      components={sharedComponents}
+      scale="document"
+    />,
+  );
+  expect(container.querySelector("del")).toBeNull();
+  expect(container.querySelector("pre code")?.textContent).toBe(payload);
+});

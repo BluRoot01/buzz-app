@@ -49,3 +49,16 @@ it("skips blocks the chat doesn't render when choosing the brief", () => {
   );
   expect(detailsBrief("<!-- only a note -->")).toBe("");
 });
+
+it("falls back to the first source block without stalling on quadratic or oversized details", () => {
+  const lazy = `${">".repeat(102)}a${"\rx".repeat(25_000)}\n\nHidden tail.`;
+  expect(detailsBrief(lazy)).toBe(`${">".repeat(102)}a${"\rx".repeat(25_000)}`);
+
+  const tilde = `${"~x ~~x ".repeat(500)}core${" x~~ x~".repeat(500)}\n\nHidden tail.`;
+  expect(detailsBrief(tilde)).toBe(
+    `${"~x ~~x ".repeat(500)}core${" x~~ x~".repeat(500)}`,
+  );
+
+  const oversized = `First block.\n\n${"x".repeat(100_001)}`;
+  expect(detailsBrief(oversized)).toBe("First block.");
+});
