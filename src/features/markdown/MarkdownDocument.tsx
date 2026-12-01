@@ -1,7 +1,8 @@
 import {
   createContext,
   useContext,
-  type ComponentProps,
+  useLayoutEffect,
+  type ComponentPropsWithoutRef,
   type ReactElement,
 } from "react";
 import Markdown, {
@@ -16,7 +17,11 @@ import type {
 import { MessageLink } from "../conversation/MessageLink";
 import { labelText } from "../messages/label-text";
 import type { RelaySession } from "../relay/session";
-import { CodeFence, observeTableOverflow } from "./code-blocks";
+import {
+  CodeFence,
+  flushOverflowChecks,
+  observeTableOverflowBatched,
+} from "./code-blocks";
 import type { MarkdownProfile } from "./profiles";
 import styles from "./Markdown.module.css";
 
@@ -43,47 +48,47 @@ const SCALES: Record<HeadingScale, string | undefined> = {
   inherit: undefined,
 };
 
-export function SharedLink({
-  href,
-  children,
-}: ComponentProps<"a"> & ExtraProps) {
-  const { openLink, session } = useContext(CapabilitiesContext);
-  if (!href) return children;
-  if (!openLink)
-    return (
-      <a href={href} target="_blank" rel="noreferrer">
-        {children}
-      </a>
-    );
-  // A raw autolink shows its destination's name, as in messages.
-  const label = labelText(children);
-  const raw = label === href;
-  return (
-    <MessageLink
-      url={href}
-      label={raw ? undefined : label}
-      registry={undefined}
-      session={session}
-      onOpenLink={openLink}
-    >
-      {raw ? undefined : children}
-    </MessageLink>
-  );
+export function MarkdownTable({
+  node: _node,
+  ...props
+}: ComponentPropsWithoutRef<"table"> & ExtraProps) {
+  return <table ref={observeTableOverflowBatched} {...props} />;
 }
 
 /** Component types stay module-stable, so a re-render never remounts a
  * focused link or a plugin block; what changes per render is read here. */
 export const sharedComponents: Components = {
-  a: SharedLink,
+  a: function SharedLink({ href, children }) {
+    const { openLink, session } = useContext(CapabilitiesContext);
+    if (!href) return children;
+    if (!openLink)
+      return (
+        <a href={href} target="_blank" rel="noreferrer">
+          {children}
+        </a>
+      );
+    // A raw autolink shows its destination's name, as in messages.
+    const label = labelText(children);
+    const raw = label === href;
+    return (
+      <MessageLink
+        url={href}
+        label={raw ? undefined : label}
+        registry={undefined}
+        session={session}
+        onOpenLink={openLink}
+      >
+        {raw ? undefined : children}
+      </MessageLink>
+    );
+  },
   img: ({ alt }) =>
     alt ? <span className={styles.imageAlt}>{alt}</span> : null,
   pre: function SharedCode(props) {
     const { codeBlocks, copy } = useContext(CapabilitiesContext);
     return <CodeFence {...props} copy={copy} registry={codeBlocks} />;
   },
-  table: ({ node: _node, ...props }) => (
-    <table ref={observeTableOverflow} {...props} />
-  ),
+  table: MarkdownTable,
 };
 
 /** A Markdown document with the shared element styles and components. The
@@ -108,6 +113,9 @@ export function MarkdownDocument({
   /** The host's layout and spacing only. */
   className?: string | undefined;
 }): ReactElement {
+  useLayoutEffect(() => {
+    flushOverflowChecks();
+  });
   const transform = urlTransform ?? profile.urlTransform;
   return (
     <div
@@ -118,7 +126,6 @@ export function MarkdownDocument({
       <CapabilitiesContext value={capabilities ?? {}}>
         <Markdown
           remarkPlugins={[...profile.syntax, ...profile.transforms]}
-          {...(profile.rehype ? { rehypePlugins: [...profile.rehype] } : {})}
           components={components}
           skipHtml={profile.html === "omit"}
           {...(transform ? { urlTransform: transform } : {})}

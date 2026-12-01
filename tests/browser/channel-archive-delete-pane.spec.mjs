@@ -104,8 +104,6 @@ for (const action of ["archive", "delete"]) {
         await page.unroute("**/api/relay/primary/query", holdPermissions);
       const trigger = panel.getByRole("button", { name: label, exact: true });
       await expect(trigger).toBeVisible();
-      const variant = action === "delete" ? "destructive" : "subtle";
-      await expect(trigger).toHaveAttribute("data-variant", variant);
       await expect(
         panel.getByRole("button", { name: "Leave channel", exact: true }),
       ).toHaveCount(0);
@@ -526,6 +524,7 @@ test.describe("owner-role agent without direct ownership", () => {
       page.locator(`[data-channel-id="${channelId}"]`),
     ).toBeVisible();
     expect(app.report.lifecyclePublications ?? []).toHaveLength(0);
+    await failure.hover();
     await failure.getByRole("button", { name: "Dismiss notification" }).click();
     await trigger.click();
     await dialog

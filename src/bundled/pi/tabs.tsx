@@ -20,7 +20,10 @@ import {
 import { AgentInstructions } from "../../features/agents/AgentInstructions";
 import { CompactionField } from "../../features/agents/Compaction";
 import { withCompactAt } from "../../features/agents/compact-at";
-import { AgentSaveButton } from "../../features/agents/AgentSaveButton";
+import {
+  AgentSaveButton,
+  ClearModelOverrides,
+} from "../../features/agents/AgentSaveButton";
 import { ModelPicker } from "../../features/agents/ModelPicker";
 import {
   ConversationName,
@@ -212,6 +215,7 @@ export function createTabs({
     | "transcript"
     | "subscribe"
     | "channelLabel"
+    | "readablePlaces"
     | "subscribeChannels"
   >;
 }>) {
@@ -303,6 +307,7 @@ export function createTabs({
         )}
         <ModelPicker
           allowCustomModel={false}
+          groupByFamily
           models={models.value ?? []}
           loading={models.status === "loading"}
           value={value.model}
@@ -728,10 +733,12 @@ export function createTabs({
     // the sidebar, without reading Pi again.
     const [, relabel] = useReducer((count: number) => count + 1, 0);
     useEffect(() => runtime.subscribeChannels(agent.key, relabel), [agent.key]);
-    const places = listing.value?.map((place) => ({
-      ...place,
-      ...runtime.channelLabel(agent.key, place.channelId),
-    }));
+    const places =
+      listing.value &&
+      runtime.readablePlaces(agent.key, listing.value).map((place) => ({
+        ...place,
+        ...runtime.channelLabel(agent.key, place.channelId),
+      }));
     // Pi lists its conversations only after the tab shows, so its transcript
     // would open late, under whatever the reader turned to meanwhile. The
     // request is settled without opening it.
@@ -902,6 +909,22 @@ export function createTabs({
       setSaving(true);
       setError("");
       try {
+        if (
+          settingsHost?.proposedModelOrEffort &&
+          (draft.model || draft.effort)
+        ) {
+          const model = models.value?.find(
+            ({ id }) => id === (draft.model || defaultModel(draft, defaults)),
+          );
+          if (!model)
+            throw new Error(
+              "Choose an available Pi model or clear the model and thinking overrides.",
+            );
+          if (draft.effort && !model.thinking.includes(draft.effort))
+            throw new Error(
+              "Choose a thinking level this Pi model supports or use Default.",
+            );
+        }
         await save({
           ...draft,
           workspace: draft.workspace.trim() || DEFAULT_CONFIG.workspace,
@@ -1014,6 +1037,13 @@ export function createTabs({
             />
           </>
         )}
+        {settingsHost?.proposedModelOrEffort &&
+          (draft.model || draft.effort) && (
+            <ClearModelOverrides
+              disabled={saving}
+              onClick={() => setDraft({ ...draft, model: "", effort: "" })}
+            />
+          )}
         <AgentSaveButton
           form={form}
           saving={saving}

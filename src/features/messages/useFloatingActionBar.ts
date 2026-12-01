@@ -291,6 +291,7 @@ export function useFloatingActionBar(
       false;
     const workspaceSelector = "[data-main-workspace], [data-panel-workspace]";
     const workspace = row.closest(workspaceSelector);
+    let workspaces: Element[] | undefined;
     let frame = 0;
     // Overlay state changes only through the attributes and nodes observed below.
     let blocked: boolean | undefined;
@@ -331,7 +332,8 @@ export function useFloatingActionBar(
     // second workspace can cover this one, so skip the hit test without it.
     const covered = (anchor: DOMRect) => {
       if (!workspace) return false;
-      const workspaces = document.querySelectorAll(workspaceSelector);
+      if (!workspaces || workspaces.some((node) => !node.isConnected))
+        workspaces = [...document.querySelectorAll(workspaceSelector)];
       const x = Math.max(
         0,
         Math.min(
@@ -342,7 +344,7 @@ export function useFloatingActionBar(
       const y = Math.max(0, Math.min(anchor.top + 1, window.innerHeight - 1));
       // Hit testing every scroll frame is costly. Side-by-side workspaces
       // don't overlap, so test only where another one spans the point.
-      const overlapped = [...workspaces].some((other) => {
+      const overlapped = workspaces.some((other) => {
         if (other === workspace) return false;
         const rect = other.getBoundingClientRect();
         return (
@@ -597,6 +599,7 @@ export function useFloatingActionBar(
     // hidden trigger as soon as its popup closes; coalesce only geometry work.
     const unobserveOverlays = observeOverlays(() => {
       blocked = undefined;
+      workspaces = undefined;
       updateVisibility();
       schedule();
     });

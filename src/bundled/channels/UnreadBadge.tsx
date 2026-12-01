@@ -16,7 +16,8 @@ type UnreadSnapshot = ReturnType<RelaySession["unread"]["snapshot"]>;
  * its messages and threads stay unread elsewhere. */
 const shown = (snapshot: UnreadSnapshot) => snapshot.row ?? snapshot;
 
-/** Bold tracks ordinary backlog; protected attention has its own dot. */
+/** Bold tracks ordinary backlog; protected attention has its own dot. An
+ * ordinary message marked unread stays bold under mute. */
 export function ordinaryUnread(
   snapshot: UnreadSnapshot,
   dm: boolean,
@@ -26,6 +27,7 @@ export function ordinaryUnread(
   const count = observedCount ?? 0;
   return (
     snapshot.manual !== "none" ||
+    !!snapshot.row?.markedCount ||
     (!muted && (dm ? count > 0 : count > (attentionCount ?? 0)))
   );
 }
@@ -218,7 +220,7 @@ export function UnreadOptions({
             run(session.unread.markUnreadLocal({ kind: "channel", channelId }))
           }
         >
-          Mark as unread on this device
+          Mark as unread
         </Button>
       )}
       {channelId && sync.capability === "frontier-sync" && (
@@ -246,9 +248,10 @@ export function UnreadOptions({
       <details>
         <summary>Unread status</summary>
         <p>
-          Observed messages only—not exact totals. Manual unread is local to
-          this device. Older read hints can expire; this is not an everlasting
-          read receipt log.
+          Observed messages only—not exact totals. Marking a whole channel
+          unread syncs to your other devices when this relay supports it;
+          otherwise it stays on this device. Older read hints can expire; this
+          is not an everlasting read receipt log.
         </p>
         <p>
           Read sync: {sync.capability} · {sync.status}

@@ -176,7 +176,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     purpose:
       "Compact feedback without moving the page or hiding recovery actions.",
     behavior:
-      "Sonner owns bottom-right placement, announcements, expiry and swipe dismissal. Buzz supplies themed content and an expanded, scrollable recovery stack. F6 focuses notifications.",
+      "Sonner owns top-right stacking, hover expansion, announcements, expiry and swipe dismissal. Buzz supplies themed content with trailing actions and hover/focus dismissal. F6 focuses notifications.",
     variants: ["transient", "actionable", "dismissible", "navigable"],
     status: "core",
     collection: "components",
@@ -282,7 +282,14 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     name: "Textarea",
     purpose: "A multiline field with shared label and validation behavior.",
     behavior: "Base UI owns form and keyboard semantics.",
-    variants: ["default", "outlined", "panel surface", "disabled", "invalid"],
+    variants: [
+      "default",
+      "outlined",
+      "heading",
+      "panel surface",
+      "disabled",
+      "invalid",
+    ],
     status: "proposed",
     collection: "components",
     source: "shared/design-system/ui/Textarea.tsx",
@@ -661,9 +668,9 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     slug: "shimmer-text",
     name: "ShimmerText",
     purpose:
-      "Give a short live-work label, such as an agent's current step, a moving sheen while that work is live.",
+      "Give a short live-work label, such as an agent's current step, a glow from metadata to standard text while that work is live.",
     behavior:
-      "CSS-only decorative motion over subtle-to-standard text roles. Reduced motion shows plain text; the caller decides when work is live.",
+      "CSS-only crossfade between opaque text roles, animating only opacity so it stays on the compositor while agents work. Reduced motion and forced colors show plain text; the caller decides when work is live.",
     variants: ["active (default)", "inactive", "reduced motion"],
     status: "proposed",
     collection: "components",
@@ -902,6 +909,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
       "default",
       "form",
       "settings",
+      "popout",
       "navigation",
       "activity",
       "section (proposed): InlineHeader type and unindented content",
@@ -995,6 +1003,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
       "disabled",
       "align: start | center | end",
       "compact link",
+      "compact subtle: subtle button fill",
       "compact inverted: app-background fill",
       "compact glass-ghost (proposed)",
       "compact value suffix",

@@ -43,6 +43,10 @@ export type ArtifactPageQuery = Readonly<{
   limit?: number;
   after?: Readonly<{ order: string; id: string }>;
 }>;
+export type ArtifactMatchingPageQuery = ArtifactPageQuery &
+  Readonly<{
+    membership: Readonly<{ index: string; value: string }>;
+  }>;
 export type ArtifactPage = Readonly<{
   entries: readonly ArtifactEntry[];
   next?: Readonly<{ order: string; id: string }>;
@@ -65,13 +69,18 @@ export type ArtifactCollection = {
   get(id: string): Promise<ArtifactEntry | undefined>;
   refreshError(): Promise<string | null>;
   page(query: ArtifactPageQuery): Promise<ArtifactPage>;
+  /**
+   * Page the ordering index after matching record IDs in the exact membership
+   * index and value. Order and cursors follow page(). Optional on older hosts.
+   */
+  pageMatching?(query: ArtifactMatchingPageQuery): Promise<ArtifactPage>;
   /** Subscribe before the first read. Each notification requires a fresh read. */
   subscribe(listener: () => void): () => void;
   /**
    * Post-commit local invalidation hints, without content or access authority.
    * Subscribe before scanning; buffer IDs during the scan, then re-read with get.
    * Reset discards the scan/index. Rebuild after reopening or any delivery gap.
-   * Optional on older hosts. See docs/local-artifact-storage.md for recovery.
+   * Optional on older hosts.
    */
   subscribeChanges?(
     listener: (change: ArtifactCollectionChange) => void,
@@ -112,6 +121,7 @@ export type ArtifactBatch = Readonly<{
 }>;
 /** Host-only writes. Plugins submit shared changes through the delivery service. */
 export type HostArtifactCollection = ArtifactCollection & {
+  pageMatching: NonNullable<ArtifactCollection["pageMatching"]>;
   subscribeChanges: NonNullable<ArtifactCollection["subscribeChanges"]>;
   applyBatch(batch: ArtifactBatch, signal?: AbortSignal): Promise<void>;
   checkpoint(): Promise<string | null>;

@@ -92,6 +92,7 @@ it("registers only where the desktop app can run codex and base64", () => {
     title: "Codex",
     Create: expect.any(Function),
     icon: CodexLogoIcon,
+    gateway: { harness: "codex", mode: "attribution" },
   });
   expect(type?.provider).toBeDefined();
   expect(type?.tabs?.map(({ title, role }) => [title, role])).toEqual([
@@ -110,6 +111,10 @@ it("registers only where the desktop app can run codex and base64", () => {
 it("adopts an agent's instructions and compatible workspace without its model", () => {
   const type = applied();
   const saved = type?.defaults().config;
+  expect(type?.skillFolders).toEqual([
+    "$CODEX_HOME/skills",
+    "~/.agents/skills",
+  ]);
   expect(
     type?.adopt?.({ instructions: "Triage.", model: "gpt" } as never, saved),
   ).toEqual({ ...(saved as object), instructions: "Triage." });
@@ -133,6 +138,7 @@ it("adopts an agent's instructions and compatible workspace without its model", 
     { id: "model", label: "Model", isOverride: false },
     { id: "thinking", label: "Thinking", isOverride: false },
     { id: "voice", label: "Voice", isOverride: false },
+    { id: "apps", label: "Codex apps and plugins", isOverride: false },
   ]);
   expect(
     type?.describeMigration?.({
@@ -141,11 +147,13 @@ it("adopts an agent's instructions and compatible workspace without its model", 
       effort: "high",
       scope: "channel",
       voice: "maple",
+      apps: true,
     }),
   ).toEqual([
     { id: "model", label: "Model", isOverride: true },
     { id: "thinking", label: "Thinking", isOverride: true },
     { id: "voice", label: "Voice", isOverride: true },
+    { id: "apps", label: "Codex apps and plugins", isOverride: true },
   ]);
   expect(type?.migrationWarning).toBe(
     "Any commands Codex left running will stop.",
