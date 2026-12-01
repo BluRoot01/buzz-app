@@ -13,6 +13,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ToastProvider } from "../shared/design-system/ui/Toast";
 import { createAppearance } from "../shared/theme/service";
 import { AppearanceSettings } from "./AppearanceSettings";
+import { settingSearchEntries } from "./settings-search";
 import {
   setUnreadFirstPreference,
   unreadFirstPreference,
@@ -676,7 +677,11 @@ it("offers a choice between usernames and full names only where the community ve
   } as unknown as Parameters<typeof AppearanceSettings>[0]["communities"];
   render(
     <ToastProvider>
-      <AppearanceSettings appearance={appearance} communities={communities} />
+      <AppearanceSettings
+        appearance={appearance}
+        communities={communities}
+        autocorrectAvailable
+      />
     </ToastProvider>,
   );
   expect(screen.queryByText("Show people by")).toBeNull();
@@ -684,6 +689,13 @@ it("offers a choice between usernames and full names only where the community ve
     authority = { pubkey: "relay", multipleIssuers: false };
     for (const listener of listeners) listener();
   });
+  // Every Settings search entry for this section lands on a row.
+  expect(
+    settingSearchEntries
+      .filter((entry) => entry.section === "appearance")
+      .filter(({ id }) => !document.getElementById(id))
+      .map(({ id }) => id),
+  ).toEqual([]);
   const choice = screen.getByRole("combobox", { name: "Show people by" });
   expect(choice).toHaveTextContent("Username");
   const user = userEvent.setup();

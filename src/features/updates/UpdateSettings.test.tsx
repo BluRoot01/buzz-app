@@ -11,6 +11,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { UpdateSettings } from "./UpdateSettings";
+import { settingSearchEntries } from "../../app/settings-search";
 import { createUpdates, type UpdatePlatform, type Updates } from "./updates";
 
 const native = vi.hoisted(() => ({
@@ -76,6 +77,13 @@ it("keeps the active channel visible after a failed save and lets the user retry
   await afterBackgroundCheck(check);
   const picker = screen.getByRole("combobox", { name: "Update channel" });
   expect(picker).toHaveTextContent("Stable");
+  // Every Settings search entry for this section lands on a row.
+  expect(
+    settingSearchEntries
+      .filter((entry) => entry.section === "updates")
+      .filter(({ id }) => !document.getElementById(id))
+      .map(({ id }) => id),
+  ).toEqual([]);
   const chooseBeta = async () => {
     await user.click(picker);
     await waitFor(() =>

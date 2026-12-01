@@ -68,6 +68,8 @@ it("requests permission only through the explicit Settings button and updates st
   expect(
     screen.queryByRole("button", { name: "Allow notifications and badges" }),
   ).not.toBeInTheDocument();
+  // Settings search lands here; NotificationSettings.test checks the index.
+  expect(document.getElementById("setting-dock-badge")).toBeInTheDocument();
 });
 it.each(["disabled", "denied"] as const)(
   "offers only a permission refresh over %s",

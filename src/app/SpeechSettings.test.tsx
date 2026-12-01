@@ -8,6 +8,7 @@ import type {
   RegisteredSpeechProvider,
 } from "../features/speech/service";
 import { SpeechSettings } from "./SpeechSettings";
+import { settingSearchEntries } from "./settings-search";
 
 afterEach(cleanup);
 
@@ -61,6 +62,13 @@ it("chooses the provider, and tries it with the community it bills", async () =>
   );
   expect(screen.getByRole("radio", { name: /Other/ })).toBeChecked();
   await user.click(screen.getByRole("radio", { name: /Example/ }));
+  // Every Settings search entry for this section lands on a row.
+  expect(
+    settingSearchEntries
+      .filter((entry) => entry.section === "speech")
+      .filter(({ id }) => !document.getElementById(id))
+      .map(({ id }) => id),
+  ).toEqual([]);
   expect(speech.setBackend).toHaveBeenCalledWith(EXAMPLE);
   expect(screen.getByRole("radio", { name: /Example/ })).toBeChecked();
 

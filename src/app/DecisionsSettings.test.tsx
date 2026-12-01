@@ -19,6 +19,7 @@ import {
   type RegisteredProvider,
 } from "../features/decisions/service";
 import { DecisionsSettings } from "./DecisionsSettings";
+import { settingSearchEntries } from "./settings-search";
 import { TypeSafeSettings } from "../bundled/typesafe/TypeSafeSettings";
 
 afterEach(cleanup);
@@ -165,6 +166,13 @@ it("chooses a ready provider at once", async () => {
   expect(
     screen.getByRole("radio", { name: /Provider typesafe/ }),
   ).toBeChecked();
+  // Every Settings search entry for this section lands on a row.
+  expect(
+    settingSearchEntries
+      .filter((entry) => entry.section === "decisions")
+      .filter(({ id }) => !document.getElementById(id))
+      .map(({ id }) => id),
+  ).toEqual([]);
   await user.click(screen.getByRole("radio", { name: /Provider b/ }));
   expect(decisions.chosen()).toBe("b");
   expect(screen.getByRole("radio", { name: /Provider b/ })).toBeChecked();

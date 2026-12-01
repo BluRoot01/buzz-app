@@ -15,6 +15,7 @@ import { provideNavigation } from "../features/navigation/service";
 import { NotificationsService } from "../features/notifications/service";
 import { DEFAULT_SOUND } from "../features/notifications/sound";
 import { NotificationSettings } from "./NotificationSettings";
+import { settingSearchEntries } from "./settings-search";
 import { playNotificationSound } from "../features/notifications/sound";
 import { PluginRuntime } from "../plugins/runtime";
 
@@ -127,6 +128,14 @@ it.each([true, false])(
       expect(
         screen.getByRole("combobox", { name: "Direct messages" }),
       ).toBeVisible();
+      // Every Settings search entry for this section lands on a row.
+      // UnreadIndicatorSettings renders the Dock badge row.
+      expect(
+        settingSearchEntries
+          .filter((entry) => entry.section === "notifications")
+          .filter(({ id }) => !document.getElementById(id))
+          .map(({ id }) => id),
+      ).toEqual(["setting-dock-badge"]);
       await userEvent
         .setup()
         .click(screen.getByText("Desktop alerts", { selector: "label" }));

@@ -4,6 +4,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeveloperSettings } from "./DeveloperSettings";
+import { settingSearchEntries } from "./settings-search";
 import { logLevel, setLogLevel } from "../features/developer/logging";
 beforeEach(() => vi.stubEnv("BUZZ_DEV_SETTINGS", "1"));
 let revision = 0;
@@ -27,6 +28,13 @@ it("loads the saved level, changes it live, and displays remote changes", async 
   const control = screen.getByRole("combobox", { name: "Log level" });
   await waitFor(() => expect(control).toBeEnabled());
   expect(control).toHaveTextContent("Debug");
+  // Every Settings search entry for this section lands on a row.
+  expect(
+    settingSearchEntries
+      .filter((entry) => entry.section === "developer")
+      .filter(({ id }) => !document.getElementById(id))
+      .map(({ id }) => id),
+  ).toEqual([]);
   await user.tab();
   expect(control).toHaveFocus();
   await user.keyboard("{ArrowDown}");

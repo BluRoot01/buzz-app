@@ -13,6 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SecuritySettings } from "./SecuritySettings";
+import { settingSearchEntries } from "./settings-search";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -107,6 +108,13 @@ it("keeps the last confirmed Web Inspector state when native rejects a change", 
     name: "Allow Safari Web Inspector",
   });
   expect(control).not.toBeChecked();
+  // Every Settings search entry for this section lands on a row.
+  expect(
+    settingSearchEntries
+      .filter((entry) => entry.section === "security")
+      .filter(({ id }) => !document.getElementById(id))
+      .map(({ id }) => id),
+  ).toEqual([]);
   try {
     await userEvent.click(control);
     expect(control).toHaveAttribute("aria-busy", "true");

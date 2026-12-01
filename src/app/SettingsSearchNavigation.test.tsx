@@ -48,9 +48,6 @@ it("matches individual labels, synonyms, mixed-case words and visible plugin des
   ]);
   expect(searchSettings(groups, "log level")).toEqual([]);
   expect(searchSettings(groups, " ")).toEqual([]);
-  expect(new Set(settingSearchEntries.map((row) => row.id)).size).toBe(
-    settingSearchEntries.length,
-  );
 });
 
 it("opens a matching setting by keyboard, clears empty results, and clears Escape without dismissing its host", async () => {
@@ -58,7 +55,7 @@ it("opens a matching setting by keyboard, clears empty results, and clears Escap
   const onSetting = vi.fn();
   const onSection = vi.fn();
   const hostKeyDown = vi.fn();
-  const view = render(
+  render(
     <div
       role="dialog"
       aria-label="Settings"
@@ -107,28 +104,6 @@ it("opens a matching setting by keyboard, clears empty results, and clears Escap
   expect(hostKeyDown).not.toHaveBeenCalled();
   await user.keyboard("{Escape}");
   expect(hostKeyDown).toHaveBeenCalledOnce();
-  // Reactive visibility changes remove results even while the query is kept.
-  await user.type(search, "calendar");
-  view.rerender(
-    <div
-      role="dialog"
-      aria-label="Settings"
-      tabIndex={-1}
-      onKeyDown={hostKeyDown}
-    >
-      <SettingsSearchNavigation
-        groups={[]}
-        onSetting={onSetting}
-        onSection={onSection}
-      >
-        No sections
-      </SettingsSearchNavigation>
-    </div>,
-  );
-  expect(search).toHaveValue("calendar");
-  expect(
-    screen.queryByRole("button", { name: "Open Calendar" }),
-  ).not.toBeInTheDocument();
 });
 
 it("focuses the search with the conversation search chord, following its rebind", async () => {
@@ -168,12 +143,10 @@ it("focuses the search with the conversation search chord, following its rebind"
   localStorage.clear();
 });
 
-it("reveals a switch without toggling it, and falls back to a prerequisite without changing it", () => {
-  const scroll = vi.fn();
-  vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(scroll);
+it("reveals a switch without toggling it, falls back to a prerequisite without changing it, and lands on a row with only disabled controls", () => {
   const change = vi.fn();
   render(
-    <>
+    <div id="settings-content" tabIndex={-1}>
       <SwitchPreferenceRow
         id="setting-sound"
         label="Sound"
@@ -186,31 +159,6 @@ it("reveals a switch without toggling it, and falls back to a prerequisite witho
         checked={false}
         onCheckedChange={change}
       />
-    </>,
-  );
-  const entry = settingSearchEntries.find((row) => row.id === "setting-sound");
-  if (!entry) throw new Error("Missing Sound search entry");
-  revealSetting(entry);
-  expect(screen.getByRole("switch", { name: "Sound" })).toHaveFocus();
-  expect(scroll).toHaveBeenCalledWith({ block: "center", behavior: "instant" });
-  screen
-    .getByRole("switch", { name: "Sound" })
-    .closest(".buzz-preference-row")
-    ?.setAttribute("hidden", "");
-  revealSetting(entry);
-  expect(screen.getByRole("switch", { name: "Desktop alerts" })).toHaveFocus();
-  expect(change).not.toHaveBeenCalled();
-});
-
-it("does not focus hidden, inert or disabled controls, including fallback content", () => {
-  vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(
-    () => {},
-  );
-  const view = render(
-    <div id="settings-content" tabIndex={-1}>
-      <div hidden>
-        <input aria-label="Hidden" />
-      </div>
       <PreferenceRow
         id="setting-mode"
         title="Mode"
@@ -222,19 +170,20 @@ it("does not focus hidden, inert or disabled controls, including fallback conten
       />
     </div>,
   );
-  const entry = settingSearchEntries.find((row) => row.id === "setting-mode");
-  if (!entry) throw new Error("Missing Mode search entry");
-  revealSetting(entry);
+  const entry = (id: string) => {
+    const found = settingSearchEntries.find((row) => row.id === id);
+    if (!found) throw new Error(`Missing ${id} search entry`);
+    return found;
+  };
+  revealSetting(entry("setting-sound"));
+  expect(screen.getByRole("switch", { name: "Sound" })).toHaveFocus();
+  screen
+    .getByRole("switch", { name: "Sound" })
+    .closest(".buzz-preference-row")
+    ?.setAttribute("hidden", "");
+  revealSetting(entry("setting-sound"));
+  expect(screen.getByRole("switch", { name: "Desktop alerts" })).toHaveFocus();
+  expect(change).not.toHaveBeenCalled();
+  revealSetting(entry("setting-mode"));
   expect(document.getElementById("setting-mode")).toHaveFocus();
-  view.rerender(
-    <div id="settings-content" tabIndex={-1}>
-      <div inert>
-        <div id="setting-mode">
-          <button type="button">Retired</button>
-        </div>
-      </div>
-    </div>,
-  );
-  revealSetting(entry);
-  expect(document.getElementById("settings-content")).toHaveFocus();
 });

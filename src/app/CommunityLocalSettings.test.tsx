@@ -13,6 +13,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { CommunityLocalSettings } from "./CommunityLocalSettings";
+import { settingSearchEntries } from "./settings-search";
 import { createCommunities } from "../features/communities/service";
 import { localCommunityNameKey } from "../features/communities/names";
 import { flush } from "../features/relay/testing";
@@ -256,6 +257,13 @@ it("saves the lifetime new Solo chats start with for this community and account 
     await user.click(await screen.findByRole("option", { name }));
   };
   expect(lifetime()).toHaveTextContent("Ongoing");
+  // Every Settings search entry for this section lands on a row.
+  expect(
+    settingSearchEntries
+      .filter((entry) => entry.section === "local-settings")
+      .filter(({ id }) => !document.getElementById(id))
+      .map(({ id }) => id),
+  ).toEqual([]);
   await choose(/^Temporary, 7 days/);
   expect(readDefaultLifetime(scope)).toBe(604800);
   expect(lifetime()).toHaveTextContent("Temporary, 7 days");

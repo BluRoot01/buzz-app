@@ -13,6 +13,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ShortcutSettings } from "./ShortcutSettings";
+import { settingSearchEntries } from "./settings-search";
 import type { Shortcut } from "../features/shortcuts/bindings";
 import {
   createShortcutBindings,
@@ -210,6 +211,13 @@ it("lists live host and plugin shortcuts without search or intro text and follow
       "Terminal",
       "Message formatting",
     ]);
+    // Every Settings search entry for this section lands on a row.
+    expect(
+      settingSearchEntries
+        .filter((entry) => entry.section === "shortcuts")
+        .filter(({ id }) => !document.getElementById(id))
+        .map(({ id }) => id),
+    ).toEqual([]);
     expect(
       appRows().map(
         (article) =>

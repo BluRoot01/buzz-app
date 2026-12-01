@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ToastProvider } from "../shared/design-system/ui/Toast";
 import { AgentSettings } from "./AgentSettings";
+import { settingSearchEntries } from "./settings-search";
 import {
   rememberAgentsPreference,
   setRememberAgentsPreference,
@@ -52,6 +53,13 @@ it("offers keeping the Mac awake only where the app can, with a wait after agent
   const after = screen.getByRole("combobox", {
     name: "Stay awake after agents finish",
   });
+  // Every Settings search entry for this section lands on a row.
+  expect(
+    settingSearchEntries
+      .filter((entry) => entry.section === "agents")
+      .filter(({ id }) => !document.getElementById(id))
+      .map(({ id }) => id),
+  ).toEqual([]);
   expect(after).toHaveTextContent("1 hour");
   await user.click(after);
   expect(
