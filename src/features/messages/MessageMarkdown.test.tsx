@@ -2036,23 +2036,33 @@ it("masks authored spoilers in the GFM-too-deep plain fallback so rows agree wit
   expect(nonInteractive).toContain('data-spoiler=""');
   expect(nonInteractive).toContain("inert");
 
-  // Editing resets revealed state on fallback spoilers.
-  const first = `Before ||secret-one||\n\n${">".repeat(98)}www.example.com`;
-  const edited = `Before ||secret-two||\n\n${">".repeat(98)}www.example.com`;
-  const view = renderDom(<MessageMarkdown {...props(first)} />);
-  fireEvent.click(view.getByRole("button", { name: "Reveal spoiler" }));
-  expect(
-    view.getByRole("button", { name: "Hide spoiler" }),
-  ).toBeInTheDocument();
-  view.rerender(<MessageMarkdown {...props(edited, { edited: true })} />);
-  expect(
-    view.getByRole("button", { name: "Reveal spoiler" }),
-  ).toBeInTheDocument();
-  expect(view.container.querySelector("[inert]")).toHaveTextContent(
-    "secret-two",
-  );
-  expect(view.container.textContent).toContain("(edited)");
-  view.unmount();
+  // Editing resets revealed state on fallback spoilers, also past the parse
+  // limits.
+  for (const [before, after] of [
+    ["Before ", `\n\n${">".repeat(98)}www.example.com`],
+    [`${"- ".repeat(51)}x\n\nBefore `, ""],
+  ]) {
+    const view = renderDom(
+      <MessageMarkdown {...props(`${before}||secret-one||${after}`)} />,
+    );
+    fireEvent.click(view.getByRole("button", { name: "Reveal spoiler" }));
+    expect(
+      view.getByRole("button", { name: "Hide spoiler" }),
+    ).toBeInTheDocument();
+    view.rerender(
+      <MessageMarkdown
+        {...props(`${before}||secret-two||${after}`, { edited: true })}
+      />,
+    );
+    expect(
+      view.getByRole("button", { name: "Reveal spoiler" }),
+    ).toBeInTheDocument();
+    expect(view.container.querySelector("[inert]")).toHaveTextContent(
+      "secret-two",
+    );
+    expect(view.container.textContent).toContain("(edited)");
+    view.unmount();
+  }
 
   // Block boundaries and nested inline nodes pair per CommonMark parent node,
   // matching remarkSpoilers and previews rather than flat source order.

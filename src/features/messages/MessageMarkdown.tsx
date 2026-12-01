@@ -559,7 +559,7 @@ export function MessageMarkdown({
   const prepared = useMemo(() => preparedMarkdown(row.content), [row.content]);
   if (prepared.kind === "plain")
     return (
-      <div className={styles.plainText}>
+      <div key={prepared.content} className={styles.plainText}>
         {renderPlainFallback(
           prepared.content,
           unparsedSpoilerSpans(prepared.content),
