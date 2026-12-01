@@ -76,6 +76,8 @@
     "allow-relay-admin-request",
     "allow-relay-admin-attachment",
     "allow-relay-admin-save-attachment",
+    "allow-webhook-gateway-discover",
+    "allow-webhook-gateway-put-integration",
     "allow-relay-project-git",
     "allow-relay-project-git-cancel",
     "allow-relay-channel-sign",

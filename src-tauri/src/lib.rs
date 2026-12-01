@@ -92,6 +92,7 @@ mod plugin_url;
 mod repositories_folder;
 mod subject_lift;
 mod web_inspector;
+mod webhook_gateway;
 mod window_controls;
 mod window_state;
 mod workspace_folder;
@@ -823,6 +824,8 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         relay_admin::relay_admin_request,
         relay_admin::attachment::relay_admin_attachment,
         relay_admin::attachment::relay_admin_save_attachment,
+        webhook_gateway::webhook_gateway_discover,
+        webhook_gateway::webhook_gateway_put_integration,
         relay_project_git,
         relay_project_git_cancel,
         relay_git_authorization,

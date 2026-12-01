@@ -118,6 +118,11 @@ pub struct HostGrants {
     /// HTTPS address, one hop at a time, with no cookies; never its HTML.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub public_pages: bool,
+    /// `host.webhookGateway` may read the gateway a community advertises in
+    /// its NIP-11 `webhook_gateway_api` and PUT integration settings there,
+    /// signed as the user.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub webhook_gateway: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -2810,6 +2815,21 @@ mod tests {
         );
         pages["host"]["publicPages"] = serde_json::json!("true");
         assert!(serde_json::from_value::<Manifest>(pages).is_err());
+        assert!(!old.host.as_ref().unwrap().webhook_gateway);
+        let mut gateway = manifest.clone();
+        gateway["host"]["webhookGateway"] = serde_json::json!(false);
+        let parsed: Manifest = serde_json::from_value(gateway.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), manifest);
+        gateway["host"]["webhookGateway"] = serde_json::json!(true);
+        let parsed: Manifest = serde_json::from_value(gateway.clone()).unwrap();
+        assert!(parsed.host.as_ref().unwrap().webhook_gateway);
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), gateway);
+        assert_ne!(
+            artifact_from_text(&manifest.to_string(), "export const x = 1".into()).unwrap(),
+            artifact_from_text(&gateway.to_string(), "export const x = 1".into()).unwrap()
+        );
+        gateway["host"]["webhookGateway"] = serde_json::json!("true");
+        assert!(serde_json::from_value::<Manifest>(gateway).is_err());
         for limit in [1, 4096, MAX_HOST_COMMAND_OUTPUT_BYTES] {
             let mut valid = manifest.clone();
             valid["host"]["commands"][0]["maxOutputBytes"] = serde_json::json!(limit);
