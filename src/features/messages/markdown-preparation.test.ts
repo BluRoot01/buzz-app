@@ -73,6 +73,12 @@ describe("prepareMarkdown", () => {
           `${"- ".repeat(47)}x${end}${end}${" ".repeat(94)}${label}${end}y z${end.repeat(60_000)}end`,
         ])
           expect(prepareMarkdown(body).kind).toBe("plain");
+    // GFM continues each footnote directly in one that a line continues.
+    expect(
+      prepareMarkdown(
+        `[^0]: x\n${"    [^1]:\n".repeat(89)}${"\n".repeat(60_000)}end`,
+      ).kind,
+    ).toBe("plain");
     // So does a `>` 4 columns past the indentation of the last item.
     for (const indent of [" ".repeat(98), `${"\t".repeat(24)}  `])
       for (const end of ["\n", "\r\n", "\r"])

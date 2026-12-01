@@ -134,6 +134,25 @@ describe("containersTooCostly", () => {
     // After a blank line, an indented `>` is code, which no line continues
     // without the indentation.
     expect(continuing(`${" ".repeat(104)}>\ny`)).toBe(false);
+    // GFM continues the footnotes directly in one that 4 columns continue, so
+    // each of these lines nests one more. Without the indentation, they are
+    // siblings.
+    const footnotes = (line: string) =>
+      containersTooCostly(`[^0]: x\n${line.repeat(89)}${"\n".repeat(60_000)}`);
+    expect(footnotes("    [^1]:\n")).toBe(true);
+    expect(footnotes("[^1]: x\n")).toBe(false);
+    // A line can open more than one.
+    expect(
+      containersTooCostly(
+        `[^0]: x\n${"    [^1]: [^2]: [^3]:\n".repeat(89)}${"\n".repeat(1_000)}`,
+      ),
+    ).toBe(true);
+    // Once closed, they do not continue the list items that open after them.
+    expect(
+      containersTooCostly(
+        `[^0]: x\n${"[^1]: x\n".repeat(89)}\n${"- ".repeat(50)}x\n\n    y\n${"\n".repeat(5_001)}`,
+      ),
+    ).toBe(false);
     // Sibling items close the one before them, also empty ones and thematic
     // breaks.
     for (const line of ["- x\n", "-\n", "- - -\n"])

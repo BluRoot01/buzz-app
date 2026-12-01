@@ -247,6 +247,8 @@ it("does not parse a line whose container prefix holds more levels than the dept
     // Each blank line continues every item open around it: 1.2 s in all.
     `${"- ".repeat(49)}x\n${"\n".repeat(63_890)}x`,
     `[^1]: ${"- ".repeat(48)}x\n${"\n".repeat(63_890)}`,
+    // So does each footnote directly in one that a line continues.
+    `[^0]: x\n${"    [^1]:\n".repeat(89)}${"\n".repeat(60_000)}`,
   ])
     expect(fits(deep)).toBe(false);
   expect(fromMarkdown).not.toHaveBeenCalled();

@@ -158,21 +158,27 @@ const INDENT_WORK = 8;
  * in 49 nested list items take about 1.2 s to parse in Node, though each line
  * is short enough for `lineNestsTooDeep`. A line that holds a list item or
  * footnote marker is not blank to the ones open before the marker: only its
- * indentation continues them.
+ * indentation continues them. GFM looks for the 4 columns that continue a
+ * footnote in the last indentation that it read. So when 4 columns continue
+ * a footnote, the footnotes directly in it continue with no more columns:
+ * 90 nested footnotes with 60,000 blank lines took 1.4 s, and 4,000 lines
+ * that each nest one more took 12 s.
  *
- * It counts the items that can be open. After a line, they are the ones that
- * its indentation continues and its markers open. After a line of text, the
- * ones before it can stay open too, as the line can continue a paragraph
- * without the markers. So can a line of only list item markers after text.
- * A line with a footnote label is a line of text, also after a blank line,
- * because CommonMark reads the label as text. A blank line ends the
- * paragraph, so the line after it cannot, and so does a line of only `>`
- * markers, each after less than 4 columns of indentation. After 4 or more,
- * a `>` can be text in the paragraph. So this can count more items than the
- * parse keeps open, such as after an empty list item. Linear in the length. */
+ * It counts the items that can be open, and the footnotes of them. After a
+ * line, they are the ones that its indentation continues and its markers
+ * open. After a line of text, the ones before it can stay open too, as the
+ * line can continue a paragraph without the markers. So can a line of only
+ * list item markers after text. A line with a footnote label is a line of
+ * text, also after a blank line, because CommonMark reads the label as text.
+ * A blank line ends the paragraph, so the line after it cannot, and so does
+ * a line of only `>` markers, each after less than 4 columns of indentation.
+ * After 4 or more, a `>` can be text in the paragraph. So this can count more
+ * items than the parse keeps open, such as after an empty list item. Linear
+ * in the length. */
 export function containersTooCostly(content: string) {
   let work = 0;
   let open = 0;
+  let footnotes = 0;
   // Whether the line before had text, which this line can continue.
   let text = false;
   for (let index = textStart(content); index < content.length; ) {
@@ -184,7 +190,7 @@ export function containersTooCostly(content: string) {
     // after 4 or more.
     let indent = 0;
     let indentedQuote = false;
-    let label = false;
+    let labels = 0;
     for (;;) {
       const code = content.charCodeAt(index);
       if (isBlank(code)) {
@@ -198,20 +204,24 @@ export function containersTooCostly(content: string) {
       if (!marker) break;
       if (code !== 62) opened++;
       else if (indent >= 4) indentedQuote = true;
-      if (code === 91) label = true;
+      if (code === 91) labels++;
       indent = 0;
       index = marker.end;
     }
     const code = content.charCodeAt(index);
     const blank = isLineEnding(code) || Number.isNaN(code);
-    const continued = Math.min(open, columns >> 1);
+    const continued = Math.min(
+      open,
+      (columns >> 1) + (columns >= 4 ? footnotes : 0),
+    );
     const empty = blank && !opened;
     work += (empty ? open : 0) + INDENT_WORK * continued;
     if (work > MAX_CONTAINER_WORK) return true;
     if (empty) text &&= indentedQuote;
     else {
       open = Math.max(text ? open : 0, continued + opened);
-      text ||= label || !blank;
+      footnotes = Math.min(footnotes + labels, open);
+      text ||= labels > 0 || !blank;
     }
     while (index < content.length && !isLineEnding(content.charCodeAt(index)))
       index++;
