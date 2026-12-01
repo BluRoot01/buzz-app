@@ -47,8 +47,7 @@ export const test = base.extend({
   liveDraw: [0, { option: true }],
   actionProfile: [false, { option: true }],
   agentMessageDeletion: [false, { option: true }],
-  // Open threads in: "side", "main" or "inline" (the app default). Journeys
-  // open tabs unless they opt into inline.
+  // Open threads in: "side" (the app default), "main" or "inline".
   threadPlacement: ["side", { option: true }],
   // Whether the first inline thread introduces itself; journeys skip it.
   threadIntro: [false, { option: true }],
@@ -2788,8 +2787,7 @@ export const test = base.extend({
           });
           observer.observe(document, { childList: true, subtree: true });
         });
-      if (threadPlacement !== "inline")
-        await seedThreadPlacement(page, threadPlacement);
+      await seedThreadPlacement(page, threadPlacement);
       if (!threadIntro)
         await page.addInitScript((viewer) => {
           localStorage.setItem(

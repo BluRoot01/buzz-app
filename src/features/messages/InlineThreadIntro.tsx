@@ -28,7 +28,6 @@ export type InlineThreadIntroStep = 1 | 2;
 
 /** The first inline thread explains itself in two anchored steps: where to
  * read and reply, then how to move it into a tab or turn inline threads off.
- * Inline is the default; this is where people opt out.
  * It lives with its thread sheet and never takes focus from its composer. */
 export function InlineThreadIntro({
   seen,

@@ -10,15 +10,14 @@ const changedEvent = "buzz-thread-placement-changed";
 let unsavedPreference: ThreadPlacement | undefined;
 
 /** Device-local default for new openings, never an instruction to move
- * existing tabs. Inline unless the viewer chose a pane; the first inline
- * thread's intro is where they can opt out. */
+ * existing tabs. The side pane unless the viewer chose otherwise. */
 export function threadPlacementPreference(): ThreadPlacement {
   if (unsavedPreference !== undefined) return unsavedPreference;
   try {
     const saved = localStorage.getItem(preferenceKey);
-    return saved === "main" || saved === "side" ? saved : "inline";
+    return saved === "main" || saved === "inline" ? saved : "side";
   } catch {
-    return "inline";
+    return "side";
   }
 }
 /** The pane a new thread tab opens in. Inline is not a pane: a thread that

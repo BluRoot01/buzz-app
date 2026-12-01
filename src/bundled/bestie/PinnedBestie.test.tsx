@@ -817,6 +817,7 @@ it("restores Bestie threads with Back and Forward and retires every explicitly c
 });
 
 it("reads a Bestie thread's address inline under Inline after the page settled its visit", async () => {
+  setThreadPlacementPreference("inline");
   const f = await threadHistoryFixture();
   const { navigator, rerender, bestie } = f;
   // The address names a reply; the thread opens inline at it.

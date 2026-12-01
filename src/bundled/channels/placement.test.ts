@@ -12,9 +12,9 @@ describe("placeOpening", () => {
     setThreadPlacementPreference("side");
   });
 
-  it("opens inline for a viewer who never chose a pane", () => {
+  it("opens a tab for a viewer who never chose a placement", () => {
     localStorage.clear();
-    expect(placeOpening({ kind: "thread" }, open)).toBe("inline");
+    expect(placeOpening({ kind: "thread" }, open)).toBe("tab");
   });
 
   it("opens everything as a tab unless the setting is inline", () => {
