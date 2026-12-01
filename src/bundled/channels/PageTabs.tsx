@@ -587,9 +587,7 @@ export function PageTabs({
                               origin,
                             )
                           }
-                          canOpenLink={(target) =>
-                            !!host.panels.resolve(target)
-                          }
+                          canOpenLink={secondary.canOpenLink}
                           openThread={(messageId, rootId, intent) =>
                             secondary.openConversationThread(
                               primaryChannel.id,
