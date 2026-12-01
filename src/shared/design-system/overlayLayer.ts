@@ -15,18 +15,29 @@ export function activeModal(document: Document) {
  */
 export function behindActiveOverlay(element: Element, own?: Element | null) {
   const document = element.ownerDocument;
-  const modal = activeModal(document);
+  const candidates = document.querySelectorAll(
+    '[aria-modal="true"], dialog[open], [role="menu"], [role="listbox"], [role="dialog"]',
+  );
+  if (candidates.length === 0) return false;
+  let modal: Element | undefined;
+  const popups: Element[] = [];
+  for (const candidate of candidates) {
+    if (
+      (candidate.getAttribute("aria-modal") === "true" ||
+        (candidate.tagName === "DIALOG" && candidate.hasAttribute("open"))) &&
+      !candidate.closest(unavailable)
+    )
+      modal = candidate;
+    const role = candidate.getAttribute("role");
+    if (role === "menu" || role === "listbox" || role === "dialog")
+      popups.push(candidate);
+  }
   if (modal && !modal.contains(element)) return true;
+  if (popups.length === 0) return false;
   const owned = own?.closest("[data-base-ui-portal]") ?? own;
 
-  const triggers = [
-    ...document.querySelectorAll("[aria-haspopup][aria-controls]"),
-  ];
-  return [
-    ...document.querySelectorAll(
-      '[role="menu"], [role="listbox"], [role="dialog"]',
-    ),
-  ].some((popup) => {
+  let triggers: Element[] | undefined;
+  return popups.some((popup) => {
     if (
       popup.contains(element) ||
       owned?.contains(popup) ||
@@ -44,17 +55,16 @@ export function behindActiveOverlay(element: Element, own?: Element | null) {
       surface === popup || surface?.getAttribute("role") === "presentation";
     // Base UI marks interactive popups open; closing surfaces no longer own
     // interaction or focus. Custom completions expose an accessible owner link.
-    return (
-      !!(portal && positioned) ||
-      triggers.some(
-        (trigger) =>
-          popup.id &&
-          trigger.getAttribute("aria-expanded") !== "false" &&
-          trigger
-            .getAttribute("aria-controls")
-            ?.split(/\s+/)
-            .includes(popup.id),
-      )
+    if (portal && positioned) return true;
+    if (!popup.id) return false;
+    if (!triggers)
+      triggers = [
+        ...document.querySelectorAll("[aria-haspopup][aria-controls]"),
+      ];
+    return triggers.some(
+      (trigger) =>
+        trigger.getAttribute("aria-expanded") !== "false" &&
+        trigger.getAttribute("aria-controls")?.split(/\s+/).includes(popup.id),
     );
   });
 }

@@ -58,7 +58,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
   ctx.panels.register({
     id: "doc",
     addressable: true,
-    title: "Doc",
+    title: "Docs",
     keepOpen: true,
     channelPlacement: "tab",
     matches: (target) => !!parseDocUrl(target),

@@ -1900,9 +1900,8 @@
         .navigation-section-heading-actions[data-has-metadata]:hover,
         html[data-keyboard-navigation]
           .navigation-section-heading-actions[data-has-metadata]:focus-within,
-        .navigation-section-heading-actions[data-has-metadata]:focus-within:not(
-          .buzz-sidebar-navigation:hover *
-        ),
+        .buzz-sidebar-navigation:not(:hover)
+          .navigation-section-heading-actions[data-has-metadata]:focus-within,
         .navigation-section-heading-actions[data-has-metadata]:has(
           [aria-expanded="true"][aria-haspopup="menu"]
         ),
@@ -1928,9 +1927,10 @@
         .navigation-section-heading:has(
           > .navigation-section-heading-actions[data-navigation-reveal="true"]:focus-within
         ),
-        .navigation-section-heading:not(.buzz-sidebar-navigation:hover *):has(
-          [data-navigation-reveal]:focus-within
-        ),
+        .buzz-sidebar-navigation:not(:hover)
+          .navigation-section-heading:has(
+            [data-navigation-reveal]:focus-within
+          ),
         .navigation-section-heading:has(
           [aria-expanded="true"][aria-haspopup="menu"]
         ),
