@@ -2,6 +2,7 @@ import { encodeWebp } from "./encode-webp";
 import { cleanEncodedJpeg } from "./jpeg-metadata";
 import { UploadError } from "../relay/attachments";
 import {
+  fitPixels,
   IMAGE_MAX_PIXELS,
   imageType,
   mediaByteLimit,
@@ -14,7 +15,7 @@ import {
   pngChunks,
   pngNeedsPixelTransform,
   snapshotChunk,
-  imageDimensions,
+  headerDimensions,
   webpChunks,
   webpNeedsPixelTransform,
 } from "./image-metadata";
@@ -35,17 +36,10 @@ export async function animatedImage(file: Blob): Promise<boolean> {
     : animatedWebp(webpChunks(bytes));
 }
 
-/** The largest size with the same aspect ratio that the relay accepts. */
-export function fitPixels(width: number, height: number) {
-  if (width * height <= IMAGE_MAX_PIXELS) return { width, height };
-  const scale = Math.sqrt(IMAGE_MAX_PIXELS / (width * height));
-  return {
-    width: Math.max(1, Math.floor(width * scale)),
-    height: Math.max(1, Math.floor(height * scale)),
-  };
-}
-const oversized = (size: { width: number; height: number } | undefined) =>
-  !!size && size.width * size.height > IMAGE_MAX_PIXELS;
+const oversized = (size: { width: number; height: number } | undefined) => {
+  if (!size) throw new Error("Image container is malformed.");
+  return size.width * size.height > IMAGE_MAX_PIXELS;
+};
 
 /** Prepare pixels before the byte-exact upload contract; the relay still validates. */
 export async function prepareAttachment(
@@ -66,11 +60,14 @@ export async function prepareAttachment(
     // GIFs keep their frames, so they can't be scaled down here.
     const screen = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
     if (
-      bytes.length >= 10 &&
-      oversized({
-        width: screen.getUint16(6, true),
-        height: screen.getUint16(8, true),
-      })
+      oversized(
+        bytes.length >= 10
+          ? {
+              width: screen.getUint16(6, true),
+              height: screen.getUint16(8, true),
+            }
+          : undefined,
+      )
     )
       throw new UploadError("dimensions");
     output = cleanGif(bytes);
@@ -79,7 +76,7 @@ export async function prepareAttachment(
     const chunks = pngChunks(bytes);
     snapshot = stripSnapshotMetadata ? undefined : snapshotChunk(chunks);
     const animated = animatedPng(chunks);
-    const big = oversized(imageDimensions("image/png", chunks));
+    const big = oversized(headerDimensions("image/png", chunks));
     if (animated && big) throw new UploadError("dimensions");
     if (
       animated ||
@@ -90,7 +87,7 @@ export async function prepareAttachment(
   if (type === "image/webp") {
     const chunks = webpChunks(bytes);
     const animated = animatedWebp(chunks);
-    const big = oversized(imageDimensions("image/webp", chunks));
+    const big = oversized(headerDimensions("image/webp", chunks));
     if (animated && big) throw new UploadError("dimensions");
     if (animated || (!big && !webpNeedsPixelTransform(chunks)))
       output = cleanWebp(bytes, animated);

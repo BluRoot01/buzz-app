@@ -455,6 +455,25 @@ it.each([
   ).rejects.toMatchObject({ code });
 });
 
+it("tells an image over the relay's pixel limit from an oversized file", async () => {
+  await expect(
+    readUploadResponse(
+      Response.json({ error: "image dimensions too large" }, { status: 413 }),
+    ),
+  ).rejects.toMatchObject({ code: "dimensions" });
+  await expect(
+    readUploadResponse(Response.json({ code: "dimensions" }, { status: 413 })),
+  ).rejects.toMatchObject({ code: "dimensions" });
+  await expect(
+    readUploadResponse(
+      Response.json(
+        { error: "file too large: 9 bytes (max 8)" },
+        { status: 413 },
+      ),
+    ),
+  ).rejects.toMatchObject({ code: "size" });
+});
+
 it("takes the broker's name for a refused type", async () => {
   await expect(
     readUploadResponse(Response.json({ code: "type" }, { status: 400 })),

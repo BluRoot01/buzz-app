@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { expect, test } from "vitest";
 import { prepareMedia } from "./media-preparation.mjs";
+import { jpegDimensions } from "../src/features/relay/attachment-limits.ts";
 
 // Match block/buzz: real conversion tests return early when optional host tools
 // are absent. Installed tools must still succeed; conversion failures are not skipped.
@@ -55,6 +56,29 @@ test("tiled HEIC preparation preserves the full image dimensions", async () => {
       expect(dimensions.trim()).toBe("1536,1024");
     },
   );
+}, 30_000);
+
+test("HEIC preparation scales photos over the relay's pixel limit", async () => {
+  const version = mediaToolVersion("ffmpeg");
+  if (version === null) return;
+  const major = /^ffmpeg version n?(\d+)\./.exec(version)?.[1];
+  if (!major || Number(major) < 8) {
+    console.warn("skipping large HEIC conversion: ffmpeg 8+ required");
+    return;
+  }
+  // 6000x5000, a 30 megapixel tile grid.
+  const bytes = await readFile(
+    new URL("../tests/fixtures/media/large.heic", import.meta.url),
+  );
+  const req = Readable.from([bytes]);
+  req.headers = { "x-attachment-name": "large.heic" };
+  await prepareMedia(req, new AbortController().signal, async (path, type) => {
+    expect(type).toBe("image/jpeg");
+    expect(jpegDimensions(new Uint8Array(await readFile(path)))).toEqual({
+      width: 5477,
+      height: 4564,
+    });
+  });
 }, 30_000);
 
 test("video preparation shrinks Retina screen recordings into the relay envelope", async () => {

@@ -144,6 +144,108 @@ async fn require_heic_grid_support(
     result
 }
 
+/// The relay refuses images over 25 megapixels (block/buzz check_image_pixels).
+const MAX_IMAGE_PIXELS: u64 = 25_000_000;
+
+/// The largest size with the same aspect ratio that the relay accepts, or
+/// None when the image already fits. Matches the web client's `fitPixels`.
+fn fit_pixels(width: u32, height: u32) -> Option<(u32, u32)> {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels <= MAX_IMAGE_PIXELS {
+        return None;
+    }
+    let scale = (MAX_IMAGE_PIXELS as f64 / pixels as f64).sqrt();
+    let fit = |edge: u32| ((f64::from(edge) * scale).floor() as u32).max(1);
+    Some((fit(width), fit(height)))
+}
+
+/// Pixel size from a JPEG's frame header, read before the first scan.
+fn jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.get(..2)? != [0xff, 0xd8] {
+        return None;
+    }
+    let mut i = 2;
+    while i + 4 <= bytes.len() {
+        if bytes[i] != 0xff {
+            return None;
+        }
+        let marker = bytes[i + 1];
+        if marker == 0xff {
+            i += 1;
+            continue;
+        }
+        let length = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
+        // SOF0-SOF15, except DHT (C4), JPG (C8) and DAC (CC).
+        if (0xc0..=0xcf).contains(&marker) && ![0xc4, 0xc8, 0xcc].contains(&marker) {
+            let frame = bytes.get(i + 5..i + 9)?;
+            return Some((
+                u32::from(u16::from_be_bytes([frame[2], frame[3]])),
+                u32::from(u16::from_be_bytes([frame[0], frame[1]])),
+            ));
+        }
+        if marker == 0xda || length < 2 {
+            return None;
+        }
+        i += 2 + length;
+    }
+    None
+}
+
+/// Scale a converted HEIC down to the relay's pixel limit. ffmpeg's automatic
+/// grid assembly can't take a -vf filter, so this is a second pass.
+async fn fit_jpeg(
+    program: &Path,
+    path: std::path::PathBuf,
+    directory: &Path,
+    cancelled: &mut oneshot::Receiver<()>,
+    limit: u64,
+) -> Result<std::path::PathBuf, PreparationError> {
+    let mut header = Vec::new();
+    tokio::fs::File::open(&path)
+        .await
+        .map_err(io_error)?
+        .take(65_536)
+        .read_to_end(&mut header)
+        .await
+        .map_err(io_error)?;
+    let (width, height) = jpeg_dimensions(&header).ok_or(PreparationError::Image)?;
+    let Some((width, height)) = fit_pixels(width, height) else {
+        return Ok(path);
+    };
+    let scaled = directory.join("scaled.jpg");
+    let mut cmd = ffmpeg_command(program);
+    cmd.args([
+        "-y",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-protocol_whitelist",
+        "file,pipe",
+        "-f",
+        "jpeg_pipe",
+        "-i",
+    ])
+    .arg(&path)
+    .args(["-map_metadata", "-1", "-frames:v", "1", "-vf"])
+    .arg(format!("scale={width}:{height}:flags=lanczos"))
+    .args(["-fflags", "+bitexact", "-flags:v", "+bitexact", "-q:v", "2"])
+    .arg(&scaled)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    let child = spawn_conversion(&mut cmd)?;
+    wait_for_conversion(
+        child,
+        &scaled,
+        true,
+        cancelled,
+        Duration::from_secs(60),
+        limit,
+    )
+    .await?;
+    Ok(scaled)
+}
+
 fn spawn_conversion(cmd: &mut Command) -> Result<tokio::process::Child, PreparationError> {
     cmd.spawn().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
@@ -367,6 +469,11 @@ async fn prepare_file_with_program(
         limit,
     )
     .await?;
+    let output = if image {
+        fit_jpeg(program, output, directory, cancelled, limit).await?
+    } else {
+        output
+    };
     let size = output.metadata().map_err(io_error)?.len();
     if size == 0 || size > limit {
         return Err(PreparationError::Size);
@@ -603,6 +710,31 @@ mod tests {
             String::from_utf8(dimensions.stdout).unwrap().trim(),
             "1536,1024"
         );
+    }
+
+    #[tokio::test]
+    async fn scales_heic_over_the_relay_pixel_limit() {
+        let _guard = CONVERSIONS.lock().await;
+        let Some(version) = media_tool_version("ffmpeg") else {
+            return;
+        };
+        if !supports_heic_grids(&version) {
+            eprintln!("skipping large HEIC conversion: ffmpeg 8+ required");
+            return;
+        }
+        // 6000x5000, a 30 megapixel tile grid.
+        let bytes = include_bytes!("../../../tests/fixtures/media/large.heic").to_vec();
+        let (_sender, mut cancelled) = oneshot::channel();
+        let (prepared, mime) = prepare(bytes, "image:mov", &mut cancelled).await.unwrap();
+        assert_eq!(mime, "image/jpeg");
+        assert_eq!(jpeg_dimensions(&prepared), Some((5477, 4564)));
+    }
+
+    #[test]
+    fn fits_pixels_at_the_relay_limit() {
+        assert_eq!(fit_pixels(5000, 5000), None);
+        assert_eq!(fit_pixels(5001, 5000), Some((5000, 4999)));
+        assert_eq!(fit_pixels(8064, 6048), Some((5773, 4330)));
     }
 
     #[tokio::test]

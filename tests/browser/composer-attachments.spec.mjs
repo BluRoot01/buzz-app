@@ -598,29 +598,45 @@ test("photos over the relay's 25 megapixel limit are scaled down to fit", async 
   await server.listen();
   try {
     await openPreparationDocument(page, server);
-    const dimensions = await page.evaluate(async () => {
+    const results = await page.evaluate(async () => {
       const { prepareAttachment } = await import(
         "/src/features/messages/prepare-attachment.ts"
       );
-      // 30 MP, like a high-resolution phone camera shot.
-      const canvas = document.createElement("canvas");
-      canvas.width = 6000;
-      canvas.height = 5000;
-      canvas.getContext("2d").fillRect(0, 0, 10, 10);
-      const blob = await new Promise((resolve) =>
-        canvas.toBlob(resolve, "image/jpeg"),
-      );
-      canvas.width = 0;
-      const prepared = await prepareAttachment(
-        new File([blob], "IMG_0655.JPG", { type: "image/jpeg" }),
-        new AbortController().signal,
-      );
-      const bitmap = await createImageBitmap(prepared);
-      const result = [prepared.type, bitmap.width, bitmap.height];
-      bitmap.close();
-      return result;
+      const results = [];
+      // 30 MP, like a high-resolution phone camera shot. PNG and WebP would
+      // otherwise pass through losslessly at full size.
+      for (const [type, strip] of [
+        ["image/jpeg", false],
+        ["image/png", true],
+        ["image/webp", false],
+      ]) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 6000;
+        canvas.height = 5000;
+        canvas.getContext("2d").fillRect(0, 0, 10, 10);
+        const blob = await new Promise((resolve) =>
+          canvas.toBlob(resolve, type),
+        );
+        canvas.width = 0;
+        // WebKit has no canvas WebP encoder to make the source.
+        if (blob.type !== type) continue;
+        const prepared = await prepareAttachment(
+          new File([blob], "IMG_0655", { type }),
+          new AbortController().signal,
+          strip,
+        );
+        const bitmap = await createImageBitmap(prepared);
+        results.push([prepared.type, bitmap.width, bitmap.height]);
+        bitmap.close();
+      }
+      return results;
     });
-    expect(dimensions).toEqual(["image/jpeg", 5477, 4564]);
+    for (const [type, ...size] of results) {
+      expect(size, type).toEqual([5477, 4564]);
+    }
+    expect(results.map(([type]) => type)).toEqual(
+      expect.arrayContaining(["image/jpeg", "image/png"]),
+    );
   } finally {
     await server.close();
   }
