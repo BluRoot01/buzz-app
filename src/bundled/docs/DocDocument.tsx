@@ -375,12 +375,10 @@ export function DocDocument({
         }
         signal.throwIfAborted();
         const current = indexed ?? (await workspace.open(address, signal));
-        const roles = await workspace.authority(current.channel, signal);
+        const roles = indexed
+          ? await workspace.indexedAuthority(current.channel, signal)
+          : await workspace.authority(current.channel, signal);
         signal.throwIfAborted();
-        if (indexed && !workspace.session.channels.get?.(address.channel))
-          throw new Error(
-            "This doc is unavailable or you no longer have access.",
-          );
         setNeedsRefresh(false);
         setUnavailable(false);
         setCanEdit(

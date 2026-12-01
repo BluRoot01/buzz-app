@@ -6,6 +6,8 @@ import {
   type MemberChange,
 } from "../../features/channel-members/administration-protocol";
 import type { ChannelDetailsCapability } from "../../features/relay/channel-details";
+import { channelVisibility } from "../../features/relay/channel-details-protocol";
+import { isTransientFailure } from "../../features/relay/errors";
 import type { RelaySession } from "../../features/relay/session";
 import { hasEventProof, type RelayEvent } from "../../features/relay/events";
 import { channelIdentity } from "../../features/relay/channel-labels";
@@ -16,6 +18,7 @@ import {
   DOC_KIND,
   DOC_LABEL,
   DOC_PAGE,
+  DOC_UNAVAILABLE,
   PUBKEY,
   UUID,
   docAddress,
@@ -175,6 +178,21 @@ export function createDocsWorkspace(session: RelaySession) {
     channel: string,
     caller?: AbortSignal,
   ): Promise<MemberAuthority> => (await sharing(channel, caller)).authority;
+  async function indexedAuthority(channel: string, caller: AbortSignal) {
+    const access = await sharing(channel, caller).catch((error: unknown) => {
+      if (isTransientFailure(error)) throw error;
+      throw new Error(DOC_UNAVAILABLE, { cause: error });
+    });
+    // The cached channel can outlive a revocation. The signed roster or
+    // explicit public visibility must still allow reading the indexed body.
+    if (
+      (!access.authority.roles[session.viewer ?? ""] &&
+        channelVisibility(access.metadata) !== "public") ||
+      !session.channels.get?.(channel)
+    )
+      throw new Error(DOC_UNAVAILABLE);
+    return access.authority;
+  }
   const independent = (
     address: DocAddress,
     state: Awaited<ReturnType<typeof sharing>>,
@@ -506,6 +524,7 @@ export function createDocsWorkspace(session: RelaySession) {
     create,
     resolve,
     authority,
+    indexedAuthority,
     sharing,
     generalAccess,
     drafts,

@@ -4,6 +4,8 @@ export const DOC_KIND = 45010;
 export const DOC_TYPE = "buzz.doc";
 export const DOC_LABEL = "buzz.docs";
 export const DOC_PAGE = 100;
+export const DOC_UNAVAILABLE =
+  "This doc is unavailable or you no longer have access.";
 export const MAX_DOC_BYTES = 32_768;
 export const UUID =
   /^(?!00000000-0000-0000-0000-000000000000$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -235,8 +237,7 @@ export async function readDoc(
   );
   signal?.throwIfAborted();
   const [event] = events;
-  if (events.length !== 1 || !event)
-    throw new Error("This doc is unavailable or you no longer have access.");
+  if (events.length !== 1 || !event) throw new Error(DOC_UNAVAILABLE);
   const doc = parseDoc(event);
   if (!doc || doc.id !== address.id || doc.channel !== address.channel)
     throw new Error("The relay returned an unsupported doc.");

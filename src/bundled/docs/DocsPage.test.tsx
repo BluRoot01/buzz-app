@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { composerDOMFixture } from "../../features/messages/composer-testing";
 import { ReadError } from "../../features/relay/errors";
 import { eventDto } from "../../features/relay/events";
+import type { RelaySession } from "../../features/relay/session";
 import { DOC_KIND } from "./model";
 import { advance, gate, render, workspaceFixture } from "./ui-testing";
 import { WorkingDocsCommunity } from "./WorkingDocsPage";
@@ -140,6 +141,46 @@ it("opens the current revision while the index is reconciling a live edit", asyn
     await act(async () => pending.release());
   }
 });
+
+it.each([false, true])(
+  "hides a cached private Doc after losing its membership (channel state returned: %s)",
+  async (returnsState) => {
+    let sharingAsOwner: NonNullable<RelaySession["snapshotRead"]> | undefined;
+    const f = await workspaceFixture({ live: true }, (session) => ({
+      ...session,
+      snapshotRead: async (filters, options) => {
+        if (
+          sharingAsOwner &&
+          filters.some((filter) => filter.kinds?.includes(39001))
+        )
+          return sharingAsOwner(filters, options);
+        return session.snapshotRead?.(filters, options) ?? [];
+      },
+    }));
+    const doc = f.seed("Private plan", "## Private content");
+    const storage = f.channels.get(doc.channel);
+    if (!storage) throw new Error("Missing fixture storage");
+    storage.creator = f.sam.pubkey;
+    storage.roles = { [f.sam.pubkey]: "owner", [f.viewer.pubkey]: "guest" };
+    render(<WorkingDocsCommunity workspace={f.workspace} />);
+    const row = await screen.findByRole("link", { name: doc.title });
+    delete storage.roles[f.viewer.pubkey];
+    storage.updated++;
+    if (returnsState)
+      sharingAsOwner = async (filters) =>
+        (await f.client(f.sam).query(filters)).map(eventDto);
+    fireEvent.click(row);
+    const article = within(await screen.findByRole("article", { name: "Doc" }));
+    expect(await article.findByRole("alert")).toHaveTextContent(
+      /no longer have access/i,
+    );
+    expect(
+      article.queryByRole("heading", { name: "Private content" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to docs" }));
+    expect(screen.queryByRole("link", { name: doc.title })).toBeNull();
+  },
+);
 
 it("lists and searches readable docs across creators and opens them without re-reading the body", async () => {
   const authority = gate();
