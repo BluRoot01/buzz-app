@@ -157,6 +157,7 @@ function setup(
     /** The agent's route for a session control. */
     gatewayRoute?: ConstructorParameters<typeof ClaudeRuntime>[14];
     resolveDirectory?: Host["resolveDirectory"];
+    readFile?: Host["readFile"];
     /** Claude processes the host runs at once before it refuses one, as it
      * refuses past its limit on all plugins' processes. */
     claudeLimit?: number;
@@ -242,6 +243,7 @@ function setup(
     spawn,
     request: vi.fn(),
     resolveDirectory: options.resolveDirectory,
+    ...(options.readFile && { readFile: options.readFile }),
   } as unknown as Host;
   const read = vi.fn(async (_filters: readonly ReadFilter[]) => thread);
   const memoryRead = vi.fn(
@@ -6381,6 +6383,65 @@ it.each([
     (process) => process !== spare && process.prompts.length,
   );
   expect(started?.options.envAgent).toBe(self);
+});
+
+it.each([
+  ["its enabled servers' values", {}, ["00000000000000A1"], undefined],
+  [
+    "no values while its list is paused",
+    { mcpPaused: "paused" },
+    undefined,
+    undefined,
+  ],
+  [
+    "no values for a server its own config shadows",
+    {},
+    undefined,
+    { mcpServers: { docs: { command: "docs" } } },
+  ],
+])("gives the agent's claude %s", async (_, extra, slots, own) => {
+  const mention = message("2", "@Claude hi", {
+    tags: [
+      ["h", channel],
+      ["p", self],
+    ],
+  });
+  const server = (name: string, slot: string, enabled: boolean) => ({
+    name,
+    enabled,
+    slot,
+    transport: "http",
+    url: `https://${name}.test/mcp`,
+    headers: ["TOKEN"],
+  });
+  const config = {
+    ...DEFAULT_CONFIG,
+    mcpServers: {
+      servers: [
+        server("docs", "00000000000000a1", true),
+        server("idle", "00000000000000b2", false),
+      ],
+      disabledInherited: [],
+    },
+    ...extra,
+  };
+  const { runtime, deliver, claudes } = setup([], {
+    ...(own && {
+      readFile: async (path: string) => {
+        if (!path.endsWith(".claude.json")) throw new Error("missing");
+        return new TextEncoder().encode(JSON.stringify(own));
+      },
+    }),
+  });
+  runtime.sync([{ key: self, pubkey: self, config } as unknown as Agent]);
+  await flush(10);
+  await deliver({ type: "mention", event: mention }, {
+    config,
+  } as unknown as Partial<Delivery>);
+  await flush(10);
+  const started = claudes().find((process) => process.prompts.length);
+  expect(started?.options.envAgent).toBe(self);
+  expect(started?.options.mcpSlots).toEqual(slots);
 });
 
 it("starts no process for a presence answer that comes after the agent stops", async () => {

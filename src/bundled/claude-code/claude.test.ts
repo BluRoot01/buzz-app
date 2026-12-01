@@ -1109,6 +1109,31 @@ it("cancels a Buzz tool that is still running when its process stops", async () 
   expect(signals[0]?.aborted).toBe(true);
 });
 
+it("asks for the values of only the servers in its config that have some", async () => {
+  const { spawn, processes } = fakeSpawn();
+  const server = (name: string, slot: string, headers: string[]) => ({
+    name,
+    enabled: true,
+    slot,
+    transport: "http" as const,
+    url: `https://${name}.test/mcp`,
+    headers,
+  });
+  const mcp = {
+    servers: [
+      server("docs", "00000000000000a1", ["TOKEN"]),
+      server("open", "00000000000000b2", []),
+    ],
+    disabledInherited: [],
+  };
+  const tools = vi.fn();
+  await ClaudeProcess.start(spawn, { ...launch, tools, mcp });
+  // Without the Buzz tools it takes no `--mcp-config`, so no values.
+  await ClaudeProcess.start(spawn, { ...launch, mcp });
+  expect(processes[0]?.options.mcpSlots).toEqual(["00000000000000A1"]);
+  expect(processes[1]?.options).not.toHaveProperty("mcpSlots");
+});
+
 it("starts none of Claude's own MCP servers while the agent's list is paused", async () => {
   const { spawn, processes } = fakeSpawn();
   const started = (strictMcp: boolean) =>

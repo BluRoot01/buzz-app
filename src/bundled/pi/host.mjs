@@ -3262,10 +3262,6 @@ export function serve({
 }
 
 if (process.env.BUZZ_PI_HOST === "1") {
-  // MCP server values reach each server under their real names, from
-  // `open`; none stays where the agent's own commands would see it.
-  for (const name of Object.keys(process.env))
-    if (name.startsWith("BUZZMCP_")) delete process.env[name];
   const dir = piDir();
   const models = builtinModels({
     credentials: new AuthFile(join(dir, "auth.json")),

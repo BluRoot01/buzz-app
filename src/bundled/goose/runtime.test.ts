@@ -1398,16 +1398,29 @@ describe("GooseRuntime", () => {
 
   it("removes an inherited extension the owner turned off, and only one goose has", async () => {
     const mcpServers = {
-      servers: [],
+      servers: [
+        {
+          name: "docs",
+          enabled: true,
+          slot: "00000000000000a1",
+          transport: "http",
+          url: "https://docs.test/mcp",
+          headers: ["TOKEN"],
+        },
+      ],
       disabledInherited: ["nativeprobe", "elsewhere"],
     };
-    const { deliver, goose } = setup({
+    const { deliver, goose, spawn } = setup({
       mcpServers,
       extensions: ["nativeprobe", "kept"],
     });
     await deliver(message("1", "@Gander hi"));
     await flush(100);
     expect(goose()?.removed).toEqual(["session-1 nativeprobe"]);
+    // Values go in the session's server list, never in the process env.
+    expect(spawn.mock.calls.some(([, options]) => options?.mcpSlots)).toBe(
+      false,
+    );
   });
 
   it("opens a strict session, with none of goose's own extensions, while the list is paused", async () => {

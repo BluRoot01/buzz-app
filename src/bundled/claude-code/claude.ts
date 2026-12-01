@@ -353,6 +353,14 @@ export class ClaudeProcess {
     const early: string[] = [];
     const earlyErrors: string[] = [];
     const mcp = security || launch.discovery ? undefined : launch.mcp;
+    // The slots of the servers in its `--mcp-config` that have values, which
+    // Claude expands from its environment.
+    const mcpSlots =
+      launch.tools && mcp
+        ? mcp.servers
+            .filter((s) => (s.transport === "stdio" ? s.env : s.headers).length)
+            .map((s) => s.slot.toUpperCase())
+        : [];
     // Read as Claude Code loads its config: when it starts.
     const native =
       security || launch.discovery || launch.pinned
@@ -433,6 +441,7 @@ export class ClaudeProcess {
           : []),
       ],
       cwd: launch.cwd,
+      ...(mcpSlots.length && { mcpSlots }),
       // A spare is started before the agent it serves is known.
       agentCredential: !launch.discovery,
       env: {

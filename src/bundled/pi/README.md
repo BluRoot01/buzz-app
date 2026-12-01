@@ -53,8 +53,7 @@ conversations.
 
 - A local server starts in the agent's workspace, as in Claude Code, with the
   host's environment, which is the agent's
-  launch one, without any `BUZZMCP_*` name (the host deletes those from its
-  own at start), plus its own values. Its error output is dropped.
+  launch one, without any `BUZZMCP_*` name, plus its own values. Its error output is dropped.
 - An HTTP server gets its values as headers.
 - Each server has 10 seconds to start and list its tools; one that fails is
   left out and named, with its error's type only, in the `mcp-servers`

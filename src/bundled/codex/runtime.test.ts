@@ -3339,6 +3339,10 @@ it("starts and resumes a thread with the owner's MCP servers through the saved s
   const resume = f.sent.find((wire) => wire.method === "thread/resume")
     ?.params as { config: { mcp_servers: unknown } };
   expect(resume.config.mcp_servers).toMatchObject(expected);
+  // The values go in the thread's config, never in the process env.
+  expect(f.spawn.mock.calls.some(([, options]) => options?.mcpSlots)).toBe(
+    false,
+  );
 });
 it("starts none of the user's servers while the agent's list is paused", async () => {
   const f = fixture();

@@ -208,7 +208,11 @@ pub(crate) fn envs() -> (AgentEnvs, Stores) {
     (envs, stores)
 }
 async fn agent_given(envs: &AgentEnvs, pubkey: &str) -> Vec<(String, String)> {
-    envs.for_process(Some(pubkey))
+    given_with(envs, pubkey, &[]).await
+}
+async fn given_with(envs: &AgentEnvs, pubkey: &str, slots: &[&str]) -> Vec<(String, String)> {
+    let slots: Vec<String> = slots.iter().map(|s| s.to_string()).collect();
+    envs.for_process(Some(pubkey), &slots)
         .await
         .vars()
         .map(|(n, v)| (n.to_str().unwrap().into(), v.to_str().unwrap().into()))
@@ -327,14 +331,19 @@ async fn mcp_values_join_the_agents_own_and_go_with_it() {
     envs.mcp_set(ADA, vec![], vec![b], || Ok(true))
         .await
         .unwrap();
+    // A process gets only the values of the slots it names.
     assert_eq!(
         agent_given(&envs, ADA).await,
+        vec![("FOO".to_string(), "own".to_string())]
+    );
+    assert_eq!(
+        given_with(&envs, ADA, &[SLOT_A, SLOT_B]).await,
         vec![
             ("FOO".to_string(), "own".to_string()),
             (a.clone(), "secret".to_string())
         ]
     );
-    assert!(agent_given(&envs, BO).await.is_empty());
+    assert!(given_with(&envs, BO, &[SLOT_A]).await.is_empty());
     envs.forget(ADA).await.unwrap();
     assert!(stores
         .lock()
@@ -589,8 +598,18 @@ async fn a_spawn_gets_only_an_eligible_named_agents_list() {
     let (_dir, host) = host_with(&[agent_row(ADA), deleting]);
     let asks = vec![SECRET.to_string()];
     let goose = bundled("buzz.goose", "goose");
-    let spawn =
-        |agent, protected| for_spawn(&envs, &host, &asks, agent, &goose, "bundled", protected);
+    let spawn = |agent, protected| {
+        for_spawn(
+            &envs,
+            &host,
+            &asks,
+            agent,
+            &[],
+            &goose,
+            "bundled",
+            protected,
+        )
+    };
     assert_eq!(spawn(Some(ADA), false).await.unwrap().vars().count(), 1);
     // No agent named: the device list alone, empty here.
     assert_eq!(spawn(None, false).await.unwrap().vars().count(), 0);
@@ -603,9 +622,22 @@ async fn a_spawn_gets_only_an_eligible_named_agents_list() {
     assert!(spawn(Some(&absent), false).await.is_err());
     // Protected launches are refused.
     assert!(spawn(Some(ADA), true).await.is_err());
+    // MCP slots are taken only as Buzz writes them, and only for an agent.
+    for (agent, slot) in [
+        (Some(ADA), "00000000000000a1"),
+        (Some(ADA), "A1"),
+        (None, SLOT_A),
+    ] {
+        let slots = [slot.to_string()];
+        assert!(
+            for_spawn(&envs, &host, &asks, agent, &slots, &goose, "bundled", false)
+                .await
+                .is_err()
+        );
+    }
     // A process that doesn't ask gets nothing.
     assert!(
-        for_spawn(&envs, &host, &[], Some(ADA), &goose, "bundled", false)
+        for_spawn(&envs, &host, &[], Some(ADA), &[], &goose, "bundled", false)
             .await
             .unwrap()
             .vars()
@@ -643,11 +675,11 @@ async fn every_agent_gets_the_device_list_and_its_own_wins() {
         ]
     );
     // As a command gets it, Ada's value wins.
-    let command = command_env(&envs.for_process(Some(ADA)).await);
+    let command = command_env(&envs.for_process(Some(ADA), &[]).await);
     assert!(command.contains(&("FOO".to_string(), "ada".to_string())));
     assert!(!command.contains(&("FOO".to_string(), "device".to_string())));
     assert_eq!(agent_given(&envs, BO).await.len(), 2);
-    assert_eq!(envs.for_process(None).await.vars().count(), 2);
+    assert_eq!(envs.for_process(None, &[]).await.vars().count(), 2);
     assert_eq!(
         envs.status(None).await.unwrap().names,
         vec!["BAR".to_string(), "FOO".to_string()]
@@ -741,6 +773,7 @@ async fn launched(
         host,
         &[SECRET.into()],
         Some(ADA),
+        &[],
         &declared,
         revision,
         false,
@@ -857,6 +890,7 @@ async fn a_bundled_harness_child_sees_its_list() {
         &host,
         &[SECRET.into()],
         Some(ADA),
+        &[],
         &declared,
         "bundled",
         false,

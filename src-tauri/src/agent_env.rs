@@ -583,22 +583,16 @@ impl AgentEnvs {
             .or_insert_with(|| Arc::new(AgentEnv::with((self.open)(key))))
             .clone()
     }
-    /// The device's variables for a process, then `agent`'s, as
-    /// `AgentEnv::for_process`.
-    pub(crate) async fn for_process(&self, agent: Option<&str>) -> Lists {
+    /// The device's variables for a process, then `agent`'s, then the
+    /// values of its MCP slots `mcp_slots` (the servers the process starts),
+    /// as `AgentEnv::for_process`.
+    pub(crate) async fn for_process(&self, agent: Option<&str>, mcp_slots: &[String]) -> Lists {
         let device = self.list(DEVICE).for_process().await;
         let own = match agent.filter(|pubkey| agent_key(pubkey).is_ok()) {
             Some(pubkey) => {
                 let mut own = self.list(pubkey).for_process().await;
-                match self.mcp_slots(pubkey).await {
-                    Ok(slots) => {
-                        for slot in slots {
-                            own.extend(self.list(&slot_key(pubkey, &slot)).for_process().await);
-                        }
-                    }
-                    Err(error) => {
-                        eprintln!("Agents start without their MCP server values: {error}");
-                    }
+                for slot in mcp_slots {
+                    own.extend(self.list(&slot_key(pubkey, slot)).for_process().await);
                 }
                 own
             }
@@ -828,11 +822,13 @@ async fn eligible_here(
 /// `host_grants`). Without `env_agent` it gets the device list alone; with
 /// one, that agent must be able to have its own list here. Decided before
 /// any list is read.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn for_spawn(
     envs: &AgentEnvs,
     agents: &crate::app_agents::AppAgentHost,
     secrets: &[String],
     env_agent: Option<&str>,
+    mcp_slots: &[String],
     declared: &buzzodz_plugins::HostProcess,
     revision: &str,
     protected: bool,
@@ -848,7 +844,11 @@ pub(crate) async fn for_spawn(
             return Err("That agent can't have environment variables of its own".into());
         }
     }
-    Ok(envs.for_process(env_agent).await)
+    if !mcp_slots.iter().all(|slot| is_slot(slot)) || (env_agent.is_none() && !mcp_slots.is_empty())
+    {
+        return Err("Those MCP server values are not available to this process".into());
+    }
+    Ok(envs.for_process(env_agent, mcp_slots).await)
 }
 
 #[tauri::command]

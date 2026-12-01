@@ -131,6 +131,9 @@ export type HostProcessOptions = Readonly<{
   /** The local agent (pubkey) whose own environment variables `agent-env`
    * adds. Native checks it is a local, unprotected agent here. */
   envAgent?: string;
+  /** The MCP slots of `envAgent` whose values `agent-env` adds: those of the
+   * servers the process starts itself, as 16 upper-case hex digits. */
+  mcpSlots?: readonly string[];
   onStdout?(data: string): void;
   onStderr?(data: string): void;
 }>;
@@ -442,6 +445,7 @@ export class HostService extends Service implements Host {
       protectedAgent: options.protectedAgent ?? null,
       ...(options.secrets?.length && { secrets: options.secrets }),
       ...(options.envAgent && { envAgent: options.envAgent }),
+      ...(options.mcpSlots?.length && { mcpSlots: options.mcpSlots }),
       onEvent,
     });
     // The host takes at most 1 MiB a write, so a longer one goes in pieces,
