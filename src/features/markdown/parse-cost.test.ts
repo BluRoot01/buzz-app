@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { MAX_MARKDOWN_DEPTH } from "./parse-cache";
 import {
   blockStrikethroughWork,
+  containersTooCostly,
   lineNestsTooDeep,
+  MAX_CONTAINER_WORK,
   MAX_STRIKETHROUGH_WORK,
   strikethroughTooCostly,
 } from "./parse-cost";
@@ -55,6 +57,71 @@ describe("lineNestsTooDeep", () => {
     expect(nests(`${" ".repeat(1_000)}x`)).toBe(false);
     expect(nests(`${" ".repeat(1_000)}- - -`)).toBe(false);
     expect(nests(`${" ".repeat(99)}- x`)).toBe(true);
+  });
+});
+
+describe("containersTooCostly", () => {
+  // `lines` blank lines after a line that opens `items`.
+  const blank = (items: string, lines: number, line = "\n") =>
+    `${items}x\n${line.repeat(lines)}`;
+
+  it("counts the open list items and footnotes that each blank line continues", () => {
+    expect(MAX_CONTAINER_WORK).toBe(50 * 5_000);
+    expect(containersTooCostly(blank("- ".repeat(50), 5_000))).toBe(false);
+    expect(containersTooCostly(blank("- ".repeat(50), 5_001))).toBe(true);
+    expect(containersTooCostly(blank(`[^1]: ${"1. ".repeat(49)}`, 5_001))).toBe(
+      true,
+    );
+    // A line of spaces, or one that ends in its `>` markers, is blank too.
+    expect(containersTooCostly(blank("- ".repeat(50), 5_001, " \n"))).toBe(
+      true,
+    );
+    // A `>` is not a list item.
+    expect(
+      containersTooCostly(blank(`> ${"- ".repeat(50)}`, 5_000, ">\n")),
+    ).toBe(false);
+    expect(
+      containersTooCostly(blank(`> ${"- ".repeat(50)}`, 5_001, ">\n")),
+    ).toBe(true);
+    // CRLF ends one line, and so does CR.
+    expect(containersTooCostly(blank("- ".repeat(50), 5_000, "\r\n"))).toBe(
+      false,
+    );
+    expect(containersTooCostly(blank("- ".repeat(50), 5_001, "\r"))).toBe(true);
+    expect(containersTooCostly(`\uFEFF${blank("- ".repeat(50), 5_001)}`)).toBe(
+      true,
+    );
+    // One list item never reaches the limit within the length limit.
+    expect(containersTooCostly(blank("- ", 100_000))).toBe(false);
+  });
+
+  it("keeps the items open after a line of text, and not after a blank line", () => {
+    // A line of text can continue the paragraph of the last item without
+    // markers, so the items stay open.
+    expect(
+      containersTooCostly(`${"- ".repeat(50)}x\ny\n${"\n".repeat(5_001)}`),
+    ).toBe(true);
+    // After a blank line, a line continues only the items that its
+    // indentation can, 2 columns each.
+    const continuing = (line: string) =>
+      containersTooCostly(
+        `${"- ".repeat(50)}x\n\n${line}\n${"\n".repeat(5_001)}`,
+      );
+    expect(continuing("y")).toBe(false);
+    expect(continuing(`${" ".repeat(98)}y`)).toBe(false);
+    expect(continuing(`${" ".repeat(100)}y`)).toBe(true);
+    // Sibling items close the one before them.
+    expect(
+      containersTooCostly(`${"- x\n".repeat(10_000)}${"\n".repeat(60_000)}`),
+    ).toBe(false);
+  });
+
+  it("counts 8 for each item that the indentation of a line continues", () => {
+    // Each item needs 2 columns, and a tab counts as 4.
+    const indented = (lines: number) =>
+      `${"- ".repeat(50)}x\n${`${"\t".repeat(25)}y\n`.repeat(lines)}`;
+    expect(containersTooCostly(indented(625))).toBe(false);
+    expect(containersTooCostly(indented(626))).toBe(true);
   });
 });
 

@@ -6,7 +6,8 @@ import { gfmFootnote } from "micromark-extension-gfm-footnote";
 import { gfmTable } from "micromark-extension-gfm-table";
 
 // Checks that run before a parse and reject text whose parse would take time
-// that grows with the square of its length.
+// that grows with the square of its length, or with its length times its
+// nesting.
 
 const isBlank = (code: number) => code === 9 || code === 32;
 const isDigit = (code: number) => code >= 48 && code <= 57;
@@ -81,8 +82,7 @@ function markerRun(text: string, lineEnd: number, marker: number) {
  * each list item on one line checks the rest of the line for a thematic break
  * and goes back through the items open around it, and each list goes back
  * through all the events nested in it. Below it, every line continues each
- * container open around it, so blank lines in 49 nested list items take
- * about 1.4 s to parse at 100 KB in Node.
+ * container open around it, which `containersTooCostly` bounds.
  *
  * It also reads markers and indentation in code, which open nothing, so it
  * can reject a code line of more than 50 list markers, or a list marker after
@@ -140,6 +140,61 @@ export function lineNestsTooDeep(content: string, limit: number) {
         index = marker.end;
       }
     }
+  }
+  return false;
+}
+
+/** At this limit, blank lines in nested list items add about 70 ms to one
+ * parse in Node. */
+export const MAX_CONTAINER_WORK = 250_000;
+/** Per list item that it continues, indentation costs about 8 times as much
+ * to parse as a blank line. */
+const INDENT_WORK = 8;
+
+/** Whether the lines of the text continue more list items and footnotes than
+ * `MAX_CONTAINER_WORK`. A blank line continues each one open around it, and
+ * the indentation of a line one for each 2 columns, as each one needs at
+ * least 2. Each continuation checks the line again, so 100 KB of blank lines
+ * in 49 nested list items take about 1.2 s to parse in Node, though each line
+ * is short enough for `lineNestsTooDeep`.
+ *
+ * It counts the items that can be open. After a line, they are the ones that
+ * its indentation continues and its markers open. After a line of text, the
+ * ones before it can stay open too, as the line can continue a paragraph
+ * without the markers. A blank line ends the paragraph, so the line after it
+ * cannot. A line counts as blank when it ends in its container markers.
+ * Linear in the length. */
+export function containersTooCostly(content: string) {
+  let work = 0;
+  let open = 0;
+  // Whether the line before had text, which this line can continue.
+  let text = false;
+  for (let index = textStart(content); index < content.length; ) {
+    let columns = 0;
+    let opened = 0;
+    for (;;) {
+      const code = content.charCodeAt(index);
+      if (isBlank(code)) {
+        columns += code === 9 ? 4 : 1;
+        index++;
+        continue;
+      }
+      const marker = containerMarker(content, index);
+      if (!marker) break;
+      if (code !== 62) opened++;
+      index = marker.end;
+    }
+    const code = content.charCodeAt(index);
+    const blank = isLineEnding(code) || Number.isNaN(code);
+    const continued = Math.min(open, columns >> 1);
+    work += (blank ? open : 0) + INDENT_WORK * continued;
+    if (work > MAX_CONTAINER_WORK) return true;
+    if (blank) open += opened;
+    else open = Math.max(text ? open : 0, continued + opened);
+    text = !blank;
+    while (index < content.length && !isLineEnding(content.charCodeAt(index)))
+      index++;
+    index += content.startsWith("\r\n", index) ? 2 : 1;
   }
   return false;
 }

@@ -6,7 +6,11 @@ import { gfm } from "micromark-extension-gfm";
 import { gfmTable } from "micromark-extension-gfm-table";
 import remarkGfm from "remark-gfm";
 import { ByteLru } from "../relay/budget.ts";
-import { lineNestsTooDeep, strikethroughTooCostly } from "./parse-cost.ts";
+import {
+  containersTooCostly,
+  lineNestsTooDeep,
+  strikethroughTooCostly,
+} from "./parse-cost.ts";
 
 export const MAX_MARKDOWN_DEPTH = 100;
 
@@ -111,11 +115,13 @@ function astWeight(contentLength: number, nodes: number): number {
   return Math.max(100 + contentLength, nodes * BYTES_PER_AST_NODE);
 }
 
-/** Whether a parse would take time that grows with the square of the text:
- * a line that nests past the depth limit, or, in GFM, too much strikethrough
- * work. */
+/** Whether a parse would take time that grows with the square of the text,
+ * or with its length times its nesting: a line that nests past the depth
+ * limit, lines that continue too many list items, or, in GFM, too much
+ * strikethrough work. */
 export const parseTooCostly = (content: string, gfm: boolean) =>
   lineNestsTooDeep(content, MAX_MARKDOWN_DEPTH) ||
+  containersTooCostly(content) ||
   (gfm && strikethroughTooCostly(content));
 
 /** Parse CommonMark once and extract definitions, links, images, and depth.

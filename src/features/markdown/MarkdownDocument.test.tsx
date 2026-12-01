@@ -244,9 +244,13 @@ it("does not parse a line whose container prefix holds more levels than the dept
     `${"[^1]: ".repeat(300)}x`,
     // The parse skips a byte order mark at the start.
     `\uFEFF${"- ".repeat(6_000)}x`,
+    // Each blank line continues every item open around it: 1.2 s in all.
+    `${"- ".repeat(49)}x\n${"\n".repeat(63_890)}x`,
+    `[^1]: ${"- ".repeat(48)}x\n${"\n".repeat(63_890)}`,
   ])
     expect(fits(deep)).toBe(false);
   expect(fromMarkdown).not.toHaveBeenCalled();
+  expect(fits(`- x\n${"\n".repeat(63_890)}x`)).toBe(true);
   // Near the limit the tree decides. A list item opens two levels, and a
   // footnote or a quote one.
   expect(fits(`[^1]: ${"- ".repeat(48)}~~x~~`)).toBe(true);
