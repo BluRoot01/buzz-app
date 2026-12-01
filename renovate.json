@@ -39,6 +39,24 @@
       "allowedVersions": "<0.30"
     },
     {
+      "description": "wry 0.58 links webkit2gtk-sys 3, but tauri 2.12.4 and src-tauri's webkit2gtk pin link 2.0, and only one may link web_kit2.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["wry"],
+      "allowedVersions": "<0.58"
+    },
+    {
+      "description": "src-tauri's rfd gets its GTK backend only by sharing tauri-plugin-dialog's rfd 0.16, so moving past 0.16 needs its own backend feature and its own PR.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["rfd"],
+      "allowedVersions": "<0.17"
+    },
+    {
+      "description": "The Windows browser host passes webview2-com's COM interfaces to windows-core, so it must stay on the 0.62 that webview2-com 0.39 uses.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["windows-core"],
+      "allowedVersions": "<0.63"
+    },
+    {
       "description": "secp256k1 0.32+ changes signing and key APIs, and pairing must match nostr's version, so it gets its own PR.",
       "matchManagers": ["cargo"],
       "matchPackageNames": ["secp256k1"],
@@ -59,16 +77,22 @@
       "allowedVersions": "<0.41"
     },
     {
-      "description": "mdast-util-to-markdown 2.2 drops the attentionEncodeSurroundingInfo state the composer's strikethrough serializer sets.",
+      "description": "mdast-util-to-markdown 2.1.3 drops the attentionEncodeSurroundingInfo state the composer's strikethrough serializer sets.",
       "matchManagers": ["npm"],
       "matchPackageNames": ["mdast-util-to-markdown"],
-      "allowedVersions": "<2.2"
+      "allowedVersions": "<2.1.3"
     },
     {
       "description": "Upgrade virtua only with a reviewed port of its WebKit scroll patch.",
       "matchManagers": ["npm"],
       "matchPackageNames": ["virtua"],
       "allowedVersions": "0.54.2"
+    },
+    {
+      "description": "Upgrade cordis only with a port of its patch, which pnpm-workspace.yaml applies to 4.0.2 by exact version.",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["@deepseek-ai/cordis"],
+      "allowedVersions": "4.0.2"
     },
     {
       "description": "Biome minor releases change formatting and lint results across the tree, so each gets its own PR.",
