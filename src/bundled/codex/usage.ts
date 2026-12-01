@@ -2,6 +2,7 @@
 // keeps on this computer. Codex owns the files; nothing here writes them.
 // What each thread said is kept while the app runs, so a later read opens only
 // the rollouts of threads Codex updated since.
+import { readEventBody } from "../../features/agent-harness/turn-records";
 import { promptSections } from "../../features/agents/activity-transcript";
 import type {
   SessionUsage,
@@ -64,6 +65,11 @@ function buzzStart(prompt: string) {
   const root = str(context?.session_thread);
   let title = "";
   for (const { body } of sections) {
+    const event = readEventBody(body);
+    if (event) {
+      title = event.request.split("\n")[0]?.trim() ?? "";
+      break;
+    }
     const request = /^Request: (".*")$/m.exec(body)?.[1];
     if (!request) continue;
     try {

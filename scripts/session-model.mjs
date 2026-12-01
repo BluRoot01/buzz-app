@@ -96,7 +96,7 @@ export function sessionModel(
         !hasLifecycle &&
         r.type === "response_item" &&
         p.role === "user" &&
-        /Request:/.test(JSON.stringify(p.content))
+        /<buzz-event>|Request:/.test(JSON.stringify(p.content))
       )
         start(`turn-${index}`, r.timestamp, true);
       if (

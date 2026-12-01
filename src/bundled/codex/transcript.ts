@@ -1,6 +1,7 @@
 // A conversation's Codex thread, read back through app-server and shown in the
 // host's turn-transcript model. Codex owns the history; nothing here is saved.
 import { isMessageTool } from "../../buzz-mcp/session-tools";
+import { readEventBody } from "../../features/agent-harness/turn-records";
 import {
   postedAs,
   promptSections,
@@ -70,8 +71,13 @@ function sender(sections: readonly { body: string }[]) {
   return undefined;
 }
 
-/** The owner's request inside a Buzz turn input; other framing stays in sections. */
-function request(text: string) {
+/** The owner's request inside a Buzz turn input: its event's content, or an
+ * older input's bare `Request:` line. Other framing stays in sections. */
+function request(text: string, sections: readonly { body: string }[]) {
+  for (const { body } of sections) {
+    const event = readEventBody(body);
+    if (event) return event.request;
+  }
   const quoted = [...text.matchAll(/^Request: (".*")$/gm)].pop()?.[1];
   try {
     return quoted ? String(JSON.parse(quoted)) : text;
@@ -117,7 +123,7 @@ function item(
         id,
         at,
         type: "prompt",
-        text: request(raw),
+        text: request(raw, sections),
         ...(author ? { author } : {}),
         ...(from ? { authorPubkey: from } : {}),
         sections,

@@ -26,11 +26,20 @@ const contextLabel = (role, body) =>
       : (body.match(/^<([A-Za-z][\w.-]*)>/)?.[1].replace(/[_.]/g, " ") ??
         "instructions")
   }`;
-// Buzz turns end with `Request: "<json string>"`; show that instead of context.
+// A Buzz turn's event JSON holds its request as content; older turns end
+// with `Request: "<json string>"`. Show that instead of context.
 function buzzRequest(value) {
+  const event = value.match(
+    /^<(buzz-event|new-message-arrived-while-you-were-working)>\n(\{.*\})\n<\/\1>$/m,
+  );
   const match = value.match(/^Request: (".*")$/m);
   try {
-    return match ? JSON.parse(match[1]) : undefined;
+    if (match) return JSON.parse(match[1]);
+    const parsed = event && JSON.parse(event[2]);
+    return typeof parsed?.kind === "number" &&
+      typeof parsed.content === "string"
+      ? parsed.content
+      : undefined;
   } catch {
     return undefined;
   }

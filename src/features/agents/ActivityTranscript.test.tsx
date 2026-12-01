@@ -752,17 +752,14 @@ it("shows the turn a message began, its prompt open, instead of the latest, once
         sections: [
           {
             tag: "buzz-event",
-            body: eventBody(
-              {
-                id: id(event),
-                pubkey: "a".repeat(64),
-                kind: 9,
-                created_at: event,
-                content: `Prompt ${n}`,
-                tags: [],
-              },
-              `Prompt ${n}`,
-            ),
+            body: eventBody({
+              id: id(event),
+              pubkey: "a".repeat(64),
+              kind: 9,
+              created_at: event,
+              content: `Prompt ${n}`,
+              tags: [],
+            }),
           },
         ],
         steer: false,

@@ -5159,7 +5159,7 @@ it.each(["/queue", "/stop", "/steer", "/reset"])(
     const steer = f.sent.find((wire) => wire.method === "turn/steer")
       ?.params as { input: { text: string }[] };
     expect(steer.input[0]?.text).toContain(
-      `Request: ${JSON.stringify(content)}`,
+      `"content":${JSON.stringify(content)}`,
     );
     expect(f.publish).not.toHaveBeenCalled();
     f.complete();

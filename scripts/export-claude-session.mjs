@@ -8,15 +8,20 @@ const resultText = (content) =>
   content.every((block) => typeof block?.text === "string")
     ? content.map((block) => block.text).join("\n")
     : content;
-// An exact-record event is a section holding its JSON event, then a quoted
-// `Request:` line. Older events carry `Content: <message>` followed by a
-// `Tags:` line. Any other `Request:` line is the message's own text.
+// An exact-record event is a section holding its JSON event, whose content is
+// the request; earlier ones follow it with a quoted `Request:` line. Older
+// events carry `Content: <message>` followed by a `Tags:` line. Any other
+// `Request:` line is the message's own text.
 const EVENT_SECTION =
-  /^<(buzz-event|new-message-arrived-while-you-were-working)(?:\s[^<>]*)?>\n(\{[^\n]*\})\nRequest: ("[^\n]*")\n<\/\1>$/gm;
+  /^<(buzz-event|new-message-arrived-while-you-were-working)(?:\s[^<>]*)?>\n(\{[^\n]*\})(?:\nRequest: ("[^\n]*"))?\n<\/\1>$/gm;
 const eventRequest = (event, request) => {
   try {
-    const pubkey = JSON.parse(event)?.pubkey;
-    const value = JSON.parse(request);
+    const parsed = JSON.parse(event);
+    const pubkey = parsed?.pubkey;
+    const value =
+      request === undefined
+        ? typeof parsed?.kind === "number" && parsed.content
+        : JSON.parse(request);
     return typeof pubkey === "string" && typeof value === "string"
       ? value
       : undefined;
