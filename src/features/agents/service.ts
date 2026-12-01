@@ -7729,13 +7729,14 @@ export class AgentsService extends Service implements Agents {
         }),
       ).values(),
     ];
-    const unfinished = `${identity.name} isn't deleted yet and may still be in some channels. It stays stopped; Delete it again to finish.`;
+    const unfinished = (detail?: string) =>
+      `Couldn't finish deleting ${identity.name}; it's stopped, but may still appear in some channels.${detail ? ` ${detail}` : ""} Try again.`;
     // Left its home, which keeps its config: that is archived first, so a
     // failure leaves it listed here to Delete again.
     if (!rows.some((row) => row.key === pubkey))
       await this.archiveHomeConfig(identity).catch((error: unknown) => {
         console.warn(`Agent ${identity.name} config was not archived`, error);
-        throw new Error(`${unfinished} Its home community isn't connected.`);
+        throw new Error(unfinished("Its home community isn't connected."));
       });
     // Its config channel can't be archived until its home's coordinator is
     // up, so nothing is removed before then.
@@ -7743,7 +7744,7 @@ export class AgentsService extends Service implements Agents {
       Object.keys(this.configBinding(identity)).length &&
       !this.communityConfigs.get(this.configHome(identity))
     )
-      throw new Error(`${unfinished} Its home community isn't connected.`);
+      throw new Error(unfinished("Its home community isn't connected."));
     const here = rows.filter((member) => originOf(member.relay) === shown);
     const left: Member[] = [];
     let offline = false;
@@ -7759,13 +7760,13 @@ export class AgentsService extends Service implements Agents {
     }
     if (left.length && rows.length === 1)
       throw new Error(
-        offline ? `${unfinished} Its community isn't connected.` : unfinished,
+        offline ? unfinished("Its community isn't connected.") : unfinished(),
       );
     if (left.length) {
       // Shows it gone from the communities it did leave.
       await refresh();
       throw new Error(
-        `${unfinished} It is still in ${left.map(hostOf).join(", ")}.`,
+        unfinished(`It is still in ${left.map(hostOf).join(", ")}.`),
       );
     }
     for (const origin of this.listings.keys()) this.unlist(origin, pubkey);
@@ -8017,7 +8018,7 @@ export class AgentsService extends Service implements Agents {
     const departed = await this.depart(member);
     if (departed !== "done")
       throw new Error(
-        `${name} hasn't left ${hostOf(member)} yet and may still be in some of its channels. It stays stopped there; Remove it again to finish.${departed === "offline" ? " That community isn't connected." : ""}`,
+        `Couldn't finish removing ${name} from ${hostOf(member)}; it's stopped there, but may still appear in some channels.${departed === "offline" ? " That community isn't connected." : ""} Try again.`,
       );
     // Its home record keeps the agent's settings, but not what it paid
     // attention to there.
@@ -8078,29 +8079,28 @@ export class AgentsService extends Service implements Agents {
         console.warn(`Agent ${agent.name} was not archived`, error);
         throw new Error(
           error instanceof UnattestedProfile
-            ? `${agent.name} wasn't deleted: this community archives it only when its profile names you as its owner, and only its provider can publish that profile.`
-            : `${agent.name} wasn't deleted: Buzz couldn't archive it in this community. Delete it again.`,
+            ? `Couldn't delete ${agent.name} because this community can't verify that you own it. Ask a community admin to remove it.`
+            : `Couldn't delete ${agent.name} from this community. Try again.`,
         );
       }
       try {
         // Only an unfinished setup is listed here without its provider.
-        if (!remote) throw new Error("it isn't installed in this app");
+        if (!remote) throw new Error("its plugin isn't installed in this app");
         await remote.remove({ pubkey, community: agent.relay, signal });
       } catch (error) {
         console.warn(`Agent ${agent.name} was not removed`, error);
-        const reason = `its provider couldn't remove it: ${message(error).replace(/\.$/, "")}.${agent.unfinished ? "" : " It may still be running."}`;
+        const detail = message(error).replace(/\.$/, "");
         // A disconnect aborts it; that is no failure of its provider's.
         const strands =
           !signal.aborted && this.bound.get(origin)?.binding === binding;
         const next = strands
-          ? "Delete it again, or remove it from Buzz anyway."
-          : "Delete it again.";
+          ? "Try deleting it again, or remove it from Buzz anyway."
+          : "Try deleting it again.";
+        const running = agent.unfinished ? "" : " It may still be running.";
         const stranded =
           archive === "archived"
-            ? `${agent.name} is archived and hidden, but ${reason} ${next}`
-            : archive === "skipped"
-              ? `${agent.name} wasn't deleted: ${reason} This community advertises no archive authority, so it wasn't archived. ${next}`
-              : `${agent.name} wasn't deleted: ${reason} ${next}`;
+            ? `${agent.name} was hidden in this community, but couldn't be ${agent.unfinished ? "deleted remotely" : "shut down"}: ${detail}.${running} ${next}`
+            : `Couldn't delete ${agent.name}: ${detail}.${running} ${next}`;
         if (strands) this.strand(binding.scope, pubkey, stranded);
         throw new Error(stranded);
       }
