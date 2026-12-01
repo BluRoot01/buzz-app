@@ -150,17 +150,18 @@ export function createHuddleDiscussion(
       const window = session.channels.window(room);
       const profiles = session.profiles.snapshot();
       const open = thread && available() ? thread.view.snapshot() : undefined;
-      const rows = visibleMessages(
-        open
-          ? [...(open.root ? [open.root] : []), ...open.replies]
-          : window.rows,
-      );
+      const root = visibleMessages(open?.root ? [open.root] : []);
+      const all = visibleMessages(open ? open.replies : window.rows);
+      const count = root.length + all.length;
+      // A thread keeps its root above the latest replies that fit.
+      const rows = [...root, ...all.slice(-(200 - root.length))];
       return {
         version,
         ...(open && thread ? { thread: thread.id } : {}),
-        historyLimited: open
-          ? open.limited
-          : (rows.length >= 200 && window.hasMore) || rows.length > 200,
+        historyLimited:
+          open?.limited ||
+          (count >= 200 && (open ? open.canLoadMore : window.hasMore)) ||
+          count > 200,
         status: open
           ? open.status === "idle"
             ? "loading"
@@ -174,10 +175,9 @@ export function createHuddleDiscussion(
         writable: writable(),
         sending,
         sent,
-        hasMore: open
-          ? open.canLoadMore
-          : resolved && window.hasMore && rows.length < 200,
-        rows: (available() ? rows : []).slice(-200).map((r) => {
+        hasMore:
+          count < 200 && (open ? open.canLoadMore : resolved && window.hasMore),
+        rows: (available() ? rows : []).map((r) => {
           const profile = profiles.get(r.authorId);
           const pictureUrl = avatarSource(profile?.picture);
           const picture = avatarMedia(pictureUrl, session.media);
@@ -339,9 +339,15 @@ export function createHuddleDiscussion(
       void load();
     },
     older: () => {
-      if (thread) void thread.view.loadMore();
-      else if (
-        available() &&
+      if (!available()) return;
+      if (thread) {
+        const open = thread.view.snapshot();
+        if (
+          visibleMessages([...open.replies]).length + (open.root ? 1 : 0) <
+          200
+        )
+          void thread.view.loadMore();
+      } else if (
         visibleMessages(session.channels.window(room).rows).length < 200
       )
         session.channels.loadOlder(room);

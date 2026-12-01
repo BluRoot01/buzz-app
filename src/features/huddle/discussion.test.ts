@@ -653,6 +653,28 @@ it("shows a message's replies and swaps the room for that thread until closed", 
     h.discussion.older();
     expect(h.threadView.loadMore).toHaveBeenCalledOnce();
     expect(h.loadOlder).not.toHaveBeenCalled();
+    const replies = (n: number) =>
+      Array.from({ length: n }, (_, i) =>
+        message(i.toString(16).padStart(64, "0"), `reply ${i}`, {
+          createdAt: 2 + i,
+          threadRootId: root,
+        }),
+      );
+    h.threadSnapshot({
+      status: "ready",
+      root: message(root, "@Robin say hello", { replyCount: 240 }),
+      replies: replies(240),
+      error: undefined,
+      canLoadMore: true,
+      limited: false,
+    });
+    const full = h.discussion.snapshot();
+    expect(full.rows).toHaveLength(200);
+    expect(full.rows[0]?.id).toBe(root);
+    expect(full.rows[1]?.text).toBe("reply 41");
+    expect(full).toMatchObject({ hasMore: false, historyLimited: true });
+    h.discussion.older();
+    expect(h.threadView.loadMore).toHaveBeenCalledOnce();
     h.discussion.closeThread();
     expect(h.threadView.dispose).toHaveBeenCalledOnce();
     expect(h.threadListeners.size).toBe(0);
