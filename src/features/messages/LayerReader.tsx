@@ -59,6 +59,7 @@ function Layer({ open }: { open: OpenLayer }) {
               leading={avatar}
               description={time}
               finalFocus={opener}
+              scrollBehind={view.rootId === undefined}
             >
               {body}
             </ComposerSheet>
@@ -96,7 +97,7 @@ function Layer({ open }: { open: OpenLayer }) {
       readerKey={open.target}
       openingTrigger={drawn.openingTrigger}
       readerOnly
-      onOpenAsTab={drawn.openAsTab}
+      onMoveToTab={drawn.moveToSidePanel}
     >
       {drawn.content}
     </ComposerSheet>

@@ -1,6 +1,6 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: The history region must support keyboard scrolling.
 import { AgentConnectionSetup } from "../agents/AgentConnectionSetup";
-import { useComposerScope } from "./composer-overlay";
+import { detailsSheetOverlap, useComposerScope } from "./composer-overlay";
 import { TypingIndicator, useLiveConversationAgents } from "./TypingIndicator";
 import { ActivityGroupPreview } from "./ActivityGroupPreview";
 import { RelayedRunPreview } from "./RelayedRunPreview";
@@ -142,7 +142,7 @@ type NewMessageBoundaryBaseline = {
   channelId: string;
   revision?: number;
   messageIds: ReadonlySet<string> | undefined;
-  attention: Map<string, Pick<MessageAttention, "unread" | "forced"> | null>;
+  attention: Map<string, Pick<MessageAttention, "unread"> | null>;
 };
 // Inline message seeks can unmount the timeline without ending its channel visit.
 // Weak keys retain entry evidence only for the existing MessageManagement token.
@@ -195,6 +195,31 @@ function contentInset(row: Element) {
     item: content - (row.closest("li") ?? row).getBoundingClientRect().top,
   };
 }
+function sheetScrollRoom(element: HTMLElement) {
+  return (
+    Number.parseFloat(element.style.getPropertyValue(detailsSheetOverlap)) || 0
+  );
+}
+
+/** The offset for following the latest message before the sheet's extra room. */
+function latestScrollTop(
+  element: HTMLElement,
+  viewport = element.clientHeight,
+) {
+  return Math.max(
+    0,
+    element.scrollHeight - viewport - sheetScrollRoom(element),
+  );
+}
+
+/** How far past the latest message's usual end a reader who scrolled into the
+ * sheet's extra room follows it: `gap` is their distance from the room's end. */
+function roomFollowOffset(element: HTMLElement, gap: number | undefined) {
+  return gap === undefined
+    ? 0
+    : Math.max(0, sheetScrollRoom(element) - Math.max(0, gap));
+}
+
 function positionAt(
   element: HTMLElement,
   restoredAnchor?: string,
@@ -224,8 +249,7 @@ function positionAt(
     }) ??
     mounted.find((row) => row.getBoundingClientRect().bottom > top);
   return {
-    bottom:
-      element.scrollHeight - element.clientHeight - element.scrollTop < 80,
+    bottom: latestScrollTop(element) - element.scrollTop < 80,
     ...(row?.dataset.messageId
       ? {
           anchor: {
@@ -647,13 +671,11 @@ function Timeline({
       const previous = baseline.attention.get(row.id);
       if (
         previous !== undefined &&
-        (previous === null ||
-          previous.unread !== attention.unread ||
-          previous.forced !== attention.forced)
+        (previous === null || previous.unread !== attention.unread)
       )
         return { ready: true };
       // Ineligible means no attention category, not that an incoming row is read.
-      if (attention.forced || attention.unread)
+      if (attention.unread)
         return afterRead ? { ready: true, messageId: row.id } : { ready: true };
       if (attention.prefixRead) afterRead = true;
     }
@@ -701,7 +723,7 @@ function Timeline({
           row.id,
           attention.status === "unknown" || attention.pending
             ? null
-            : { unread: attention.unread, forced: attention.forced },
+            : { unread: attention.unread },
         );
     }
     visitBoundaries.set(visitToken, { boundary: newMessageBoundary, baseline });
@@ -751,7 +773,7 @@ function Timeline({
       // Unresolved evidence may never resolve: no line, rather than a hold.
       if (attention.status === "unknown" || attention.pending)
         return { ready: true };
-      if (attention.unread || attention.forced) {
+      if (attention.unread) {
         // Absence at blur is not enough: an older page or a backdated delivery
         // is history, not an arrival. The store must also know of nothing
         // unread before it, which in incomplete history needs its sample.
@@ -988,14 +1010,35 @@ function Timeline({
     const observer = new ResizeObserver(() => {
       if (settled.current && follow.current) {
         layoutCorrection.current = true;
-        element.scrollTop = element.scrollHeight;
+        element.scrollTop =
+          latestScrollTop(element) + roomFollowOffset(element, roomGap.current);
       }
     });
     observer.observe(tail);
     // A new rest height moves the latest message's place.
     if (hasTrailing && trailingBox.current)
       observer.observe(trailingBox.current);
-    return () => observer.disconnect();
+    // A Show more sheet that grows or shrinks resizes its extra room. A reader
+    // following the latest messages above it keeps their distance from its end.
+    let room = sheetScrollRoom(element);
+    const roomChange = new MutationObserver(() => {
+      const next = sheetScrollRoom(element);
+      if (room === next) return;
+      room = next;
+      if (settled.current && follow.current && roomGap.current !== undefined) {
+        layoutCorrection.current = true;
+        element.scrollTop =
+          latestScrollTop(element) + roomFollowOffset(element, roomGap.current);
+      }
+    });
+    roomChange.observe(element, {
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+    return () => {
+      observer.disconnect();
+      roomChange.disconnect();
+    };
   }, [hasTrailing, trailingBox]);
   useMessageSelection(scroller, rows, queries, channelId);
   // While the connection recovers, its notice is the one report, so the
@@ -1075,6 +1118,9 @@ function Timeline({
   // reader input. Its own end alignment and Virtua's offset corrections can
   // scroll upward before rows re-measure; only reader input may cancel follow.
   const layoutCorrection = useRef(false);
+  // A following reader's distance from the end of a Show more sheet's extra
+  // room, while they keep the latest messages above the sheet.
+  const roomGap = useRef<number | undefined>(undefined);
   // A held pointer can drag the scrollbar without directional input events.
   const pointerHeld = useRef(false);
   // The intent under which reader input last ended: a press in history was
@@ -1155,7 +1201,25 @@ function Timeline({
         position.bottom = true;
       // Restoration can scroll before Virtua measures rows beneath the anchor,
       // briefly reaching the estimated bottom. Only reader input may follow.
+      // A reader who scrolls into the sheet's extra room brings the latest
+      // messages above the sheet. Follow them there, at the reader's distance
+      // from the room's end, so new messages don't land behind the sheet.
+      const room = sheetScrollRoom(element);
+      const inRoom = !!room && element.scrollTop > latestScrollTop(element) + 1;
       if (restoredAnchor.current || detached.current) position.bottom = false;
+      else if (inRoom) {
+        position.bottom = true;
+        // Only the reader's own scrolling moves their distance from the end:
+        // neither the timeline's end alignment nor rows that grow under it.
+        if (
+          roomGap.current === undefined ||
+          (!layoutOwned && previous?.offset !== element.scrollTop)
+        )
+          roomGap.current =
+            element.scrollHeight - element.clientHeight - element.scrollTop;
+      }
+      if (!room || !position.bottom || (!inRoom && !layoutOwned))
+        roomGap.current = undefined;
       if (pendingRestore.current !== intent.current)
         savedPosition.current = position;
       follow.current = position.bottom;
@@ -1169,8 +1233,7 @@ function Timeline({
     [rows],
   );
   const updateJumpToLatest = useCallback((element: HTMLElement) => {
-    const bottom =
-      element.scrollHeight - element.clientHeight - element.scrollTop < 80;
+    const bottom = latestScrollTop(element) - element.scrollTop < 80;
     setShowJumpToLatest(!bottom);
     if (bottom) setNewMessageCount(0);
   }, []);
@@ -1183,6 +1246,7 @@ function Timeline({
     }
     intent.current++;
     follow.current = true;
+    roomGap.current = undefined;
     restoredAnchor.current = undefined;
     userScrolled.current = false;
     upwardGesture.current = false;
@@ -1533,7 +1597,10 @@ function Timeline({
       layoutCorrection.current = true;
       const tailHeight =
         (activityTail.current?.getBoundingClientRect().height ?? 0) +
-        restSpaceHeight();
+        restSpaceHeight() +
+        (scroller.current
+          ? roomFollowOffset(scroller.current, roomGap.current)
+          : 0);
       handle.current.scrollToIndex(lastRow.current, {
         align: "end",
         ...(tailHeight ? { offset: tailHeight } : {}),
@@ -1839,9 +1906,13 @@ function Timeline({
         follow.current &&
         settled.current &&
         next.height < measuredSize.height &&
-        element.scrollHeight - measuredSize.height - element.scrollTop < 2
+        latestScrollTop(element, measuredSize.height) +
+          roomFollowOffset(element, roomGap.current) -
+          element.scrollTop <
+          2
       )
-        element.scrollTop = element.scrollHeight;
+        element.scrollTop =
+          latestScrollTop(element) + roomFollowOffset(element, roomGap.current);
       measuredSize = next;
       settled.current = false;
       setSize(next);
@@ -2058,7 +2129,10 @@ function Timeline({
         const tailHeight =
           endIndex === rows.length - 1
             ? (activityTail.current?.getBoundingClientRect().height ?? 0) +
-              restSpaceHeight()
+              restSpaceHeight() +
+              (scroller.current
+                ? roomFollowOffset(scroller.current, roomGap.current)
+                : 0)
             : 0;
         handle.current.scrollToIndex(endIndex, {
           align: "end",
@@ -2268,10 +2342,7 @@ function Timeline({
       element.clientHeight,
       element.scrollHeight / Math.max(1, window.rows.length),
     );
-    if (
-      element.scrollHeight - element.clientHeight - element.scrollTop <
-      distance
-    )
+    if (latestScrollTop(element) - element.scrollTop < distance)
       queries.channels.loadNewer?.(channelId);
   };
   // A settled reader at the bottom reads verified history ahead in full
@@ -2312,7 +2383,7 @@ function Timeline({
       window.historyLimited ||
       window.loadingOlder ||
       window.error ||
-      element.scrollHeight - element.clientHeight - element.scrollTop >= 80
+      latestScrollTop(element) - element.scrollTop >= 80
     )
       return;
     const { distance, rows } = historyAhead(

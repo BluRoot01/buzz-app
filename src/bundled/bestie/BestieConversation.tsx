@@ -354,6 +354,8 @@ export function BestieConversation({
     },
     onCloseTabs: (tabs, entries) => dismissContent(tabs, entries, "main"),
   });
+  const { readingOnly } = useComposerWrites(session, channel.id, false);
+  const composes = composesIn(channel, readingOnly);
   const appliedVisit = useRef<string>(undefined);
   useLayoutEffect(() => {
     if (
@@ -365,6 +367,36 @@ export function BestieConversation({
       return;
     appliedVisit.current = navigation.entryId;
     setLayer(undefined);
+    // A thread's address, as from a link or history, reads inline as its row
+    // does. The page settles its visit before the conversation is found, so
+    // the visit is replaced when it can no longer be resolved.
+    if (
+      routed &&
+      navigation.target.kind === "page" &&
+      placeOpening(
+        { kind: "thread" },
+        {
+          hasTab: state.tabs.some(
+            (tab) =>
+              tab.kind === "thread" &&
+              tab.channelId === channel.id &&
+              rootOfTab(tab) === routed.threadRootId,
+          ),
+          canHold: composes,
+        },
+      ) === "inline"
+    ) {
+      const target = bestieInlineTarget(bestieBaseTarget(navigation.target), {
+        channelId: channel.id,
+        inline: routed.threadRootId,
+        ...(routed.messageId !== routed.threadRootId && {
+          inlineMessage: routed.messageId,
+        }),
+      });
+      if (!navigation.resolve(target))
+        navigator.dismiss([navigation.entryId], target);
+      return;
+    }
     state.enterVisit(
       `${navigation.entryId}:${routed ? "thread" : detail ? "detail" : "channel"}`,
       routed && {
@@ -395,9 +427,10 @@ export function BestieConversation({
     detail,
     host.panels,
     secondary.open,
+    composes,
+    navigator,
+    state.tabs,
   ]);
-  const { readingOnly } = useComposerWrites(session, channel.id, false);
-  const composes = composesIn(channel, readingOnly);
   const hasThreadTab = (rootId: string) =>
     state.tabs.some(
       (tab) =>
@@ -748,6 +781,7 @@ export function BestieConversation({
                                     session={session}
                                     channel={channel}
                                     rootId={inlineThread}
+                                    messageId={inline?.inlineMessage}
                                     tall={layer?.rootId === inlineThread}
                                     close={() => dismissInline(inlineThread)}
                                     moveToTab={() =>
