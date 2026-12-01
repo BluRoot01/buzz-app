@@ -1946,27 +1946,38 @@ it("falls back to plain text without styles.text wrapper when GFM depth exceeds 
   }
 });
 
-it("masks each pair of pipes in a body that shows as its text past the parse limits", () => {
+it("masks from the first pair of pipes to the last in a body that shows as its text past the parse limits", () => {
+  const deep = `${"- ".repeat(51)}x\n\n`;
   for (const content of [
     `\`\`\`\n${"- ".repeat(51)}x\n\`\`\`\n\n||secret||`,
     `${"- ".repeat(49)}x\n${"\n".repeat(6_000)}|||| ||secret||`,
+    // A `||` that is code, or that has no pair, comes before the spoiler.
+    `${deep}\`||\` ||secret||`,
+    `${deep}a || b\n\n||secret||`,
   ]) {
     const view = renderDom(<MessageMarkdown {...props(content)} />);
     expect(view.container.firstElementChild?.className).toBe(styles.plainText);
     expect(
       view.getAllByRole("button", { name: "Reveal spoiler" }),
     ).toHaveLength(1);
+    const shown = view.container.cloneNode(true) as HTMLElement;
+    for (const hidden of shown.querySelectorAll("[inert]")) hidden.remove();
+    expect(shown.textContent).not.toContain("secret");
     expect(view.container.querySelector("[inert]")).toHaveTextContent("secret");
     view.unmount();
   }
-});
-
-it("shows the pipes of a body past the length limit as its text, as before", () => {
-  const long = `${"a".repeat(MAX_MARKDOWN_LENGTH)} ||secret||`;
-  const view = renderDom(<MessageMarkdown {...props(long)} />);
-  expect(view.container.firstElementChild?.className).toBe(styles.plainText);
-  expect(view.queryByRole("button", { name: "Reveal spoiler" })).toBeNull();
-  expect(view.container).toHaveTextContent("||secret||");
+  // Pipes with nothing between them, and a body past the length limit, show
+  // as their text, as before.
+  for (const [content, text] of [
+    [`${deep}a |||| b`, "a |||| b"],
+    [`${"a".repeat(MAX_MARKDOWN_LENGTH)} ||secret||`, "||secret||"],
+  ] as const) {
+    const view = renderDom(<MessageMarkdown {...props(content)} />);
+    expect(view.container.firstElementChild?.className).toBe(styles.plainText);
+    expect(view.queryByRole("button", { name: "Reveal spoiler" })).toBeNull();
+    expect(view.container).toHaveTextContent(text);
+    view.unmount();
+  }
 });
 
 it("masks authored spoilers in the GFM-too-deep plain fallback so rows agree with previews", () => {

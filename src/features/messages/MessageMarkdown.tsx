@@ -974,21 +974,17 @@ function spoilerSpans(
   return spans;
 }
 
-/** Each pair of `||` in a body that is shown as its text because it is past
- * the parse limits. With no parse to tell a spoiler from code, it masks more
- * than the author marked, never less. A body past the length limit shows all
- * of its text, as before. */
+/** In a body that is shown as its text because it is past the parse limits,
+ * the text from its first `||` to its last. With no parse to tell a spoiler
+ * delimiter from code, an escape or an unpaired `||`, pairs in order can mask
+ * the wrong text, so one span covers each spoiler that the body can hold. It
+ * masks more than the author marked, never less. A body past the length limit
+ * shows all of its text, as before. */
 function unparsedSpoilerSpans(content: string): readonly [number, number][] {
   if (content.length > MAX_MARKDOWN_LENGTH) return [];
-  const spans: [number, number][] = [];
-  for (
-    let open = content.indexOf("||"), close = content.indexOf("||", open + 2);
-    open >= 0 && close >= 0;
-    open = content.indexOf("||", close + 2),
-      close = content.indexOf("||", open + 2)
-  )
-    if (close > open + 2) spans.push([open, close]);
-  return spans;
+  const open = content.indexOf("||");
+  const close = content.lastIndexOf("||");
+  return open >= 0 && close > open + 2 ? [[open, close]] : [];
 }
 
 /** Render raw text for a GFM-too-deep body while still masking any authored
