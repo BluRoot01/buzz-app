@@ -248,6 +248,7 @@ Declare in `manifest.json` the commands, processes, network origins and files yo
 - `await ctx.host.writeClipboardText?.(text)` copies plain text the way Buzz does. It needs no grant; check it exists.
 - `ctx.host.spawn?.(id, { args?, onStdout? })` starts a declared process (desktop only).
 - `files: true` enables `ctx.host.readFile` and `ctx.host.resolveDirectory`.
+- `webhookGateway: true` enables `ctx.host.webhookGateway` (desktop only): `discover(relay)` and `putIntegration(relay, integrationId, body)` against the webhook gateway the community advertises, signed as the user. A rejection carries `status` and the gateway's error `code`.
 
 Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`, `agentPromptSections`) are in the types. A host that doesn't know a `host` field refuses the whole manifest.
 

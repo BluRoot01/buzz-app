@@ -331,3 +331,26 @@ it.each([
     ).toBeVisible();
   },
 );
+const webhookGateway = (granted: boolean): PluginManifest => ({
+  ...manifest(false),
+  host: { webhookGateway: granted },
+});
+it("discloses webhook gateway access and that the plugin never names an address", async () => {
+  render(<PluginAccessReview manifest={webhookGateway(true)} />);
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: /Set up webhook integrations for a community/,
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getByText(/never an address/)).toBeVisible(),
+  );
+});
+it("shows no webhook gateway access when it isn't declared", () => {
+  render(<PluginAccessReview manifest={webhookGateway(false)} />);
+  expect(
+    screen.queryByRole("button", {
+      name: /Set up webhook integrations for a community/,
+    }),
+  ).toBeNull();
+});

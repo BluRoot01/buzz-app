@@ -1920,3 +1920,85 @@ it("renderer disposal suppresses an opted-in acknowledgement without claiming na
     expect.anything(),
   );
 });
+
+function gatewayContext(webhookGateway: boolean) {
+  const root = new Context();
+  new HostService(root);
+  return root.extend({
+    pluginOwner: { id: "example.plugin", revision: "abc", webhookGateway },
+  });
+}
+
+function grantedGateway() {
+  const gateway = gatewayContext(true).host.webhookGateway;
+  if (!gateway) throw new Error("Expected the webhook gateway");
+  return gateway;
+}
+
+it("offers the webhook gateway only to a granted plugin on desktop", () => {
+  expect(gatewayContext(true).host.webhookGateway).toBeDefined();
+  expect(gatewayContext(false).host.webhookGateway).toBeUndefined();
+  expect(pluginContext().plugin.host.webhookGateway).toBeUndefined();
+  vi.mocked(isTauri).mockReturnValue(false);
+  expect(gatewayContext(true).host.webhookGateway).toBeUndefined();
+});
+
+it("calls the native webhook gateway with the plugin's identity and no URL", async () => {
+  const gateway = grantedGateway();
+  vi.mocked(invoke)
+    .mockResolvedValueOnce("https://hooks.example.com")
+    .mockResolvedValueOnce({
+      delivery_url: "https://hooks.example.com/webhooks/x",
+    });
+  expect(await gateway.discover("https://relay.example.com")).toBe(
+    "https://hooks.example.com",
+  );
+  const body = { provider: "pagerduty", revision: 1 };
+  expect(
+    await gateway.putIntegration("https://relay.example.com", "an-id", body),
+  ).toEqual({ delivery_url: "https://hooks.example.com/webhooks/x" });
+  const grant = { id: "example.plugin", revision: "abc" };
+  expect(invoke).toHaveBeenNthCalledWith(1, "webhook_gateway_discover", {
+    ...grant,
+    relay: "https://relay.example.com",
+  });
+  expect(invoke).toHaveBeenNthCalledWith(2, "webhook_gateway_put_integration", {
+    ...grant,
+    relay: "https://relay.example.com",
+    integrationId: "an-id",
+    body,
+  });
+});
+
+it("rejects a webhook gateway failure with its status and error code", async () => {
+  const gateway = grantedGateway();
+  vi.mocked(invoke)
+    .mockRejectedValueOnce({
+      status: 403,
+      code: "not_owner",
+      message: "The webhook gateway rejected the request",
+    })
+    .mockRejectedValueOnce({ status: null, code: null, message: "No gateway" })
+    .mockRejectedValueOnce("Plugin was disabled");
+  await expect(
+    gateway.putIntegration("https://relay.example.com", "an-id", {}),
+  ).rejects.toMatchObject({
+    message: "The webhook gateway rejected the request",
+    status: 403,
+    code: "not_owner",
+  });
+  await expect(
+    gateway.putIntegration("https://relay.example.com", "an-id", {}),
+  ).rejects.toMatchObject({
+    message: "No gateway",
+    status: null,
+    code: null,
+  });
+  await expect(
+    gateway.putIntegration("https://relay.example.com", "an-id", {}),
+  ).rejects.toMatchObject({
+    message: "Plugin was disabled",
+    status: null,
+    code: null,
+  });
+});

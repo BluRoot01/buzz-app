@@ -84,6 +84,10 @@ export type PluginManifest = Readonly<{
      * and icon a public HTTPS page names in its head, one hop at a time with
      * no cookies. The page itself never comes back. */
     publicPages?: boolean;
+    /** `host.webhookGateway` may configure webhook integrations at the
+     * gateway a community advertises, signed as the signed-in user. Desktop
+     * only. */
+    webhookGateway?: boolean;
   }>;
 }>;
 // Module evaluation must be pure. apply owns resources through ctx.effect.
@@ -104,6 +108,7 @@ declare module "@deepseek-ai/cordis" {
       agentHooks?: readonly string[];
       agentExecution?: readonly string[];
       agentPromptSections?: readonly string[];
+      webhookGateway?: boolean;
     }>;
   }
 }

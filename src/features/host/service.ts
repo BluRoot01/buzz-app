@@ -203,6 +203,22 @@ type McpEvent =
  * This permits token reuse after initialization. The handler must bind identity
  * itself and grant every client the same authority. Defaults to false. */
 export type HostMcpOptions = Readonly<{ sharedSession?: boolean }>;
+/** What a rejected gateway call carries: the HTTP status and the gateway's
+ * `error` code, each `null` when the gateway never answered with one. */
+export type WebhookGatewayError = Error &
+  Readonly<{ status: number | null; code: string | null }>;
+export interface WebhookGatewayHost {
+  /** Gateway management origin from `relay`'s NIP-11 `webhook_gateway_api`, or null. */
+  discover(relay: string): Promise<string | null>;
+  /** PUT {origin}/v1/integrations/{id}; body is the gateway's JSON. Resolves the
+   * gateway JSON (includes delivery_url). Rejects with a WebhookGatewayError on
+   * non-2xx. */
+  putIntegration(
+    relay: string,
+    integrationId: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>>;
+}
 export type HostRepositoryFolder = Readonly<{
   name: string;
   path: string;
@@ -297,6 +313,10 @@ export interface Host {
   /** Copies plain text as Buzz itself does: natively on macOS, where WebKit
    * often rejects `navigator.clipboard` writes. Needs no manifest grant. */
   writeClipboardText?: (text: string) => Promise<void>;
+  /** Present only on desktop, for a plugin whose manifest declares
+   * `host.webhookGateway`. `relay` is the community's HTTPS origin. Every call
+   * re-reads the gateway from its relay info and signs as the signed-in user. */
+  readonly webhookGateway?: WebhookGatewayHost | undefined;
 }
 
 declare module "@deepseek-ai/cordis" {
@@ -389,6 +409,27 @@ export class HostService extends Service implements Host {
 
   writeClipboardText(text: string) {
     return writeClipboardText(text);
+  }
+
+  get webhookGateway(): WebhookGatewayHost | undefined {
+    const owner = this.ctx.pluginOwner;
+    if (!owner?.webhookGateway || !isTauri()) return undefined;
+    const call = <T>(command: string, args: Record<string, unknown>) =>
+      invoke<T>(command, {
+        id: owner.id,
+        revision: owner.revision,
+        ...args,
+      }).catch(gatewayFailure);
+    return {
+      discover: (relay) =>
+        call<string | null>("webhook_gateway_discover", { relay }),
+      putIntegration: (relay, integrationId, body) =>
+        call<Record<string, unknown>>("webhook_gateway_put_integration", {
+          relay,
+          integrationId,
+          body,
+        }),
+    };
   }
 
   async runCommand(id: string, input?: string): Promise<string | null> {
@@ -1079,6 +1120,26 @@ function decodeByteFrame(frame: unknown, maxBytes: number): HostByteResponse {
 /** A native command's failure, which arrives as its message, as an Error. */
 function rethrow(error: unknown): never {
   throw typeof error === "string" ? new Error(error) : error;
+}
+
+function gatewayFailure(error: unknown): never {
+  if (typeof error !== "object" || error === null || error instanceof Error) {
+    const failure =
+      error instanceof Error
+        ? error
+        : new Error(
+            typeof error === "string" ? error : "Webhook gateway failed",
+          );
+    throw Object.assign(failure, { status: null, code: null });
+  }
+  const { status, code, message } = error as Record<string, unknown>;
+  throw Object.assign(
+    new Error(typeof message === "string" ? message : "Webhook gateway failed"),
+    {
+      status: typeof status === "number" ? status : null,
+      code: typeof code === "string" ? code : null,
+    },
+  );
 }
 
 /** The reply to one HTTP body, which carries one message: MCP has no batches
