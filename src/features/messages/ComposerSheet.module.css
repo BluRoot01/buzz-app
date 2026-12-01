@@ -383,7 +383,8 @@ html .sheet[data-contained-composer][data-quick] [data-thread-history-frame] {
   pointer-events: none;
 }
 html .sheet[data-contained-composer][data-quick] [data-thread-history-frame],
-html .sheet[data-contained-composer][data-quick] [data-thread-rows] {
+html .sheet[data-contained-composer][data-quick] [data-thread-rows],
+html .sheet[data-contained-composer][data-quick] [data-thread-tail-content] {
   transition: none;
 }
 /* Only a slow read shows that it is still reading. */

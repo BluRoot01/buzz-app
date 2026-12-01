@@ -60,9 +60,22 @@ export function watchThreadPins(
       const endpoint = (node: Node, offset: number, start: boolean) => {
         if (node === list)
           node = list.childNodes.item(start ? offset : offset - 1);
+        if (!node) return start ? layout.count : -1;
         const owner = index(node);
         if (owner !== undefined) return owner;
         const position = list.compareDocumentPosition(node);
+        if (position & Node.DOCUMENT_POSITION_CONTAINS) {
+          const child = node.childNodes.item(start ? offset : offset - 1);
+          if (!child) return start ? layout.count : -1;
+          if (child === list || child.contains(list))
+            return start ? 0 : layout.count - 1;
+          const childPos = list.compareDocumentPosition(child);
+          if (childPos & Node.DOCUMENT_POSITION_PRECEDING)
+            return start ? 0 : -1;
+          if (childPos & Node.DOCUMENT_POSITION_FOLLOWING)
+            return start ? layout.count : layout.count - 1;
+          return start ? 0 : layout.count - 1;
+        }
         if (position & Node.DOCUMENT_POSITION_PRECEDING) return start ? 0 : -1;
         if (position & Node.DOCUMENT_POSITION_FOLLOWING)
           return start ? layout.count : layout.count - 1;

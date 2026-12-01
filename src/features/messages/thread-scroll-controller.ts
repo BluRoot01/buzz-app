@@ -75,6 +75,7 @@ export class ThreadScrollController {
   private widthSince = 0;
   private widthTimer = 0;
   private transition: string | undefined;
+  private holdingTransition = false;
   private sent: string | undefined;
   private runwayLength: number | undefined;
   private wasActive = false;
@@ -309,14 +310,18 @@ export class ThreadScrollController {
         this.ledger.physical,
       );
     }
+    const wasFollowing = this.following;
     const movement = this.classify(reshown || !wasVisible);
     if (movement && this.anchor) {
-      this.anchor.top -= movement;
-      // A wheel or thumb can move the viewport before its scroll event. A
-      // commit between them must anchor the destination, even if only the old
-      // window has mounted so far.
-      const row = this.landmarkElement(el, this.anchor);
-      if (!row || !intersectsViewport(el, row)) this.capture();
+      if (wasFollowing) this.capture();
+      else {
+        this.anchor.top -= movement;
+        // A wheel or thumb can move the viewport before its scroll event. A
+        // commit between them must anchor the destination, even if only the old
+        // window has mounted so far.
+        const row = this.landmarkElement(el, this.anchor);
+        if (!row || !intersectsViewport(el, row)) this.capture();
+      }
     }
     const geometry = this.ingestMeasurements(
       el,
@@ -458,7 +463,10 @@ export class ThreadScrollController {
     const owner = anchor && this.model?.ownerOf.get(anchor.id);
     if (movement || !anchor || (anchor.owner && row)) this.capture();
     else if (anchor.line && this.following && row && this.pane) {
-      if (landmarkOffset(this.pane, row, true) < scrollCover(this.pane, row))
+      if (
+        landmarkOffset(this.pane, row, true) <
+        scrollCover(this.pane, row) - 0.5
+      )
         this.capture();
       else this.capture(row, true);
     } else if (row && !anchor.line && (target < 0 || target > this.max()))
@@ -466,14 +474,23 @@ export class ThreadScrollController {
     else if (!row && (this.following || !owner || this.nodes.has(owner)))
       this.capture();
     if (this.sent && this.pane) {
-      const reply = messageElement(this.pane, this.sent);
+      const sent = this.sent;
+      const reply = messageElement(this.pane, sent);
       if (reply) {
-        if (!intersectsViewport(this.pane, reply)) this.alignNearest(reply);
-        if (intersectsViewport(this.pane, reply)) this.sent = undefined;
+        const port = this.pane.getBoundingClientRect(),
+          box = reply.getBoundingClientRect(),
+          coverTop = port.top + scrollCover(this.pane, reply);
+        const clipped =
+          (box.top < coverTop && box.bottom < port.bottom) ||
+          (box.top > coverTop && box.bottom > port.bottom);
+        if (clipped) this.alignNearest(reply);
+        const after = reply.getBoundingClientRect();
+        this.sent =
+          after.bottom > coverTop && after.top < port.bottom ? undefined : sent;
       }
     }
     this.publish(revealed);
-    this.transition = undefined;
+    if (!this.holdingTransition) this.transition = undefined;
   }
 
   private positionRows() {
@@ -572,6 +589,7 @@ export class ThreadScrollController {
     this.activeInput = false;
     this.upward = 0;
     this.runwayLength = undefined;
+    this.sent = undefined;
     this.anchor = undefined;
     this.ledger = {
       physical: this.pane?.scrollTop ?? 0,
@@ -688,7 +706,12 @@ export class ThreadScrollController {
     const owner = this.model?.ownerOf.get(id);
     if (owner && !this.nodes.has(owner)) {
       this.transition = owner;
-      this.beforePaint(() => this.publish());
+      this.holdingTransition = true;
+      try {
+        this.beforePaint(() => this.publish());
+      } finally {
+        this.holdingTransition = false;
+      }
     }
     return findLandmark(this.pane, { id, top: 0, line: false });
   };
@@ -698,10 +721,19 @@ export class ThreadScrollController {
     const vh = this.pane.clientHeight,
       buffer = Math.min(1200, Math.max(800, vh));
     const start = this.legal() - this.origin + this.scrollShift;
+    const landingFloor =
+      this.mode === "jumping" &&
+      this.runwayLength !== undefined &&
+      this.legal() >= this.max() - this.runwayLength - 1
+        ? this.max() - this.runwayLength - this.origin - 160
+        : -Infinity;
     const range =
       this.mode === "positioning" && this.pane.hasAttribute("data-positioning")
         ? { start: 0, end: 0 }
-        : this.layout.getRangeForOffsets(start - buffer, start + vh + buffer);
+        : this.layout.getRangeForOffsets(
+            Math.max(start - buffer, landingFloor),
+            start + vh + buffer,
+          );
     const pins = this.browserPins?.(this.layout) ?? new Set<number>();
     for (const id of [...this.pins, this.sent, this.transition]) {
       const i =

@@ -687,3 +687,138 @@ it("keeps an unread placement reading while the estimated landing still has unmo
   expect(line.getBoundingClientRect().top).toBe(0);
   h.detach();
 });
+
+it("solves negative measurement deltas in natural coordinates under a positive deferred shift", () => {
+  const base = {
+    mode: "reading" as const,
+    physicalReadback: 400,
+    legalMax: 6500,
+    extentChange: -600,
+    scrollShift: 2500,
+    origin: 200,
+    total: 10000,
+    activeInput: true,
+    deferCorrection: true,
+    upward: 10,
+    desiredLandmark: -200,
+  };
+  expect(solveScrollTransition(base)).toEqual({
+    mode: "reading",
+    shift: 1900,
+    target: 400,
+  });
+  expect(
+    solveScrollTransition({
+      ...base,
+      scrollShift: 100,
+      desiredLandmark: -150,
+    }),
+  ).toEqual({
+    mode: "reading",
+    shift: 0,
+    target: -50,
+  });
+});
+
+it("does not mount upstream rows above the landing runway during a distant jump", () => {
+  const h = fixture();
+  h.scroll(200);
+  h.controller.jumpToLatest();
+  // Before teleport, currently visible rows stay mounted alongside the runway.
+  const staged = h.controller.getSnapshot().rows.map((row) => row.index);
+  expect(staged).toContain(3);
+  expect(staged).toContain(179);
+  vi.advanceTimersToNextFrame();
+  h.pane.dispatchEvent(new Event("scroll"));
+  const duringSmooth = h.controller.getSnapshot().rows.map((row) => row.index);
+  expect(Math.min(...duringSmooth)).toBeGreaterThanOrEqual(140);
+  expect(duringSmooth).toContain(179);
+  h.detach();
+});
+
+it("pins through the end of the list when a selection ends on a list ancestor", () => {
+  const h = fixture();
+  h.scroll(200);
+  const startRow = h.node(10).firstElementChild;
+  if (!startRow) throw new Error("Missing start row");
+  const range = document.createRange();
+  range.setStart(startRow, 0);
+  range.setEnd(h.pane, h.pane.childNodes.length);
+  document.getSelection()?.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+  const indices = h.controller.getSnapshot().rows.map((row) => row.index);
+  expect(indices).toContain(10);
+  expect(indices).toContain(179);
+  h.detach();
+});
+
+it("keeps an unmeasured mountMessage target mounted across synchronous commit", () => {
+  const h = fixture();
+  h.scroll(200);
+  h.mountOnly(...h.controller.getSnapshot().rows.map((row) => Number(row.id)));
+  let calls = 0;
+  const stop = h.controller.subscribe(() => {
+    const ids = h.controller.getSnapshot().rows.map((row) => Number(row.id));
+    h.mountOnly(...ids);
+    if (++calls === 1) h.resize(150, 120);
+  });
+  const found = h.controller.mountMessage("150");
+  stop();
+  expect(found?.dataset.messageId).toBe("150");
+  expect(h.controller.getSnapshot().rows.some((row) => row.id === "150")).toBe(
+    true,
+  );
+  h.detach();
+});
+
+it("recaptures the destination without yanking when leaving follow mode via commit before scroll", () => {
+  const h = fixture();
+  h.controller.followLatest();
+  h.tail(120);
+  vi.advanceTimersByTime(220);
+  const target = h.pane.scrollTop - 200;
+  h.pane.scrollTop = target;
+  h.commit();
+  expect(h.controller.mode).toBe("reading");
+  expect(h.pane.scrollTop).toBe(target);
+  h.detach();
+});
+
+it("keeps unread protection across subpixel cover rounding and aligns covered sent replies", () => {
+  const h = fixture();
+  h.pane.style.scrollPaddingTop = "60px";
+  const line = h.node(175).firstElementChild as HTMLElement;
+  line.setAttribute("data-new-messages-boundary", "");
+  expect(
+    solveScrollTransition({
+      mode: "following",
+      physicalReadback: 80,
+      legalMax: 300,
+      extentChange: 0,
+      scrollShift: 0,
+      origin: 0,
+      total: 600,
+      activeInput: false,
+      deferCorrection: true,
+      upward: 0,
+      desiredLandmark: 80,
+      unread: {
+        top: 59.75,
+        cover: 60,
+        measuredToEnd: true,
+        tailGrew: true,
+        viewport: 500,
+      },
+    }).mode,
+  ).toBe("reading");
+
+  h.scroll(3000);
+  // Row 73 sits at 100 + 73*40 - 3000 = 20..60, completely under the 60px cover.
+  h.controller.revealSent("73");
+  expect(h.node(73).getBoundingClientRect().top).toBeGreaterThanOrEqual(60);
+
+  // Navigating away cancels a pending reveal for an unrendered sent message.
+  h.controller.revealSent("future-reply");
+  h.controller.read();
+  h.detach();
+});

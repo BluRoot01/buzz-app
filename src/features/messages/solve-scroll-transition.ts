@@ -49,7 +49,7 @@ export function solveScrollTransition(g: Geometry) {
     line &&
     mode === "following" &&
     line.tailGrew &&
-    line.top >= 0 &&
+    line.top >= line.cover - 0.5 &&
     line.top < line.viewport &&
     line.top - (g.legalMax - top) < line.cover
   )
@@ -64,14 +64,16 @@ export function solveScrollTransition(g: Geometry) {
 
   let shift = g.scrollShift;
   let target = mode === "reading" ? g.desiredLandmark : top;
-  // At a native clamp, translating farther would shrink the physical range
-  // under the reader. Rebase that landmark at the actual edge instead.
+  // Compare clamp bounds in natural (unshifted) coordinates so a deferred
+  // positive prepend does not reject negative measurement deltas near top.
+  const naturalTarget = target + shift;
+  const naturalMax = g.legalMax + g.extentChange + shift;
   if (
     mode === "reading" &&
     g.activeInput &&
     g.deferCorrection &&
-    target >= 0 &&
-    target <= g.legalMax + g.extentChange + 0.5
+    naturalTarget >= 0 &&
+    naturalTarget <= naturalMax + 0.5
   ) {
     shift += target - g.physicalReadback;
     target = top;
@@ -79,7 +81,9 @@ export function solveScrollTransition(g: Geometry) {
   if (
     !g.activeInput ||
     mode !== "reading" ||
-    nearShiftEdge(shift, top, g.origin, g.total)
+    naturalTarget < 0 ||
+    naturalTarget > naturalMax + 0.5 ||
+    nearShiftEdge(shift, Math.max(0, target), g.origin, g.total)
   ) {
     target += shift;
     shift = 0;

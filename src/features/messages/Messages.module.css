@@ -1225,7 +1225,7 @@ html[data-keyboard-navigation] .attachmentImage:focus-visible {
   min-height: calc(var(--sheet-header-height) + 4 * var(--space-16));
 }
 [data-details-sheet-surface][data-height="content"]
-  .threadHistory:has(> .threadLoading) {
+  .threadHistory:has([data-thread-tail] > .threadLoading) {
   min-height: calc(var(--sheet-header-height) + 4 * var(--space-16));
 }
 /* A thread sheet's reader runs under its header; so do its placeholders. */
