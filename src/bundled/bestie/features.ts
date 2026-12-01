@@ -254,14 +254,22 @@ export function withoutMarkers(text: string, feature: Feature) {
 }
 
 /** The highest version on a marker of the feature in `text`, whole or
- * damaged, as the damaged-marker check finds them; 0 for none. */
+ * damaged, as the damaged-marker check finds them; 0 for none. A fragment
+ * counts only if it still has a comment's `<!--` or `-->`, or is alone on
+ * its line: the name and a version inside a sentence are the owner's
+ * words, not a marker. */
 function newestMarker(text: string, feature: Feature) {
-  return Math.max(
-    0,
-    ...[...text.matchAll(leftovers(feature))].map(([, , , v]) =>
-      Number(v ?? 0),
-    ),
-  );
+  const versions = [...text.matchAll(leftovers(feature))].map((match) => {
+    const [whole, opening, , version] = match;
+    if (version === undefined) return 0;
+    const start = text.lastIndexOf("\n", match.index - 1) + 1;
+    const end = text.indexOf("\n", match.index + whole.length);
+    const line = text.slice(start, end === -1 ? undefined : end);
+    return opening || whole.endsWith("-->") || line.trim() === whole.trim()
+      ? Number(version)
+      : 0;
+  });
+  return Math.max(0, ...versions);
 }
 
 /** Whether `instructions` hold the feature's section: `on` for one or more

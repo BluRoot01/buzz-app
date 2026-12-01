@@ -576,6 +576,35 @@ it("leaves a newer Buzz's text untouched even with a stray marker beside it", as
   expect(receipts.list(dream.id)).toEqual([]);
 });
 
+it("reads a newer version named in a sentence inside version 3 as the owner's words", async () => {
+  const sentence =
+    "Do not enable buzz:bestie/dream.nightly v4 until I approve it.";
+  const steps = interestText(dream).replace(
+    "<!-- /buzz:bestie/",
+    `${sentence}\n<!-- /buzz:bestie/`,
+  );
+  expect(steps).toContain(sentence);
+  expect(interestState(steps, dream)).toEqual({
+    state: "customized-latest",
+    version: 3,
+  });
+  // Restore version 3 still works, and puts back its steps as they shipped.
+  const here = attentionHere(steps);
+  await applyInterest(
+    here.agents,
+    here.agent(),
+    dream,
+    { action: "restore" },
+    receiptsHere(),
+  );
+  expect(here.live()).toBe(v3);
+  // Alone on its line, the same words are what is left of a marker.
+  expect(interestState(`buzz:bestie/dream.nightly v4\n${v2}`, dream)).toEqual({
+    state: "ahead",
+    version: 4,
+  });
+});
+
 it("saves again with Restore previous text, whose Undo puts back the text from before it", async () => {
   const here = attentionHere(marked(2, v2));
   const receipts = receiptsHere();

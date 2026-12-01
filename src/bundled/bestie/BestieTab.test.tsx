@@ -1929,6 +1929,31 @@ it("opens a dialog without the alert of a save that failed before it", async () 
   ).toBeNull();
 });
 
+it("keeps Restore for version 3 whose steps name a newer version in a sentence", () => {
+  const { relay } = community(ada.pubkey);
+  const { agents } = host();
+  const Tab = bestieTab(relay, agents, navigation, settingsCards).component;
+  const sentence =
+    "Do not enable buzz:bestie/dream.nightly v4 until I approve it.";
+  render(
+    <Tab
+      agent={dreaming(
+        interestText(dream).replace(
+          "<!-- /buzz:bestie/",
+          `${sentence}\n<!-- /buzz:bestie/`,
+        ),
+      )}
+    />,
+  );
+  expect(
+    screen.getByText(`Dreaming has changed since version ${dream.version}`),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: `Restore version ${dream.version}` }),
+  ).toBeVisible();
+  expect(screen.queryByText(/set by a newer Buzz/i)).toBeNull();
+});
+
 it("offers nothing to do to a Dreaming a newer Buzz set, not even Undo", async () => {
   const user = userEvent.setup();
   const { relay } = community(ada.pubkey);
