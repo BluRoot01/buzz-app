@@ -64,4 +64,14 @@ describe("prepareMarkdown", () => {
     expect(prepareMarkdown(deeper).kind).toBe("plain");
     expect(performance.now() - started).toBeLessThan(500);
   });
+
+  it("parses lazy lines in linear time", () => {
+    // Each line continues the quote's paragraph without a `>`. The parser
+    // searched back through the whole paragraph for each one: 17 s here.
+    const started = performance.now();
+    expect(prepareMarkdown(`> x\n${"y\n".repeat(49_000)}`).kind).toBe(
+      "markdown",
+    );
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
 });
