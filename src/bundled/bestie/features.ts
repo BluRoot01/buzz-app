@@ -234,22 +234,38 @@ const leftovers = (feature: Feature) =>
 const HOLE = "\u0000";
 
 /** The feature's markers in `text`, whole or damaged: each fragment the
- * pattern finds that still has a comment's `<!--` or `-->`. With `lone`, as
- * for an Interest's text, which is all the feature's, so is one alone on
- * its line with a marker's version or closing slash: a newer Buzz's marker
- * must not be taken for none. In agent instructions, which are the owner's,
- * such a line is their words. The name inside a sentence is always the
- * owner's words, and so is the bare name alone on its line. */
+ * pattern finds that still has a comment's `<!--` or `-->`, and each alone
+ * on its line with a marker's version or closing slash. In agent
+ * instructions, which are the owner's, such a line counts only as one of a
+ * pair, an opening with a version and a closing after it, which is a
+ * section whose comments were taken off; one by itself is their words.
+ * With `lone`, as for an Interest's text, which is all the feature's, each
+ * counts: a newer Buzz's marker must not be taken for none. The name inside
+ * a sentence is always the owner's words, and so is the bare name alone on
+ * its line. */
 function markers(text: string, feature: Feature, lone = false) {
-  return [...text.matchAll(leftovers(feature))].filter((match) => {
-    const [whole, opening, slash, version] = match;
-    if (opening || whole.endsWith("-->")) return true;
-    if (!lone || (!slash && !version)) return false;
+  const alone = (match: RegExpExecArray) => {
     const start = text.lastIndexOf("\n", match.index - 1) + 1;
-    const end = text.indexOf("\n", match.index + whole.length);
+    const end = text.indexOf("\n", match.index + match[0].length);
     const line = text.slice(start, end === -1 ? undefined : end);
-    return line.trim() === whole.trim();
-  });
+    return line.trim() === match[0].trim();
+  };
+  const found = [...text.matchAll(leftovers(feature))];
+  const commented = ([whole, opening]: RegExpExecArray) =>
+    !!opening || whole.endsWith("-->");
+  const lines = found.filter(
+    (match) => !commented(match) && (match[2] || match[3]) && alone(match),
+  );
+  const openings = lines.filter(([, , slash, version]) => !slash && version);
+  const closings = lines.filter(([, , slash]) => slash);
+  const paired = (match: RegExpExecArray) =>
+    match[2]
+      ? openings.some(({ index }) => index < match.index)
+      : closings.some(({ index }) => index > match.index);
+  return found.filter(
+    (match) =>
+      commented(match) || (lines.includes(match) && (lone || paired(match))),
+  );
 }
 
 /** The Interest's `text` with each line that reads as what is left of a

@@ -278,6 +278,19 @@ it("turns memory off and on again with the owner's reference on a marker's line,
   }
 });
 
+it("refuses to turn memory on beside a section whose comments were taken off", async () => {
+  const save = vi.fn<Agents["save"]>(async () => {});
+  const agents = { save, types: () => [] };
+  const stripped = withFeature("Be brief.", memory, true)
+    .replace(/<!-- (buzz:bestie\/memory v\d+) -->/, "$1")
+    .replace("<!-- /buzz:bestie/memory -->", "/buzz:bestie/memory");
+  expect(featureState(stripped, memory)).toBe("edited");
+  await expect(
+    saveFeature(agents, ada({}, stripped), memory, true),
+  ).rejects.toThrow("restore it first");
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("reads a check-in as off unless its Interest and its timer are both there", () => {
   const timer = held({ "watch/bestie-notes": { type: "timer" } });
   const interest = held({ "interest/bestie-notes": { type: "interest" } });

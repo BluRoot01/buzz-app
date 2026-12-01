@@ -173,6 +173,18 @@ it("judges what is left of a marker on its line as the owner wrote it", () => {
   expect(featureState(`buzz:bestie/memory\n\n${alone}`, memory)).toBe("on");
   expect(featureState("buzz:bestie/memory\nrules", memory)).toBe("off");
   expect(featureState("buzz:bestie/memory v2\nrules", memory)).toBe("off");
+  // An opening and a closing alone on their lines, in that order, are a
+  // section whose comments were taken off; not in that order, they aren't.
+  const stripped =
+    "Be brief.\n\nbuzz:bestie/memory v2\nrules\n/buzz:bestie/memory";
+  expect(featureState(stripped, memory)).toBe("edited");
+  expect(restoredFeature(stripped, memory)).toBeUndefined();
+  expect(
+    featureState(
+      "Be brief.\n\n/buzz:bestie/memory\nrules\nbuzz:bestie/memory v2",
+      memory,
+    ),
+  ).toBe("off");
   // Restore leaves them on their own line.
   const edited = on
     .replace(CLOSE, "<!-- /buzz:bestie/memory--> Also French.")
