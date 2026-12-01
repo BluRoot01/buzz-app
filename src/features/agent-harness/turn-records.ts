@@ -53,6 +53,10 @@ const READABLE = new Set([
   "emoji",
 ]);
 
+/** Tags only the relay and clients use: proof of authorship, timing and
+ * client bookkeeping. A turn's event carries every other tag. */
+export const TRANSPORT_TAGS = new Set(["auth", "ms", "client-id"]);
+
 /** A message's tags for an agent to read. */
 export const readableTags = (tags: readonly (readonly string[])[]) =>
   tags.filter(([name]) => READABLE.has(name ?? ""));
@@ -116,7 +120,11 @@ export const eventBody = (
       .filter(([key]) => key !== "sig")
       .map(([key, value]) => [
         key,
-        key === "tags" ? readableTags(value as EventData["tags"]) : value,
+        key === "tags"
+          ? (value as EventData["tags"]).filter(
+              ([name]) => name !== "h" && !TRANSPORT_TAGS.has(name ?? ""),
+            )
+          : value,
       ]),
   ) as EventData;
   return `${quoted(withNames(shown, names))}\nRequest: ${quoted(request)}`;

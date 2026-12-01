@@ -48,6 +48,9 @@ it("shows a watch's event as escaped data that cannot close its section", () => 
       ["h", "chan"],
       ["auth", "a".repeat(64), "", "9".repeat(128)],
       ["ms", "294"],
+      ["client-id", "c1"],
+      ["d", "slot"],
+      ["audience", "agents"],
     ],
     sig: "f".repeat(128),
   } as EventData;
@@ -67,8 +70,10 @@ it("shows a watch's event as escaped data that cannot close its section", () => 
   expect(prompt).toContain(
     "The classifier did not run (no classifier is available), so the event passed without a check.",
   );
-  // The channel stays; the signature and transport tags don't.
-  expect(prompt).toContain('"tags":[["h","chan"]]');
+  // The channel and meaning tags stay; the signature and transport tags don't.
+  expect(prompt).toContain(
+    '"tags":[["h","chan"],["d","slot"],["audience","agents"]]',
+  );
   expect(prompt).not.toContain("f".repeat(128));
   expect(prompt).not.toContain("9".repeat(128));
   expect(prompt).not.toContain('"ms"');

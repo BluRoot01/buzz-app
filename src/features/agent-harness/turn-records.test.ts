@@ -57,3 +57,17 @@ it("leaves out tags naming the thread root in thread context only", () => {
   );
   expect(contentFields("hi", tags).tags).toEqual(tags);
 });
+
+it("keeps an event's meaning tags and drops its channel and transport tags", () => {
+  const tags = [
+    ["h", "chan"],
+    ["auth", "a".repeat(64)],
+    ["ms", "294"],
+    ["client-id", "c1"],
+    ["audience", "agents"],
+    ["d", "slot"],
+  ];
+  expect(eventBody({ ...event, tags }, "x").split("\n")[0]).toContain(
+    '"tags":[["audience","agents"],["d","slot"]]',
+  );
+});

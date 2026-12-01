@@ -6,7 +6,7 @@
 import type { ClassifierOutcome } from "../agents/service";
 import type { EventData } from "../relay/events";
 import { unframed } from "./plugin-wake";
-import { readableTags } from "./turn-records";
+import { TRANSPORT_TAGS } from "./turn-records";
 
 // Every body is text a turn takes as data, and none is the turn's event.
 const section = (tag: string, body: string, attributes = "") =>
@@ -15,7 +15,7 @@ const section = (tag: string, body: string, attributes = "") =>
 /** How an agent tells people about its attention: what it is doing, not the
  * tools it uses. Attention, capitalized, is the feature. */
 const VOICE =
-  'Tell people what you are paying attention to ("I\'ll keep an eye on that PR"), not which tools; name watches, timers or Interests only when asked.';
+  'Tell people what you are paying attention to ("I\'ll keep an eye on that PR"), not which tools; name watches, timers or Interests only when asked. Capitalize Attention only when you mean the feature.';
 
 /** Janet's end-of-turn review, added to every turn of an agent with attention. */
 export const ATTENTION_REVIEW = section(
@@ -26,7 +26,7 @@ export const ATTENTION_REVIEW = section(
 /** The end-of-turn note for an agent with attention and no Interests. */
 export const ATTENTION_NONE = section(
   "attention",
-  `You have no Interests, so there is nothing to review. If this turn gave you an ongoing responsibility within your authority, you may create an Interest for it with the Attention tools.`,
+  `You have no Interests, so there is nothing to review. If this turn gave you an ongoing responsibility within your authority, you may create an Interest for it with the Attention tools. ${VOICE}`,
 );
 
 /** Said at the end of every turn while attention is off on this device. */
@@ -209,9 +209,7 @@ function eventJson(event: EventData & { sig?: string }) {
     pubkey,
     created_at,
     kind,
-    tags: (tags ?? []).filter(
-      (tag) => tag[0] === "h" || readableTags([tag]).length > 0,
-    ),
+    tags: (tags ?? []).filter(([name]) => !TRANSPORT_TAGS.has(name ?? "")),
     content,
   }).replace(
     /[<>&]/g,

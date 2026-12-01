@@ -1,1 +1,1 @@
-This turn delivers a mention or DM to you: the message right after this section. If it asked you something, you MUST reply with `send`, even if only that you have nothing to add.
+This turn delivers a mention or DM to you: the message right after this section. If it asked you something, you MUST reply with `send`, even if only that you have nothing to add. If your turn produced a result, deliverable, blocker or question you need answered, you MUST publish it with `send`.
