@@ -481,6 +481,35 @@ it("keeps an owner's paragraph after a step they reworded, and drops only the re
   ]);
 });
 
+it("keeps both lines when two of the owner's lines start like the one step they replace", async () => {
+  const step7 = v2.split("\n").find((line) => line.startsWith("7. ")) ?? "";
+  const reworded = step7.replace("Send no message.", "Send one message.");
+  const item = "7. Archive yesterday's incomplete review before you start.";
+  const text = v2.replace(step7, `${reworded}\n\n${item}`);
+  const { parts } = adoptPlan(text, dream);
+  // Which one rewords step 7 isn't clear, so neither is dropped.
+  expect(parts).toEqual([
+    { kind: "difference", text: step7 },
+    { kind: "addition", text: reworded, above: false },
+    { kind: "addition", text: item, above: false },
+  ]);
+  const here = attentionHere(text);
+  await applyInterest(
+    here.agents,
+    here.agent(),
+    dream,
+    {
+      action: "adopt",
+      text: adopted(
+        dream,
+        parts.filter(({ kind }) => kind === "addition"),
+      ),
+    },
+    receiptsHere(),
+  );
+  expect(here.live()).toBe(`${v3}\n\n${reworded}\n\n${item}`);
+});
+
 it("takes out a damaged marker of Dreaming and keeps the owner's words beside it", () => {
   const damaged = `Before it <!--/buzz:bestie/dream.nightly--> after it.\n\n${v2}`;
   expect(interestState(damaged, dream)).toEqual({ state: "edited-markers" });
@@ -494,15 +523,43 @@ it("takes out a damaged marker of Dreaming and keeps the owner's words beside it
     state: "current",
     version: 3,
   });
+  // Words the marker kept apart stay apart.
+  for (const [line, kept] of [
+    ["Before <!--/buzz:bestie/dream.nightly-->after.", "Before after."],
+    [
+      "Keep this <!--/buzz:bestie/dream.nightly-->word boundary.",
+      "Keep this word boundary.",
+    ],
+    ["Tight<!-- /buzz:bestie/dream.nightly -->text.", "Tight text."],
+    ["<!--/buzz:bestie/dream.nightly--> Leading.", "Leading."],
+  ] as const)
+    expect(adoptPlan(`${line}\n\n${v2}`, dream).parts).toEqual([
+      { kind: "addition", text: kept, above: true },
+    ]);
 });
 
 it("leaves a newer Buzz's text untouched even with a stray marker beside it", async () => {
   const newer = `${marked(4, "Steps from a newer Buzz.")}\n\nOld note: <!--buzz:bestie/dream.nightly`;
   expect(interestState(newer, dream)).toEqual({ state: "ahead", version: 4 });
-  // A damaged opening of a newer version counts too.
+  // A damaged opening of a newer version counts too, whatever is left of
+  // its comment.
   expect(
     interestState(`<!--buzz:bestie/dream.nightly v5\n${v2}`, dream),
   ).toEqual({ state: "ahead", version: 5 });
+  const open = `buzz:bestie/dream.nightly v4 -->\nSteps from a newer Buzz.\n<!-- /buzz:bestie/dream.nightly -->`;
+  expect(interestState(open, dream)).toEqual({ state: "ahead", version: 4 });
+  const opened = attentionHere(open);
+  await expect(
+    applyInterest(
+      opened.agents,
+      opened.agent(),
+      dream,
+      { action: "adopt", text: adopted(dream, []) },
+      receiptsHere(),
+    ),
+  ).rejects.toThrow("set by a newer Buzz");
+  expect(opened.live()).toBe(open);
+  expect(opened.save).not.toHaveBeenCalled();
   const here = attentionHere(newer);
   const receipts = receiptsHere();
   await expect(

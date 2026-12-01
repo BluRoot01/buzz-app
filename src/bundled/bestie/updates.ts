@@ -251,15 +251,29 @@ export function adoptPlan(text: string, feature: Feature) {
       return;
     }
     const next = changes[index + 1]?.added ? changes[index + 1] : undefined;
-    const heads = new Set(change.value.split("\n").map(head));
-    heads.delete(undefined);
+    const added = next?.value.split("\n") ?? [];
+    const count = (lines: string[]) => {
+      const counts = new Map<string, number>();
+      for (const line of lines) {
+        const key = line.trim() ? head(line) : undefined;
+        if (key !== undefined) counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      return counts;
+    };
+    const removed = count(change.value.split("\n"));
+    const replacing = count(added);
     // Lines that reword a step change the version; they aren't kept beside
-    // its text. The rest, kept in order, split where a rewording was.
+    // its text. A head on more lines than it replaces doesn't say which
+    // one is the rewording, so each of them is kept. The rest, kept in
+    // order, split where a rewording was.
     const yours: string[] = [];
     let rest = "";
-    for (const line of next?.value.split("\n") ?? []) {
+    for (const line of added) {
       const key = line.trim() ? head(line) : undefined;
-      if (key !== undefined && heads.has(key)) {
+      if (
+        key !== undefined &&
+        (replacing.get(key) ?? 0) <= (removed.get(key) ?? 0)
+      ) {
         yours.push(line);
         rest += "\n\n";
       } else rest += `${line}\n`;

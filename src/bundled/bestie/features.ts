@@ -220,33 +220,48 @@ const sections = (feature: Feature) => {
 };
 /** What is left of a marker once its whole sections are taken out: the
  * feature's name, with what is left around it of a marker's comment and
- * version. Groups: the comment's opening, and the slash of a closing. */
+ * version. Groups: the comment's opening, the slash of a closing, and the
+ * version. */
 const leftovers = (feature: Feature) =>
   new RegExp(
-    `(<!--[ \\t]*)?(/)?[ \\t]*${nameOf(feature)}(?![\\w.]|-\\w)(?:[ \\t]*v\\d+)?(?:[ \\t]*-->)?`,
+    `(<!--[ \\t]*)?(/)?[ \\t]*${nameOf(feature)}(?![\\w.]|-\\w)(?:[ \\t]*v(\\d+))?(?:[ \\t]*-->)?`,
     "g",
+  );
+
+/** Takes each match of `pattern` out of `text` with the spaces around it,
+ * leaving one space where it was between two words, so they stay apart. */
+const cut = (text: string, pattern: RegExp) =>
+  text.replace(
+    new RegExp(`[ \\t]*(?:${pattern.source})[ \\t]*`, "g"),
+    (match: string, ...rest: unknown[]) => {
+      const at = rest.at(-2) as number;
+      const before = text[at - 1];
+      const after = text[at + match.length];
+      return before && after && !/\s/.test(before) && !/\s/.test(after)
+        ? " "
+        : "";
+    },
   );
 
 /** `text` with every marker of the feature taken out, whole or damaged,
  * and the marker comments of other Bestie features: only the markers, so
  * the owner's words on the same line stay. A line left empty is blank. */
 export function withoutMarkers(text: string, feature: Feature) {
-  return text
-    .replace(new RegExp(`[ \\t]*${leftovers(feature).source}`, "g"), "")
-    .replace(
-      /[ \t]*<!--[ \t]*\/?[ \t]*buzz:bestie\/[^\s>]*(?:[ \t]*v\d+)?[ \t]*-->/g,
-      "",
-    );
+  return cut(
+    cut(text, leftovers(feature)),
+    /<!--[ \t]*\/?[ \t]*buzz:bestie\/[^\s>]*(?:[ \t]*v\d+)?[ \t]*-->/,
+  );
 }
 
-/** The highest version on an opening marker of the feature in `text`, even
- * a damaged one, or 0 for none. */
+/** The highest version on a marker of the feature in `text`, whole or
+ * damaged, as the damaged-marker check finds them; 0 for none. */
 function newestMarker(text: string, feature: Feature) {
-  const openings = new RegExp(
-    `<!--[ \\t]*${nameOf(feature)}(?![\\w.]|-\\w)[ \\t]*v(\\d+)`,
-    "g",
+  return Math.max(
+    0,
+    ...[...text.matchAll(leftovers(feature))].map(([, , , v]) =>
+      Number(v ?? 0),
+    ),
   );
-  return Math.max(0, ...[...text.matchAll(openings)].map(([, v]) => Number(v)));
 }
 
 /** Whether `instructions` hold the feature's section: `on` for one or more
