@@ -29,6 +29,7 @@ export function SidebarActiveDialog({
   const [draft, setDraft] = useState(String(seconds / 86400));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [saveError, setSaveError] = useState("");
   const days = Number(draft);
   const valid = Number.isInteger(days) && days >= 1 && days <= MAX_DAYS;
   const submit = async () => {
@@ -38,12 +39,12 @@ export function SidebarActiveDialog({
       return;
     }
     setPending(true);
-    setError("");
+    setSaveError("");
     try {
       await apply(days * 86400);
       close();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setPending(false);
     }
@@ -56,7 +57,7 @@ export function SidebarActiveDialog({
       footerGap="compact"
       onOpenChange={(open) => !open && close()}
       preventClose={pending}
-      error={error}
+      error={saveError}
       finalFocus={finalFocus}
       actions={
         <>
@@ -96,6 +97,7 @@ export function SidebarActiveDialog({
             onValueChange={(next) => {
               setDraft(next);
               setError("");
+              setSaveError("");
             }}
           />
         </Field>
