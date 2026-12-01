@@ -4255,10 +4255,14 @@ export function createChannelStore(
       setList({ ...list, channels: discovery.channels() }, true);
     },
     abandon(channelId: string) {
-      if (!discovery?.abandon(channelId)) return;
-      const state = windows.get(channelId);
-      if (state && !authorized(channelId)) evict(state);
-      setList({ ...list, channels: discovery.channels() }, true);
+      if (!transport || !discovery?.abandon(channelId)) return;
+      const commit = () => {
+        const state = windows.get(channelId);
+        if (state && !authorized(channelId)) evict(state);
+        setList({ ...list, channels: discovery.channels() }, true);
+      };
+      if (authorized(channelId)) commit();
+      else transport.revokeAccess(commit, [channelId]);
     },
     resolve,
     searchPublic,

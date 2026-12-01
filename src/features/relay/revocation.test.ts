@@ -244,6 +244,29 @@ it("a complete roster omitting a generic-only channel purges it; partial live di
   expect(view.snapshot().events).toEqual([]);
 });
 
+it("purges observed rows before publishing that a pending chat is gone", async () => {
+  const h = setup();
+  await readRoster(h);
+  const id = "aabbccdd-0000-4000-8000-000000000000";
+  h.session.channels.start?.({ id, name: "Starting", members: [], labels: [] });
+  const row = message(alice, id, "Pending chat", 11);
+  const view = h.session.observe(filters);
+  h.emit([row]);
+  expect(view.snapshot().events.map((event) => event.id)).toEqual([row.id]);
+
+  let observedOnRemoval: readonly string[] | undefined;
+  h.session.channels.subscribeList(() => {
+    if (
+      !h.session.channels.list().channels.some((channel) => channel.id === id)
+    )
+      observedOnRemoval = view.snapshot().events.map((event) => event.id);
+  });
+  h.session.channels.abandon?.(id);
+  expect(view.snapshot().events).toEqual([]);
+  expect(observedOnRemoval).toEqual([]);
+  expect(h.session.observe(filters).snapshot().events).toEqual([]);
+});
+
 it("processes access loss before reconciling other events in the same live batch", () => {
   const h = setup();
   h.emit([roster(relay, "a", [viewer.pubkey], 10)]);
