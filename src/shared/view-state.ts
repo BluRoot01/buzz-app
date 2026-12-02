@@ -4,6 +4,8 @@ import { traceDraft } from "./draft-diagnostics";
 import {
   createDraftStorage,
   isStoredDraft,
+  NEW_MESSAGE_DRAFT,
+  newMessageDraftRecipients,
   type DraftRecord,
   type RetirementHistory,
 } from "./draft-storage";
@@ -24,6 +26,21 @@ export function draftCoordinates(key: string) {
       }
     : undefined;
 }
+export { NEW_MESSAGE_DRAFT, newMessageDraftRecipients };
+/** Whom the New message page's shown draft is for, which names where it is
+ * kept: its To, or while To is emptied to replace someone, the recipients
+ * it last had. */
+export const NEW_MESSAGE_DRAFT_FOR = "direct-message:draft-for";
+/** Where a new direct message's draft is kept: under its recipients, since
+ * it has no channel until its first send. */
+export const newMessageDraftKeyFor = (
+  pubkeys: readonly [string, ...string[]],
+) => `direct-message:draft:${[...new Set(pubkeys)].sort().join(".")}`;
+/** Drafts that Drafts & sent lists: a conversation's, or a new message's. */
+export const listedDraftKey = (key: string) =>
+  key === NEW_MESSAGE_DRAFT ||
+  !!draftCoordinates(key) ||
+  !!newMessageDraftRecipients(key);
 // `key` names the one key that changed; undefined means any key may have.
 const changed = (
   scope: string,
@@ -80,6 +97,32 @@ export function writeDraftView(
     traceDraft(scope, key, "write-failed");
     return false;
   }
+}
+
+export function moveDraftViews(
+  scope: string,
+  from: string,
+  to: string,
+  empty: unknown,
+) {
+  if (
+    from === to ||
+    !draftStorage ||
+    !isStoredDraft(from) ||
+    !isStoredDraft(to)
+  )
+    return;
+  return draftStorage.move(
+    scope,
+    from,
+    to,
+    viewScopePurgeToken(scope),
+    JSON.stringify(empty),
+    (record) =>
+      record.revision === null
+        ? record
+        : { ...rememberRetirement(record, record.revision), revision: null },
+  );
 }
 
 type DraftSaveResult = "saved" | "changed" | "failed";
@@ -397,7 +440,7 @@ export function listDraftViews(
     const entries =
       draftStorage?.entries(scope) ?? legacyDraftEntries(scope, prefix);
     for (const { key, revision } of entries) {
-      if (!draftCoordinates(key)) continue;
+      if (!listedDraftKey(key)) continue;
       const draft = parseDraftView(revision);
       if (draft === "oversized") {
         unavailable++;
@@ -450,7 +493,7 @@ function* legacyDraftEntries(scope: string, prefix: string) {
       pair.length === 2 &&
       pair[0] === scope &&
       typeof pair[1] === "string" &&
-      draftCoordinates(pair[1])
+      listedDraftKey(pair[1])
     )
       yield { key: pair[1], revision: localStorage.getItem(storageKey) };
   }

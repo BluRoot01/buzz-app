@@ -1,6 +1,11 @@
 import { defineIcon } from "./createDecorativeIcon";
 import TablerMenuIcon from "@tabler/icons-react/dist/esm/icons/IconMenu2.mjs";
 export const MenuIcon = defineIcon("tabler", TablerMenuIcon);
+import TablerGripHorizontalIcon from "@tabler/icons-react/dist/esm/icons/IconGripHorizontal.mjs";
+export const GripHorizontalIcon = defineIcon(
+  "tabler",
+  TablerGripHorizontalIcon,
+);
 export type { DefinedIcon } from "./createDecorativeIcon";
 import { BestieMarkArtwork } from "./BestieMark";
 import { BlockLogoArtwork } from "./BlockLogo";
@@ -92,6 +97,8 @@ import TablerBookIcon from "@tabler/icons-react/dist/esm/icons/IconBook.mjs";
 export const BookIcon = defineIcon("tabler", TablerBookIcon);
 import TablerSparklesIcon from "@tabler/icons-react/dist/esm/icons/IconSparkles.mjs";
 export const SparklesIcon = defineIcon("tabler", TablerSparklesIcon);
+import TablerArrowsSplit2Icon from "@tabler/icons-react/dist/esm/icons/IconArrowsSplit2.mjs";
+export const ArrowsSplitIcon = defineIcon("tabler", TablerArrowsSplit2Icon);
 import TablerSettingsAiIcon from "@tabler/icons-react/dist/esm/icons/IconSettingsAi.mjs";
 export const SettingsAiIcon = defineIcon("tabler", TablerSettingsAiIcon);
 import TablerStarFilledIcon from "@tabler/icons-react/dist/esm/icons/IconStarFilled.mjs";

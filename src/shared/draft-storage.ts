@@ -12,12 +12,21 @@ const purgePrefix = "buzz-view-purge.v1:";
 
 // The empty key holds the scope's purge token.
 const purgeKey = "";
+const newMessageDraftKey =
+  /^direct-message:draft:([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,7})$/;
+
+export const NEW_MESSAGE_DRAFT = "direct-message:new-draft";
+
+export function newMessageDraftRecipients(key: string) {
+  return newMessageDraftKey.exec(key)?.[1]?.split(".");
+}
 
 export function isStoredDraft(key: string) {
   if (key.endsWith(":files")) key = key.slice(0, -":files".length);
   return (
     /^draft:[^:]+(?::thread:[^:]+(?::subthread:[^:]+)?)?$/.test(key) ||
-    key === "direct-message:new-draft" ||
+    key === NEW_MESSAGE_DRAFT ||
+    newMessageDraftKey.test(key) ||
     /^solo(?::.*)?:new-draft$/.test(key)
   );
 }
@@ -206,6 +215,57 @@ export function createDraftStorage(
     purgeToken: (scope: string) =>
       scopes.get(scope)?.get(purgeKey)?.revision ?? null,
     refresh,
+    async move(
+      scope: string,
+      from: string,
+      to: string,
+      purge: string | null | undefined,
+      empty: string,
+      retire: (record: DraftRecord) => DraftRecord,
+    ) {
+      const keys = [from, `${from}:files`, to, `${to}:files`];
+      const expected = keys.map(
+        (key) => scopes.get(scope)?.get(key)?.revision ?? null,
+      );
+      const moved = await transaction<DraftRecord[] | undefined>(
+        "readwrite",
+        (drafts, done) => {
+          const reads = keys.map((key) => drafts.get([scope, key]));
+          const token = drafts.get([scope, purgeKey]);
+          token.onsuccess = () => {
+            const records: DraftRecord[] = reads.map(
+              (read, index) =>
+                read.result ?? { scope, key: keys[index], revision: null },
+            );
+            if (
+              purge !== (token.result?.revision ?? null) ||
+              records.some(
+                (record, index) => record.revision !== expected[index],
+              )
+            )
+              return done(undefined);
+            const [source, sourceFiles, target, targetFiles] = records;
+            if (!source || !sourceFiles || !target || !targetFiles)
+              return done(undefined);
+            const updates = [
+              retire(source),
+              retire(sourceFiles),
+              { ...target, revision: source.revision ?? empty },
+              { ...targetFiles, revision: sourceFiles.revision },
+            ];
+            for (const record of updates) drafts.put(record);
+            done(updates);
+          };
+        },
+      );
+      if (!moved) return false;
+      for (const record of moved) apply(record);
+      for (const key of keys) {
+        notify(scope, key);
+        channel?.postMessage([scope, key]);
+      }
+      return true;
+    },
     async update<T>(
       scope: string,
       key: string,

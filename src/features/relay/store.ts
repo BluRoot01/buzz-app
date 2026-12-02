@@ -1,5 +1,10 @@
 import { retryRead } from "./read-retry";
-import { channelRowKind, rowProfileIds, messagePreview } from "./membership";
+import {
+  channelRowKind,
+  rowProfileIds,
+  messagePreview,
+  viewerMember,
+} from "./membership";
 import type { Outbox } from "./outbox";
 import { MessageProjection } from "./message-projection";
 import { createRelayProfiler, type RelayProfiler } from "./profiling";
@@ -49,11 +54,7 @@ import {
   type WindowCursor,
 } from "./window";
 import { ByteLru, byteSize, listByteSize, PROFILE_CACHE_BASE } from "./budget";
-import {
-  MAX_BYTES as MIRROR_BYTES,
-  type HeadPersistence,
-  type SavedHead,
-} from "./persistence";
+import type { HeadPersistence, SavedHead } from "./persistence";
 import { createMediaPreparation, saveData } from "./media";
 import { relayDebug } from "./debug";
 import { clientMetrics } from "../developer/client-metrics";
@@ -551,6 +552,8 @@ export function createChannelStore(
         old.metadataCached === metadataCached &&
         old.visibility === channel.visibility &&
         old.joinRole === channel.joinRole &&
+        old.viewerMembership?.pubkey === channel.viewerMembership?.pubkey &&
+        old.viewerMembership?.joined === channel.viewerMembership?.joined &&
         old.viewerRole === channel.viewerRole &&
         old.preview === preview &&
         old.hidden === channel.hidden &&
@@ -834,11 +837,15 @@ export function createChannelStore(
   async function fetchProfiles(
     rows: readonly ChannelMessage[],
     warmChannelId?: string,
+    liveDelivered = false,
   ) {
     try {
       const ids = rows.flatMap(rowProfileIds);
       relayDebug("profiles warm", ids.length, "ids");
-      await directory.queries.ensure(ids, "background", { withStatuses: true });
+      await directory.queries.ensure(ids, "background", {
+        withStatuses: true,
+        live: liveDelivered,
+      });
       if (!disposed && intent) prepareMedia(intent);
       // Profiles are the prerequisite for resolving a channel's avatar URLs.
       if (!disposed && warmChannelId) prepareWarmMedia(warmChannelId);
@@ -2062,26 +2069,17 @@ export function createChannelStore(
       ].slice(-PROFILE_CACHE_BASE);
     }
     const events = [...directory.recent(PROFILE_CACHE_BASE), ...savedVerified];
-    // Statuses take only the room names leave, newest first and never cut,
-    // so large tags cannot push the mirror past what the host writes.
-    let room = MIRROR_BYTES - listByteSize(events);
-    const statuses = [...(transport?.statuses?.saved() ?? [])].reverse();
-    const kept = statuses.filter((event) => {
-      // Its bytes plus the comma before it.
-      const size = listByteSize([event]) - 1;
-      if (size > room) return false;
-      room -= size;
-      return true;
-    });
-    events.push(...kept.reverse());
+    // Statuses are optional: they take the room the store leaves, least
+    // recently changed giving way first.
+    const statuses = transport?.statuses?.saved() ?? [];
     // Sorted, so reads that only reorder the LRU never rewrite the mirror.
-    const signature = events
+    const signature = [...events, ...statuses]
       .map((event) => event.id)
       .sort()
       .join(":");
     if (signature === mirrored) return;
     mirrored = signature;
-    void persistence.writeProfiles(events).catch(() => {
+    void persistence.writeProfiles(events, statuses).catch(() => {
       mirrored = undefined;
     });
   }
@@ -4064,7 +4062,7 @@ export function createChannelStore(
   function describeReference(id: string): ChannelReference {
     const channel = discovery?.get(id);
     if (channel) {
-      const joined = !!discovery && channel.members?.includes(discovery.viewer);
+      const joined = !!discovery && viewerMember(channel, discovery.viewer);
       return {
         state: "found",
         name: channel.name,
@@ -4702,7 +4700,7 @@ export function createChannelStore(
     }
   });
   /** Verified traffic shares the same fold as reads and local intent. Window bounds remain read-owned. */
-  function accept(events: readonly RelayEvent[]) {
+  function accept(events: readonly RelayEvent[], liveDelivered = false) {
     if (disposed || !transport) return;
     const generation = epoch;
     const changedChannels = new Set(
@@ -4804,7 +4802,12 @@ export function createChannelStore(
           : {},
       );
       if (disposed || generation !== epoch) return;
-      void fetchProfiles(state.snapshot.rows.slice(-12));
+      // Live events reach everyone at once. Spread the resulting profile reads.
+      void fetchProfiles(
+        state.snapshot.rows.slice(-12),
+        undefined,
+        liveDelivered,
+      );
     }
     for (const channelId of changedChannels) {
       const tail = tails.peek(channelId);

@@ -87,7 +87,7 @@ import type {
   LiveListener,
 } from "./incoming";
 import { objectBody } from "./body";
-import { agentAudience } from "./audience";
+import { agentAudience, detailsBrief, messageAudience } from "./audience";
 import type {
   ChannelList,
   ChannelReadOptions,
@@ -121,7 +121,12 @@ import {
 import { PRODUCT_FEEDBACK_KIND } from "./product-feedback";
 import { attemptEnded } from "./withdraw";
 import type { ReadTransport } from "./transport";
-import type { LiveGlobal, LiveSnapshot, LiveSubscription } from "./live";
+import type {
+  LiveGlobal,
+  LiveProvenance,
+  LiveSnapshot,
+  LiveSubscription,
+} from "./live";
 import {
   hasTag,
   type ReadFilter,
@@ -138,6 +143,7 @@ import {
   type OutgoingEvent,
 } from "./outbox";
 import { relayPartition, transportPartition } from "./partition";
+import { communityGifs } from "./gifs";
 import { createThreadFollowSync } from "./follow-manager";
 import {
   browserThreadFollows,
@@ -534,6 +540,22 @@ export function createRelaySession(
   ) {
     return isProfileRead(filters) && cleared === cacheClearEpoch;
   }
+  // Signed archive snapshots and role consent are relay-wide. Channel changes
+  // and live-socket outages cannot retire their independent HTTP/IPC reads.
+  const isArchiveFilter = (filter: ReadFilter) =>
+    !!transport?.archiveAuthority &&
+    filter.kinds?.length === 1 &&
+    (filter.kinds[0] === 13535 || filter.kinds[0] === 13534) &&
+    filter.authors?.length === 1 &&
+    filter.authors[0] === transport.archiveAuthority &&
+    Object.keys(filter).every((key) =>
+      ["kinds", "authors", "limit"].includes(key),
+    );
+  const isArchiveRead = (filters: readonly ReadFilter[]) =>
+    filters.some(isArchiveFilter) &&
+    filters.every(
+      (filter) => isArchiveFilter(filter) || isProfileFilter(filter),
+    );
   function revokeAccess(commit: () => void, ids?: readonly string[]) {
     revoking++;
     try {
@@ -554,7 +576,8 @@ export function createRelaySession(
           (filter) =>
             !isOwnerInventoryFilter(filter, transport?.viewer) &&
             !isOwnReadStateFilter(filter, transport?.viewer) &&
-            !isProfileFilter(filter),
+            !isProfileFilter(filter) &&
+            !isArchiveFilter(filter),
         );
       requests.invalidate(retired);
       retireBackoffs(retired);
@@ -578,7 +601,6 @@ export function createRelaySession(
       presence.clear();
       channelActivity.retain(canReadRemote);
       activityRosterKey = undefined;
-      archives.clear();
       workflows.clear();
       for (const purge of views.values()) purge();
       // The relay reapplies access to a new sync; nothing held survives.
@@ -949,9 +971,10 @@ export function createRelaySession(
       raw: readonly RelayEvent[],
     ) => void,
     signal?: AbortSignal,
-    incomingPhase?: "replay" | "live",
+    provenance?: LiveProvenance,
   ): readonly RelayEvent[] {
     if (closed) return [];
+    const incomingPhase = provenance?.channelId ? provenance.phase : undefined;
     // Authority precedes every projection, even in a batch containing both a
     // membership removal and message content. Store reads apply discovery at
     // their own completeness boundary instead.
@@ -1018,7 +1041,8 @@ export function createRelaySession(
         if (epoch !== accessEpoch) return;
         statuses.accept(visible);
         if (epoch !== accessEpoch) return;
-        if (channelTraffic) channels.accept(visible);
+        if (channelTraffic)
+          channels.accept(visible, provenance?.phase === "live");
         for (const listener of observations) {
           if (closed || epoch !== accessEpoch) return;
           listener(visible);
@@ -1303,6 +1327,7 @@ export function createRelaySession(
   let activityChannelList: ChannelList = Object.freeze({
     ...sourceChannelList,
     activityStatus: channelActivity.status(),
+    ...(channelActivity.transient() && { activityTransient: true as const }),
   });
   let channelActivityRevision = channelActivity.revision();
   const projectedChannels = new WeakMap<ChannelSummary, ChannelSummary>();
@@ -1351,6 +1376,9 @@ export function createRelaySession(
       activityChannelList = Object.freeze({
         ...snapshot,
         activityStatus: channelActivity.status(),
+        ...(channelActivity.transient() && {
+          activityTransient: true as const,
+        }),
         channels: projected.every(
           (channel, index) => channel === snapshot.channels[index],
         )
@@ -2523,7 +2551,7 @@ export function createRelaySession(
             }
             if (setup.starred && !sidebarPreferences.queries.starWritable)
               throw new Error(
-                "Starred placement is unavailable; refresh your sidebar before creating the channel",
+                "Favorites placement is unavailable; refresh your sidebar before creating the channel",
               );
             if (setup.groupId) {
               const state = sidebarPreferences.queries.snapshot();
@@ -2540,7 +2568,7 @@ export function createRelaySession(
             await settledPreferences();
             if (!sidebarPreferences.queries.starWritable)
               throw new Error(
-                "Starred placement is unavailable; keep the partial channel and star it separately",
+                "Favorites placement is unavailable; keep the partial channel and add it to Favorites separately",
               );
             if (
               sidebarPreferences.queries.snapshot().data?.starred.includes(id)
@@ -2743,6 +2771,19 @@ export function createRelaySession(
     ? createRecovery([
         liveRecovery,
         recoverable(
+          archives.queries.subscribe,
+          () => loadState(archives.queries.snapshot()),
+          () => {
+            const state = archives.queries.snapshot();
+            if (
+              state.status !== "idle" &&
+              state.status !== "unavailable" &&
+              Date.now() >= (state.retryAt ?? 0)
+            )
+              void archives.retry(liveSnapshot.status === "connected");
+          },
+        ),
+        recoverable(
           channelKit.capability.subscribe,
           () => loadState(channelKit.capability.snapshot()),
           () => void channelKit.capability.refresh(),
@@ -2753,6 +2794,19 @@ export function createRelaySession(
           sidebarPreferences.queries.subscribe,
           () => loadState(sidebarPreferences.queries.snapshot()),
           () => void sidebarPreferences.queries.refresh(),
+        ),
+        // Recent sorting's activity read.
+        recoverable(
+          channelActivity.subscribe,
+          () =>
+            loadState({
+              status: channelActivity.status(),
+              transient: channelActivity.transient() || undefined,
+            }),
+          () => {
+            activityRosterKey = undefined;
+            refreshChannelActivity();
+          },
         ),
         // Threads a person reads; see createThreadView's `recover`.
         recoverable(
@@ -2819,6 +2873,7 @@ export function createRelaySession(
     authorizeAgentLog: transport?.authorizeAgentLog,
     authorizeGit: transport?.authorizeGit,
     scope: readScope,
+    gifs: transport ? communityGifs(readScope) : undefined,
     ownerMentions:
       writes &&
       ownerMentionStore?.bind(
@@ -3005,6 +3060,7 @@ export function createRelaySession(
       searchProfiles,
       () => profiles.queries.verifiedAuthority?.(),
       profiles.queries,
+      identityNames,
     ),
     unread: unread.capability,
     sidebarPreferences: sidebarPreferences.queries,
@@ -3188,6 +3244,8 @@ export function createRelaySession(
       messageId: string,
       options?: {
         exact?: boolean;
+        /** See createThreadView's `openedRoot`. */
+        openedRoot?: string | undefined;
         priority?: Priority;
         subthread?: boolean;
         /** A person reads this view: see createThreadView's `recover`. */
@@ -3249,6 +3307,7 @@ export function createRelaySession(
         targetReader,
         admitTarget: (events) => accept(events, false),
         exact: options?.exact ?? false,
+        openedRoot: options?.openedRoot,
         subthread: options?.subthread ?? false,
         priority: options?.priority,
         admit: options?.exact ? (events) => accept(events, false) : undefined,
@@ -3512,8 +3571,12 @@ export function createRelaySession(
     },
     /** An owned retained event view, not a replacement query snapshot. Limits bound
      * requests, not retained results. Ranked search/feed filters require read().
-     * Subscribe, refresh and dispose with the plugin's scope. */
-    observe(input: readonly ReadFilter[]) {
+     * Subscribe, refresh and dispose with the plugin's scope. A `passive` view
+     * only holds what the session receives anyway: connecting doesn't read it. */
+    observe(
+      input: readonly ReadFilter[],
+      options?: Readonly<{ passive?: boolean }>,
+    ) {
       if (
         input.some(
           (filter) =>
@@ -3618,7 +3681,7 @@ export function createRelaySession(
         },
         dispose,
       };
-      refreshers.add(view.refresh);
+      if (!options?.passive) refreshers.add(view.refresh);
       return view;
     },
   });
@@ -4122,13 +4185,7 @@ export function createRelaySession(
             if (name === "h" && id) channels.granted(id);
       const epoch = accessEpoch;
       const generation = liveGeneration;
-      const visible = accept(
-        events,
-        true,
-        undefined,
-        undefined,
-        provenance?.channelId ? provenance.phase : undefined,
-      );
+      const visible = accept(events, true, undefined, undefined, provenance);
       // Completion subscribers can synchronously clear, revoke or retire this
       // live delivery. Do not admit its remaining pulses into the new lifetime.
       if (
@@ -4207,7 +4264,11 @@ export function createRelaySession(
               createdAt: event.created_at,
               authorId: event.pubkey,
               workflowOwnerId: workflowOwner(event, transport.archiveAuthority),
-              previewContent: content.slice(0, 4096),
+              // A notification shows no more of details than the chat does.
+              previewContent: (messageAudience(event) === "details"
+                ? detailsBrief(content)
+                : content
+              ).slice(0, 4096),
               ...(agentAudience(event) ? { audience: "agents" as const } : {}),
             }),
           ];
@@ -4229,6 +4290,14 @@ export function createRelaySession(
         typing.clear();
         memories.clear();
       }
+      // Resume once per reconnect. A first connection can reuse a startup
+      // read already in flight or ready; only its failure needs restarting.
+      if (
+        snapshot.status === "connected" &&
+        liveSnapshot.status !== "connected" &&
+        (liveGeneration > 0 || archives.queries.snapshot().status === "error")
+      )
+        archives.stale();
       if (
         snapshot.status !== "connected" &&
         liveSnapshot.status === "connected"
@@ -4242,10 +4311,9 @@ export function createRelaySession(
         catchups.clear();
         catchupQueue.clear();
         dropHintConfirmations();
-        requests.invalidate();
+        requests.invalidate((filters) => !isArchiveRead(filters));
         repositories.clearHomes();
         agentLibrary.clear();
-        archives.stale();
         workflows.interrupt();
         streamDropped = true;
         channels.staleHeads();

@@ -66,10 +66,14 @@ storageTest(
     await page.goto(url);
     const initial = JSON.stringify({ text: "Legacy draft", recipients: [] });
     await page.evaluate((initial) => {
-      localStorage.setItem(
-        'buzz-view.v1:["example:viewer","draft:room"]',
-        initial,
-      );
+      for (const key of [
+        "draft:room",
+        `direct-message:draft:${"a".repeat(64)}`,
+      ])
+        localStorage.setItem(
+          `buzz-view.v1:${JSON.stringify(["example:viewer", key])}`,
+          initial,
+        );
     }, initial);
     await peer.goto(url);
     const read = (target) =>
@@ -84,6 +88,64 @@ storageTest(
       initial,
       initial,
     ]);
+    const recipientDraft = await page.evaluate(async () => {
+      const { listDraftViews } = await import("/src/shared/view-state.ts");
+      const key = `direct-message:draft:${"a".repeat(64)}`;
+      const stored = localStorage.getItem(
+        `buzz-view.v1:${JSON.stringify(["example:viewer", key])}`,
+      );
+      return {
+        stored,
+        listed: listDraftViews("example:viewer", () => true).entries.find(
+          (draft) => draft.key === key,
+        )?.value,
+      };
+    });
+    expect(recipientDraft).toEqual({
+      stored: null,
+      listed: JSON.parse(initial),
+    });
+
+    const moved = await page.evaluate(async () => {
+      const {
+        moveDraftViews,
+        saveDraftRevision,
+        viewRevision,
+        viewScopePurgeToken,
+      } = await import("/src/shared/view-state.ts");
+      const scope = "example:viewer";
+      const from = `direct-message:draft:${"a".repeat(64)}`;
+      const to = `direct-message:draft:${"b".repeat(64)}`;
+      const occupied = `direct-message:draft:${"c".repeat(64)}`;
+      const files = JSON.stringify([{ name: "checklist.txt" }]);
+      const purge = viewScopePurgeToken(scope);
+      const empty = { text: "", recipients: [] };
+      await saveDraftRevision(scope, `${from}:files`, null, files, purge);
+      // The destination receives an edit after the move captures the locally
+      // observed revisions. The transaction must leave that edit and the source.
+      const edit = saveDraftRevision(scope, occupied, null, '"Kept"', purge);
+      const conflict = moveDraftViews(scope, from, occupied, empty);
+      await edit;
+      const kept = await conflict;
+      return {
+        kept,
+        occupied: viewRevision(scope, occupied),
+        success: await moveDraftViews(scope, from, to, empty),
+        from: viewRevision(scope, from),
+        fromFiles: viewRevision(scope, `${from}:files`),
+        to: viewRevision(scope, to),
+        toFiles: viewRevision(scope, `${to}:files`),
+      };
+    });
+    expect(moved).toEqual({
+      kept: false,
+      occupied: '"Kept"',
+      success: true,
+      from: null,
+      fromFiles: null,
+      to: initial,
+      toFiles: JSON.stringify([{ name: "checklist.txt" }]),
+    });
 
     const write = (target, expected, text) =>
       target.evaluate(

@@ -20,6 +20,7 @@ import { policyRelay } from "./policy-relay.mjs";
 import { buildApp } from "./build.mjs";
 import { fixtureBody } from "./fixture-body.mjs";
 import { watchPageErrors } from "./page-errors.mjs";
+import { seedThreadPlacement } from "./thread-placement.mjs";
 import { validTypingTemplate } from "../../src/features/relay/typing-protocol.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -46,6 +47,11 @@ export const test = base.extend({
   liveDraw: [0, { option: true }],
   actionProfile: [false, { option: true }],
   agentMessageDeletion: [false, { option: true }],
+  // Open threads in: "side", "main" or "inline" (the app default). Journeys
+  // open tabs unless they opt into inline.
+  threadPlacement: ["side", { option: true }],
+  // Whether the first inline thread introduces itself; journeys skip it.
+  threadIntro: [false, { option: true }],
   profilePicture: ["", { option: true }],
   // The viewer profile's `tz`. The empty opt-out keeps launch from sharing the
   // browser's zone into it; null leaves the key out so launch shares one.
@@ -62,6 +68,8 @@ export const test = base.extend({
   openSearch: [false, { option: true }],
   searchAuthor: [false, { option: true }],
   soloChannels: [[], { option: true }],
+  // Ordinary channels whose composer sends, as Solo chats' do.
+  sendChannels: [[], { option: true }],
   sessionMembers: [{}, { option: true }],
   channelWriteKinds: [null, { option: true }],
   sidebarUnread: [false, { option: true }],
@@ -129,6 +137,7 @@ export const test = base.extend({
   // An FI build with no native host: the Builderlab plugin applies, signed out.
   federatedIdentity: [false, { option: true, scope: "worker" }],
   pluginFixtures: [false, { option: true, scope: "worker" }],
+  installOnlyRecommendations: [[], { option: true, scope: "worker" }],
   localAgentActivity: [false, { option: true, scope: "worker" }],
   pairingFixture: [false, { option: true, scope: "worker" }],
   // A build whose startup throws where `window.__buzzFixtureStartupFailure`
@@ -153,6 +162,8 @@ export const test = base.extend({
       liveDraw,
       actionProfile,
       agentMessageDeletion,
+      threadPlacement,
+      threadIntro,
       profilePicture,
       profileTimeZone,
       readState,
@@ -166,6 +177,7 @@ export const test = base.extend({
       openSearch,
       searchAuthor,
       soloChannels,
+      sendChannels,
       sessionMembers,
       channelWriteKinds,
       sidebarUnread,
@@ -277,6 +289,7 @@ export const test = base.extend({
       key = relayKey,
       time = 1700000000,
     ) => finalizeEvent({ kind, tags, content, created_at: time }, key);
+    let identityArchives = sign(13535, [["-"]]);
     const profiles = new Map(
       ["primary", "secondary"].map((community) => [
         community,
@@ -470,6 +483,25 @@ export const test = base.extend({
           );
         }
       }
+    }
+    // A saved sidebar writes its own sort; otherwise a requested one is saved.
+    if (!savedSidebar && Object.keys(initialSidebarSort).length) {
+      const key = nip44.v2.utils.getConversationKey(userKey, viewer);
+      for (const community of ["primary", "secondary"])
+        readEvents
+          .get(community)
+          .set(
+            "channel-sort",
+            sign(
+              30078,
+              [["d", "channel-sort"]],
+              nip44.v2.encrypt(
+                JSON.stringify({ version: 1, groups: initialSidebarSort }),
+                key,
+              ),
+              userKey,
+            ),
+          );
     }
     if (ownSoloChannels.length) {
       if (!productionBroker)
@@ -1170,7 +1202,7 @@ export const test = base.extend({
           authors: [getPublicKey(relayKey)],
           limit: 1,
         });
-        return [sign(13535, [["-"]])];
+        return [identityArchives];
       }
       if (filter.kinds?.includes(13534)) {
         // Relay-signed roster for archive consent; the viewer is a plain member.
@@ -2441,16 +2473,17 @@ export const test = base.extend({
           acceptReadPublication(community, body);
           return send(response, { accepted: true, event_id: body.id });
         }
-        if (soloChannels.length && route === "sign") {
+        const sendable = [...soloChannels, ...sendChannels];
+        if (sendable.length && route === "sign") {
           expect(body.kind).toBe(9);
           return send(response, finalizeEvent(body, userKey));
         }
-        if (soloChannels.length && route === "publish") {
+        if (sendable.length && route === "publish") {
           expect(verifyEvent(body)).toBe(true);
           expect(body.pubkey).toBe(viewer);
           expect(body.kind).toBe(9);
           const channel = body.tags.find(([key]) => key === "h")?.[1];
-          expect(soloChannels).toContain(channel);
+          expect(sendable).toContain(channel);
           histories.get(`${community}/${channel}`).push(body);
           return send(response, { accepted: true, event_id: body.id });
         }
@@ -2573,11 +2606,16 @@ export const test = base.extend({
         ];
         for (const { id } of result) served.add(id);
         // An older page's aux closure, read apart from its rows, is not held.
+        // A thread window page carries aux too, but it is the page itself.
         if (
           filter.search === undefined &&
           filter.until !== undefined &&
           filter["#h"]?.length &&
-          !(filter.include_aux && !filter.include_summaries)
+          !(
+            filter.include_aux &&
+            !filter.include_summaries &&
+            !filter.thread_window
+          )
         ) {
           const queuedAt = performance.now();
           const receipt = {
@@ -2769,6 +2807,15 @@ export const test = base.extend({
           });
           observer.observe(document, { childList: true, subtree: true });
         });
+      if (threadPlacement !== "inline")
+        await seedThreadPlacement(page, threadPlacement);
+      if (!threadIntro)
+        await page.addInitScript((viewer) => {
+          localStorage.setItem(
+            `buzz.seen.v1:${viewer}:buzz.channels/inline-thread-intro`,
+            "1",
+          );
+        }, viewer);
       await page.addInitScript(
         ({
           viewer,
@@ -2830,6 +2877,8 @@ export const test = base.extend({
       await use({
         mediaFiles,
         sign: (template) => finalizeEvent(template, userKey),
+        // A peer's event, e.g. a message that mentions or DMs the viewer.
+        signPeer: (template) => finalizeEvent(template, peerKey),
         channelMetadata: (id, tags) => sign(39000, [["d", id], ...tags]),
         // Model an owner changing visibility; production discovery consumes the
         // signed metadata through normal reads/live traffic.
@@ -2847,6 +2896,18 @@ export const test = base.extend({
         },
         signRelay: (template) => finalizeEvent(template, relayKey),
         ownerAgent,
+        // Signs as the viewer's own agent, when the fixture has one.
+        signOwnerAgent: (template) =>
+          ownerAgentKey ? finalizeEvent(template, ownerAgentKey) : undefined,
+        setArchivedIdentities(keys) {
+          identityArchives = sign(
+            13535,
+            [["-"], ...keys.map((key) => ["p", key])],
+            "",
+            relayKey,
+            identityArchives.created_at + 1,
+          );
+        },
         membershipSnapshot(role) {
           expect(["owner", "admin", "member"]).toContain(role);
           return sign(13534, [["member", viewer, role]], "", relayKey);

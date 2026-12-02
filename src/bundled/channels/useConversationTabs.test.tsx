@@ -2209,7 +2209,7 @@ it("a hidden retained thread tab's rows re-render for new panels, not channel-li
   expect(rowOpeners.get(`${roots.r1}:reply`)?.("https://example.com/")).toBe(
     true,
   );
-  expect(latest).toHaveBeenCalledWith("https://example.com/");
+  expect(latest).toHaveBeenCalledWith("https://example.com/", "side");
   expect(first).not.toHaveBeenCalled();
   // Rows decide which links are openable while rendering, so new panels reach them.
   available = [{ key: "app", title: "App" } as RegisteredPanel];
@@ -2289,6 +2289,9 @@ const rosterRead = (state: string, recovering = false, transient?: true) => {
     live: { subscribe: () => () => {}, snapshot: () => live },
   };
 };
+
+// The message placeholders a body shows while it waits for its channel.
+const waiting = () => document.querySelector('[aria-busy="true"]');
 
 it.each([
   // The reported cold start: the open channel's saved membership on a
@@ -2478,6 +2481,16 @@ it.each([
     text: "This conversation will appear once Buzz reconnects.",
   },
   {
+    name: "a Solo chat with denied viewer membership and retained peers",
+    kind: "conversation",
+    listed: {
+      channelType: "solo",
+      members: ["viewer"],
+      viewerMembership: { pubkey: "viewer", joined: false },
+    },
+    text: "This conversation is no longer available.",
+  },
+  {
     name: "an archived channel",
     kind: "conversation",
     listed: { archived: true as const, readOnly: true as const },
@@ -2639,11 +2652,15 @@ it.each([
     // No thread is mounted, so nothing is read for an unusable channel.
     expect(workspace.hosts).toHaveLength(0);
     expect(workspace.items).toHaveLength(1);
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
     render(workspace.items[0]?.content);
-    const status = screen.getByRole("status");
-    expect(status).toHaveTextContent(loading ?? text ?? "");
-    // Only a wait shows the placeholder; a settled reason is plain text.
-    expect(!!status.querySelector("img")).toBe(!!loading);
+    // Only a wait shows the placeholders, which name it after a quiet delay;
+    // a settled reason is plain text, stated at once.
+    expect(!!waiting()).toBe(!!loading);
+    expect(!!screen.queryByRole("status")).toBe(!loading);
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(screen.getByRole("status")).toHaveTextContent(loading ?? text ?? "");
   },
 );
 
@@ -2695,14 +2712,15 @@ it("a thread tab hosts its thread once the relay confirms saved membership", () 
   });
   act(() => h.result.current.state.openThreadTab("target", "root", "root"));
   expect(h.result.current.workspace.hosts).toHaveLength(0);
-  const waiting = render(h.result.current.workspace.items[0]?.content);
-  expect(screen.getByRole("status")).toHaveTextContent("Loading thread…");
-  waiting.unmount();
+  const body = render(h.result.current.workspace.items[0]?.content);
+  expect(waiting()).not.toBeNull();
+  body.unmount();
 
   current = { id: "target", name: "Target" };
   h.rerender();
   expect(h.result.current.workspace.hosts).toHaveLength(1);
   render(h.result.current.workspace.items[0]?.content);
+  expect(waiting()).toBeNull();
   expect(screen.queryByRole("status")).toBeNull();
 });
 
@@ -2756,7 +2774,7 @@ it("a tab body follows the list and the roster read without its host", () => {
   });
   act(() => h.result.current.state.openThreadTab("target", "root", "root"));
   render(h.result.current.workspace.items[0]?.content);
-  expect(screen.getByRole("status")).toHaveTextContent("Loading thread…");
+  expect(waiting()).not.toBeNull();
 
   // The relay answers with a complete roster that omits the channel.
   act(() => {

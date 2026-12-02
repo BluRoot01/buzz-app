@@ -26,7 +26,10 @@ export type ChannelSummary = Readonly<{
   visibility?: "public" | "private" | undefined;
   /** Default for future participants; never an existing participant's role. */
   joinRole?: "member" | "guest" | undefined;
-  /** Viewer role from the relay-signed roster, independent of admission defaults. */
+  /** Viewer-scoped membership evidence; peer roster availability is independent.
+   * An explicit false outranks a retained peer roster. Cache freshness stays in cached. */
+  viewerMembership?: Readonly<{ pubkey: string; joined: boolean }>;
+  /** Viewer role from verified membership, independent of admission defaults. */
   viewerRole?: "owner" | "admin" | "member" | "guest" | "bot" | undefined;
   preview?: string | undefined;
   /** Newest verified user-visible activity for sidebar ordering, in Unix
@@ -145,8 +148,9 @@ export type ChannelMessage = Readonly<{
   /** Original kind 40002, regardless of edits; self-declared display evidence, not authority. */
   agentEnvelope?: true;
   /** Signed `audience` tag of the original event: `agents` is coordination
-   * between agents, shown quietly. Absent means everyone; unknown values too. */
-  audience?: "agents";
+   * between agents, shown quietly; `details` is fuller material for people,
+   * read in its own viewer. Absent means everyone; unknown values too. */
+  audience?: "agents" | "details";
   /** Signed `relayed-from` tag: the signer's claim that this agent wrote the
    * text in another chat. `verified` when the signer is the author and the
    * agent's cryptographically verified owner; only then is it drawn as the agent's. */
@@ -157,6 +161,9 @@ export type ChannelMessage = Readonly<{
     notice?: string;
     verified: boolean;
   }>;
+  /** Signed `thread-title` tag on a top-level message: the signer's claim
+   * that it is only its thread's title. Display metadata, not authority. */
+  threadTitle?: true;
   /** Signed `buzz:request` tag: the agent's claim of the triggering message
    * this update belongs to, separate from its flattened reply link. */
   request?: string;
@@ -232,6 +239,8 @@ export type ChannelList = Readonly<{
   rosterAsOf?: number;
   /** Initial Recent ordering observation, independent of roster/access readiness. */
   activityStatus?: "idle" | "loading" | "ready" | "error" | "unavailable";
+  /** The activity failure is relay recovery's to retry, not the sidebar's. */
+  activityTransient?: true;
   channels: readonly ChannelSummary[];
   error?: string;
 }>;

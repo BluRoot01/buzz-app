@@ -23,6 +23,7 @@ import { MessageEditScope } from "../messages/MessageEditScope";
 import { mentionDraft } from "../messages/mention-draft";
 import type { RelaySession } from "../relay/session";
 import type { ChannelSummary } from "../relay/contracts";
+import { viewerMember } from "../relay/membership";
 import { useChannelWindow } from "../relay/react";
 import { flushPendingDraft } from "../messages/MessageComposer";
 import { readView, viewRevision } from "../../shared/view-state";
@@ -107,17 +108,19 @@ export function DraftPreview({
     )
       return;
     let current = true;
-    void flushPendingDraft(session.scope, entry.id).then((flushed) => {
-      if (
-        current &&
-        flushed &&
-        viewRevision(session.scope, entry.id) === cleaned.revision
-      )
-        onSaved(
-          document.activeElement === document.body ||
-            !!region.current?.contains(document.activeElement),
-        );
-    });
+    void Promise.resolve(flushPendingDraft(session.scope, entry.id)).then(
+      (flushed) => {
+        if (
+          current &&
+          flushed &&
+          viewRevision(session.scope, entry.id) === cleaned.revision
+        )
+          onSaved(
+            document.activeElement === document.body ||
+              !!region.current?.contains(document.activeElement),
+          );
+      },
+    );
     return () => {
       current = false;
     };
@@ -144,7 +147,7 @@ export function DraftPreview({
     loading ||
     !!channel?.cached ||
     !!channel?.pending ||
-    (!!channel && !channel.members);
+    (!!channel && !channel.members && !channel.viewerMembership);
   const writable =
     channel &&
     !channel.cached &&
@@ -152,10 +155,9 @@ export function DraftPreview({
     !channel.archived &&
     !channel.readOnly &&
     !!session.viewer &&
-    channel.members?.includes(session.viewer);
+    viewerMember(channel, session.viewer);
   const readable =
-    channel &&
-    (channel.readOnly || channel.members?.includes(session.viewer ?? ""));
+    channel && (channel.readOnly || viewerMember(channel, session.viewer));
   useEffect(() => {
     const narrow = !!back.current?.getClientRects().length;
     // Sent never autofocuses its composer; a narrow open hides the list row.

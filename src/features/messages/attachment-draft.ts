@@ -23,6 +23,7 @@ export type DraftAttachment = Readonly<{
   status: "queued" | "preparing" | "uploading" | "ready" | "error";
   uploaded?: UploadedAttachment;
   error?: string | undefined;
+  missingEncoder?: boolean | undefined;
   /** The relay refused this file's type, so the same bytes cannot upload. */
   unsupported?: true | undefined;
   /** Host-reported bytes for the current prepared transfer. */
@@ -61,6 +62,7 @@ type DraftWork = {
 const handoffs = new WeakMap<
   AttachmentDraft,
   {
+    syncSavedFiles(): void;
     take(): DraftWork;
     receive(work: DraftWork): void;
   }
@@ -70,17 +72,22 @@ const handoffs = new WeakMap<
 export function transferAttachmentDraft(
   source: AttachmentDraft,
   target: AttachmentDraft,
+  movedStorage = false,
 ) {
   if (source === target || target.snapshot().length)
     throw new Error("Attachment upload handoff unavailable");
+  const from = handoffs.get(source),
+    to = handoffs.get(target);
+  if (movedStorage) {
+    from?.syncSavedFiles();
+    to?.syncSavedFiles();
+  }
   const files = source.snapshot();
   if (files.every((item) => item.uploaded)) {
     target.adopt(files);
     source.clear();
     return;
   }
-  const from = handoffs.get(source),
-    to = handoffs.get(target);
   if (!from || !to) throw new Error("Attachment upload handoff unavailable");
   to.receive(from.take());
 }
@@ -329,6 +336,8 @@ export function attachmentDraft(
             error instanceof Error
               ? error.message
               : "Upload failed. Retry or remove this file.",
+          missingEncoder:
+            error instanceof UploadError && error.code === "ffmpeg",
           unsupported:
             (error instanceof UploadError && error.code === "type") ||
             undefined,
@@ -512,6 +521,7 @@ export function attachmentDraft(
         status: "queued",
         error: undefined,
         transfer: undefined,
+        missingEncoder: undefined,
         unsupported: undefined,
       });
       paused = false;
@@ -531,6 +541,10 @@ export function attachmentDraft(
     },
   };
   handoffs.set(store, {
+    syncSavedFiles() {
+      filesRevision = saved && viewRevision(...saved);
+      savedFiles = filesRevision ?? "[]";
+    },
     take() {
       paused = true;
       const work = { items, active, pending };

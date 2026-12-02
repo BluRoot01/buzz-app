@@ -61,6 +61,7 @@ it("keeps a guest joined and readable across admission-default changes until exp
   state.accept(roster("guest", 10));
   expect(state.channels()).toHaveLength(1);
   expect(state.get(id)).toMatchObject({
+    viewerMembership: { pubkey: viewer.pubkey, joined: true },
     viewerRole: "guest",
     joinRole: "guest",
     readOnly: true,
@@ -180,7 +181,7 @@ it("does not grant writing through a contradictory duplicate guest entry", () =>
   expect(state.canWrite(id)).toBe(false);
 });
 
-it("reads a roster once across gets and afresh when it is replaced", () => {
+it("uses the newest signed roster for membership and roles", () => {
   const state = new DiscoveryState(viewer.pubkey, relay.pubkey);
   state.accept(details("member", 10));
   state.accept(roster("member", 10));
@@ -204,6 +205,28 @@ it("reads a roster once across gets and afresh when it is replaced", () => {
     members: [viewer.pubkey, other].sort(),
     viewerRole: "admin",
   });
+  expect(state.canWrite(id)).toBe(true);
+
+  state.accept(
+    signed(relay, {
+      kind: 39002,
+      content: "",
+      created_at: 30,
+      tags: [
+        ["d", id],
+        ["p", other, "", "member"],
+      ],
+    }),
+  );
+  state.accept(roster("member", 10));
+  expect(state.canAccess(id)).toBe(false);
+  expect(state.canParticipate(id)).toBe(false);
+  expect(state.canWrite(id)).toBe(false);
+  expect(state.get(id)).toBeUndefined();
+
+  state.accept(roster("member", 40));
+  expect(state.canWrite(id)).toBe(true);
+  expect(state.get(id)?.viewerMembership?.joined).toBe(true);
 });
 
 it("lists roster owners from the signed role hints", () => {
