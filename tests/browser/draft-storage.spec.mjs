@@ -2,6 +2,7 @@ import { test, expect } from "./fixture.mjs";
 import { test as storageTest } from "./source-fixture.mjs";
 import { newChat, openPage } from "./navigation.mjs";
 import { open } from "./timeline.mjs";
+import { hoverMessage } from "./message-actions.mjs";
 
 const alphaComposer = (page) =>
   page.getByRole("textbox", { name: "Message #Alpha", exact: true });
@@ -87,6 +88,50 @@ test("a conversation draft survives an interrupted save after switching chats", 
     "value",
     "Keep across navigation",
   );
+});
+
+test.describe("Message edit recovery", () => {
+  test.use({ productionBroker: true });
+  test("editing a sent message preserves an interrupted conversation draft", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const composer = alphaComposer(page);
+    const event = app.append("primary", "alpha", "A message to edit");
+    const row = page.locator(
+      `[data-channel-timeline] [data-message-id="${event.id}"]`,
+    );
+    await expect(row).toBeVisible();
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (record, ...args) {
+        const request = put.call(this, record, ...args);
+        if (record.revision?.includes("Keep the suspended draft")) {
+          this.transaction.abort();
+          window.suspendedDraftInterrupted = true;
+        }
+        return request;
+      };
+    });
+    await composer.fill("Keep the suspended draft");
+    await hoverMessage(row);
+    await row.getByRole("button", { name: "More message actions" }).click();
+    await page
+      .getByRole("menuitem", { name: "Edit message", exact: true })
+      .click();
+    await expect(
+      page.getByRole("textbox", { name: "Edit message" }),
+    ).toHaveJSProperty("value", "A message to edit");
+    await expect
+      .poll(() => page.evaluate(() => window.suspendedDraftInterrupted))
+      .toBe(true);
+    await open(page, app);
+    await expect(composer).toHaveJSProperty(
+      "value",
+      "Keep the suspended draft",
+    );
+  });
 });
 
 test("a successful retry retires older text staged before an interrupted save", async ({
@@ -414,27 +459,51 @@ storageTest(
     await expect.poll(() => read(page)).toBe(winner);
     await expect.poll(() => read(peer)).toBe(winner);
 
-    await peer.evaluate(async (revision) => {
-      const { draftRetirementCursor, stageDraftHandoff, viewScopePurgeToken } =
-        await import("/src/shared/view-state.ts");
-      const scope = "example:viewer";
-      const key = "draft:room";
-      stageDraftHandoff(
-        scope,
-        key,
-        null,
-        revision,
-        viewScopePurgeToken(scope),
-        draftRetirementCursor(scope, key),
-      );
-    }, winner);
+    const pending = JSON.stringify({
+      text: "Recover separately",
+      recipients: [],
+    });
+    await peer.evaluate(
+      async ({ revision, pending, initial }) => {
+        const {
+          draftRetirementCursor,
+          stageDraftHandoff,
+          viewScopePurgeToken,
+        } = await import("/src/shared/view-state.ts");
+        const scope = "example:viewer";
+        const key = "draft:room";
+        stageDraftHandoff(
+          scope,
+          key,
+          [null, revision],
+          pending,
+          viewScopePurgeToken(scope),
+          draftRetirementCursor(scope, key),
+        );
+        const dmKey = `direct-message:draft:${"b".repeat(64)}`;
+        stageDraftHandoff(
+          scope,
+          dmKey,
+          null,
+          initial,
+          viewScopePurgeToken(scope),
+          draftRetirementCursor(scope, dmKey),
+        );
+      },
+      { revision: winner, pending, initial },
+    );
 
     await page.evaluate(async () => {
       const { clearView, initializeDraftStorage } = await import(
         "/src/shared/view-state.ts"
       );
       await initializeDraftStorage();
-      await clearView("example:viewer", "draft:room", "draft:room:files");
+      await clearView(
+        "example:viewer",
+        "draft:room",
+        "draft:room:files",
+        `direct-message:draft:${"b".repeat(64)}`,
+      );
     });
     expect(await read(page)).toBeNull();
     expect(await write(peer, winner, "Stale edit after deletion")).toBe(
@@ -450,6 +519,28 @@ storageTest(
     }, initial);
     await peer.reload();
     expect(await read(peer)).toBeNull();
+    expect(
+      await peer.evaluate(async () => {
+        const { conflictDraftKey, viewRevision } = await import(
+          "/src/shared/view-state.ts"
+        );
+        const scope = "example:viewer";
+        const dmKey = `direct-message:draft:${"b".repeat(64)}`;
+        return {
+          conflict: sessionStorage.getItem(
+            conflictDraftKey(scope, "draft:room"),
+          ),
+          retiredDraft: viewRevision(scope, dmKey),
+          retiredConflict: sessionStorage.getItem(
+            conflictDraftKey(scope, dmKey),
+          ),
+        };
+      }),
+    ).toEqual({
+      conflict: expect.stringContaining(pending),
+      retiredDraft: null,
+      retiredConflict: null,
+    });
     await peer.close();
   },
 );

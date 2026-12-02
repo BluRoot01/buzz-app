@@ -202,7 +202,12 @@ async function changeDraft(
           if (
             mutation?.type === "replay" &&
             revision !== null &&
-            wasRetired(history, revision, mutation.cursor)
+            (wasRetired(history, revision, mutation.cursor) ||
+              // An erased draft looks absent again. That absence cannot
+              // authorize a handoff staged before the erase.
+              (record.revision === null &&
+                mutation.cursor !== undefined &&
+                history[0] > mutation.cursor))
           )
             return { result: same ? "saved" : "changed" };
           if (

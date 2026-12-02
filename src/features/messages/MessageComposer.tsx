@@ -1345,7 +1345,7 @@ function Composer({
       (conflictDraft.current ? "changed" : undefined)
     );
   }, [cancelDraftSave, flushConflict]);
-  const flushWithHandoff = useEffectEvent(() => {
+  function flushWithHandoff() {
     const writes = [...submissionWrites.current].map((write) => write.revision);
     const active = activeDraftRevision.current;
     if (active !== undefined) writes.push(active);
@@ -1377,23 +1377,24 @@ function Composer({
             stagedTextHandoff.current = undefined;
         }
       });
-  });
+  }
+  const flushOnExit = useEffectEvent(flushWithHandoff);
   useLayoutEffect(() => {
-    if (!presented) flushWithHandoff();
+    if (!presented) flushOnExit();
   }, [presented]);
   useLayoutEffect(() => {
     const unregister = registerDraftSave(recoveryKey, flushDraft);
     const hide = () => {
-      if (document.visibilityState === "hidden") flushWithHandoff();
+      if (document.visibilityState === "hidden") flushOnExit();
     };
-    const unload = () => flushWithHandoff();
+    const unload = () => flushOnExit();
     document.addEventListener("visibilitychange", hide);
     window.addEventListener("pagehide", unload);
     return () => {
       document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("pagehide", unload);
       unregister();
-      flushWithHandoff();
+      flushOnExit();
     };
   }, [flushDraft, recoveryKey]);
 
@@ -2381,7 +2382,7 @@ function Composer({
       input.current.focus();
       return;
     }
-    flushDraft();
+    flushWithHandoff();
     completion.invalidate();
     beforeEdit.current = {
       value: valueRef.current,
@@ -2419,7 +2420,7 @@ function Composer({
       if (!entry?.message)
         throw new Error("This queued message is no longer available to edit.");
       const lease = queue.edit(id);
-      flushDraft();
+      flushWithHandoff();
       completion.invalidate();
       beforeEdit.current = {
         value: valueRef.current,
