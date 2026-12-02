@@ -132,12 +132,19 @@ function addressRecords(
 }
 
 export function writeDraftAddress(scope: string, address: DraftAddress) {
-  if (draftStorage)
-    return draftStorage.writeAddresses(
-      scope,
-      viewScopePurgeToken(scope),
-      addressRecords(scope, address),
-    );
+  const storage = draftStorage;
+  if (storage) {
+    const save = () =>
+      draftsLoaded &&
+      storage.writeAddresses(
+        scope,
+        storage.purgeToken(scope),
+        addressRecords(scope, address),
+      );
+    return draftsLoaded
+      ? save()
+      : (initializeDraftStorage()?.then(save) ?? false);
+  }
   return (
     writeView(scope, NEW_MESSAGE_RECIPIENTS, address.recipients) &&
     writeView(scope, NEW_MESSAGE_DRAFT_FOR, address.owner) &&

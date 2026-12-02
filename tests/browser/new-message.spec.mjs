@@ -795,6 +795,31 @@ test("empty compose, keyboard selection, pagination, removal effects, retry, the
   expect(app.errors.unexplained()).toEqual([]);
 });
 
+test("New Message can choose a recipient after IndexedDB fails to open", async ({
+  page,
+  app,
+}) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("draft-open-failed")) return;
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name, ...args) {
+      if (name !== "buzz-drafts-v1") return open.call(this, name, ...args);
+      IDBFactory.prototype.open = open;
+      sessionStorage.setItem("draft-open-failed", "true");
+      throw new Error("IndexedDB temporarily unavailable");
+    };
+  });
+  await open(page, app);
+  await page.getByRole("option", { name: "Avery Chen", exact: true }).click();
+  const composer = page.getByRole("textbox", {
+    name: "Message Avery Chen",
+    exact: true,
+  });
+  await expect(composer).toBeEditable();
+  await page.reload();
+  await expect(composer).toBeEditable();
+});
+
 test("a moved DM draft reopens with its recipients when localStorage writes fail", async ({
   page,
   app,
