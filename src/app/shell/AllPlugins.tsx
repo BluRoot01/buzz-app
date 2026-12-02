@@ -39,7 +39,13 @@ import {
   PopoverTrigger,
 } from "../../shared/design-system/ui/Popover";
 import { SearchField } from "../../shared/design-system/ui/SearchField";
-import { Select } from "../../shared/design-system/ui/Select";
+import {
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRoot,
+  MenuTrigger,
+} from "../../shared/design-system/ui/Menu";
 import type { AllPluginsEntry, AllPluginsProps } from "./all-plugins";
 import styles from "./AllPlugins.module.css";
 
@@ -281,26 +287,6 @@ export function AllPlugins({
         >
           <div className={styles.header}>
             <PopoverTitle>Your plugins</PopoverTitle>
-            <Select
-              variant="compact"
-              size="sm"
-              align="end"
-              leading={<ArrowsDownUpIcon size={16} />}
-              label="Sort pinned plugins"
-              value={sort}
-              groups={[
-                {
-                  label: "Sort pinned plugins",
-                  options: [
-                    { value: "alphabetical", label: "A–Z" },
-                    { value: "custom", label: "Custom" },
-                  ],
-                },
-              ]}
-              onValueChange={(value) =>
-                onSortChange(value === "custom" ? "custom" : "alphabetical")
-              }
-            />
           </div>
           {searchable && (
             <div className={styles.search}>
@@ -343,9 +329,57 @@ export function AllPlugins({
                 // first column under a label, a divider sits under them in
                 // that column only, and the rest flow on A–Z.
                 <ul className={styles.list} aria-label="Your plugins">
-                  {pinned.length > 0 && rest.length > 0 && (
-                    <li className={styles.pinnedLabel} aria-hidden="true">
-                      Pinned
+                  {pinned.length > 0 && (
+                    // Sort sits with the pins it orders, not over the list.
+                    <li className={styles.pinnedLabel}>
+                      <span aria-hidden="true">Pinned</span>
+                      <MenuRoot>
+                        <MenuTrigger
+                          render={(props) => (
+                            <IconButton
+                              {...props}
+                              size="xs"
+                              aria-label={`Sort pinned plugins: ${sort === "custom" ? "Custom" : "A–Z"}`}
+                              title="Sort pinned plugins"
+                              icon={
+                                <ArrowsDownUpIcon
+                                  size={12}
+                                  aria-hidden="true"
+                                />
+                              }
+                            />
+                          )}
+                        />
+                        <MenuPopup
+                          align="end"
+                          size="compact"
+                          aria-label="Sort pinned plugins"
+                        >
+                          <MenuRadioGroup
+                            value={sort}
+                            onValueChange={(value) =>
+                              onSortChange(
+                                value === "custom" ? "custom" : "alphabetical",
+                              )
+                            }
+                          >
+                            <MenuRadioItem
+                              value="alphabetical"
+                              selection="highlight"
+                              closeOnClick
+                            >
+                              A–Z
+                            </MenuRadioItem>
+                            <MenuRadioItem
+                              value="custom"
+                              selection="highlight"
+                              closeOnClick
+                            >
+                              Custom
+                            </MenuRadioItem>
+                          </MenuRadioGroup>
+                        </MenuPopup>
+                      </MenuRoot>
                     </li>
                   )}
                   {pinned.map((plugin, index) => (

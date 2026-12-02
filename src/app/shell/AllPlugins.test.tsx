@@ -123,14 +123,16 @@ it("reorders pinned plugins with the arrow keys on the handle", async () => {
   expect(props.onPinnedOrderChange).toHaveBeenCalledWith(["bravo", "alpha"]);
 });
 
-it("offers A–Z or custom order for pinned plugins under Your plugins", async () => {
-  const props = setup([entry("alpha", { pinned: true })]);
+it("offers A–Z or custom order beside the pinned plugins", async () => {
+  const props = setup([entry("alpha", { pinned: true }), entry("bravo")]);
   const { user, popup } = await openPopover();
   expect(within(popup).getByText("Your plugins")).toBeInTheDocument();
   await user.click(
-    within(popup).getByRole("combobox", { name: "Sort pinned plugins" }),
+    within(popup).getByRole("button", {
+      name: "Sort pinned plugins: Custom",
+    }),
   );
-  await user.click(await screen.findByRole("option", { name: "A–Z" }));
+  await user.click(await screen.findByRole("menuitemradio", { name: "A–Z" }));
   expect(props.onSortChange).toHaveBeenCalledWith("alphabetical");
 });
 
