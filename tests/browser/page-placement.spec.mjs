@@ -34,12 +34,12 @@ test("shared navigation preserves drafts and history across Solo and header page
   });
   await expect(composer).toBeVisible();
   await composer.fill("Keep this draft");
-  // Every page is a row in the Messages sidebar's Plugins card.
+  // Pinned pages are rows in the Messages sidebar's Plugins card, A–Z.
   const pages = page.getByRole("navigation", { name: "Pages", exact: true });
   const row = (name) => pages.getByRole("button", { name, exact: true });
   await expect(
     pages.getByRole("button", { name: /^(Reminders|Agents|Workflows)$/ }),
-  ).toHaveText(["Reminders", "Agents", "Workflows"]);
+  ).toHaveText(["Agents", "Reminders", "Workflows"]);
   const sidebar = page.getByRole("complementary", {
     name: "Sidebar",
     exact: true,
