@@ -799,11 +799,16 @@ export function clearViewValue(key: string, value: unknown) {
 /** Recovery callers must confirm cleanup before retiring their durable operation. */
 export function clearView(scope: string, ...keys: string[]) {
   if (draftStorage && keys.some(isStoredDraft)) {
-    for (const key of keys) if (!isStoredDraft(key)) clearView(scope, key);
-    return draftStorage.erase(scope, keys.filter(isStoredDraft), (record) => ({
-      ...rememberRetirement(record, record.revision ?? ""),
-      revision: null,
-    }));
+    const drafts = keys.filter(isStoredDraft);
+    const metadata = keys.filter((key) => !isStoredDraft(key));
+    return draftStorage
+      .erase(scope, drafts, (record) => ({
+        ...rememberRetirement(record, record.revision ?? ""),
+        revision: null,
+      }))
+      .then(() => {
+        if (metadata.length) clearView(scope, ...metadata);
+      });
   }
   const removed: RemovedView[] = [];
   for (const key of keys) {

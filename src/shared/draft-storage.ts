@@ -107,7 +107,6 @@ function openDatabase() {
     };
     request.onsuccess = () => {
       const db = request.result;
-      db.onversionchange = () => db.close();
       // Only drop the copy after the upgrade transaction commits. A later
       // legacy write has a different revision and is left alone.
       try {
@@ -142,15 +141,47 @@ export function createDraftStorage(
     scope.set(record.key, record);
   }
 
+  function discardConnection(connection: Promise<IDBDatabase>) {
+    if (database === connection) database = undefined;
+  }
+
   function transaction<T>(
     mode: IDBTransactionMode,
     run: (drafts: IDBObjectStore, done: (value: T) => void) => void,
   ) {
-    database ??= openDatabase();
-    return database.then(
+    if (!database) {
+      const opening = openDatabase().then(
+        (db) => {
+          db.onclose = () => discardConnection(opening);
+          db.onversionchange = () => {
+            db.close();
+            discardConnection(opening);
+          };
+          return db;
+        },
+        (error: unknown) => {
+          discardConnection(opening);
+          throw error;
+        },
+      );
+      database = opening;
+    }
+    const connection = database;
+    return connection.then(
       (db) =>
         new Promise<T>((resolve, reject) => {
-          const tx = db.transaction("drafts", mode, { durability: "strict" });
+          let tx: IDBTransaction;
+          try {
+            tx = db.transaction("drafts", mode, { durability: "strict" });
+          } catch (error) {
+            if (
+              error instanceof DOMException &&
+              error.name === "InvalidStateError"
+            )
+              discardConnection(connection);
+            reject(error);
+            return;
+          }
           let result: T;
           tx.oncomplete = () => resolve(result);
           tx.onabort = () =>
@@ -213,12 +244,7 @@ export function createDraftStorage(
           for (const record of records) apply(record);
         },
         (error: unknown) => {
-          void database?.then(
-            (db) => db.close(),
-            () => {},
-          );
           ready = undefined;
-          database = undefined;
           throw error;
         },
       );
