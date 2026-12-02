@@ -1044,9 +1044,11 @@ it("keeps who it couldn't reach, then confirms their message instead of resendin
     "Couldn’t send to Cy. Not delivered.",
   );
   expect(screen.getByText("Sent Ada to Bea.")).toBeInTheDocument();
-  const chosen = screen.getByRole("region", { name: "Sending to · 1" });
   expect(
-    within(chosen).getByRole("button", { name: "Cy", pressed: true }),
+    screen.getByRole("button", { name: "Cy", pressed: true }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Bea", pressed: false }),
   ).toBeInTheDocument();
   // The relay may still have it, so trying again waits on the same message.
   directMessages.delivered.mockResolvedValue(undefined);
@@ -1054,6 +1056,35 @@ it("keeps who it couldn't reach, then confirms their message instead of resendin
   expect(await screen.findByText("Sent Ada to Cy.")).toBeInTheDocument();
   expect(messages.send).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("lists who it sends to first once the search changes, and moves no row on a pick", async () => {
+  const user = userEvent.setup();
+  const { session } = community();
+  share(session);
+  const field = screen.getByRole("searchbox", {
+    name: "Search people and channels",
+  });
+  await user.click(await choice("Cy"));
+  expect(
+    screen.getByRole("button", { name: "Cy", pressed: true }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("region", { name: /^Sending to/ }),
+  ).not.toBeInTheDocument();
+  // A search shows only what matches, chosen or not.
+  await user.type(field, "Bea");
+  await choice("Bea");
+  expect(screen.queryByRole("button", { name: "Cy" })).not.toBeInTheDocument();
+  await user.clear(field);
+  const chosen = await screen.findByRole("region", { name: "Sending to · 1" });
+  await user.click(
+    within(chosen).getByRole("button", { name: "Cy", pressed: true }),
+  );
+  // Unchecked, it stays where it was until the search changes again.
+  expect(
+    within(chosen).getByRole("button", { name: "Cy", pressed: false }),
+  ).toBeInTheDocument();
 });
 
 it("sends to the rest when one upload fails, and reuses the next upload", async () => {

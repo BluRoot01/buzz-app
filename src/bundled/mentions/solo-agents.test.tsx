@@ -634,7 +634,7 @@ it.each([1, 2])(
   },
 );
 
-it("installs addressed exact keys before the cap and keeps toggle order until reopening", async () => {
+it("installs addressed exact keys before the cap and keeps toggle order until reopening or searching", async () => {
   const test = setup(false),
     user = userEvent.setup();
   // More than 50 choices is intentional: sorting a capped list loses Zulu.
@@ -726,6 +726,10 @@ it("installs addressed exact keys before the cap and keeps toggle order until re
     expect(zuluRow).toHaveAttribute("aria-pressed", "false");
     expect(shown()[0]).toBe("Zulu");
     expect(screen.getByRole("searchbox")).toBeVisible();
+    // A search changed and cleared lists who is addressed now first.
+    await user.type(screen.getByRole("searchbox"), "A");
+    await user.clear(screen.getByRole("searchbox"));
+    expect(shown()).toEqual(labels.slice(0, 50));
     await user.keyboard("{Escape}");
     await open();
     await screen.findByRole("button", {
