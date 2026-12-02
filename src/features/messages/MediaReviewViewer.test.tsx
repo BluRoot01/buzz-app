@@ -15,10 +15,22 @@ import userEvent from "@testing-library/user-event";
 import { PanelWorkspace } from "../panels/PanelWorkspace";
 import { afterEach, expect, it, vi } from "vitest";
 import { createRelaySession } from "../relay/session";
-import { keypair, message, profile, signed } from "../relay/testing";
+import {
+  keypair,
+  message,
+  profile,
+  signed,
+  threadWindowPage,
+  type Key,
+} from "../relay/testing";
 import { MediaReviewViewer } from "./MediaReviewViewer";
 import { profileTarget } from "../profiles/target";
 
+const scope = "https://relay.example";
+const channel = "11111111-1111-4111-8111-111111111111";
+const relay = keypair();
+/** The relay as a strict thread read by `viewer` sees it. */
+const by = (viewer: Key) => ({ relay, scope, viewer: viewer.pubkey });
 const owners: ReturnType<typeof createRelaySession>[] = [];
 afterEach(() => {
   cleanup();
@@ -35,19 +47,19 @@ it("keeps fullscreen comment avatar hints in sync without loading the agent libr
     url: "https://fixture.test/image.png",
     kind: "image" as const,
   };
-  const root = message(viewer, "one", "Image", 1, [
+  const root = message(viewer, channel, "Image", 1, [
     ["imeta", `url ${attachment.url}`, "m image/png"],
   ]);
   const tags = [["e", root.id, "", "reply"]];
   const replies = [
-    message(viewer, "one", "Human comment", 2, tags),
-    message(marked, "one", "Profile agent comment", 3, tags),
-    message(libraryAgent, "one", "Library agent comment", 4, tags),
+    message(viewer, channel, "Human comment", 2, tags),
+    message(marked, channel, "Profile agent comment", 3, tags),
+    message(libraryAgent, channel, "Library agent comment", 4, tags),
     signed(envelope, {
       kind: 40002,
       content: JSON.stringify({ content: "Envelope agent comment" }),
       created_at: 5,
-      tags: [["h", "one"], ...tags],
+      tags: [["h", channel], ...tags],
     }),
   ];
   let identities = [{ pubkey: libraryAgent.pubkey, name: "Library agent" }];
@@ -60,10 +72,14 @@ it("keeps fullscreen comment avatar hints in sync without loading the agent libr
   ];
   const owner = createRelaySession({
     viewer: viewer.pubkey,
-    relayAuthor: keypair().pubkey,
+    relayAuthor: relay.pubkey,
+    scope,
     media: (url) => url,
     readAgentLibrary,
     async query(filters) {
+      const [window] = filters;
+      if (window?.thread_window)
+        return threadWindowPage(by(viewer), window, [root, ...replies]);
       return filters.flatMap((filter) => {
         if (filter.kinds?.includes(0))
           return profiles.filter((event) =>
@@ -72,12 +88,6 @@ it("keeps fullscreen comment avatar hints in sync without loading the agent libr
         if (filter.ids)
           return [root, ...replies].filter((event) =>
             filter.ids?.includes(event.id),
-          );
-        if (filter.depth_limit)
-          return replies.filter(
-            (event) =>
-              filter.thread_cursor === undefined ||
-              event.created_at > filter.thread_cursor,
           );
         return [];
       });
@@ -90,7 +100,7 @@ it("keeps fullscreen comment avatar hints in sync without loading the agent libr
         attachment={attachment}
         session={owner.session}
         scope="avatar-test"
-        channelId="one"
+        channelId={channel}
         channelName="One"
         messageId={root.id}
         initialTime={0}
@@ -149,18 +159,22 @@ it("renders comment mentions as names even though comment links stay inert", asy
     url: "https://fixture.test/image.png",
     kind: "image" as const,
   };
-  const root = message(viewer, "one", "Image", 1, [
+  const root = message(viewer, channel, "Image", 1, [
     ["imeta", `url ${attachment.url}`, "m image/png"],
   ]);
   const replies = [
-    message(viewer, "one", "I think @Tyler is looking at that", 2, [
+    message(viewer, channel, "I think @Tyler is looking at that", 2, [
       ["e", root.id, "", "reply"],
       ["p", tyler.pubkey],
     ]),
     // Edits carry mentions as explicit identity links instead of `p` tags.
-    message(viewer, "one", `Ask [@Tyler](${profileTarget(tyler.pubkey)})`, 3, [
-      ["e", root.id, "", "reply"],
-    ]),
+    message(
+      viewer,
+      channel,
+      `Ask [@Tyler](${profileTarget(tyler.pubkey)})`,
+      3,
+      [["e", root.id, "", "reply"]],
+    ),
   ];
   const profiles = [
     profile(viewer, { name: "Human" }),
@@ -168,9 +182,13 @@ it("renders comment mentions as names even though comment links stay inert", asy
   ];
   const owner = createRelaySession({
     viewer: viewer.pubkey,
-    relayAuthor: keypair().pubkey,
+    relayAuthor: relay.pubkey,
+    scope,
     media: (url) => url,
     async query(filters) {
+      const [window] = filters;
+      if (window?.thread_window)
+        return threadWindowPage(by(viewer), window, [root, ...replies]);
       return filters.flatMap((filter) => {
         if (filter.kinds?.includes(0))
           return profiles.filter((event) =>
@@ -179,12 +197,6 @@ it("renders comment mentions as names even though comment links stay inert", asy
         if (filter.ids)
           return [root, ...replies].filter((event) =>
             filter.ids?.includes(event.id),
-          );
-        if (filter.depth_limit)
-          return replies.filter(
-            (event) =>
-              filter.thread_cursor === undefined ||
-              event.created_at > filter.thread_cursor,
           );
         return [];
       });
@@ -196,7 +208,7 @@ it("renders comment mentions as names even though comment links stay inert", asy
       attachment={attachment}
       session={owner.session}
       scope="mention-test"
-      channelId="one"
+      channelId={channel}
       channelName="One"
       messageId={root.id}
       initialTime={0}
@@ -225,11 +237,11 @@ it("opens comments at the reply the reader was viewing behind the review", async
     url: "https://fixture.test/image.png",
     kind: "image" as const,
   };
-  const root = message(viewer, "one", "Image", 1, [
+  const root = message(viewer, channel, "Image", 1, [
     ["imeta", `url ${attachment.url}`, "m image/png"],
   ]);
   const replies = [2, 3, 4].map((at) =>
-    message(viewer, "one", `Reply ${at}`, at, [["e", root.id, "", "reply"]]),
+    message(viewer, channel, `Reply ${at}`, at, [["e", root.id, "", "reply"]]),
   );
   const reading = replies[1]?.id;
   // The thread behind the review is scrolled past the root to the second reply.
@@ -261,19 +273,17 @@ it("opens comments at the reply the reader was viewing behind the review", async
   const scrollTop = vi.spyOn(Element.prototype, "scrollTop", "set");
   const owner = createRelaySession({
     viewer: viewer.pubkey,
-    relayAuthor: keypair().pubkey,
+    relayAuthor: relay.pubkey,
+    scope,
     media: (url) => url,
     async query(filters) {
+      const [window] = filters;
+      if (window?.thread_window)
+        return threadWindowPage(by(viewer), window, [root, ...replies]);
       return filters.flatMap((filter) => {
         if (filter.ids)
           return [root, ...replies].filter((event) =>
             filter.ids?.includes(event.id),
-          );
-        if (filter.depth_limit)
-          return replies.filter(
-            (event) =>
-              filter.thread_cursor === undefined ||
-              event.created_at > filter.thread_cursor,
           );
         return [];
       });
@@ -286,7 +296,7 @@ it("opens comments at the reply the reader was viewing behind the review", async
         attachment={attachment}
         session={owner.session}
         scope="anchor-test"
-        channelId="one"
+        channelId={channel}
         channelName="One"
         messageId={root.id}
         initialTime={0}
@@ -315,14 +325,18 @@ it("wires image review links to the viewer host opener", async () => {
     url: "https://fixture.test/image.png",
     kind: "image" as const,
   };
-  const root = message(viewer, "one", "Image", 1, [
+  const root = message(viewer, channel, "Image", 1, [
     ["imeta", `url ${image.url}`, "m image/png"],
   ]);
   const owner = createRelaySession({
     viewer: viewer.pubkey,
-    relayAuthor: keypair().pubkey,
+    relayAuthor: relay.pubkey,
+    scope,
     media: (url) => url,
     async query(filters) {
+      const [window] = filters;
+      if (window?.thread_window)
+        return threadWindowPage(by(viewer), window, [root]);
       if (filters.some((filter) => filter.ids?.includes(root.id)))
         return [root];
       return [];
@@ -335,7 +349,7 @@ it("wires image review links to the viewer host opener", async () => {
       attachment={image}
       session={owner.session}
       scope="image-open-test"
-      channelId="one"
+      channelId={channel}
       channelName="One"
       messageId={root.id}
       initialTime={0}
@@ -360,15 +374,19 @@ it("excludes generic files from the image review grid", async () => {
     url: "https://fixture.test/report.pdf",
     kind: "file" as const,
   };
-  const root = message(viewer, "one", "Image", 1, [
+  const root = message(viewer, channel, "Image", 1, [
     ["imeta", `url ${image.url}`, "m image/png"],
     ["imeta", `url ${file.url}`, "m application/pdf"],
   ]);
   const owner = createRelaySession({
     viewer: viewer.pubkey,
-    relayAuthor: keypair().pubkey,
+    relayAuthor: relay.pubkey,
+    scope,
     media: (url) => url,
     async query(filters) {
+      const [window] = filters;
+      if (window?.thread_window)
+        return threadWindowPage(by(viewer), window, [root]);
       if (filters.some((filter) => filter.ids?.includes(root.id)))
         return [root];
       return [];
@@ -380,7 +398,7 @@ it("excludes generic files from the image review grid", async () => {
       attachment={image}
       session={owner.session}
       scope="file-grid-test"
-      channelId="one"
+      channelId={channel}
       channelName="One"
       messageId={root.id}
       initialTime={0}
@@ -402,14 +420,18 @@ it("Escape closes media opened from a tab without closing the tab", async () => 
     url: "https://fixture.test/image.png",
     kind: "image" as const,
   };
-  const root = message(viewer, "one", "Image", 1, [
+  const root = message(viewer, channel, "Image", 1, [
     ["imeta", `url ${attachment.url}`, "m image/png"],
   ]);
   const owner = createRelaySession({
     viewer: viewer.pubkey,
-    relayAuthor: keypair().pubkey,
+    relayAuthor: relay.pubkey,
+    scope,
     media: (url) => url,
     async query(filters) {
+      const [window] = filters;
+      if (window?.thread_window)
+        return threadWindowPage(by(viewer), window, [root]);
       return filters.some((filter) => filter.ids?.includes(root.id))
         ? [root]
         : [];
@@ -438,7 +460,7 @@ it("Escape closes media opened from a tab without closing the tab", async () => 
                     attachment={attachment}
                     session={owner.session}
                     scope="tab-media"
-                    channelId="one"
+                    channelId={channel}
                     channelName="One"
                     messageId={root.id}
                     initialTime={0}

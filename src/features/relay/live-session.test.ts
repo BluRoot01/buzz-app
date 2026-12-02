@@ -24,6 +24,7 @@ import {
   roster,
   scriptedTransport,
   signed,
+  threadWindowPage,
 } from "./testing";
 
 it("clears retained repository homes on live recovery, cache clearing, and disposal", async () => {
@@ -435,7 +436,10 @@ it.each([1, 2, 130])(
 
 function reconnectHarness(
   options: ChannelStoreOptions = {},
-  scripted: { notices?: boolean } = {},
+  {
+    channel = "c",
+    ...scripted
+  }: { notices?: boolean; scope?: string; channel?: string } = {},
 ) {
   const relay = keypair(),
     viewer = keypair(),
@@ -458,7 +462,7 @@ function reconnectHarness(
     },
     { readStateFloor: () => 0, prepared: true, ...options },
   );
-  const window = () => owner.session.channels.window("c");
+  const window = () => owner.session.channels.window(channel);
   const rows = () => window().rows.map((row) => row.id);
   /** Outstanding channel window reads; merged rows also queue profile reads.
    * A read the reader cancelled stays on the wire, aborted. */
@@ -468,7 +472,7 @@ function reconnectHarness(
     );
   /** The one outstanding window read, after answering byline profile reads
    * empty. A notice read of its own stays pending. */
-  const read = (channelId = "c") => {
+  const read = (channelId = channel) => {
     for (const entry of wire.pending.splice(0)) {
       if (entry.signal?.aborted) continue;
       if (entry.filters[0]?.kinds?.includes(0)) entry.respond([]);
@@ -488,7 +492,7 @@ function reconnectHarness(
     suffix: string,
     events: readonly ReturnType<typeof message>[],
     next: ReturnType<typeof message> | null,
-    channelId = "c",
+    channelId = channel,
   ) => [
     ...events,
     bounds(relay, channelId, suffix, {
@@ -502,7 +506,7 @@ function reconnectHarness(
     wire
       .next()
       .respond(
-        ["c", ...others].flatMap((id) => [
+        [channel, ...others].flatMap((id) => [
           roster(relay, id, [viewer.pubkey]),
           metadata(relay, id, id.toUpperCase()),
         ]),
@@ -511,7 +515,7 @@ function reconnectHarness(
   };
   /** Open channel c with `seen` loaded and more history behind it. */
   const open = async (seen: ReturnType<typeof message>) => {
-    owner.session.channels.ensure("c");
+    owner.session.channels.ensure(channel);
     await flush();
     read().respond(page("head", [seen], seen));
     await flush();
@@ -525,12 +529,12 @@ function reconnectHarness(
     await list(others);
     await open(seen);
     live.state({ status: "connected", routes: [] });
-    live.established("c");
+    live.established(channel);
     await flush();
   };
   /** The relay's grant notice for `channelId`, delivered live. Any roster
    * check it schedules is answered with c's roster. */
-  const grant = async (channelId = "c") => {
+  const grant = async (channelId = channel) => {
     live.receive([
       signed(relay, {
         kind: 44100,
@@ -549,7 +553,10 @@ function reconnectHarness(
         entry.respond(
           entry.filters[0]?.kinds?.includes(0)
             ? []
-            : [roster(relay, "c", [viewer.pubkey]), metadata(relay, "c", "C")],
+            : [
+                roster(relay, channel, [viewer.pubkey]),
+                metadata(relay, channel, "C"),
+              ],
         );
     await flush();
   };
@@ -565,7 +572,7 @@ function reconnectHarness(
     live.state({ status: "connected", routes: [] });
     live.receive(replayed);
     await flush();
-    live.established("c");
+    live.established(channel);
     await flush();
   };
   /** Drop the stream; the later re-establishment replays `replayed` before EOSE. */
@@ -576,7 +583,9 @@ function reconnectHarness(
   return {
     owner,
     relay,
+    viewer,
     alice,
+    channel,
     wire,
     queries,
     get live() {
@@ -1844,7 +1853,7 @@ it("shows the viewer's own sends from before the loaded history only once paging
 describe("a reconnect whose replay was continuous", () => {
   /** Channel c open and verified on a first connection, then dropped. */
   const verifiedThenDropped = async (h: ReconnectHarness) => {
-    const seen = message(h.alice, "c", "seen", 10);
+    const seen = message(h.alice, h.channel, "seen", 10);
     await h.reconnect(seen);
     h.read().respond(h.page("head", [seen], seen));
     await flush();
@@ -1861,14 +1870,36 @@ describe("a reconnect whose replay was continuous", () => {
     continuous: boolean,
   ) => {
     h.live.state({ status: "connected", routes: [] });
-    h.live.receive(replayed, { phase: "replay", channelId: "c" });
+    h.live.receive(replayed, { phase: "replay", channelId: h.channel });
     await flush();
-    if (continuous) h.live.established("c", undefined, ["c"]);
-    else h.live.established("c");
+    if (continuous) h.live.established(h.channel, undefined, [h.channel]);
+    else h.live.established(h.channel);
     await flush();
   };
   const channelReads = (h: ReconnectHarness) =>
-    h.queries.filter((filters) => filters.some((f) => f["#h"]?.includes("c")));
+    h.queries.filter((filters) =>
+      filters.some((f) => f["#h"]?.includes(h.channel)),
+    );
+  /** A thread is read as a strict window: its channel is a UUID in a
+   * community the transport names. */
+  const strict = {
+    scope: "https://relay.example",
+    channel: "11111111-1111-4111-8111-111111111111",
+  };
+  /** What a relay holding `thread`, a root and its replies, answers a read of
+   * it; nothing for any other read. */
+  const threadAnswer = async (
+    h: ReconnectHarness,
+    [filter]: readonly ReadFilter[],
+    thread: readonly RelayEvent[],
+  ) =>
+    filter?.thread_window
+      ? threadWindowPage(
+          { relay: h.relay, scope: strict.scope, viewer: h.viewer.pubkey },
+          filter,
+          thread,
+        )
+      : thread.filter((event) => filter?.ids?.includes(event.id));
 
   it("verifies a window live at the drop with no head, page or notice read", async () => {
     const h = reconnectHarness();
@@ -2352,25 +2383,24 @@ describe("a reconnect whose replay was continuous", () => {
   });
 
   it("refreshes an open thread only when its channel's replay was cut", async () => {
-    const h = reconnectHarness();
+    const h = reconnectHarness({}, strict);
     try {
-      const root = message(h.alice, "c", "root", 10);
+      const root = message(h.alice, h.channel, "root", 10);
       await verifiedThenDropped(h);
       await resume(h, [], true);
-      const thread = h.owner.session.thread("c", root.id);
+      const thread = h.owner.session.thread(h.channel, root.id);
       const answer = async () => {
         for (let quiet = 0; quiet < 3; ) {
           await flush();
           if (!h.wire.pending.length) quiet++;
           else quiet = 0;
           for (const entry of h.wire.pending.splice(0))
-            entry.respond(
-              entry.filters[0]?.ids?.includes(root.id) ? [root] : [],
-            );
+            entry.respond(await threadAnswer(h, entry.filters, [root]));
         }
       };
-      void thread.refresh();
+      const loaded = thread.refresh();
       await answer();
+      await loaded;
       expect(thread.snapshot().status).toBe("ready");
       const threadReads = () =>
         h.queries.filter((filters) =>
@@ -2399,12 +2429,12 @@ describe("a reconnect whose replay was continuous", () => {
     // A reply the relay dropped from the live stream before the replay starts
     // reaches the view only through a read.
     let clock = 1_700_000_000_000;
-    const h = reconnectHarness({ now: () => clock });
+    const h = reconnectHarness({ now: () => clock }, strict);
     try {
-      const root = message(h.alice, "c", "root", 10);
+      const root = message(h.alice, h.channel, "root", 10);
       await verifiedThenDropped(h);
       await resume(h, [], true);
-      const thread = h.owner.session.thread("c", root.id);
+      const thread = h.owner.session.thread(h.channel, root.id);
       /** Replies the relay holds for the root. */
       let replies: RelayEvent[] = [];
       const answer = async () => {
@@ -2413,12 +2443,9 @@ describe("a reconnect whose replay was continuous", () => {
           if (!h.wire.pending.length) quiet++;
           else quiet = 0;
           for (const entry of h.wire.pending.splice(0))
-            entry.respond([
-              ...(entry.filters[0]?.ids?.includes(root.id) ? [root] : []),
-              ...(entry.filters.some((f) => f["#e"]?.includes(root.id))
-                ? replies
-                : []),
-            ]);
+            entry.respond(
+              await threadAnswer(h, entry.filters, [root, ...replies]),
+            );
         }
       };
       const threadReads = () =>
@@ -2427,11 +2454,12 @@ describe("a reconnect whose replay was continuous", () => {
             (f) => f.ids?.includes(root.id) || f["#e"]?.includes(root.id),
           ),
         );
-      void thread.refresh();
+      const loaded = thread.refresh();
       await answer();
+      await loaded;
       expect(thread.snapshot().status).toBe("ready");
       // A reply the live stream dropped before the replay window.
-      const reply = message(h.alice, "c", "reply", 20, [
+      const reply = message(h.alice, h.channel, "reply", 20, [
         ["e", root.id, "", "reply"],
       ]);
       replies = [reply];
@@ -2448,10 +2476,12 @@ describe("a reconnect whose replay was continuous", () => {
       await resume(h, [], true);
       await answer();
       expect(threadReads().length).toBeGreaterThan(0);
+      await vi.waitFor(() =>
+        expect(thread.snapshot().replies.map((row) => row.id)).toEqual([
+          reply.id,
+        ]),
+      );
       expect(thread.snapshot().status).toBe("ready");
-      expect(thread.snapshot().replies.map((row) => row.id)).toEqual([
-        reply.id,
-      ]);
       thread.dispose();
     } finally {
       h.owner.dispose();
@@ -2462,21 +2492,19 @@ describe("a reconnect whose replay was continuous", () => {
     "refreshes a thread after %s, though its channel's replay was continuous",
     async (change) => {
       // Its replies came from that read, not from the stream.
-      const h = reconnectHarness();
+      const h = reconnectHarness({}, strict);
       try {
-        const root = message(h.alice, "c", "root", 10);
+        const root = message(h.alice, h.channel, "root", 10);
         await verifiedThenDropped(h);
         await resume(h, [], true);
-        const thread = h.owner.session.thread("c", root.id);
+        const thread = h.owner.session.thread(h.channel, root.id);
         const answer = async () => {
           for (let quiet = 0; quiet < 3; ) {
             await flush();
             if (!h.wire.pending.length) quiet++;
             else quiet = 0;
             for (const entry of h.wire.pending.splice(0))
-              entry.respond(
-                entry.filters[0]?.ids?.includes(root.id) ? [root] : [],
-              );
+              entry.respond(await threadAnswer(h, entry.filters, [root]));
           }
         };
         const threadReads = () =>
@@ -2485,18 +2513,19 @@ describe("a reconnect whose replay was continuous", () => {
               (f) => f.ids?.includes(root.id) || f["#e"]?.includes(root.id),
             ),
           );
+        const refresh = async () => {
+          const loaded = thread.refresh();
+          await answer();
+          await loaded;
+        };
         if (change === "a refresh during the outage") {
-          void thread.refresh();
-          await answer();
+          await refresh();
           await h.drop();
-          void thread.refresh();
-          await answer();
+          await refresh();
         } else {
-          void thread.refresh();
-          await answer();
+          await refresh();
           await h.drop();
-          void thread.refresh();
-          await answer();
+          await refresh();
           // A connection that drops before it establishes the channel: the
           // second drop keeps what the first took.
           h.live.state({ status: "connected", routes: [] });
@@ -2508,7 +2537,7 @@ describe("a reconnect whose replay was continuous", () => {
         await resume(h, [], true);
         await answer();
         expect(threadReads().length).toBeGreaterThan(0);
-        expect(thread.snapshot().status).toBe("ready");
+        await vi.waitFor(() => expect(thread.snapshot().status).toBe("ready"));
         thread.dispose();
       } finally {
         h.owner.dispose();
@@ -2519,12 +2548,12 @@ describe("a reconnect whose replay was continuous", () => {
   it.each(["a cache clear", "a failed refresh"])(
     "refreshes a thread after %s between the drop and a continuous replay",
     async (change) => {
-      const h = reconnectHarness();
+      const h = reconnectHarness({}, strict);
       try {
-        const root = message(h.alice, "c", "root", 10);
+        const root = message(h.alice, h.channel, "root", 10);
         await verifiedThenDropped(h);
         await resume(h, [], true);
-        const thread = h.owner.session.thread("c", root.id);
+        const thread = h.owner.session.thread(h.channel, root.id);
         const answer = async (fail = false) => {
           for (let quiet = 0; quiet < 3; ) {
             await flush();
@@ -2533,14 +2562,12 @@ describe("a reconnect whose replay was continuous", () => {
             for (const entry of h.wire.pending.splice(0))
               if (fail && entry.filters[0]?.ids?.includes(root.id))
                 entry.fail(new Error("Relay request failed"));
-              else
-                entry.respond(
-                  entry.filters[0]?.ids?.includes(root.id) ? [root] : [],
-                );
+              else entry.respond(await threadAnswer(h, entry.filters, [root]));
           }
         };
-        void thread.refresh();
+        const loaded = thread.refresh();
         await answer();
+        await loaded;
         expect(thread.snapshot().status).toBe("ready");
         await h.drop();
         // The view no longer holds what the stream kept live before the drop.
@@ -2562,7 +2589,7 @@ describe("a reconnect whose replay was continuous", () => {
         await resume(h, [], true);
         await answer();
         expect(threadReads().length).toBeGreaterThan(0);
-        expect(thread.snapshot().status).toBe("ready");
+        await vi.waitFor(() => expect(thread.snapshot().status).toBe("ready"));
         thread.dispose();
       } finally {
         h.owner.dispose();

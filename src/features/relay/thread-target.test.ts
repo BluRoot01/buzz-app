@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createRelaySession } from "./session";
 import { createThreadView } from "./threads";
 import { ReadError } from "./errors";
@@ -12,23 +12,27 @@ import {
   roster,
   scriptedTransport,
   signed,
+  threadWindowBounds,
 } from "./testing";
 
+const scope = "https://relay.example";
+const channel = "11111111-1111-4111-8111-111111111111";
 const relay = keypair(),
   viewer = keypair(),
   alice = keypair();
+const by = { relay, scope, viewer: viewer.pubkey };
 const owners: ReturnType<typeof createRelaySession>[] = [];
 afterEach(() => {
   for (const owner of owners.splice(0)) owner.dispose();
 });
-const root = message(alice, "a", "Old root", 1);
-const reply = message(alice, "a", "Selected reply", 10000, [
+const root = message(alice, channel, "Old root", 1);
+const reply = message(alice, channel, "Selected reply", 10000, [
   ["e", root.id, "", "reply"],
 ]);
 const aux = (kind: number, target: RelayEvent, content = "", time = 10001) =>
   signed(alice, { kind, content, created_at: time, tags: [["e", target.id]] });
 function setup(id = reply.id, subthread = false) {
-  const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey, { scope });
   let traffic!: LiveCallbacks;
   const owner = createRelaySession({
     ...wire.transport,
@@ -42,8 +46,48 @@ function setup(id = reply.id, subthread = false) {
     ...wire,
     ...owner,
     traffic,
-    view: owner.session.thread("a", id, { exact: true, subthread }),
+    view: owner.session.thread(channel, id, { exact: true, subthread }),
   };
+}
+type Wire = Pick<ReturnType<typeof setup>, "pending" | "next">;
+/** The next read, once the view sends it. The reader checks a thread window's
+ * signed bounds asynchronously, so the read after one starts later than a
+ * turn of the event loop. */
+async function sent(h: Wire) {
+  await vi.waitFor(() => expect(h.pending).not.toHaveLength(0), {
+    interval: 1,
+  });
+  return h.next();
+}
+/** The relay's answer to a thread window read: `rows` and its signed bounds.
+ * `more` is the last row the relay scanned when older replies remain. */
+async function windowPage(
+  read: ReturnType<Wire["next"]>,
+  rows: readonly RelayEvent[] = [],
+  more?: RelayEvent,
+) {
+  const [filter] = read.filters;
+  if (!filter?.thread_window) throw new Error("Expected a thread window read");
+  return [
+    ...rows,
+    await threadWindowBounds(
+      by,
+      filter,
+      more ? { created_at: more.created_at, id: more.id } : null,
+    ),
+  ];
+}
+/** Answer a thread read: the root, then its window. An exact view sends both
+ * at once, and any other the window once the root is admitted. */
+async function respondThread(
+  h: Wire,
+  rows: readonly RelayEvent[] = [],
+  more?: RelayEvent,
+) {
+  (await sent(h)).respond([root]);
+  const read = await sent(h);
+  read.respond(await windowPage(read, rows, more));
+  return read.filters[0];
 }
 async function targetRead(
   h: ReturnType<typeof setup>,
@@ -52,7 +96,9 @@ async function targetRead(
   selection?: Parameters<typeof h.view.refresh>[0],
 ) {
   const loading = h.view.refresh(selection);
-  h.next().respond([target]);
+  // After a failed read the reader starts the next one only once it has
+  // yielded to the host.
+  (await sent(h)).respond([target]);
   await flush();
   h.next().respond(overlays);
   await flush();
@@ -65,41 +111,42 @@ async function targetRead(
 
 it("retains the selected reply beyond traversal limits without using it as a cursor or channel history", async () => {
   const h = setup();
-  h.traffic.receive([roster(relay, "a", [viewer.pubkey])]);
-  h.session.channels.ensure("a");
-  const head = message(alice, "a", "Head", 20000);
+  h.traffic.receive([roster(relay, channel, [viewer.pubkey])]);
+  h.session.channels.ensure(channel);
+  const head = message(alice, channel, "Head", 20000);
   h.next().respond([
     head,
-    bounds(relay, "a", "head", { has_more: false, next_cursor: null }),
+    bounds(relay, channel, "head", { has_more: false, next_cursor: null }),
   ]);
   await flush();
   for (const pending of h.pending.splice(0)) pending.respond([]);
   const { loading } = await targetRead(h, reply, [
     aux(40003, reply, "Edited target"),
   ]);
-  h.next().respond([
-    root,
-    message(alice, "a", "First reply", 2, [["e", root.id, "", "reply"]]),
-  ]);
+  // Fifty pages of newer replies never reach the selected one.
+  const newer = (page: number) =>
+    message(alice, channel, `Reply ${page}`, 20001 - page, [
+      ["e", root.id, "", "reply"],
+    ]);
+  let last = newer(1);
+  await respondThread(h, [last], last);
   await loading;
   expect(h.view.snapshot().target).toMatchObject({
     id: reply.id,
     content: "Edited target",
   });
   expect(h.view.snapshot().replies.map((row) => row.content)).toEqual([
-    "First reply",
     "Edited target",
+    "Reply 1",
   ]); // Unrelated top-level seed events must not become replies before root resolution.
   for (let page = 2; page <= 50; page++) {
     const more = h.view.loadMore();
-    const request = h.next();
-    expect(request.filters[1]?.thread_cursor).toBe(page);
-    request.respond([
-      root,
-      message(alice, "a", `Reply ${page}`, page + 1, [
-        ["e", root.id, "", "reply"],
-      ]),
-    ]);
+    const row = newer(page);
+    expect(await respondThread(h, [row], row)).toMatchObject({
+      until: last.created_at,
+      before_id: last.id,
+    });
+    last = row;
     await more;
   }
   expect(h.view.snapshot()).toMatchObject({
@@ -108,7 +155,7 @@ it("retains the selected reply beyond traversal limits without using it as a cur
     targetStatus: "ready",
     target: { id: reply.id },
   });
-  expect(h.session.channels.window("a").rows.map((row) => row.id)).toEqual([
+  expect(h.session.channels.window(channel).rows.map((row) => row.id)).toEqual([
     head.id,
   ]);
 });
@@ -116,10 +163,13 @@ it("retains the selected reply beyond traversal limits without using it as a cur
 it("admits passive label lookups in the background, so an opened thread's read starts at once", async () => {
   const h = setup();
   const linked = [1, 2, 3].map((n) =>
-    message(alice, "a", `Linked ${n}`, n + 1),
+    message(alice, channel, `Linked ${n}`, n + 1),
   );
   const labels = linked.map((target) =>
-    h.session.thread("a", target.id, { exact: true, priority: "background" }),
+    h.session.thread(channel, target.id, {
+      exact: true,
+      priority: "background",
+    }),
   );
   const held = labels.map((label) => label.refresh());
   await flush();
@@ -149,6 +199,8 @@ it("admits passive label lookups in the background, so an opened thread's read s
   take((filter) => filter["#e"]?.[0] === reply.id).respond([]);
   await flush();
   take((filter) => filter.ids?.[0] === root.id).respond([root]);
+  const window = take((filter) => filter.thread_window === true);
+  window.respond(await windowPage(window));
   await opened;
   expect(h.view.snapshot()).toMatchObject({
     targetStatus: "ready",
@@ -173,7 +225,7 @@ it("folds reference-only edits and deletes of overlays before exposing the targe
   expect(h.view.snapshot().target).toBeUndefined();
   h.next().respond([aux(5, reaction)]);
   await flush();
-  h.next().respond([root]);
+  await respondThread(h);
   await loading;
   expect(h.view.snapshot().target).toMatchObject({
     content: "Edited",
@@ -192,7 +244,10 @@ it("keeps an accessible reply when the original is unavailable, without a compos
   const h = setup();
   const { loading } = await targetRead(h);
   h.next().respond([]);
+  const window = h.next();
   await loading;
+  // No window is read for a root the relay does not serve.
+  expect(window.signal?.aborted).toBe(true);
   expect(h.view.snapshot()).toMatchObject({
     root: undefined,
     targetStatus: "ready",
@@ -201,7 +256,9 @@ it("keeps an accessible reply when the original is unavailable, without a compos
   expect(h.view.snapshot().replies.map((row) => row.id)).toEqual([reply.id]);
   // A sibling reply arriving later stays hidden: only the target shows.
   h.traffic.receive([
-    message(alice, "a", "Sibling reply", 10002, [["e", root.id, "", "reply"]]),
+    message(alice, channel, "Sibling reply", 10002, [
+      ["e", root.id, "", "reply"],
+    ]),
   ]);
   expect(h.view.snapshot().replies.map((row) => row.id)).toEqual([reply.id]);
 });
@@ -209,7 +266,7 @@ it("keeps an accessible reply when the original is unavailable, without a compos
 it("keeps a fetched root in the existing thread surface", async () => {
   const h = setup(root.id);
   const { loading } = await targetRead(h, root);
-  h.next().respond([root]);
+  await respondThread(h);
   await loading;
   expect(h.view.snapshot()).toMatchObject({
     root: { id: root.id },
@@ -236,7 +293,7 @@ it("distinguishes absent targets and failed lookup, then permits explicit retry"
   expect(offlineOverlay.signal?.aborted).toBe(true);
   await flush();
   const { loading } = await targetRead(h);
-  h.next().respond([root]);
+  await respondThread(h);
   await loading;
   expect(h.view.snapshot().target?.id).toBe(reply.id);
 });
@@ -261,7 +318,7 @@ it("retains target tombstones across sparse refresh and shared-cache eviction", 
   const h = setup();
   const edit = aux(40003, reply, "Edited");
   const { loading } = await targetRead(h, reply, [edit]);
-  h.next().respond([root]);
+  await respondThread(h);
   await loading;
   h.traffic.receive(
     Array.from({ length: 140 }, (_, i) =>
@@ -288,7 +345,7 @@ it("seeds already observed tombstones rather than resurrecting a selected row", 
   const h = setup();
   h.view.dispose();
   h.traffic.receive([reply, aux(5, reply)]);
-  const view = h.session.thread("a", reply.id, { exact: true });
+  const view = h.session.thread(channel, reply.id, { exact: true });
   const reading = view.refresh();
   h.next().respond([reply]);
   await flush();
@@ -304,7 +361,7 @@ it("seeds already observed tombstones rather than resurrecting a selected row", 
 
 it("revokes the channel after a denied reference-only read and fences late access-lost results", async () => {
   const h = setup();
-  h.traffic.receive([roster(relay, "a", [viewer.pubkey], 10)]);
+  h.traffic.receive([roster(relay, channel, [viewer.pubkey], 10)]);
   const reading = h.view.refresh();
   h.next().respond([reply]);
   await flush();
@@ -312,17 +369,17 @@ it("revokes the channel after a denied reference-only read and fences late acces
   await reading;
   expect(h.session.channels.list().channels).toEqual([]);
   expect(h.view.snapshot().target).toBeUndefined();
-  h.traffic.receive([roster(relay, "a", [viewer.pubkey], 11)]);
+  h.traffic.receive([roster(relay, channel, [viewer.pubkey], 11)]);
   expect(
     h.session.channels.list().channels.map((channel) => channel.id),
-  ).toEqual(["a"]);
+  ).toEqual([channel]);
   const retry = h.view.refresh();
   // The shared scheduler yields to the host after a failed transport read.
   await flush();
   h.next().respond([reply]);
   await flush();
   const held = h.next();
-  h.traffic.receive([roster(relay, "a", [], 12)]);
+  h.traffic.receive([roster(relay, channel, [], 12)]);
   expect(held.signal?.aborted).toBe(true);
   held.respond([]);
   await retry;
@@ -340,7 +397,7 @@ it("disposes held exact reads and purges loaded targets on cache clear", async (
   expect(h.view.snapshot().target).toBeUndefined();
   const next = setup();
   const { loading } = await targetRead(next);
-  next.next().respond([root]);
+  await respondThread(next);
   await loading;
   await next.clearCache();
   expect(next.view.snapshot().target).toBeUndefined();
@@ -357,7 +414,7 @@ it("seeds a retained deletion after its selected target was evicted from the sha
   // Still-resolvable deletion is newer in the LRU than its original content.
   h.traffic.receive([aux(5, reply)]);
   h.traffic.receive(noise.slice(100)); // >8 MiB evicts the target, not this tombstone.
-  const view = h.session.thread("a", reply.id, { exact: true });
+  const view = h.session.thread(channel, reply.id, { exact: true });
   const reading = view.refresh();
   h.next().respond([reply]);
   await flush();
@@ -375,11 +432,11 @@ it("seeds a retained deletion after its selected target was evicted from the sha
 
 it("retains verified rows throughout repair and keeps valid context when the selected reply is deleted", async () => {
   const h = setup();
-  const sibling = message(alice, "a", "Sibling", 2, [
+  const sibling = message(alice, channel, "Sibling", 2, [
     ["e", root.id, "", "reply"],
   ]);
   const { loading } = await targetRead(h);
-  h.next().respond([root, sibling]);
+  await respondThread(h, [sibling]);
   await loading;
   const repairing = h.view.refresh();
   expect(h.view.snapshot()).toMatchObject({
@@ -396,7 +453,7 @@ it("retains verified rows throughout repair and keeps valid context when the sel
   await flush();
   h.next().respond([]);
   await flush();
-  h.next().respond([root, sibling]);
+  await respondThread(h, [sibling]);
   await repairing;
   h.traffic.receive([aux(5, reply)]);
   expect(h.view.snapshot()).toMatchObject({
@@ -411,7 +468,7 @@ for (const outcome of ["deleted", "failed", "live withdrawal"] as const) {
   it(`keeps the last safe selected fold through held repair overlays: ${outcome}`, async () => {
     const h = setup();
     const { loading } = await targetRead(h);
-    h.next().respond([root]);
+    await respondThread(h);
     await loading;
     const repair = h.view.refresh();
     h.next().respond([reply]);
@@ -432,7 +489,7 @@ for (const outcome of ["deleted", "failed", "live withdrawal"] as const) {
       }
       held.respond([aux(5, edit)]);
       await flush();
-      if (outcome !== "live withdrawal") h.next().respond([root]);
+      if (outcome !== "live withdrawal") await respondThread(h);
     }
     await repair;
     if (outcome === "live withdrawal") {
@@ -445,13 +502,13 @@ for (const outcome of ["deleted", "failed", "live withdrawal"] as const) {
 }
 
 it("never retains a selected reply rejected by the shared dual-channel access gate", async () => {
-  const denied = message(alice, "a", "Forbidden dual-tag reply", 3, [
+  const denied = message(alice, channel, "Forbidden dual-tag reply", 3, [
     ["h", "b"],
     ["e", root.id, "", "reply"],
   ]);
   const h = setup(denied.id);
   h.traffic.receive([
-    roster(relay, "a", [viewer.pubkey]),
+    roster(relay, channel, [viewer.pubkey]),
     roster(relay, "b", []),
   ]);
   const reading = h.view.refresh();
@@ -478,18 +535,18 @@ it.each([1, 5])(
     const parents: RelayEvent[] = [];
     for (let index = 0; index < depth; index++)
       parents.push(
-        message(alice, "a", `Ancestor ${index}`, 10001 + index, [
+        message(alice, channel, `Ancestor ${index}`, 10001 + index, [
           ["e", root.id, "", "root"],
           ["e", parents.at(-1)?.id ?? reply.id, "", "reply"],
         ]),
       );
     const parent = parents.at(-1);
     if (!parent) throw new Error("Expected a parent");
-    const selected = message(alice, "a", "Exact descendant", 10006, [
+    const selected = message(alice, channel, "Exact descendant", 10006, [
       ["e", root.id, "", "root"],
       ["e", parent.id, "", "reply"],
     ]);
-    const sibling = message(alice, "a", "Outside the branch", 10007, [
+    const sibling = message(alice, channel, "Outside the branch", 10007, [
       ["e", root.id, "", "reply"],
     ]);
     const h = setup(reply.id, true);
@@ -499,20 +556,20 @@ it.each([1, 5])(
     });
     const loaded = depth === 5 ? parents : [];
     const source = h.next();
+    const window = h.next();
     expect(source.filters[0]?.ids).toEqual([root.id]);
     h.traffic.receive([sibling]);
     expect(h.view.snapshot()).toMatchObject({
       root: undefined,
       targetStatus: "loading",
     });
-    source.respond([root, sibling, ...loaded]);
-    await flush();
-    h.next().respond([selected]);
+    source.respond([root]);
+    window.respond(await windowPage(window, [sibling, ...loaded]));
+    (await sent(h)).respond([selected]);
     h.next().respond([]);
-    await flush();
-    if (!loaded.length) h.next().respond([parent]);
-    expect(h.pending).toHaveLength(0);
+    if (!loaded.length) (await sent(h)).respond([parent]);
     await loading;
+    expect(h.pending).toHaveLength(0);
 
     const replies = [...loaded, selected].map(({ id }) => ({ id }));
     expect(h.view.snapshot()).toMatchObject({
@@ -532,11 +589,11 @@ it.each([1, 5])(
 );
 
 it("keeps the verified branch available when its initial selection is a sibling", async () => {
-  const child = message(alice, "a", "Task reply", 10001, [
+  const child = message(alice, channel, "Task reply", 10001, [
     ["e", root.id, "", "root"],
     ["e", reply.id, "", "reply"],
   ]);
-  const sibling = message(alice, "a", "Source reply", 10002, [
+  const sibling = message(alice, channel, "Source reply", 10002, [
     ["e", root.id, "", "reply"],
   ]);
   const h = setup(reply.id, true);
@@ -545,9 +602,8 @@ it("keeps the verified branch available when its initial selection is a sibling"
     sourceThreadId: root.id,
   });
   expect(h.view.snapshot().root).toBeUndefined();
-  h.next().respond([root, child, sibling]);
-  await flush();
-  h.next().respond([sibling]);
+  await respondThread(h, [sibling, child]);
+  (await sent(h)).respond([sibling]);
   h.next().respond([]);
   await loading;
   expect(h.view.snapshot()).toMatchObject({
@@ -579,15 +635,17 @@ it("retargets a root-opened reader without reloading its history or replacing it
   const h = setup(root.id);
   h.view.dispose();
   h.traffic.receive([root]);
-  const view = h.session.thread("a", root.id);
+  const view = h.session.thread(channel, root.id);
   const initial = view.refresh();
-  h.next().respond([root]);
+  await respondThread(h);
   await initial;
   const before = view.snapshot();
   const selecting = view.retarget(reply.id, new AbortController().signal);
   expect(view.snapshot()).toBe(before);
   const request = h.next();
-  expect(request.filters).toEqual([{ ids: [reply.id], "#h": ["a"], limit: 1 }]);
+  expect(request.filters).toEqual([
+    { ids: [reply.id], "#h": [channel], limit: 1 },
+  ]);
   request.respond([reply]);
   await flush();
   h.next().respond([aux(40003, reply, "Retargeted reply")]);
@@ -609,11 +667,11 @@ it.each(["different", "unavailable", "error", "cancelled"] as const)(
   async (outcome) => {
     const h = setup();
     const { loading } = await targetRead(h);
-    h.next().respond([root]);
+    await respondThread(h);
     await loading;
     const before = h.view.snapshot();
     const signal = new AbortController();
-    const unrelated = message(alice, "a", "Another root", 90);
+    const unrelated = message(alice, channel, "Another root", 90);
     const selecting = h.view.retarget(
       outcome === "different" ? unrelated.id : "c".repeat(64),
       signal.signal,
@@ -637,12 +695,12 @@ it.each(["different", "unavailable", "error", "cancelled"] as const)(
 
 it("the newest retarget wins and access loss fences an in-flight target", async () => {
   const h = setup();
-  h.traffic.receive([roster(relay, "a", [viewer.pubkey], 10)]);
+  h.traffic.receive([roster(relay, channel, [viewer.pubkey], 10)]);
   const { loading } = await targetRead(h);
-  h.next().respond([root]);
+  await respondThread(h);
   await loading;
-  const one = message(alice, "a", "One", 3, [["e", root.id, "", "reply"]]);
-  const two = message(alice, "a", "Two", 4, [["e", root.id, "", "reply"]]);
+  const one = message(alice, channel, "One", 3, [["e", root.id, "", "reply"]]);
+  const two = message(alice, channel, "Two", 4, [["e", root.id, "", "reply"]]);
   const first = h.view.retarget(one.id, new AbortController().signal);
   const stale = h.next();
   const staleOverlay = h.next();
@@ -661,7 +719,7 @@ it("the newest retarget wins and access loss fences an in-flight target", async 
   const revoked = h.view.retarget(one.id, new AbortController().signal);
   const held = h.next();
   const heldOverlay = h.next();
-  h.traffic.receive([roster(relay, "a", [], 11)]);
+  h.traffic.receive([roster(relay, channel, [], 11)]);
   expect(held.signal?.aborted).toBe(true);
   expect(heldOverlay.signal?.aborted).toBe(true);
   held.respond([one]);
@@ -673,27 +731,31 @@ it("the newest retarget wins and access loss fences an in-flight target", async 
 it("retarget during a pending history page does not strand loading or lose the page", async () => {
   const h = setup();
   const { loading } = await targetRead(h);
-  const sibling = message(alice, "a", "Sibling", 2, [
+  const sibling = message(alice, channel, "Sibling", 3, [
     ["e", root.id, "", "reply"],
   ]);
-  h.next().respond([root, sibling]);
+  await respondThread(h, [sibling], sibling);
   await loading;
   const more = h.view.loadMore();
+  // The root is read again; the retarget lands while the page is still out.
+  h.next().respond([root]);
   const page = h.next();
+  await flush();
   const selection = h.view.retarget(root.id, new AbortController().signal);
   expect(page.signal?.aborted).toBe(false);
   h.next().respond([root]);
   await flush();
   h.next().respond([]);
   expect(await selection).toBe("selected");
-  page.respond([
-    root,
-    message(alice, "a", "Later", 3, [["e", root.id, "", "reply"]]),
-  ]);
-  await more;
-  expect(h.view.snapshot().replies.some((row) => row.content === "Later")).toBe(
-    true,
+  page.respond(
+    await windowPage(page, [
+      message(alice, channel, "Earlier", 2, [["e", root.id, "", "reply"]]),
+    ]),
   );
+  await more;
+  expect(
+    h.view.snapshot().replies.some((row) => row.content === "Earlier"),
+  ).toBe(true);
   expect(h.view.snapshot().target?.id).toBe(root.id);
   expect(h.view.snapshot().status).toBe("ready");
 });
@@ -701,9 +763,9 @@ it("retarget during a pending history page does not strand loading or lose the p
 it("a deleted new target does not replace the prior selection used by refresh", async () => {
   const h = setup();
   const { loading } = await targetRead(h);
-  h.next().respond([root]);
+  await respondThread(h);
   await loading;
-  const deleted = message(alice, "a", "Deleted", 3, [
+  const deleted = message(alice, channel, "Deleted", 3, [
     ["e", root.id, "", "reply"],
   ]);
   const selecting = h.view.retarget(deleted.id, new AbortController().signal);
@@ -721,7 +783,7 @@ it("a deleted new target does not replace the prior selection used by refresh", 
   await flush();
   h.next().respond([]);
   await flush();
-  h.next().respond([root]);
+  await respondThread(h);
   await refresh;
   expect(h.view.snapshot().target?.id).toBe(reply.id);
 });
@@ -729,15 +791,17 @@ it("a deleted new target does not replace the prior selection used by refresh", 
 it("a held initial traversal finishes after retarget without overwriting the selection", async () => {
   const h = setup();
   const { loading } = await targetRead(h);
+  // The root is read; the retarget lands while the first window is still out.
+  h.next().respond([root]);
   const page = h.next();
-  h.traffic.receive([root]);
+  await flush();
   const selected = h.view.retarget(root.id, new AbortController().signal);
   h.next().respond([root]);
   await flush();
   h.next().respond([]);
   expect(await selected).toBe("selected");
   expect(h.view.snapshot().status).toBe("loading");
-  page.respond([root]);
+  page.respond(await windowPage(page));
   await loading;
   expect(h.view.snapshot()).toMatchObject({
     status: "ready",
@@ -748,7 +812,7 @@ it("a held initial traversal finishes after retarget without overwriting the sel
 it("finishing an older refresh after a failed retarget keeps the previous target usable", async () => {
   const h = setup();
   const { loading } = await targetRead(h);
-  h.next().respond([root]);
+  await respondThread(h);
   await loading;
   const refresh = h.view.refresh();
   const oldTarget = h.next();
@@ -761,7 +825,7 @@ it("finishing an older refresh after a failed retarget keeps the previous target
   await flush();
   oldOverlay.respond([]);
   await flush();
-  h.next().respond([root]);
+  await respondThread(h);
   await refresh;
   expect(h.view.snapshot()).toMatchObject({
     status: "ready",
@@ -773,7 +837,7 @@ it("finishing an older refresh after a failed retarget keeps the previous target
 it("a failed retarget cannot strand a pending missing-target repair in loading", async () => {
   const h = setup();
   const { loading } = await targetRead(h);
-  h.next().respond([root]);
+  await respondThread(h);
   await loading;
   const missing = h.view.refresh();
   const absent = h.next();
@@ -797,7 +861,7 @@ it("a failed retarget cannot strand a pending missing-target repair in loading",
   await flush();
   repairingOverlay.respond([]);
   await flush();
-  h.next().respond([root]);
+  await respondThread(h);
   await repair;
   expect(h.view.snapshot()).toMatchObject({
     status: "ready",
@@ -813,13 +877,13 @@ it.each(["selected", "error", "cancelled"] as const)(
   async (outcome) => {
     const h = setup();
     const { loading } = await targetRead(h);
-    h.next().respond([root]);
+    await respondThread(h);
     await loading;
-    const other = h.session.thread("a", root.id);
+    const other = h.session.thread(channel, root.id);
     const refresh = other.refresh();
-    h.next().respond([root]);
+    await respondThread(h);
     await refresh;
-    const candidate = message(alice, "a", "Bare candidate", 90, [
+    const candidate = message(alice, channel, "Bare candidate", 90, [
       ["e", root.id, "", "reply"],
     ]);
     const observed: string[] = [];
@@ -888,13 +952,13 @@ it.each(["finite", "live"] as const)(
   async (delivery) => {
     const h = setup();
     const { loading } = await targetRead(h);
-    h.next().respond([root]);
+    await respondThread(h);
     await loading;
-    const other = h.session.thread("a", root.id);
+    const other = h.session.thread(channel, root.id);
     const refresh = other.refresh();
-    h.next().respond([root]);
+    await respondThread(h);
     await refresh;
-    const candidate = message(alice, "a", "Original candidate", 90, [
+    const candidate = message(alice, channel, "Original candidate", 90, [
       ["e", root.id, "", "reply"],
     ]);
     const edit = aux(40003, candidate, "Withdrawn edit"),
@@ -934,7 +998,7 @@ it.each(["finite", "live"] as const)(
 
 it("a candidate rejected by final admission never establishes a thread identity", async () => {
   const thread = createThreadView({
-    channelId: "a",
+    channelId: channel,
     messageId: reply.id,
     relayAuthor: relay.pubkey,
     reader: { read: async (filters) => (filters[0]?.ids ? [reply] : []) },
@@ -957,7 +1021,7 @@ it("a candidate rejected by final admission never establishes a thread identity"
     });
     thread.receive([
       root,
-      message(alice, "a", "Later live reply", 10002, [
+      message(alice, channel, "Later live reply", 10002, [
         ["e", root.id, "", "reply"],
       ]),
     ]);
@@ -973,19 +1037,19 @@ it("a candidate rejected by final admission never establishes a thread identity"
 
 it("projects a task branch while retaining source reads and live isolation", async () => {
   const h = setup(reply.id, true);
-  const child = message(alice, "a", "Task reply", 10001, [
+  const child = message(alice, channel, "Task reply", 10001, [
     ["e", root.id, "", "root"],
     ["e", reply.id, "", "reply"],
   ]);
-  const nested = message(alice, "a", "Nested task reply", 10002, [
+  const nested = message(alice, channel, "Nested task reply", 10002, [
     ["e", root.id, "", "root"],
     ["e", child.id, "", "reply"],
   ]);
-  const unrelated = message(alice, "a", "Source chatter", 10003, [
+  const unrelated = message(alice, channel, "Source chatter", 10003, [
     ["e", root.id, "", "reply"],
   ]);
   const { loading } = await targetRead(h);
-  h.next().respond([root, child, nested, unrelated]);
+  await respondThread(h, [unrelated, nested, child]);
   await loading;
   expect(h.view.snapshot().root?.id).toBe(reply.id);
   expect(h.view.snapshot().replies.map((row) => row.id)).toEqual([
@@ -993,7 +1057,9 @@ it("projects a task branch while retaining source reads and live isolation", asy
     nested.id,
   ]);
   h.traffic.receive([
-    message(alice, "a", "More chatter", 10004, [["e", root.id, "", "reply"]]),
+    message(alice, channel, "More chatter", 10004, [
+      ["e", root.id, "", "reply"],
+    ]),
   ]);
   expect(h.view.snapshot().replies.map((row) => row.id)).toEqual([
     child.id,

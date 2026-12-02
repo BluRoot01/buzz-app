@@ -19,6 +19,7 @@ import {
   profile,
   scriptedTransport,
   signed,
+  threadWindowPage,
 } from "../relay/testing";
 import { ThreadPanel } from "./ThreadPanel";
 import { createAgentActivity } from "../agents/activity";
@@ -26,6 +27,9 @@ import { createLocalAgentActivity } from "../agents/local-activity";
 import { stubAvatarBrowserApis } from "../agents/avatar-testing";
 
 stubAvatarBrowserApis();
+
+const scope = "https://relay.example";
+const channel = "11111111-1111-4111-8111-111111111111";
 
 vi.mock("./MessageMarkdown", () => ({
   MessageMarkdown: ({ row }: { row: ChannelMessage }) => (
@@ -62,7 +66,7 @@ it.each([false, true])(
     const viewer = keypair();
     const aliceKey = keypair();
     const bobKey = keypair();
-    const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+    const wire = scriptedTransport(viewer.pubkey, relay.pubkey, { scope });
     let traffic!: LiveCallbacks;
     const owner = createRelaySession({
       ...wire.transport,
@@ -76,10 +80,10 @@ it.each([false, true])(
         return { update() {}, retry() {}, dispose() {} };
       },
     });
-    const root = message(aliceKey, "a", "Root body", 1, [
+    const root = message(aliceKey, channel, "Root body", 1, [
       ["imeta", "url https://example.com/video.mp4", "m video/mp4"],
     ]);
-    const reply = message(bobKey, "a", "⏱ 0:42 — Reply body", 2, [
+    const reply = message(bobKey, channel, "⏱ 0:42 — Reply body", 2, [
       ["e", root.id, "", "root"],
       ["e", root.id, "", "reply"],
     ]);
@@ -97,7 +101,7 @@ it.each([false, true])(
           session={session}
           scope="identity-test"
           channelName="A"
-          channelId="a"
+          channelId={channel}
           messageId={root.id}
           {...(viewerAvailable ? { onOpenMediaReview: openMediaReview } : {})}
           close={() => {}}
@@ -106,28 +110,31 @@ it.each([false, true])(
       </StrictMode>,
     );
 
-    await waitFor(() =>
-      expect(wire.pending.some((request) => !request.signal?.aborted)).toBe(
-        true,
-      ),
+    // The thread reads its root, then its newest window.
+    const read = (window: boolean) =>
+      waitFor(() => {
+        const request = wire.pending.find(
+          ({ signal, filters: [filter] }) =>
+            !signal?.aborted && !!filter?.thread_window === window,
+        );
+        if (!request) throw new Error("The thread read was not requested");
+        return request;
+      });
+    (await read(false)).respond([root]);
+    const page = await read(true);
+    const [window] = page.filters;
+    if (!window) throw new Error("The thread window was not requested");
+    page.respond(
+      await threadWindowPage({ relay, scope, viewer: viewer.pubkey }, window, [
+        root,
+        reply,
+      ]),
     );
-    const initial = wire.pending.find((request) => !request.signal?.aborted);
-    if (!initial) throw new Error("Initial thread page was not requested");
-    initial.respond([root, reply]);
     expect(await screen.findByText("Alice")).toBeInTheDocument();
     expect(screen.getByText("Bob")).toBeInTheDocument();
     await waitFor(() =>
-      expect(
-        wire.pending.filter(
-          (request) => request !== initial && !request.signal?.aborted,
-        ),
-      ).toHaveLength(1),
+      expect(screen.queryByText("Loading thread…")).not.toBeInTheDocument(),
     );
-    const page = wire.pending.find(
-      (request) => request !== initial && !request.signal?.aborted,
-    );
-    if (!page) throw new Error("Deferred thread page was not requested");
-    expect(screen.queryByText("Loading thread…")).not.toBeInTheDocument();
 
     await act(async () => {
       traffic.receive([profile(keypair(), { name: "Other" })]);
@@ -135,11 +142,11 @@ it.each([false, true])(
 
     const retainedReply = screen.getByText("Reply body");
     const retainedRow = retainedReply.closest("[data-message-id]");
-    const appended = message(bobKey, "a", "Appended reply body", 3, [
+    const appended = message(bobKey, channel, "Appended reply body", 3, [
       ["e", root.id, "", "root"],
       ["e", root.id, "", "reply"],
     ]);
-    await act(async () => page.respond([root, appended]));
+    await act(async () => traffic.receive([appended]));
     expect(await screen.findByText("Appended reply body")).toBeInTheDocument();
     // The previous last bubble joins the new same-author reply while its
     // mounted content stays intact.
@@ -181,10 +188,12 @@ it.each([false, true])(
 
 it("keeps a standalone activity root subscribed to its request through completion", async () => {
   const agent = keypair();
-  const root = message(agent, "a", "Checking root activity", 1, [
+  const root = message(agent, channel, "Checking root activity", 1, [
     ["audience", "agents"],
   ]);
-  const wire = scriptedTransport(keypair().pubkey, keypair().pubkey);
+  const wire = scriptedTransport(keypair().pubkey, keypair().pubkey, {
+    scope,
+  });
   let traffic!: LiveCallbacks;
   const owner = createRelaySession({
     ...wire.transport,
@@ -212,7 +221,7 @@ it("keeps a standalone activity root subscribed to its request through completio
   const work = local.begin({
     scope: "root-test",
     agent: agent.pubkey,
-    channelId: "a",
+    channelId: channel,
     messageId: root.id,
     threadRootId: root.id,
   });
@@ -223,7 +232,7 @@ it("keeps a standalone activity root subscribed to its request through completio
         session={{ ...owner.session, agentActivity: activity.queries }}
         scope="activity-root-test"
         channelName="A"
-        channelId="a"
+        channelId={channel}
         messageId={root.id}
         close={() => {}}
         onOpenLink={() => false}

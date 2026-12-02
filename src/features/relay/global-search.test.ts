@@ -11,6 +11,7 @@ import {
   roster,
   scriptedTransport,
   signed,
+  threadWindowPage,
   type Key,
 } from "./testing";
 import type { RelayEvent } from "./events";
@@ -93,15 +94,17 @@ it("requires explicit relay public evidence; keeps membership and loss/replay se
 it("preserves one server ranking above 128 joined channels and opens a public exact reply read-only", async () => {
   const viewer = keypair(),
     relay = keypair();
+  const scope = "https://relay.example";
+  const open = "11111111-1111-4111-8111-111111111111";
   const joined = Array.from({ length: 129 }, (_, i) =>
     roster(relay, `joined-${i}`, [viewer.pubkey]),
   );
-  const root = message(viewer, "open", "root", 1700000000);
-  const reply = message(viewer, "open", "crew reply", 1700000001, [
+  const root = message(viewer, open, "root", 1700000000);
+  const reply = message(viewer, open, "crew reply", 1700000001, [
     ["e", root.id, "", "reply"],
   ]);
   const other = message(viewer, "joined-0", "crew joined", 1700000002);
-  const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey, { scope });
   const owner = createRelaySession({
     ...wire.transport,
     query(filters, signal) {
@@ -112,7 +115,7 @@ it("preserves one server ranking above 128 joined channels and opens a public ex
       if (
         filters.some(
           (filter) =>
-            filter.kinds?.includes(39000) && !filter["#d"]?.includes("open"),
+            filter.kinds?.includes(39000) && !filter["#d"]?.includes(open),
         )
       )
         return Promise.resolve([publicMetadata(relay, "joined-0")]);
@@ -131,21 +134,21 @@ it("preserves one server ranking above 128 joined channels and opens a public ex
     await flush();
     const metadata = wire.next();
     expect(metadata.filters).toMatchObject([
-      { kinds: [39000], "#d": ["open"], limit: 2 },
-      { kinds: [39002], "#d": ["open"], "#p": [viewer.pubkey], limit: 2 },
+      { kinds: [39000], "#d": [open], limit: 2 },
+      { kinds: [39002], "#d": [open], "#p": [viewer.pubkey], limit: 2 },
     ]);
-    metadata.respond([publicMetadata(relay, "open")]);
+    metadata.respond([publicMetadata(relay, open)]);
     expect((await read).map((item) => item.id)).toEqual([reply.id, other.id]);
     expect(owner.session.channels.list().channels).toHaveLength(129);
-    expect(owner.session.channels.get?.("open")).toMatchObject({
+    expect(owner.session.channels.get?.(open)).toMatchObject({
       readOnly: true,
-      name: "Open open",
+      name: `Open ${open}`,
     });
-    expect(() => owner.session.messages.send("open", "not joined")).toThrow(
+    expect(() => owner.session.messages.send(open, "not joined")).toThrow(
       "You don’t have write access to this conversation.",
     );
     expect(() =>
-      owner.session.messages.reply("open", root.id, "not joined"),
+      owner.session.messages.reply(open, root.id, "not joined"),
     ).toThrow("You don’t have write access to this conversation.");
     expect(() => owner.session.messages.react(reply.id, "👍")).toThrow(
       "You don’t have write access to this conversation.",
@@ -153,7 +156,7 @@ it("preserves one server ranking above 128 joined channels and opens a public ex
     expect(() =>
       owner.session.messages.edit(reply.id, "not joined", reply.id),
     ).toThrow("You don’t have write access to this conversation.");
-    const thread = owner.session.thread("open", reply.id, { exact: true });
+    const thread = owner.session.thread(open, reply.id, { exact: true });
     const opening = thread.refresh();
     // Exact target, overlays, ancestry, traversal: all use the existing owner.
     for (let i = 0; i < 8; i++) {
@@ -166,14 +169,21 @@ it("preserves one server ranking above 128 joined channels and opens a public ex
           ? [reply]
           : filter?.ids?.includes(root.id)
             ? [root]
-            : filter?.depth_limit
-              ? [reply]
+            : filter?.thread_window
+              ? await threadWindowPage(
+                  { relay, scope, viewer: viewer.pubkey },
+                  filter,
+                  [root, reply],
+                )
               : [],
       );
     }
     await opening;
-    expect(thread.snapshot().target?.id).toBe(reply.id);
-    expect(thread.snapshot().root?.id).toBe(root.id);
+    expect(thread.snapshot()).toMatchObject({
+      status: "ready",
+      target: { id: reply.id },
+      root: { id: root.id },
+    });
     thread.dispose();
   } finally {
     owner.dispose();

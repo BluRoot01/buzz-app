@@ -20,6 +20,7 @@ import {
   metadata,
   roster,
   signed,
+  threadWindowPage,
 } from "../relay/testing";
 import { ThreadPanel } from "./ThreadPanel";
 import { MediaReviewViewer } from "./MediaReviewViewer";
@@ -29,6 +30,9 @@ import type { ComposerInputElement } from "./composer-dom";
 import { composerDOMFixture } from "./composer-testing";
 
 composerDOMFixture();
+
+const scope = "https://edit.test";
+const channel = "11111111-1111-4111-8111-111111111111";
 
 beforeEach(() => {
   localStorage.clear();
@@ -52,8 +56,8 @@ it("real ThreadPanel edits its own reply and recovers emoji preparation without 
   const viewer = keypair(),
     relay = keypair(),
     other = keypair();
-  const root = message(other, "channel", "Root message", 10);
-  const reply = message(viewer, "channel", "Own reply", 11, [
+  const root = message(other, channel, "Root message", 10);
+  const reply = message(viewer, channel, "Own reply", 11, [
     ["e", root.id, "", "reply"],
   ]);
   const events = [root, reply];
@@ -63,30 +67,38 @@ it("real ThreadPanel edits its own reply and recovers emoji preparation without 
     {
       viewer: viewer.pubkey,
       relayAuthor: relay.pubkey,
-      scope: "https://edit.test",
+      scope,
       media: () => undefined,
-      query: async (filters) =>
-        filters.flatMap((filter) => {
+      query: async (filters) => {
+        const [window] = filters;
+        if (window?.thread_window)
+          return threadWindowPage(
+            { relay, scope, viewer: viewer.pubkey },
+            window,
+            events,
+          );
+        return filters.flatMap((filter) => {
           if (filter.kinds?.includes(30030)) {
             if (!emojiAvailable) throw new Error("Emoji unavailable");
             return [];
           }
           if (filter.kinds?.includes(39002))
-            return [roster(relay, "channel", [viewer.pubkey, other.pubkey])];
+            return [roster(relay, channel, [viewer.pubkey, other.pubkey])];
           if (filter.kinds?.includes(39000))
-            return [metadata(relay, "channel", "General")];
+            return [metadata(relay, channel, "General")];
           if (filter.ids)
             return events.filter((event) => filter.ids?.includes(event.id));
           if (filter.kinds?.includes(9))
             return [
               ...events,
-              bounds(relay, "channel", "head", {
+              bounds(relay, channel, "head", {
                 has_more: false,
                 next_cursor: null,
               }),
             ];
           return [];
-        }),
+        });
+      },
       writer: {
         kinds: [9, 40003],
         sign: async (template) => signed(viewer, template),
@@ -97,15 +109,15 @@ it("real ThreadPanel edits its own reply and recovers emoji preparation without 
   );
   try {
     await owner.session.read([
-      { kinds: [39002], "#d": ["channel"], limit: 1 },
-      { kinds: [39000], "#d": ["channel"], limit: 1 },
+      { kinds: [39002], "#d": [channel], limit: 1 },
+      { kinds: [39000], "#d": [channel], limit: 1 },
     ]);
     render(
       <ThreadPanel
         session={owner.session}
         scope="thread-edit"
         channelName="General"
-        channelId="channel"
+        channelId={channel}
         messageId={root.id}
         close={() => {}}
         onOpenLink={() => false}
@@ -156,7 +168,7 @@ it("real ThreadPanel edits its own reply and recovers emoji preparation without 
         kind: 40003,
         content: "Revised :party:",
         tags: [
-          ["h", "channel"],
+          ["h", channel],
           ["e", reply.id],
           ["client-id", expect.any(String)],
         ],
@@ -185,18 +197,27 @@ function editOwner(
     {
       viewer: viewer.pubkey,
       relayAuthor: relay.pubkey,
-      scope: "https://edit.test",
+      scope,
       media: (url) => url,
-      query: async (filters) =>
-        filters.flatMap((filter) => {
+      query: async (filters) => {
+        const [window] = filters;
+        // `exactOnly` is a reply only an exact read finds: one that sits
+        // beyond the pages the thread has read.
+        if (window?.thread_window)
+          return threadWindowPage(
+            { relay, scope, viewer: viewer.pubkey },
+            window,
+            events.filter((event) => event.id !== exactOnly),
+          );
+        return filters.flatMap((filter) => {
           if (filter.kinds?.includes(39002))
             return [
-              roster(relay, "channel", [
+              roster(relay, channel, [
                 ...new Set(events.map((event) => event.pubkey)),
               ]),
             ];
           if (filter.kinds?.includes(39000))
-            return [metadata(relay, "channel", "General")];
+            return [metadata(relay, channel, "General")];
           if (filter.ids)
             return events.filter((event) => filter.ids?.includes(event.id));
           if (filter.kinds?.includes(40003) && filter["#e"])
@@ -206,16 +227,9 @@ function editOwner(
                   name === "e" && filter["#e"]?.includes(id ?? ""),
               ),
             );
-          if (filter.depth_limit)
-            return events.filter(
-              (event) =>
-                event.id !== exactOnly &&
-                event.tags.some(([name]) => name === "e") &&
-                (filter.thread_cursor === undefined ||
-                  event.created_at > filter.thread_cursor),
-            );
           return [];
-        }),
+        });
+      },
       writer: {
         kinds: [9, 40003],
         sign: async (template) => signed(viewer, template),
@@ -228,8 +242,8 @@ function editOwner(
 
 async function authorize(owner: ReturnType<typeof createRelaySession>) {
   await owner.session.read([
-    { kinds: [39002], "#d": ["channel"], limit: 1 },
-    { kinds: [39000], "#d": ["channel"], limit: 1 },
+    { kinds: [39002], "#d": [channel], limit: 1 },
+    { kinds: [39000], "#d": [channel], limit: 1 },
   ]);
 }
 
@@ -259,24 +273,24 @@ it.each(["image", "video"] as const)(
           `m ${kind}/${kind === "image" ? "png" : "mp4"}`,
         ],
       ];
-      const root = message(viewer, "channel", "Own media root", 10, mediaTags);
-      const exact = message(viewer, "channel", "Older own exact reply", 11, [
+      const root = message(viewer, channel, "Own media root", 10, mediaTags);
+      const exact = message(viewer, channel, "Older own exact reply", 11, [
         ["e", root.id, "", "reply"],
         ...mediaTags,
       ]);
       const reply =
         scenario === "same-second"
-          ? message(viewer, "channel", "Latest own reply", 10, [
+          ? message(viewer, channel, "Latest own reply", 10, [
               ["e", root.id, "", "reply"],
               // Fixed fixtures place the reply ID below its same-second root.
-              ["nonce", kind === "image" ? "31" : "0"],
+              ["nonce", "4"],
             ])
-          : message(viewer, "channel", "Latest own reply", 12, [
+          : message(viewer, channel, "Latest own reply", 12, [
               ["e", root.id, "", "reply"],
             ]);
       if (scenario === "same-second")
         expect(reply.id.localeCompare(root.id)).toBeLessThan(0);
-      const foreign = message(other, "channel", "Newer other reply", 13, [
+      const foreign = message(other, channel, "Newer other reply", 13, [
         ["e", root.id, "", "reply"],
       ]);
       const events =
@@ -303,7 +317,7 @@ it.each(["image", "video"] as const)(
             attachment={attachment}
             session={owner.session}
             scope={`media-edit-${kind}-${scenario}`}
-            channelId="channel"
+            channelId={channel}
             channelName="General"
             messageId={exactTarget ? exact.id : root.id}
             initialTime={5}
@@ -335,7 +349,7 @@ it.each(["image", "video"] as const)(
             kind: 40003,
             content: "Revised media comment",
             tags: [
-              ["h", "channel"],
+              ["h", channel],
               ["e", expected.id],
               ...expected.tags.filter(([name]) => name === "imeta"),
               ["client-id", expect.any(String)],
@@ -356,8 +370,8 @@ it.each(["reject", "commit"] as const)(
   async (outcome) => {
     const viewer = keypair(),
       other = keypair();
-    const root = message(other, "channel", "Root message", 10);
-    const reply = message(viewer, "channel", "Own reply", 11, [
+    const root = message(other, channel, "Root message", 10);
+    const reply = message(viewer, channel, "Own reply", 11, [
       ["e", root.id, "", "reply"],
     ]);
     let release = () => {};
@@ -395,7 +409,7 @@ it.each(["reject", "commit"] as const)(
           session={owner.session}
           scope={`dismiss-${outcome}`}
           channelName="General"
-          channelId="channel"
+          channelId={channel}
           messageId={root.id}
           close={() => {}}
           onOpenLink={() => false}
@@ -476,8 +490,8 @@ it.each(["thread", "exact"])(
       "dim 640x480",
       "x retained-hash",
     ];
-    const root = message(other, "channel", "Root", 10);
-    const reply = message(viewer, "channel", "Original", 11, [
+    const root = message(other, channel, "Root", 10);
+    const reply = message(viewer, channel, "Original", 11, [
       ["e", root.id, "", "reply"],
       ["imeta", `url ${oldUrl}`, "m image/png"],
     ]);
@@ -485,7 +499,7 @@ it.each(["thread", "exact"])(
       kind: 40003,
       content: `Current caption\n\n![image](${url})`,
       created_at: 12,
-      tags: [["h", "channel"], ["e", reply.id], imeta],
+      tags: [["h", channel], ["e", reply.id], imeta],
     });
     const events = [root, reply, edit];
     const publish = vi.fn(async (_event: RelayEvent) => {});
@@ -501,7 +515,7 @@ it.each(["thread", "exact"])(
       const shared = {
         session: owner.session,
         scope: `replacement-${surface}`,
-        channelId: "channel",
+        channelId: channel,
         channelName: "General",
         close: () => {},
         onOpenLink: () => false,
@@ -537,7 +551,7 @@ it.each(["thread", "exact"])(
       assert(sent);
       expect(sent.tags.filter(([name]) => name === "imeta")).toEqual([imeta]);
       expect(sent.content).toBe(content);
-      const row = foldMessages("channel", "", [...events, sent], {
+      const row = foldMessages(channel, "", [...events, sent], {
         includeReplies: true,
       }).find((row) => row.id === reply.id);
       expect(row?.content).toBe("New caption");

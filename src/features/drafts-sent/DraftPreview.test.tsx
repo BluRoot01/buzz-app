@@ -1,4 +1,3 @@
-import { threadBinding } from "../relay/thread-window";
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import {
@@ -38,6 +37,7 @@ import {
   metadata,
   roster,
   signed,
+  threadWindowPage,
 } from "../relay/testing";
 import { composerDOMFixture } from "../messages/composer-testing";
 import { readView, writeView } from "../../shared/view-state";
@@ -76,6 +76,8 @@ vi.mock("virtua", async () => {
   };
 });
 composerDOMFixture();
+const scope = "https://relay.test";
+const room = "11111111-1111-4111-8111-111111111111";
 const owners: ReturnType<typeof createRelaySession>[] = [];
 afterEach(() => {
   cleanup();
@@ -100,10 +102,10 @@ function fixture(upload?: () => Promise<UploadedAttachment>) {
   const viewer = keypair(),
     other = keypair(),
     relayKey = keypair();
-  const root = message(other, "room", "Discuss launch", 20);
+  const root = message(other, room, "Discuss launch", 20);
   const events: RelayEvent[] = [
-    metadata(relayKey, "room", "Design", 10, [["t", "stream"]]),
-    roster(relayKey, "room", [viewer.pubkey, other.pubkey], 10),
+    metadata(relayKey, room, "Design", 10, [["t", "stream"]]),
+    roster(relayKey, room, [viewer.pubkey, other.pubkey], 10),
     metadata(relayKey, "other", "Planning", 10, [["t", "stream"]]),
     roster(relayKey, "other", [viewer.pubkey, other.pubkey], 10),
     root,
@@ -125,7 +127,7 @@ function fixture(upload?: () => Promise<UploadedAttachment>) {
     {
       viewer: viewer.pubkey,
       relayAuthor: relayKey.pubkey,
-      scope: "https://relay.test",
+      scope,
       query: async (filters) =>
         (
           await Promise.all(
@@ -139,42 +141,16 @@ function fixture(upload?: () => Promise<UploadedAttachment>) {
                 historyStarted();
                 await historyGate;
               }
-              const found = events.filter(
-                (event) =>
-                  matchesEvent(event, filter) &&
-                  (filter.thread_cursor === undefined ||
-                    event.created_at > filter.thread_cursor ||
-                    (event.created_at === filter.thread_cursor &&
-                      event.id > (filter.thread_cursor_id ?? ""))),
+              if (filter.thread_window)
+                return threadWindowPage(
+                  { relay: relayKey, scope, viewer: viewer.pubkey },
+                  filter,
+                  events,
+                );
+              const found = events.filter((event) =>
+                matchesEvent(event, filter),
               );
               const channelId = filter["#h"]?.[0];
-              const rootId = filter["#e"]?.[0];
-              if (filter.thread_window && channelId && rootId)
-                return [
-                  ...found,
-                  signed(relayKey, {
-                    kind: 39007,
-                    created_at: 30,
-                    tags: [
-                      [
-                        "d",
-                        await threadBinding(
-                          filter,
-                          "https://relay.test",
-                          viewer.pubkey,
-                        ),
-                      ],
-                      ["h", channelId],
-                      ["e", rootId],
-                    ],
-                    content: JSON.stringify({
-                      version: 1,
-                      direction: "older",
-                      has_more: false,
-                      next_cursor: null,
-                    }),
-                  }),
-                ];
               if (filter.top_level && channelId) {
                 const ordered = found.sort(
                   (a, b) =>
@@ -265,7 +241,7 @@ function fixture(upload?: () => Promise<UploadedAttachment>) {
       };
     },
     liveMessage: () => {
-      const next = message(other, "room", "New live message", 1000000);
+      const next = message(other, room, "New live message", 1000000);
       events.push(next);
       emit([next]);
       return next;
@@ -274,7 +250,7 @@ function fixture(upload?: () => Promise<UploadedAttachment>) {
       const history = Array.from({ length: 150 }, (_, i) =>
         message(
           other,
-          "room",
+          room,
           `Later message ${i}`,
           100 + i * 3600,
           thread
@@ -293,7 +269,7 @@ function fixture(upload?: () => Promise<UploadedAttachment>) {
         content: "",
         created_at: 200,
         tags: [
-          ["d", "room"],
+          ["d", room],
           ["p", viewer.pubkey, "", "guest"],
           ["p", other.pubkey],
         ],
@@ -302,7 +278,7 @@ function fixture(upload?: () => Promise<UploadedAttachment>) {
       emit([update]);
     },
     archive: () => {
-      const update = metadata(relayKey, "room", "Design", 200, [
+      const update = metadata(relayKey, room, "Design", 200, [
         ["t", "stream"],
         ["archived", "true"],
       ]);
@@ -311,7 +287,7 @@ function fixture(upload?: () => Promise<UploadedAttachment>) {
     },
     seedSent: (
       thread: boolean,
-      channelId = "room",
+      channelId = room,
       text = "Already sent",
       createdAt = 25,
       parentId = root.id,
@@ -361,7 +337,7 @@ function fixture(upload?: () => Promise<UploadedAttachment>) {
       return release;
     },
     revoke: () => {
-      const update = roster(relayKey, "room", [other.pubkey], 100);
+      const update = roster(relayKey, room, [other.pubkey], 100);
       events.push(update);
       emit([update]);
     },
@@ -372,7 +348,7 @@ const draftButton = (text: string) =>
 
 it("edits and sends from the real channel composer, then focuses a surviving row without opening it", async () => {
   const h = fixture();
-  writeView(h.session.scope, "draft:room", "Ready for launch");
+  writeView(h.session.scope, `draft:${room}`, "Ready for launch");
   writeView(h.session.scope, "draft:other", "Next draft");
   h.render();
   fireEvent.click(
@@ -397,17 +373,17 @@ it("edits and sends from the real channel composer, then focuses a surviving row
   expect(
     h.published.some((event) => event.content === "Ready for launch"),
   ).toBe(true);
-  expect(mentionDraft(readView(h.session.scope, "draft:room", "")).text).toBe(
-    "",
-  );
+  expect(
+    mentionDraft(readView(h.session.scope, `draft:${room}`, "")).text,
+  ).toBe("");
   expect(draftButton("Next draft")).toHaveFocus();
   expect(screen.getByRole("status")).toHaveTextContent("Sent to #Design");
 });
 
 it("opens a verified thread draft with the real reply composer and origin action", async () => {
   const h = fixture();
-  h.seedSent(true, "room", "Reply with an unloaded parent", 25, "f".repeat(64));
-  const key = `draft:room:thread:${h.root.id}`;
+  h.seedSent(true, room, "Reply with an unloaded parent", 25, "f".repeat(64));
+  const key = `draft:${room}:thread:${h.root.id}`;
   writeView(h.session.scope, key, "Thread draft");
   h.render();
   fireEvent.click(
@@ -424,7 +400,7 @@ it("opens a verified thread draft with the real reply composer and origin action
   );
   expect(h.open).toHaveBeenCalledWith(
     expect.objectContaining({
-      channelId: "room",
+      channelId: room,
       threadRootId: h.root.id,
       messageId: h.root.id,
     }),
@@ -442,15 +418,15 @@ it("opens a verified thread draft with the real reply composer and origin action
 
 it("reopens a saved task draft, edits it, and sends in the task branch", async () => {
   const h = fixture();
-  const task = h.seedSent(true, "room", "Start task");
-  const key = `draft:room:thread:${h.root.id}:subthread:${task.id}`;
-  const ordinaryKey = `draft:room:thread:${h.root.id}`;
+  const task = h.seedSent(true, room, "Start task");
+  const key = `draft:${room}:thread:${h.root.id}:subthread:${task.id}`;
+  const ordinaryKey = `draft:${room}:thread:${h.root.id}`;
   writeView(h.session.scope, ordinaryKey, "Ordinary source draft");
   const taskView = render(
     <ThreadPanel
       session={h.session}
       scope={h.session.scope}
-      channelId="room"
+      channelId={room}
       channelName="#Design"
       messageId={task.id}
       subthreadId={task.id}
@@ -484,7 +460,7 @@ it("reopens a saved task draft, edits it, and sends in the task branch", async (
   );
   expect(h.open).toHaveBeenCalledWith(
     expect.objectContaining({
-      channelId: "room",
+      channelId: room,
       threadRootId: h.root.id,
       messageId: task.id,
     }),
@@ -517,7 +493,7 @@ it.each([false, true])(
     h.reject();
     writeView(
       h.session.scope,
-      thread ? `draft:room:thread:${h.root.id}` : "draft:room",
+      thread ? `draft:${room}:thread:${h.root.id}` : `draft:${room}`,
       "Keep this draft",
     );
     h.render();
@@ -528,6 +504,12 @@ it.each([false, true])(
     );
     const region = screen.getByRole("region", { name: "Draft for #Design" });
     await within(region).findByRole("textbox");
+    // A thread's composer sends once its thread has loaded.
+    await waitFor(() =>
+      expect(
+        within(region).getByRole("button", { name: "Send message" }),
+      ).toBeEnabled(),
+    );
     vi.useFakeTimers();
     fireEvent.click(
       within(region).getByRole("button", { name: "Send message" }),
@@ -563,7 +545,7 @@ it.each([false, true])(
 it("does not let a late send close a newer selected draft", async () => {
   const h = fixture();
   const release = h.hold();
-  writeView(h.session.scope, "draft:room", "First draft");
+  writeView(h.session.scope, `draft:${room}`, "First draft");
   writeView(h.session.scope, "draft:other", "Second draft");
   h.render();
   try {
@@ -588,7 +570,7 @@ it("does not let a late send close a newer selected draft", async () => {
 
 it("keeps an emptied editor and filtered selection open, then closes on Escape with focus restored", async () => {
   const h = fixture();
-  writeView(h.session.scope, "draft:room", "Erase me");
+  writeView(h.session.scope, `draft:${room}`, "Erase me");
   h.render();
   const row = await screen.findByRole("button", {
     name: /Continue draft.*Erase me/,
@@ -603,9 +585,9 @@ it("keeps an emptied editor and filtered selection open, then closes on Escape w
     fireEvent.input(input);
   });
   await waitFor(() =>
-    expect(mentionDraft(readView(h.session.scope, "draft:room", "")).text).toBe(
-      "",
-    ),
+    expect(
+      mentionDraft(readView(h.session.scope, `draft:${room}`, "")).text,
+    ).toBe(""),
   );
   expect(
     screen.getByRole("region", { name: "Draft for #Design" }),
@@ -630,7 +612,7 @@ it("rechecks posting access, preserves the draft, and offers a text copy", async
     configurable: true,
     value: { writeText: copy },
   });
-  writeView(h.session.scope, "draft:room", "Saved after access changes");
+  writeView(h.session.scope, `draft:${room}`, "Saved after access changes");
   h.render();
   fireEvent.click(
     await screen.findByRole("button", { name: /Continue draft.*Saved after/ }),
@@ -650,7 +632,7 @@ it("rechecks posting access, preserves the draft, and offers a text copy", async
 
 it("clears an open draft once, retires its preview, and does not recreate it on unmount", async () => {
   const h = fixture();
-  writeView(h.session.scope, "draft:room", "Clear the open draft");
+  writeView(h.session.scope, `draft:${room}`, "Clear the open draft");
   writeView(h.session.scope, "draft:other", "Keep this one");
   const mounted = h.render();
   fireEvent.click(
@@ -665,17 +647,17 @@ it("clears an open draft once, retires its preview, and does not recreate it on 
   expect(
     screen.queryByRole("region", { name: "Draft for #Design" }),
   ).toBeNull();
-  expect(readView(h.session.scope, "draft:room", null)).toBeNull();
+  expect(readView(h.session.scope, `draft:${room}`, null)).toBeNull();
   expect(
     screen.getByRole("button", { name: /Clear draft.*Keep this one/ }),
   ).toHaveFocus();
   mounted.unmount();
-  expect(readView(h.session.scope, "draft:room", null)).toBeNull();
+  expect(readView(h.session.scope, `draft:${room}`, null)).toBeNull();
 });
 
 it("respects a consumed Escape and closes the preview when switching to Sent", async () => {
   const h = fixture();
-  writeView(h.session.scope, "draft:room", "Keyboard draft");
+  writeView(h.session.scope, `draft:${room}`, "Keyboard draft");
   h.render();
   fireEvent.click(
     await screen.findByRole("button", {
@@ -704,7 +686,7 @@ it("respects a consumed Escape and closes the preview when switching to Sent", a
 it("does not close on delivery if the person has started a new draft in the same composer", async () => {
   const h = fixture();
   const release = h.hold();
-  writeView(h.session.scope, "draft:room", "First message");
+  writeView(h.session.scope, `draft:${room}`, "First message");
   h.render();
   try {
     fireEvent.click(
@@ -721,18 +703,18 @@ it("does not close on delivery if the person has started a new draft in the same
       fireEvent.input(editor);
     });
     expect(editor).toHaveTextContent("New unsent thought");
-    expect(mentionDraft(readView(h.session.scope, "draft:room", "")).text).toBe(
-      "",
-    );
+    expect(
+      mentionDraft(readView(h.session.scope, `draft:${room}`, "")).text,
+    ).toBe("");
     await act(async () => release());
     expect(h.published).toHaveLength(1);
     expect(
       screen.getByRole("region", { name: "Draft for #Design" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("textbox")).toHaveTextContent("New unsent thought");
-    expect(mentionDraft(readView(h.session.scope, "draft:room", "")).text).toBe(
-      "New unsent thought",
-    );
+    expect(
+      mentionDraft(readView(h.session.scope, `draft:${room}`, "")).text,
+    ).toBe("New unsent thought");
   } finally {
     await act(async () => release());
     vi.useRealTimers();
@@ -746,7 +728,7 @@ it("waits for a background attachment send whose draft cleanup happens before de
   });
   const upload = vi.fn(() => gate);
   const h = fixture(upload);
-  writeView(h.session.scope, "draft:room", "Attached checklist");
+  writeView(h.session.scope, `draft:${room}`, "Attached checklist");
   h.render();
   try {
     fireEvent.click(
@@ -758,8 +740,8 @@ it("waits for a background attachment send whose draft cleanup happens before de
     await act(async () => h.session.channels.refreshList?.());
     const store = attachmentDraft(
       h.session,
-      `${h.session.scope}:draft:room`,
-      "room",
+      `${h.session.scope}:draft:${room}`,
+      room,
     );
     act(() => {
       store.add([new File(["checklist"], "notes.txt", { type: "text/plain" })]);
@@ -768,7 +750,7 @@ it("waits for a background attachment send whose draft cleanup happens before de
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() =>
       expect(
-        mentionDraft(readView(h.session.scope, "draft:room", "")).text,
+        mentionDraft(readView(h.session.scope, `draft:${room}`, "")).text,
       ).toBe(""),
     );
     expect(
@@ -797,7 +779,7 @@ it("waits for a background attachment send whose draft cleanup happens before de
 it("does not steal search focus when delayed delivery closes the preview", async () => {
   const h = fixture();
   const release = h.hold();
-  writeView(h.session.scope, "draft:room", "Delayed");
+  writeView(h.session.scope, `draft:${room}`, "Delayed");
   h.render();
   const search = screen.getByRole("searchbox");
   try {
@@ -823,7 +805,7 @@ it.each([{ isComposing: true }, { keyCode: 229 }, { shiftKey: true }])(
   "keeps the preview open for modified/composing Escape %j",
   async (modifiers) => {
     const h = fixture();
-    writeView(h.session.scope, "draft:room", "Keep typing");
+    writeView(h.session.scope, `draft:${room}`, "Keep typing");
     h.render();
     const row = await screen.findByRole("button", {
       name: /Continue draft.*Keep typing/,
@@ -858,7 +840,7 @@ it("dismisses mention suggestions without closing the draft preview", async () =
       component: MentionCompletion,
     },
   ];
-  writeView(h.session.scope, "draft:room", "Hello");
+  writeView(h.session.scope, `draft:${room}`, "Hello");
   h.render({
     tools: none,
     inline: none,
@@ -884,16 +866,16 @@ it("dismisses mention suggestions without closing the draft preview", async () =
 });
 
 it.each([
-  { id: "room", name: "Design", cached: true as const },
-  { id: "room", name: "Design", pending: true as const },
-  { id: "room", name: "Design" },
+  { id: room, name: "Design", cached: true as const },
+  { id: room, name: "Design", pending: true as const },
+  { id: room, name: "Design" },
   undefined,
 ])(
   "shows loading instead of lost-access copy for unresolved channel %j",
   (channel) => {
     const h = fixture();
     const props = {
-      entry: { id: "draft:room", channelId: "room", text: "Keep this" },
+      entry: { id: `draft:${room}`, channelId: room, text: "Keep this" },
       title: "#Design",
       session: h.session,
       host: h.host,
@@ -912,7 +894,7 @@ it.each([
     view.rerender(
       <DraftPreview
         {...props}
-        channel={{ id: "room", name: "Design", members: [] }}
+        channel={{ id: room, name: "Design", members: [] }}
       />,
     );
     expect(screen.getByText(/can’t post/)).toBeInTheDocument();
@@ -928,20 +910,20 @@ it.each(["deny", "omit", "all"] as const)(
     if (!viewer) throw new Error("Missing viewer");
     const relay = keypair();
     const discovery = new DiscoveryState(viewer, relay.pubkey);
-    const details = metadata(relay, "room", "Design", 10, [["public"]]);
+    const details = metadata(relay, room, "Design", 10, [["public"]]);
     discovery.accept(details);
-    discovery.accept(roster(relay, "room", [viewer], 10));
-    if (loss === "deny") discovery.deny("room");
+    discovery.accept(roster(relay, room, [viewer], 10));
+    if (loss === "deny") discovery.deny(room);
     else if (loss === "omit")
       discovery.retain(new Set(), discovery.rosterVersions());
     else discovery.denyAll();
-    discovery.resume("room", details);
-    const preview = discovery.get("room");
+    discovery.resume(room, details);
+    const preview = discovery.get(room);
     expect(preview?.members).toContain(viewer);
     expect(preview?.viewerMembership?.joined).toBe(false);
     if (!preview) throw new Error("Missing public preview");
     const props = {
-      entry: { id: "draft:room", channelId: "room", text: "Keep this" },
+      entry: { id: `draft:${room}`, channelId: room, text: "Keep this" },
       title: "#Design",
       session: h.session,
       host: h.host,
@@ -969,12 +951,12 @@ it("opens a joined draft without waiting for a peer roster", async () => {
   if (!viewer) throw new Error("Missing viewer");
   render(
     <DraftPreview
-      entry={{ id: "draft:room", channelId: "room", text: "Keep this" }}
+      entry={{ id: `draft:${room}`, channelId: room, text: "Keep this" }}
       title="#Design"
       session={h.session}
       host={h.host}
       channel={{
-        id: "room",
+        id: room,
         name: "Design",
         channelType: "stream",
         viewerMembership: { pubkey: viewer, joined: true },
@@ -992,7 +974,7 @@ it("clears the live announcement between two sends to the same conversation", as
   const h = fixture();
   h.render();
   for (const text of ["First", "Second"]) {
-    act(() => writeView(h.session.scope, "draft:room", text));
+    act(() => writeView(h.session.scope, `draft:${room}`, text));
     fireEvent.click(
       await screen.findByRole("button", {
         name: new RegExp(`Continue draft.*${text}`),
@@ -1011,7 +993,7 @@ it.each([false, true])(
   async (thread) => {
     const h = fixture();
     const sent = h.seedSent(thread);
-    const key = thread ? `draft:room:thread:${h.root.id}` : "draft:room";
+    const key = thread ? `draft:${room}:thread:${h.root.id}` : `draft:${room}`;
     writeView(h.session.scope, key, "Saved reply");
     h.render();
     render(<DraftsSentBadge relay={h.relay} />);
@@ -1138,7 +1120,7 @@ it("returns an older Sent channel window to the head after replying", async () =
   const h = fixture();
   const sent = h.seedSent(false);
   h.seedHistory(false);
-  writeView(h.session.scope, "draft:room", "Reply from old history");
+  writeView(h.session.scope, `draft:${room}`, "Reply from old history");
   h.render();
   fireEvent.click(screen.getByRole("tab", { name: "Sent" }));
   fireEvent.click(
@@ -1148,7 +1130,7 @@ it("returns an older Sent channel window to the head after replying", async () =
     name: "Sent message in #Design",
   });
   await waitFor(() => {
-    expect(h.session.channels.window("room").hasNewer).toBe(true);
+    expect(h.session.channels.window(room).hasNewer).toBe(true);
     expect(
       region.querySelector(`[data-message-id="${sent.id}"]`),
     ).not.toBeNull();
@@ -1160,7 +1142,7 @@ it("returns an older Sent channel window to the head after replying", async () =
   const outgoing = h.published[0];
   if (!outgoing) throw new Error("Expected a published reply");
   await waitFor(() => {
-    expect(h.session.channels.window("room").hasNewer).toBeFalsy();
+    expect(h.session.channels.window(room).hasNewer).toBeFalsy();
     expect(
       region.querySelector(`[data-message-id="${outgoing.id}"]`),
     ).not.toBeNull();
@@ -1241,7 +1223,7 @@ it.each(["close", "selection", "tab"])(
       await screen.findByRole("button", { name: /View message.*Already sent/ }),
     );
     await waitFor(() =>
-      expect(h.session.channels.window("room").hasNewer).toBe(true),
+      expect(h.session.channels.window(room).hasNewer).toBe(true),
     );
     if (exit === "close")
       fireEvent.click(
@@ -1257,7 +1239,7 @@ it.each(["close", "selection", "tab"])(
       );
     }
     await waitFor(() =>
-      expect(h.session.channels.window("room").hasNewer).toBeFalsy(),
+      expect(h.session.channels.window(room).hasNewer).toBeFalsy(),
     );
     let next!: RelayEvent;
     act(() => {
@@ -1265,9 +1247,7 @@ it.each(["close", "selection", "tab"])(
     });
     await waitFor(() =>
       expect(
-        h.session.channels
-          .window("room")
-          .rows.some((row) => row.id === next.id),
+        h.session.channels.window(room).rows.some((row) => row.id === next.id),
       ).toBe(true),
     );
   },
@@ -1279,20 +1259,20 @@ it.each([false, true])(
     const h = fixture();
     const sent = h.seedSent(thread);
     h.seedHistory(thread);
-    await act(async () => h.session.channels.ensure("room"));
+    await act(async () => h.session.channels.ensure(room));
     const hold = h.holdHistory();
     const mounted = render(
       <DraftPreview
         entry={{
           id: sent.id,
-          channelId: "room",
+          channelId: room,
           text: sent.content,
           createdAt: sent.created_at,
           ...(thread ? { threadRootId: h.root.id } : {}),
         }}
         mode="sent"
         title="#Design"
-        channel={h.session.channels.get?.("room")}
+        channel={h.session.channels.get?.(room)}
         session={h.session}
         host={h.host}
         autoFocus={false}
@@ -1307,16 +1287,14 @@ it.each([false, true])(
     } finally {
       await act(async () => hold.release());
     }
-    expect(h.session.channels.window("room").hasNewer).toBeFalsy();
+    expect(h.session.channels.window(room).hasNewer).toBeFalsy();
     let next!: RelayEvent;
     act(() => {
       next = h.liveMessage();
     });
     await waitFor(() =>
       expect(
-        h.session.channels
-          .window("room")
-          .rows.some((row) => row.id === next.id),
+        h.session.channels.window(room).rows.some((row) => row.id === next.id),
       ).toBe(true),
     );
   },
@@ -1337,7 +1315,7 @@ it.each([
     );
     const sent = h.seedSent(thread);
     h.seedHistory(thread);
-    await act(async () => h.session.channels.ensure("room"));
+    await act(async () => h.session.channels.ensure(room));
     h.render();
     fireEvent.click(screen.getByRole("tab", { name: "Sent" }));
     const row = await screen.findByRole("button", {
@@ -1392,7 +1370,7 @@ it.each([
     );
     h.seedSent(thread);
     h.seedHistory(thread);
-    await act(async () => h.session.channels.ensure("room"));
+    await act(async () => h.session.channels.ensure(room));
     h.render();
     fireEvent.click(screen.getByRole("tab", { name: "Sent" }));
     const row = await screen.findByRole("button", {
@@ -1422,7 +1400,7 @@ it("keeps a new attachment-only draft open when the previous text send is delive
   );
   const h = fixture(upload);
   const deliver = h.hold();
-  writeView(h.session.scope, "draft:room", "First text send");
+  writeView(h.session.scope, `draft:${room}`, "First text send");
   h.render();
   try {
     fireEvent.click(
@@ -1435,8 +1413,8 @@ it("keeps a new attachment-only draft open when the previous text send is delive
     await waitFor(() => expect(h.publish).toHaveBeenCalled());
     const store = attachmentDraft(
       h.session,
-      `${h.session.scope}:draft:room`,
-      "room",
+      `${h.session.scope}:draft:${room}`,
+      room,
     );
     act(() => {
       store.add([new File(["next"], "next.txt", { type: "text/plain" })]);
@@ -1469,7 +1447,7 @@ it("keeps a new attachment-only draft open when the previous text send is delive
 it("can select another older Sent message in the same channel after restoring its reader", async () => {
   const h = fixture();
   h.seedSent(false);
-  const second = h.seedSent(false, "room", "Second older message", 60);
+  const second = h.seedSent(false, room, "Second older message", 60);
   h.seedHistory(false);
   h.render();
   fireEvent.click(screen.getByRole("tab", { name: "Sent" }));
@@ -1477,7 +1455,7 @@ it("can select another older Sent message in the same channel after restoring it
     await screen.findByRole("button", { name: /View message.*Already sent/ }),
   );
   await waitFor(() =>
-    expect(h.session.channels.window("room").hasNewer).toBe(true),
+    expect(h.session.channels.window(room).hasNewer).toBe(true),
   );
   const hold = h.holdHistory();
   try {
@@ -1486,13 +1464,13 @@ it("can select another older Sent message in the same channel after restoring it
         name: /View message.*Second older message/,
       }),
     );
-    expect(h.session.channels.window("room").refreshing).toBe(true);
+    expect(h.session.channels.window(room).refreshing).toBe(true);
     await hold.started;
   } finally {
     await act(async () => hold.release());
   }
   await waitFor(() =>
-    expect(h.session.channels.window("room").refreshing).toBeFalsy(),
+    expect(h.session.channels.window(room).refreshing).toBeFalsy(),
   );
   const region = screen.getByRole("region", {
     name: "Sent message in #Design",
@@ -1501,6 +1479,6 @@ it("can select another older Sent message in the same channel after restoring it
     expect(
       region.querySelector(`[data-message-id="${second.id}"]`),
     ).not.toBeNull();
-    expect(h.session.channels.window("room").hasNewer).toBe(true);
+    expect(h.session.channels.window(room).hasNewer).toBe(true);
   });
 });

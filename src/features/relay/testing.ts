@@ -14,6 +14,7 @@ import {
 } from "./events";
 import { PublishRejected } from "./outbox";
 import { authTagOwner } from "../agents/owner-attestation";
+import type { ThreadCursor } from "./thread-window";
 import type { ReadTransport, Signer } from "./transport";
 
 /** Test-only signing helpers. Real signatures so the transport's verification stays on. */
@@ -112,6 +113,224 @@ export function bounds(
     ],
   });
 }
+/** A fixture relay as a strict thread read sees it: the key that signs its
+ * bounds, the community origin the transport names as `scope`, and the reader. */
+export type ThreadRelay = Readonly<{
+  relay: Key;
+  scope: string;
+  viewer: string;
+}>;
+const CHANNEL_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const EVENT_ID = /^[0-9a-f]{64}$/;
+/** The relay's conversation rows: the only kinds a thread window serves, as
+ * its root or as a reply. */
+const THREAD_ROW_KINDS = [9, 40002, 45001, 45003];
+/** What `include_aux` adds for the root and each row: deletions, reactions and
+ * edits, then the deletions of those. */
+const THREAD_AUX_KINDS = [5, 7, 9005, 40003];
+const THREAD_AUX_DELETE_KINDS = [5, 9005];
+const THREAD_WINDOW_FIELDS = [
+  "thread_window",
+  "#h",
+  "#e",
+  "kinds",
+  "limit",
+  "depth_limit",
+  "until",
+  "before_id",
+  "include_aux",
+];
+/** A strict thread filter as the relay parses it. The relay answers 400 to
+ * what throws here, so a fixture never signs bounds for a request the real
+ * one refuses. */
+function threadWindowRequest(
+  { scope, viewer }: ThreadRelay,
+  filter: ReadFilter,
+) {
+  const refuse = (reason: string): never => {
+    throw new Error(`thread_window: ${reason}`);
+  };
+  const extra = Object.entries(filter).find(
+    ([key, value]) =>
+      value !== undefined && !THREAD_WINDOW_FIELDS.includes(key),
+  );
+  if (extra) refuse(`unsupported filter field ${extra[0]}`);
+  if (filter.thread_window !== true) refuse("the filter must opt in");
+  const [channelId = "", ...channels] = filter["#h"] ?? [];
+  if (channels.length || !CHANNEL_UUID.test(channelId))
+    refuse("#h must be one lowercase channel UUID");
+  const [rootId = "", ...roots] = filter["#e"] ?? [];
+  if (roots.length || !EVENT_ID.test(rootId))
+    refuse("#e must be one lowercase 64-hex event id");
+  const inRange = (value: number, max: number) =>
+    Number.isInteger(value) && value >= 1 && value <= max;
+  const limit = filter.limit ?? 50;
+  const depth = filter.depth_limit ?? 100;
+  if (!inRange(limit, 200)) refuse("limit must be in 1..=200");
+  if (!inRange(depth, 100)) refuse("depth_limit must be in 1..=100");
+  const kinds = [...new Set(filter.kinds)].sort((a, b) => a - b);
+  if (!kinds.length || kinds.some((kind) => !THREAD_ROW_KINDS.includes(kind)))
+    refuse("kinds must be conversation row kinds");
+  if ((filter.until === undefined) !== (filter.before_id === undefined))
+    refuse("until and before_id come together");
+  const cursor =
+    filter.until === undefined || filter.before_id === undefined
+      ? null
+      : { created_at: filter.until, id: filter.before_id };
+  if (
+    cursor &&
+    (!Number.isInteger(cursor.created_at) ||
+      cursor.created_at < 0 ||
+      !EVENT_ID.test(cursor.id))
+  )
+    refuse("the cursor must be nonnegative seconds and a 64-hex event id");
+  if (!EVENT_ID.test(viewer)) refuse("the reader must be a 64-hex public key");
+  const url = new URL(scope);
+  if (
+    !["https:", "http:", "wss:", "ws:"].includes(url.protocol) ||
+    url.username ||
+    url.password
+  )
+    refuse("the scope must be a relay origin");
+  // The relay binds its normalized host, never one the filter supplies.
+  const authority = url.host
+    .toLowerCase()
+    .replace(/:(80|443)$/, "")
+    .replace(/\.$/, "");
+  return {
+    channelId,
+    rootId,
+    limit,
+    kinds,
+    cursor,
+    includeAux: filter.include_aux ?? false,
+    binding: [
+      "tw",
+      1,
+      "older",
+      authority,
+      viewer,
+      channelId,
+      rootId,
+      limit,
+      depth,
+      kinds,
+      cursor && [cursor.created_at, cursor.id],
+      filter.include_aux ?? false,
+    ],
+  };
+}
+/** The relay-signed kind 39007 that closes a strict thread window: `cursor` is
+ * where the next older page starts, or null at the thread's oldest reply.
+ * Encodes the request binding itself, not with the client's implementation. */
+export async function threadWindowBounds(
+  by: ThreadRelay,
+  filter: ReadFilter,
+  cursor: ThreadCursor | null = null,
+): Promise<RelayEvent> {
+  const request = threadWindowRequest(by, filter);
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(request.binding)),
+  );
+  return signed(by.relay, {
+    kind: 39007,
+    tags: [
+      ["d", `tw:1:${bytesToHex(new Uint8Array(digest))}`],
+      ["h", request.channelId],
+      ["e", request.rootId],
+    ],
+    content: JSON.stringify({
+      version: 1,
+      direction: "older",
+      has_more: cursor !== null,
+      next_cursor: cursor,
+    }),
+  });
+}
+/** The root a reply names, by the relay's ingest rule: the last valid marked
+ * `root` and `reply` win, and without a `reply` marker it is no reply. */
+function threadRoot(event: RelayEvent) {
+  let root: string | undefined;
+  let reply: string | undefined;
+  for (const [name, value, , marker] of event.tags) {
+    const id = value?.toLowerCase();
+    if (name !== "e" || !id || !EVENT_ID.test(id)) continue;
+    if (marker === "root") root = id;
+    if (marker === "reply") reply = id;
+  }
+  return reply && (root ?? reply);
+}
+/** A strict thread window as the relay answers it from `events`, the live
+ * events it holds: the newest replies to the root below the request's cursor,
+ * their auxiliary events when asked for, and the signed bounds.
+ *
+ * Empty, with no bounds, unless the root is a conversation row in the
+ * request's channel: the relay signs nothing for a root that is missing, in
+ * another channel or of another kind, such as a kind 40008 diff. Reply depth
+ * is not modelled. `cursor` overrides the bounds' cursor, for a relay whose
+ * scan position is not its last served row. */
+export async function threadWindowPage(
+  by: ThreadRelay,
+  filter: ReadFilter,
+  events: readonly RelayEvent[],
+  { cursor }: { cursor?: ThreadCursor | null } = {},
+): Promise<RelayEvent[]> {
+  const request = threadWindowRequest(by, filter);
+  const held = [...new Map(events.map((event) => [event.id, event])).values()];
+  const row = (event: RelayEvent, kinds: readonly number[]) =>
+    kinds.includes(event.kind) && hasTag(event, "h", request.channelId);
+  if (
+    !held.some(
+      (event) => event.id === request.rootId && row(event, THREAD_ROW_KINDS),
+    )
+  )
+    return [];
+  const below = request.cursor;
+  const replies = held
+    .filter(
+      (event) =>
+        row(event, request.kinds) &&
+        event.id !== request.rootId &&
+        threadRoot(event) === request.rootId &&
+        (!below ||
+          event.created_at < below.created_at ||
+          (event.created_at === below.created_at && event.id > below.id)),
+    )
+    .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1));
+  const rows = replies.slice(0, request.limit);
+  const last = rows.at(-1);
+  const aux: RelayEvent[] = [];
+  if (request.includeAux) {
+    let targets = new Set([request.rootId, ...rows.map((event) => event.id)]);
+    for (const kinds of [THREAD_AUX_KINDS, THREAD_AUX_DELETE_KINDS]) {
+      const hop = held.filter(
+        (event) =>
+          kinds.includes(event.kind) &&
+          !aux.includes(event) &&
+          event.tags.some(
+            ([name, value]) => name === "e" && !!value && targets.has(value),
+          ),
+      );
+      aux.push(...hop);
+      targets = new Set(hop.map((event) => event.id));
+    }
+  }
+  return [
+    ...rows,
+    ...aux,
+    await threadWindowBounds(
+      by,
+      filter,
+      cursor !== undefined
+        ? cursor
+        : replies.length > rows.length && last
+          ? { created_at: last.created_at, id: last.id }
+          : null,
+    ),
+  ];
+}
 export function summary(
   relay: Key,
   channelId: string,
@@ -208,19 +427,22 @@ export const isStatusRead = (filters: readonly ReadFilter[]) =>
   );
 /** A transport whose responses the test releases explicitly, so ordering and cancellation are observable.
  * Membership notice and status reads answer empty at once unless `notices` or
- * `statuses` scripts them too. */
+ * `statuses` scripts them too. `scope` names the community origin, which a
+ * strict thread read needs; without it the transport has none. */
 export function scriptedTransport(
   viewer: string,
   relayAuthor: string,
   {
     notices = false,
     statuses = false,
-  }: { notices?: boolean; statuses?: boolean } = {},
+    scope,
+  }: { notices?: boolean; statuses?: boolean; scope?: string } = {},
 ) {
   const pending: Scripted[] = [];
   const transport: ReadTransport = {
     viewer,
     relayAuthor,
+    ...(scope ? { scope } : {}),
     media: (url) => (/^https:\/\//.test(url) ? url : undefined),
     query(filters, signal) {
       if (!notices && isNoticeRead(filters)) return Promise.resolve([]);

@@ -15,6 +15,7 @@ import {
   roster,
   profile,
   signed,
+  threadWindowPage,
 } from "./testing";
 import { connectSignedTransport, type ReadTransport } from "./transport";
 import { eventDto, type ReadFilter, type RelayEvent } from "./events";
@@ -22,19 +23,21 @@ import type { SidebarPreferences } from "./sidebar-preferences";
 import { readJournal, type ReadJournal } from "./read-state-storage";
 import type { VerifiedProfileSink } from "./verified-profile";
 
+const scope = "https://relay.example";
+const channel = "11111111-1111-4111-8111-111111111111";
 const viewer = keypair(),
   relay = keypair();
 const discovery = [
-  roster(relay, "alpha", [viewer.pubkey]),
-  metadata(relay, "alpha", "Alpha"),
+  roster(relay, channel, [viewer.pubkey]),
+  metadata(relay, channel, "Alpha"),
 ];
 const head = (content: string) => [
-  message(viewer, "alpha", content, 20),
-  bounds(relay, "alpha", "head", { has_more: false, next_cursor: null }),
+  message(viewer, channel, content, 20),
+  bounds(relay, channel, "head", { has_more: false, next_cursor: null }),
 ];
 const preferences: SidebarPreferences = {
   sections: [{ id: "work", name: "Work", order: 0 }],
-  assignments: { alpha: "work" },
+  assignments: { [channel]: "work" },
   starred: [],
   muted: [],
   sort: {},
@@ -59,7 +62,7 @@ function disk() {
   };
   let heads: SavedHead[] = [
     {
-      channelId: "alpha",
+      channelId: channel,
       savedAt: Date.now(),
       events: head("saved"),
       profiles: [],
@@ -117,8 +120,8 @@ function setup(
       if (filters.some((f) => f.kinds?.includes(39002)))
         return membership.promise;
       if (filters.some((f) => f.kinds?.includes(39000)))
-        return [metadata(relay, "alpha", "Updated Alpha", 1_700_000_001)];
-      if (filters.some((f) => f["#h"]?.includes("alpha"))) return head("fresh");
+        return [metadata(relay, channel, "Updated Alpha", 1_700_000_001)];
+      if (filters.some((f) => f["#h"]?.includes(channel))) return head("fresh");
       return [];
     },
   );
@@ -126,6 +129,7 @@ function setup(
     {
       viewer: viewer.pubkey,
       relayAuthor: relay.pubkey,
+      scope,
       query,
       media: () => undefined,
       ...(verifyStored ? { verifyStored } : {}),
@@ -174,7 +178,7 @@ describe("device-local startup", () => {
   beforeAll(() => {
     // Alpha is confirmed on page one; the 501st membership requires a continuation.
     pagedRosters = [
-      roster(relay, "alpha", [viewer.pubkey], 1_700_000_001),
+      roster(relay, channel, [viewer.pubkey], 1_700_000_001),
       ...Array.from({ length: 500 }, (_, index) =>
         roster(relay, `channel-${index}`, [viewer.pubkey]),
       ).sort((a, b) => a.id.localeCompare(b.id)),
@@ -207,7 +211,7 @@ describe("device-local startup", () => {
       const { owner, channels, query } = setup();
       const interruption = deferred<RelayEvent[]>();
       const names = deferred<RelayEvent[]>();
-      const fresh = metadata(relay, "alpha", "Renamed Alpha", 1_700_000_002, [
+      const fresh = metadata(relay, channel, "Renamed Alpha", 1_700_000_002, [
         ["archived", "true"],
       ]);
       let retry = false;
@@ -221,12 +225,12 @@ describe("device-local startup", () => {
         }
         if (filter?.kinds?.includes(39000)) {
           if (!retry) return interruption.promise;
-          return filter["#d"]?.includes("alpha") ? names.promise : [];
+          return filter["#d"]?.includes(channel) ? names.promise : [];
         }
         return [];
       });
       await owner.restore();
-      expect(channels.get?.("alpha")).toMatchObject({
+      expect(channels.get?.(channel)).toMatchObject({
         name: "Alpha",
         cached: true,
       });
@@ -237,8 +241,8 @@ describe("device-local startup", () => {
             failure === "metadata failure" ? 3 : 2,
           ),
         );
-        expect(channels.get?.("alpha")?.cached).toBeUndefined();
-        expect(channels.get?.("alpha")?.name).toBe("Alpha");
+        expect(channels.get?.(channel)?.cached).toBeUndefined();
+        expect(channels.get?.(channel)?.name).toBe("Alpha");
         expect(owner.session.live.snapshot().roster.state).toBe("pending");
       } finally {
         interruption.reject(
@@ -262,13 +266,13 @@ describe("device-local startup", () => {
               .flatMap(([filters]) => filters)
               .filter((filter) => filter.kinds?.includes(39000))
               .flatMap((filter) => filter["#d"] ?? []),
-          ).toContain("alpha"),
+          ).toContain(channel),
         );
         expect(owner.session.live.snapshot().roster.state).toBe("pending");
-        expect(channels.get?.("alpha")?.name).toBe("Alpha");
-        expect(channels.get?.("alpha")?.archived).toBeUndefined();
+        expect(channels.get?.(channel)?.name).toBe("Alpha");
+        expect(channels.get?.(channel)?.archived).toBeUndefined();
         // A failed refresh confirmed nothing of the saved metadata.
-        expect(channels.get?.("alpha")?.metadataCached).toBe(true);
+        expect(channels.get?.(channel)?.metadataCached).toBe(true);
       } finally {
         names.resolve([fresh]);
       }
@@ -277,11 +281,11 @@ describe("device-local startup", () => {
       );
       expect(channels.list().channels).toHaveLength(501);
       expect(channels.list().coverage).toBeUndefined();
-      expect(channels.get?.("alpha")).toMatchObject({
+      expect(channels.get?.(channel)).toMatchObject({
         name: "Renamed Alpha",
         archived: true,
       });
-      expect(channels.get?.("alpha")?.cached).toBeUndefined();
+      expect(channels.get?.(channel)?.cached).toBeUndefined();
     },
   );
 
@@ -289,7 +293,7 @@ describe("device-local startup", () => {
     "refreshes restored channel metadata with metadata included in the roster response=%s",
     async (included) => {
       const { owner, channels, membership, query } = setup();
-      const fresh = metadata(relay, "alpha", "Renamed Alpha", 1_700_000_001, [
+      const fresh = metadata(relay, channel, "Renamed Alpha", 1_700_000_001, [
         ["archived", "true"],
       ]);
       const names = deferred<RelayEvent[]>();
@@ -301,25 +305,25 @@ describe("device-local startup", () => {
         return [];
       });
       await owner.restore();
-      expect(channels.get?.("alpha")).toMatchObject({
+      expect(channels.get?.(channel)).toMatchObject({
         name: "Alpha",
         cached: true,
       });
-      expect(channels.get?.("alpha")?.archived).toBeUndefined();
+      expect(channels.get?.(channel)?.archived).toBeUndefined();
       channels.ensureList();
       await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1));
       try {
         membership.resolve([
-          roster(relay, "alpha", [viewer.pubkey]),
+          roster(relay, channel, [viewer.pubkey]),
           ...(included ? [fresh] : []),
         ]);
         if (!included) {
           await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(2));
-          expect(channels.get?.("alpha")?.cached).toBeUndefined();
+          expect(channels.get?.(channel)?.cached).toBeUndefined();
           // The roster is fresh; the saved metadata is not confirmed yet.
-          expect(channels.get?.("alpha")?.metadataCached).toBe(true);
+          expect(channels.get?.(channel)?.metadataCached).toBe(true);
           expect(
-            channels.list().channels.find(({ id }) => id === "alpha")
+            channels.list().channels.find(({ id }) => id === channel)
               ?.metadataCached,
           ).toBe(true);
           expect(owner.session.live.snapshot().roster.state).toBe("pending");
@@ -330,14 +334,14 @@ describe("device-local startup", () => {
       await vi.waitFor(() =>
         expect(owner.session.live.snapshot().roster.state).toBe("verified"),
       );
-      expect(channels.get?.("alpha")).toMatchObject({
+      expect(channels.get?.(channel)).toMatchObject({
         name: "Renamed Alpha",
         archived: true,
       });
-      expect(channels.get?.("alpha")?.cached).toBeUndefined();
-      expect(channels.get?.("alpha")?.metadataCached).toBeUndefined();
+      expect(channels.get?.(channel)?.cached).toBeUndefined();
+      expect(channels.get?.(channel)?.metadataCached).toBeUndefined();
       expect(
-        channels.list().channels.find(({ id }) => id === "alpha")
+        channels.list().channels.find(({ id }) => id === channel)
           ?.metadataCached,
       ).toBeUndefined();
       expect(
@@ -351,7 +355,7 @@ describe("device-local startup", () => {
               {
                 kinds: [39000],
                 authors: [relay.pubkey],
-                "#d": ["alpha"],
+                "#d": [channel],
                 limit: 500,
               },
             ],
@@ -397,8 +401,8 @@ describe("device-local startup", () => {
       const storage = disk();
       const participant = keypair();
       const alpha = [
-        roster(relay, "alpha", [viewer.pubkey, participant.pubkey]),
-        metadata(relay, "alpha", "Alpha", 1_700_000_000, [["t", "dm"]]),
+        roster(relay, channel, [viewer.pubkey, participant.pubkey]),
+        metadata(relay, channel, "Alpha", 1_700_000_000, [["t", "dm"]]),
       ];
       const beta = [
         roster(relay, "beta", [viewer.pubkey]),
@@ -465,7 +469,7 @@ describe("device-local startup", () => {
       expect(next.owner.session.sidebarPreferences.snapshot().data).toEqual(
         layout,
       );
-      expect(next.channels.window("alpha").rows).toEqual([]);
+      expect(next.channels.window(channel).rows).toEqual([]);
     },
   );
 
@@ -1032,10 +1036,10 @@ describe("device-local startup", () => {
       },
     };
     storage.read = async () => [beta, alpha];
-    const { owner, channels } = setup(storage, true, "alpha");
+    const { owner, channels } = setup(storage, true, channel);
     await owner.restore();
-    channels.ensure("alpha");
-    expect(channels.window("alpha").rows[0]?.content).toBe("saved");
+    channels.ensure(channel);
+    expect(channels.window(channel).rows[0]?.content).toBe("saved");
     expect(examinedBeta).toBe(false);
     await vi.waitFor(() => expect(examinedBeta).toBe(true));
   });
@@ -1044,22 +1048,22 @@ describe("device-local startup", () => {
     const { owner, channels, membership, query } = setup();
     await owner.restore();
     channels.ensureList();
-    channels.ensure("alpha");
-    channels.prepare?.("alpha");
+    channels.ensure(channel);
+    channels.prepare?.(channel);
     await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1));
     expect(channels.list().channels[0]).toMatchObject({
       name: "Alpha",
       readOnly: true,
       cached: true,
     });
-    expect(channels.window("alpha").rows[0]?.content).toBe("saved");
+    expect(channels.window(channel).rows[0]?.content).toBe("saved");
     await expect(
-      owner.session.read([{ kinds: [9], "#h": ["alpha"], limit: 1 }]),
+      owner.session.read([{ kinds: [9], "#h": [channel], limit: 1 }]),
     ).rejects.toThrow("Reconnect");
     expect(query).toHaveBeenCalledTimes(1);
     membership.resolve(discovery);
     await vi.waitFor(() =>
-      expect(channels.window("alpha").rows[0]?.content).toBe("fresh"),
+      expect(channels.window(channel).rows[0]?.content).toBe("fresh"),
     );
     expect(channels.list().channels[0]?.cached).toBeUndefined();
     expect(channels.list().channels[0]?.readOnly).toBeUndefined();
@@ -1067,7 +1071,7 @@ describe("device-local startup", () => {
       query.mock.calls
         .flatMap(([filters]) => filters)
         .filter((f) => f["#h"])
-        .every((f) => f["#h"]?.every((id) => id === "alpha")),
+        .every((f) => f["#h"]?.every((id) => id === channel)),
     ).toBe(true);
   });
   it("confirms restored membership that moved ahead of the cursor before purging saved history", async () => {
@@ -1076,49 +1080,49 @@ describe("device-local startup", () => {
     const others = Array.from({ length: 500 }, (_, index) =>
       roster(relay, `other-${index}`, [viewer.pubkey]),
     ).sort((a, b) => a.id.localeCompare(b.id));
-    const fresh = roster(relay, "alpha", [viewer.pubkey], 1_700_000_002);
+    const fresh = roster(relay, channel, [viewer.pubkey], 1_700_000_002);
     query.mockImplementation(async (filters) => {
       const rosterFilter = filters.find((f) => f.kinds?.includes(39002));
-      if (rosterFilter?.["#d"]?.includes("alpha")) return exact.promise;
+      if (rosterFilter?.["#d"]?.includes(channel)) return exact.promise;
       if (rosterFilter) return rosterFilter.before_id ? [] : others;
       const metadataFilter = filters.find((f) => f.kinds?.includes(39000));
       if (metadataFilter)
-        return (metadataFilter["#d"] ?? []).includes("alpha")
-          ? [metadata(relay, "alpha", "Renamed Alpha", 1_700_000_003)]
+        return (metadataFilter["#d"] ?? []).includes(channel)
+          ? [metadata(relay, channel, "Renamed Alpha", 1_700_000_003)]
           : [];
-      if (filters.some((f) => f["#h"]?.includes("alpha"))) return head("fresh");
+      if (filters.some((f) => f["#h"]?.includes(channel))) return head("fresh");
       return [];
     });
     await owner.restore();
-    channels.ensure("alpha");
+    channels.ensure(channel);
     channels.ensureList();
     await vi.waitFor(() =>
       expect(
         query.mock.calls
           .flatMap(([filters]) => filters)
-          .some((filter) => filter["#d"]?.includes("alpha")),
+          .some((filter) => filter["#d"]?.includes(channel)),
       ).toBe(true),
     );
-    expect(channels.get?.("alpha")).toMatchObject({
+    expect(channels.get?.(channel)).toMatchObject({
       name: "Alpha",
       cached: true,
     });
-    expect(channels.window("alpha").rows[0]?.content).toBe("saved");
+    expect(channels.window(channel).rows[0]?.content).toBe("saved");
     exact.resolve([fresh]);
     await vi.waitFor(() =>
       expect(owner.session.live.snapshot().roster.state).toBe("verified"),
     );
-    expect(channels.get?.("alpha")).toMatchObject({
+    expect(channels.get?.(channel)).toMatchObject({
       name: "Renamed Alpha",
     });
-    expect(channels.get?.("alpha")?.cached).toBeUndefined();
+    expect(channels.get?.(channel)?.cached).toBeUndefined();
     await vi.waitFor(() =>
-      expect(channels.window("alpha").rows[0]?.content).toBe("fresh"),
+      expect(channels.window(channel).rows[0]?.content).toBe("fresh"),
     );
     expect(
       (await storage.readStartup?.())?.discovery?.events.some((event) =>
         (event as RelayEvent).tags.some(
-          ([name, value]) => name === "d" && value === "alpha",
+          ([name, value]) => name === "d" && value === channel,
         ),
       ),
     ).toBe(true);
@@ -1128,40 +1132,49 @@ describe("device-local startup", () => {
     async (outcome) => {
       const { owner, channels, query, membership } = setup();
       await owner.restore();
-      channels.ensure("alpha");
+      channels.ensure(channel);
       channels.ensureList();
       await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1));
-      const fresh = message(keypair(), "alpha", "Never saved", 30);
+      const fresh = message(keypair(), channel, "Never saved", 30);
       query.mockImplementation(async (filters) => {
         if (filters.some((f) => f.kinds?.includes(39002)))
           return membership.promise;
-        if (filters.some((f) => f.ids?.includes(fresh.id) || f.depth_limit))
-          return [fresh];
+        if (filters.some((f) => f.ids?.includes(fresh.id))) return [fresh];
+        const [window] = filters;
+        if (window?.thread_window)
+          return threadWindowPage(
+            { relay, scope, viewer: viewer.pubkey },
+            window,
+            [fresh],
+          );
         return [];
       });
-      const exact = owner.session.thread("alpha", fresh.id, { exact: true });
+      const exact = owner.session.thread(channel, fresh.id, { exact: true });
       await exact.refresh();
       expect(exact.snapshot().target).toBeUndefined();
       expect(query).toHaveBeenCalledTimes(1);
       expect(await owner.session.read([{ ids: [fresh.id], limit: 1 }])).toEqual(
         [],
       );
-      expect(channels.window("alpha").rows[0]?.content).toBe("saved");
+      expect(channels.window(channel).rows[0]?.content).toBe("saved");
       if (outcome === "deny")
         membership.reject(new ReadError("denied", "Removed"));
       else membership.resolve(outcome === "confirm" ? discovery : []);
       await vi.waitFor(() =>
-        expect(channels.get?.("alpha")?.cached).toBeUndefined(),
+        expect(channels.get?.(channel)?.cached).toBeUndefined(),
       );
       await exact.refresh();
       if (outcome === "confirm") {
-        expect(exact.snapshot().target?.content).toBe("Never saved");
+        expect(exact.snapshot()).toMatchObject({
+          status: "ready",
+          target: { content: "Never saved" },
+        });
         expect(
           (await owner.session.read([{ ids: [fresh.id], limit: 1 }]))[0]?.id,
         ).toBe(fresh.id);
       } else {
         expect(exact.snapshot().target).toBeUndefined();
-        expect(channels.window("alpha").rows).toEqual([]);
+        expect(channels.window(channel).rows).toEqual([]);
       }
       exact.dispose();
     },
@@ -1225,7 +1238,7 @@ describe("device-local startup", () => {
       query.mockImplementation(async (filters) => {
         if (
           filters.some(
-            (f) => f.kinds?.includes(39002) && f["#d"]?.includes("alpha"),
+            (f) => f.kinds?.includes(39002) && f["#d"]?.includes(channel),
           )
         )
           return exact.promise;
@@ -1237,7 +1250,7 @@ describe("device-local startup", () => {
                 !rosterFilter.before_id || event.id > rosterFilter.before_id,
             )
             .slice(0, rosterFilter.limit);
-        if (filters.some((f) => f["#h"]?.includes("alpha")))
+        if (filters.some((f) => f["#h"]?.includes(channel)))
           return head("fresh");
         return [];
       });
@@ -1246,45 +1259,45 @@ describe("device-local startup", () => {
         expect(owner.session.live.snapshot().roster.state).toBe("verified"),
       );
       expect(channels.list().coverage).toBe("partial");
-      expect(channels.get?.("alpha")?.cached).toBe(true);
+      expect(channels.get?.(channel)?.cached).toBe(true);
       // The snapshot write is coalesced behind a short delay.
       await vi.waitFor(async () =>
         expect(
           (await storage.readStartup?.())?.discovery?.events.some((e) =>
-            (e as RelayEvent).tags.some(([k, v]) => k === "d" && v === "alpha"),
+            (e as RelayEvent).tags.some(([k, v]) => k === "d" && v === channel),
           ),
         ).toBe(false),
       );
-      channels.ensure("alpha");
-      channels.refresh?.("alpha");
-      channels.loadOlder("alpha");
+      channels.ensure(channel);
+      channels.refresh?.(channel);
+      channels.loadOlder(channel);
       await vi.waitFor(() =>
         expect(
           query.mock.calls
             .flatMap(([filters]) => filters)
             .filter(
-              (f) => f.kinds?.includes(39002) && f["#d"]?.includes("alpha"),
+              (f) => f.kinds?.includes(39002) && f["#d"]?.includes(channel),
             ),
         ).toHaveLength(1),
       );
-      expect(channels.window("alpha").rows[0]?.content).toBe("saved");
+      expect(channels.window(channel).rows[0]?.content).toBe("saved");
       if (outcome === "deny") exact.reject(new ReadError("denied", "Removed"));
       else
         exact.resolve(
           outcome === "confirm"
             ? discovery
-            : [metadata(relay, "alpha", "Alpha")],
+            : [metadata(relay, channel, "Alpha")],
         );
       await vi.waitFor(() =>
-        expect(channels.get?.("alpha")?.cached).toBeUndefined(),
+        expect(channels.get?.(channel)?.cached).toBeUndefined(),
       );
       if (outcome === "confirm") {
         await vi.waitFor(() =>
-          expect(channels.window("alpha").rows[0]?.content).toBe("fresh"),
+          expect(channels.window(channel).rows[0]?.content).toBe("fresh"),
         );
       } else {
-        expect(channels.get?.("alpha")).toBeUndefined();
-        expect(channels.window("alpha").rows).toEqual([]);
+        expect(channels.get?.(channel)).toBeUndefined();
+        expect(channels.window(channel).rows).toEqual([]);
         expect(await storage.read()).toEqual([]);
       }
     },
@@ -1297,10 +1310,10 @@ describe("device-local startup", () => {
       true,
     );
     await owner.restore();
-    channels.ensure("alpha");
-    const id = channels.window("alpha").rows[0]?.id;
+    channels.ensure(channel);
+    const id = channels.window(channel).rows[0]?.id;
     if (!id) throw new Error("Missing saved row");
-    const target = { kind: "channel", channelId: "alpha" } as const;
+    const target = { kind: "channel", channelId: channel } as const;
     await expect(
       owner.session.unread.markThrough(target, id),
     ).rejects.toThrow();
@@ -1314,7 +1327,7 @@ describe("device-local startup", () => {
     );
     membership.resolve(discovery);
     await vi.waitFor(() =>
-      expect(channels.get?.("alpha")?.cached).toBeUndefined(),
+      expect(channels.get?.(channel)?.cached).toBeUndefined(),
     );
     expect(owner.session.unread.snapshot(target).observedCount).not.toBeNull();
     // A known saved message reaches durability, rather than failing evidence lookup.
@@ -1327,26 +1340,26 @@ describe("device-local startup", () => {
     const { owner, channels, query } = setup(disk(), true);
     await owner.restore();
     channels.ensureList();
-    channels.ensure("alpha");
-    channels.prepare?.("alpha");
-    channels.refresh?.("alpha");
-    channels.loadOlder("alpha");
+    channels.ensure(channel);
+    channels.prepare?.(channel);
+    channels.refresh?.(channel);
+    channels.loadOlder(channel);
     await owner.session.unread.ensure();
     expect(query).not.toHaveBeenCalled();
-    expect(channels.window("alpha").rows[0]?.content).toBe("saved");
+    expect(channels.window(channel).rows[0]?.content).toBe("saved");
   });
   it.each(["absent", "denied"])(
     "fresh %s membership removes saved rows, heads and next-launch discovery",
     async (outcome) => {
       const { owner, channels, membership, query, storage } = setup();
       await owner.restore();
-      channels.ensure("alpha");
+      channels.ensure(channel);
       channels.ensureList();
       await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1));
       if (outcome === "absent") membership.resolve([]);
       else membership.reject(new ReadError("denied", "Removed"));
       await vi.waitFor(() => expect(channels.list().channels).toEqual([]));
-      expect(channels.window("alpha").rows).toEqual([]);
+      expect(channels.window(channel).rows).toEqual([]);
       expect(await storage.read()).toEqual([]);
       const saved = await storage.readStartup?.();
       expect(saved?.discovery?.events ?? []).toEqual([]);
@@ -1393,13 +1406,13 @@ describe("device-local startup", () => {
   it("transient discovery failure retains the readable snapshot for deliberate retry", async () => {
     const { owner, channels, membership, query } = setup();
     await owner.restore();
-    channels.ensure("alpha");
+    channels.ensure(channel);
     channels.ensureList();
     await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1));
     membership.reject(new ReadError("unavailable", "Offline"));
     await vi.waitFor(() => expect(channels.list().status).toBe("error"));
     expect(channels.list().channels[0]?.cached).toBe(true);
-    expect(channels.window("alpha").rows[0]?.content).toBe("saved");
+    expect(channels.window(channel).rows[0]?.content).toBe("saved");
   });
   it.each(["tampered", "expired", "other-relay"])(
     "ignores %s discovery without blocking fresh reads",
@@ -1459,7 +1472,7 @@ describe("device-local startup", () => {
       try {
         await vi.waitFor(() => expect(started).toBe(true));
         await owner.session.read([
-          { kinds: [39000], "#d": ["alpha"], limit: 1 },
+          { kinds: [39000], "#d": [channel], limit: 1 },
         ]);
       } finally {
         delayed.resolve();
@@ -1512,28 +1525,28 @@ describe("device-local startup", () => {
         delayed.resolve();
         await restoring;
       }
-      channels.ensure("alpha");
+      channels.ensure(channel);
       await owner.restore();
       expect(channels.list().channels).toEqual([]);
-      expect(channels.window("alpha").rows).toEqual([]);
+      expect(channels.window(channel).rows).toEqual([]);
       if (action === "cache clear") expect(await storage.read()).toEqual([]);
     },
   );
   it("clearing an already restored owner removes its cached discovery", async () => {
     const { owner, channels } = setup(disk(), true);
     await owner.restore();
-    channels.ensure("alpha");
+    channels.ensure(channel);
     await owner.clearCache();
-    channels.ensure("alpha");
+    channels.ensure(channel);
     expect(channels.list().channels).toEqual([]);
-    expect(channels.window("alpha").rows).toEqual([]);
+    expect(channels.window(channel).rows).toEqual([]);
   });
   it("never renews unconfirmed saved membership or promotes it from an older response", () => {
     const state = new DiscoveryState(viewer.pubkey, relay.pubkey);
-    state.accept(roster(relay, "alpha", [viewer.pubkey], 20), true);
+    state.accept(roster(relay, channel, [viewer.pubkey], 20), true);
     state.accept(roster(relay, "beta", [viewer.pubkey], 20));
-    state.accept(roster(relay, "alpha", [viewer.pubkey], 19));
-    expect(state.canParticipate("alpha")).toBe(false);
+    state.accept(roster(relay, channel, [viewer.pubkey], 19));
+    expect(state.canParticipate(channel)).toBe(false);
     expect(
       state
         .savedEvents()
@@ -1560,9 +1573,9 @@ describe("device-local startup", () => {
       expect(store.queries.writable).toBe(false);
       expect(store.queries.sortWritable).toBe(false);
       await expect(
-        store.queries.setSort("channels", "recent", ["alpha"]),
+        store.queries.setSort("channels", "recent", [channel]),
       ).rejects.toThrow();
-      await expect(store.queries.setMute("alpha", true)).rejects.toThrow();
+      await expect(store.queries.setMute(channel, true)).rejects.toThrow();
       expect(sort).not.toHaveBeenCalled();
       expect(mute).not.toHaveBeenCalled();
       const loading = store.queries.ensure();

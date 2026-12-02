@@ -45,6 +45,7 @@ import {
   profile,
   roster,
   signed,
+  threadWindowPage,
 } from "../../features/relay/testing";
 import { mediaUrl } from "../../features/relay/transport";
 import {
@@ -53,6 +54,12 @@ import {
   // @ts-expect-error Node host codec, with disposable test identities only.
 } from "../../../browser-host/read-state.mjs";
 
+const origin = "https://relay.test";
+// Canonical channel IDs, in the order their names sorted.
+const agentDm = "11111111-1111-4111-8111-111111111111";
+const dmRoom = "22222222-2222-4222-8222-222222222222";
+const room = "33333333-3333-4333-8333-333333333333";
+const soloRoom = "44444444-4444-4444-8444-444444444444";
 const owners: ReturnType<typeof createRelaySession>[] = [];
 composerDOMFixture();
 beforeEach(() => localStorage.clear());
@@ -95,7 +102,7 @@ it.each([false, true])(
     const about = huddleDescription("00000000-0000-4000-8000-000000000001");
     act(() =>
       h.emit([
-        metadata(h.relayKey, "room", "Huddle", 100, [
+        metadata(h.relayKey, room, "Huddle", 100, [
           ["private"],
           ["P", h.viewer.pubkey],
           ["about", about],
@@ -105,7 +112,7 @@ it.each([false, true])(
           created_at: 1,
           content: "",
           tags: [
-            ["h", "room"],
+            ["h", room],
             ["visibility", "private"],
             ["channel_type", "stream"],
             ["about", about],
@@ -154,7 +161,7 @@ it.each([
     const about = huddleDescription("00000000-0000-4000-8000-000000000001");
     act(() =>
       h.emit([
-        metadata(h.relayKey, "room", "Huddle", 100, [
+        metadata(h.relayKey, room, "Huddle", 100, [
           ["private"],
           ["P", h.viewer.pubkey],
           ["about", about],
@@ -164,7 +171,7 @@ it.each([
           created_at: 1,
           content: "",
           tags: [
-            ["h", "room"],
+            ["h", room],
             ["visibility", "private"],
             ["channel_type", "stream"],
             ["about", about],
@@ -207,7 +214,7 @@ it("does not override a scroll made before the list's rows arrive", async () => 
   await chooseFilter("Unread only", "Attention");
   view.unmount();
   await act(async () => {
-    await h.owner.session.unread.markChannelRead("room");
+    await h.owner.session.unread.markChannelRead(room);
   });
   render(h.view);
   await screen.findByText("All caught up");
@@ -217,7 +224,7 @@ it("does not override a scroll made before the list's rows arrive", async () => 
   list.scrollTop = 40;
   const mention = message(
     h.alice,
-    "room",
+    room,
     "Fresh mention",
     Math.floor(Date.now() / 1000) + 5,
     [["p", h.viewer.pubkey]],
@@ -236,7 +243,7 @@ it("keeps a saved offset off a list the user refilters", async () => {
   await chooseFilter("Unread only", "Attention");
   view.unmount();
   await act(async () => {
-    await h.owner.session.unread.markChannelRead("room");
+    await h.owner.session.unread.markChannelRead(room);
   });
   const returned = render(h.view);
   await screen.findByText("All caught up");
@@ -280,7 +287,7 @@ it("neither measures nor places the list until a tab moved to the main pane unco
   try {
     const mention = message(
       h.alice,
-      "room",
+      room,
       "Fresh mention",
       Math.floor(Date.now() / 1000) + 5,
       [["p", h.viewer.pubkey]],
@@ -329,7 +336,7 @@ it.each([
     await waitFor(() => expect(rows()).toHaveLength(2));
     if (control === "Attention") {
       await act(async () => {
-        await h.owner.session.unread.markChannelRead("room");
+        await h.owner.session.unread.markChannelRead(room);
       });
       // Unread alone means caught up; with a type it is a filtered view.
       await chooseFilter("DMs");
@@ -357,7 +364,7 @@ it("All caught up offers Show all once Unread leaves nothing, then shows the rea
   render(h.view);
   await waitFor(() => expect(rows()).toHaveLength(2));
   await act(async () => {
-    await h.owner.session.unread.markChannelRead("room");
+    await h.owner.session.unread.markChannelRead(room);
   });
   await chooseFilter("Unread only", "Attention");
   const empty = await screen.findByText("All caught up");
@@ -585,7 +592,7 @@ it("previews recent conversations and opens a row directly", async () => {
   // The newest #Design row opens at its exact message, in its thread when it has one.
   const [newest] = h.session.unread
     .inbox()
-    .items.filter((item) => item.channelId === "room")
+    .items.filter((item) => item.channelId === room)
     .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
   if (!newest) throw new Error("Missing room conversation");
   const roomRow = previewRows().find((row) =>
@@ -600,7 +607,7 @@ it("previews recent conversations and opens a row directly", async () => {
     version: 1,
     kind: "conversation",
     scope: h.scope,
-    channelId: "room",
+    channelId: room,
     messageId: newest.messageId,
     ...(newest.rootId && { threadRootId: newest.rootId }),
   });
@@ -656,9 +663,9 @@ it("counts unread conversations on the sidebar Activity row until they are read"
   expect(
     await screen.findByRole("img", { name: "3 unread" }),
   ).toHaveTextContent("3");
-  await markRead(h, "dm-room");
+  await markRead(h, dmRoom);
   expect(await screen.findByRole("img", { name: "2 unread" })).toBeVisible();
-  await markRead(h, "room");
+  await markRead(h, room);
   await waitFor(() =>
     expect(screen.queryByRole("img")).not.toBeInTheDocument(),
   );
@@ -671,7 +678,7 @@ it("keeps Unread only to the card and offers recent activity once caught up", as
   const view = render(previewAt(h));
   await waitFor(() => expect(previewRows()).toHaveLength(3));
   expect(screen.getByRole("switch", { name: "Unread only" })).not.toBeChecked();
-  await markRead(h, "dm-room");
+  await markRead(h, dmRoom);
   await waitFor(() =>
     expect(
       screen.getByText("2 unread · 1 mention · 1 thread"),
@@ -689,7 +696,7 @@ it("keeps Unread only to the card and offers recent activity once caught up", as
   expect(unreadOnly()).toBeChecked();
   expect(savedFilters(h)).toEqual({ attention: "unread" });
 
-  await markRead(h, "room");
+  await markRead(h, room);
   expect(await screen.findByText("You're all caught up")).toBeInTheDocument();
   expect(screen.getByText("Nothing unread")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Show recent activity" }));
@@ -739,10 +746,10 @@ it("keeps keyboard focus in the card after its Mark as read, down to Unread only
 
 it("saves both steps of the card's two-step Mark as read", async () => {
   const h = fixture();
-  const root = message(h.alice, "room", "Two-step root", 30, [
+  const root = message(h.alice, room, "Two-step root", 30, [
     ["p", h.viewer.pubkey],
   ]);
-  const child = message(h.alice, "room", "Two-step reply", 31, [
+  const child = message(h.alice, room, "Two-step reply", 31, [
     ["p", h.viewer.pubkey],
     ["e", root.id, "", "reply"],
   ]);
@@ -753,7 +760,7 @@ it("saves both steps of the card's two-step Mark as read", async () => {
     expect(
       h.owner.session.unread
         .inbox()
-        .items.find((entry) => entry.id === `room:${root.id}`)?.readThrough,
+        .items.find((entry) => entry.id === `${room}:${root.id}`)?.readThrough,
     ).toHaveLength(2),
   );
   const row = await waitFor(() => {
@@ -778,11 +785,11 @@ it("leads the card's header with the total and counts a mention only while it is
     screen.getByText("3 unread · 1 mention · 1 thread"),
   ).toBeInTheDocument();
   // A Solo chat's flat row has no kind, so only the total counts it.
-  await markRead(h, "room");
+  await markRead(h, room);
   expect(await screen.findByText("1 unread")).toBeInTheDocument();
 
   const reply = (content: string, at: number, tags: string[][] = []) => {
-    const event = message(h.alice, "room", content, at, [
+    const event = message(h.alice, room, content, at, [
       ["e", h.root?.id ?? "", "", "reply"],
       ...tags,
     ]);
@@ -794,8 +801,8 @@ it("leads the card's header with the total and counts a mention only while it is
 
   // A plain reply after the mention was read is thread activity, as Mentions
   // with Unread only would list nothing.
-  await markRead(h, "room");
-  await markRead(h, "solo-room");
+  await markRead(h, room);
+  await markRead(h, soloRoom);
   expect(await screen.findByText("Nothing unread")).toBeInTheDocument();
   reply("Following up", 31);
   expect(await screen.findByText("1 unread · 1 thread")).toBeInTheDocument();
@@ -1005,20 +1012,14 @@ function fixture(
   let auxGate: Promise<void> | undefined;
   let releaseAux = () => {};
   const historyFailures = new Set<string>();
-  const answer = (filter: ReadFilter): RelayEvent[] => {
+  const answer = async (filter: ReadFilter): Promise<RelayEvent[]> => {
+    if (filter.thread_window)
+      return threadWindowPage(
+        { relay: relayKey, scope: origin, viewer: viewer.pubkey },
+        filter,
+        events,
+      );
     const result = events.filter((event) => matchesEvent(event, filter));
-    if (filter.depth_limit) {
-      return result
-        .filter(
-          (event) =>
-            filter.thread_cursor === undefined ||
-            event.created_at > filter.thread_cursor ||
-            (event.created_at === filter.thread_cursor &&
-              event.id > (filter.thread_cursor_id ?? "")),
-        )
-        .sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id))
-        .slice(0, filter.limit);
-    }
     if (filter.top_level && filter["#h"]?.[0]) {
       return [
         ...result,
@@ -1059,17 +1060,17 @@ function fixture(
   let hold: Promise<void> | undefined;
   let saveStarted = false;
   let emit: (events: readonly RelayEvent[]) => void = () => {};
-  const roots = [message(viewer, "room", "Our discussion", 20)];
-  const mention = message(alice, "room", "Please review **this**", 21, [
+  const roots = [message(viewer, room, "Our discussion", 20)];
+  const mention = message(alice, room, "Please review **this**", 21, [
     ["p", viewer.pubkey],
   ]);
-  const reply = message(alice, "room", "A thread update", 22, [
+  const reply = message(alice, room, "A thread update", 22, [
     ["e", roots[0]?.id ?? "", "", "reply"],
   ]);
   const events = [
     roster(
       relayKey,
-      "room",
+      room,
       [
         viewer.pubkey,
         alice.pubkey,
@@ -1078,7 +1079,7 @@ function fixture(
       ],
       10,
     ),
-    metadata(relayKey, "room", "Design", 10, [
+    metadata(relayKey, room, "Design", 10, [
       ...(options.soloChannel
         ? [["t", "stream"], ["private"], ["t", "buzz.solo"]]
         : [
@@ -1092,42 +1093,42 @@ function fixture(
     reply,
     ...(options.withDm
       ? [
-          roster(relayKey, "dm-room", [viewer.pubkey, alice.pubkey], 10),
-          metadata(relayKey, "dm-room", "Direct message", 10, [
+          roster(relayKey, dmRoom, [viewer.pubkey, alice.pubkey], 10),
+          metadata(relayKey, dmRoom, "Direct message", 10, [
             ["t", "dm"],
             ["hidden"],
           ]),
-          message(alice, "dm-room", "A direct reply", 23),
+          message(alice, dmRoom, "A direct reply", 23),
         ]
       : []),
     ...(options.withSolo
       ? [
-          roster(relayKey, "solo-room", [viewer.pubkey, alice.pubkey], 10),
-          metadata(relayKey, "solo-room", "Notes", 10, [
+          roster(relayKey, soloRoom, [viewer.pubkey, alice.pubkey], 10),
+          metadata(relayKey, soloRoom, "Notes", 10, [
             ["t", "stream"],
             ["private"],
             ["t", "buzz.solo"],
           ]),
-          message(alice, "solo-room", "A Solo update", 23),
+          message(alice, soloRoom, "A Solo update", 23),
         ]
       : []),
     ...(options.withSenders
       ? [
-          roster(relayKey, "agent-dm", [viewer.pubkey, agent.pubkey], 10),
-          metadata(relayKey, "agent-dm", "Agent direct", 10, [
+          roster(relayKey, agentDm, [viewer.pubkey, agent.pubkey], 10),
+          metadata(relayKey, agentDm, "Agent direct", 10, [
             ["t", "dm"],
             ["hidden"],
           ]),
-          message(agent, "agent-dm", "Agent direct reply", 24),
-          message(agent, "room", "Agent mention", 25, [["p", viewer.pubkey]]),
-          message(unknown, "room", "Unprofiled mention", 26, [
+          message(agent, agentDm, "Agent direct reply", 24),
+          message(agent, room, "Agent mention", 25, [["p", viewer.pubkey]]),
+          message(unknown, room, "Unprofiled mention", 26, [
             ["p", viewer.pubkey],
           ]),
           profile(profileAgent, { name: "Public agent", is_agent: true }),
-          message(profileAgent, "room", "Public agent mention", 27, [
+          message(profileAgent, room, "Public agent mention", 27, [
             ["p", viewer.pubkey],
           ]),
-          message(late, "room", "Late profile mention", 28, [
+          message(late, room, "Late profile mention", 28, [
             ["p", viewer.pubkey],
           ]),
         ]
@@ -1161,6 +1162,7 @@ function fixture(
     {
       viewer: viewer.pubkey,
       relayAuthor: relayKey.pubkey,
+      scope: origin,
       ...(options.withMutes
         ? {
             decodeSidebarPreferences: async () => ({
@@ -1205,10 +1207,10 @@ function fixture(
         for (const filter of filters) {
           const channelId = filter["#h"]?.[0];
           if (filter.top_level && channelId) historyRequests.push(channelId);
-          if (filter.depth_limit && channelId) threadRequests.push(channelId);
+          if (filter.thread_window && channelId) threadRequests.push(channelId);
           if (filter.ids && channelId) exactRequests.push(...filter.ids);
           if (
-            (filter.top_level || filter.depth_limit || filter.ids) &&
+            (filter.top_level || filter.thread_window || filter.ids) &&
             channelId
           ) {
             await historyGates.get(channelId);
@@ -1216,12 +1218,11 @@ function fixture(
               throw new Error("history offline");
           }
         }
-        return unheld(filters.flatMap(answer));
+        return unheld((await Promise.all(filters.map(answer))).flat());
       },
       // The real sizing rewrite behind a pass-through proxy, so rows resolve
       // relay-hosted pictures to the variant they actually requested.
-      media: (url, size) =>
-        mediaUrl(url, (proxied) => proxied, "https://relay.test", size),
+      media: (url, size) => mediaUrl(url, (proxied) => proxied, origin, size),
       ...(options.withWriter
         ? {
             writer: {
@@ -1312,7 +1313,7 @@ function fixture(
   if (!options.failRoster) emit(unheld(events));
   const scope = {
     viewer: viewer.pubkey,
-    communityOrigin: "https://relay.test",
+    communityOrigin: origin,
   };
   const readSteps: {
     target: Parameters<typeof owner.session.unread.markThrough>[0];
@@ -1465,7 +1466,7 @@ function fixture(
       const deletion = signed(viewer, {
         kind: 5,
         tags: [
-          ["h", "room"],
+          ["h", room],
           ["e", root.id],
         ],
         content: "",
@@ -1562,12 +1563,12 @@ function fixture(
       </StrictMode>
     ),
     revokeRoom() {
-      emit([roster(relayKey, "room", [alice.pubkey], 100)]);
+      emit([roster(relayKey, room, [alice.pubkey], 100)]);
     },
     restoreRoom() {
       const restored = roster(
         relayKey,
-        "room",
+        room,
         [viewer.pubkey, alice.pubkey],
         101,
       );
@@ -1575,7 +1576,7 @@ function fixture(
       emit([restored, mention, reply, ...roots]);
     },
     archiveRoom(archived: boolean, time: number) {
-      const state = metadata(relayKey, "room", "Design", time, [
+      const state = metadata(relayKey, room, "Design", time, [
         ["t", "stream"],
         ["archived", String(archived)],
       ]);
@@ -1583,7 +1584,7 @@ function fixture(
       emit([state]);
     },
     renameRoom() {
-      const renamed = metadata(relayKey, "room", "Renamed", 99, [
+      const renamed = metadata(relayKey, room, "Renamed", 99, [
         ["t", "stream"],
       ]);
       events.push(renamed);
@@ -1914,14 +1915,14 @@ it.each([false, true])(
     await screen.findByText("Please review this");
     await act(async () => {
       await h.owner.session.unread.markThrough(
-        { kind: "message", channelId: "room", messageId: h.mention.id },
+        { kind: "message", channelId: room, messageId: h.mention.id },
         h.mention.id,
       );
     });
-    const response = message(h.viewer, "room", "My answer", 30, [
+    const response = message(h.viewer, room, "My answer", 30, [
       ["e", h.mention.id, "", "reply"],
     ]);
-    const progress = message(h.alice, "room", "Ordinary progress", 31, [
+    const progress = message(h.alice, room, "Ordinary progress", 31, [
       ["e", h.mention.id, "", "reply"],
     ]);
     h.addEvent(response);
@@ -1951,7 +1952,7 @@ it.each([false, true])(
     expect(rows()[0]).not.toHaveTextContent("Ordinary progress");
     await chooseFilter("Unread only", "Attention");
     await waitFor(() => expect(rows()).toHaveLength(0));
-    const fresh = message(h.alice, "room", "Another decision", 32, [
+    const fresh = message(h.alice, room, "Another decision", 32, [
       ["e", h.mention.id, "", "reply"],
       ["p", h.viewer.pubkey],
     ]);
@@ -1968,11 +1969,11 @@ it("Mentions orders and classifies matching senders and reads only through match
   h.publishAgentProfile();
   const root = h.root;
   if (!root) throw new Error("Missing fixture root");
-  const mention = message(h.agent, "room", "Agent decision", 23, [
+  const mention = message(h.agent, room, "Agent decision", 23, [
     ["e", root.id, "", "reply"],
     ["p", h.viewer.pubkey],
   ]);
-  const progress = message(h.alice, "room", "Later human progress", 24, [
+  const progress = message(h.alice, room, "Later human progress", 24, [
     ["e", root.id, "", "reply"],
   ]);
   h.addEvent(mention);
@@ -2008,7 +2009,7 @@ it("lets a joined Guest read an Inbox item and change its personal unread state"
   render(h.view);
   await screen.findByText("Please review this");
   await chooseFilter("Mentions");
-  expect(h.session.channels.get?.("room")).toMatchObject({
+  expect(h.session.channels.get?.(room)).toMatchObject({
     viewerRole: "guest",
     readOnly: true,
   });
@@ -2031,7 +2032,7 @@ it("lets a joined Guest read an Inbox item and change its personal unread state"
       "number",
     ),
   );
-  expect(h.session.channels.get?.("room")?.viewerRole).toBe("guest");
+  expect(h.session.channels.get?.(room)?.viewerRole).toBe("guest");
 });
 
 // Opens the first row's menu and returns its one read action, which follows
@@ -2288,7 +2289,7 @@ it("filters real session evidence, opens an exact message and marks it read, and
   );
   expect(h.journal()?.state.frontiers[`msg:${h.mention.id}`]).toBe(21);
   expect(
-    h.owner.session.unread.snapshot({ kind: "channel", channelId: "room" })
+    h.owner.session.unread.snapshot({ kind: "channel", channelId: room })
       .observedCount,
   ).toBe(1);
   fireEvent.click(await openRowMenu("keyboard"));
@@ -2369,8 +2370,8 @@ it("puts the actual channel or DM source below the sender without category tags"
 
 it("distinguishes same-sender thread choices by their visible safe preview", async () => {
   const h = fixture();
-  const root = message(h.viewer, "room", "Another discussion", 30);
-  const reply = message(h.alice, "room", "A **different** thread update", 31, [
+  const root = message(h.viewer, room, "Another discussion", 30);
+  const reply = message(h.alice, room, "A **different** thread update", 31, [
     ["e", root.id, "", "reply"],
   ]);
   h.events.push(root, reply);
@@ -2391,7 +2392,7 @@ it("distinguishes same-sender thread choices by their visible safe preview", asy
 it("renders all loaded rows without pagination while preserving unread filtering", async () => {
   const h = fixture();
   const extra = Array.from({ length: 49 }, (_, index) =>
-    message(h.alice, "room", `Additional mention ${index}`, 100 + index, [
+    message(h.alice, room, `Additional mention ${index}`, 100 + index, [
       ["p", h.viewer.pubkey],
     ]),
   );
@@ -2409,7 +2410,7 @@ it("renders all loaded rows without pagination while preserving unread filtering
     screen.queryByRole("button", { name: "Show more" }),
   ).not.toBeInTheDocument();
   await act(async () => {
-    await h.owner.session.unread.markChannelRead("room");
+    await h.owner.session.unread.markChannelRead(room);
   });
   await chooseFilter("Unread only", "Attention");
   expect(rows()).toHaveLength(0);
@@ -2725,7 +2726,7 @@ it.each(["context", "keyboard"] as const)(
     expect(action).not.toHaveAttribute("aria-disabled");
     const late = message(
       h.alice,
-      "room",
+      room,
       "A late reply",
       40,
       h.reply.tags.filter(([key]) => key === "e"),
@@ -2755,7 +2756,7 @@ it("a row read elsewhere under its open menu leaves Mark as read in place, disab
   if (!row) throw new Error("Missing inbox row");
   const action = await openRowMenu("context", "Mark as read");
   expect(action).not.toHaveAttribute("aria-disabled");
-  await markRead(h, "room");
+  await markRead(h, room);
   await waitFor(() => expect(row).not.toHaveAttribute("data-unread"));
   expect(row).toBeInTheDocument();
   expect(screen.getAllByRole("menuitem")).toEqual([action]);
@@ -2823,10 +2824,10 @@ it.each([false, true])(
   "a two-step Inbox read admits the second prefix only while mounted (retire=%s)",
   async (retire) => {
     const h = fixture();
-    const root = message(h.alice, "room", "Two-step root", 30, [
+    const root = message(h.alice, room, "Two-step root", 30, [
       ["p", h.viewer.pubkey],
     ]);
-    const child = message(h.alice, "room", "Two-step reply", 31, [
+    const child = message(h.alice, room, "Two-step reply", 31, [
       ["p", h.viewer.pubkey],
       ["e", root.id, "", "reply"],
     ]);
@@ -2841,15 +2842,15 @@ it.each([false, true])(
     );
     const row = h.owner.session.unread
       .inbox()
-      .items.find((item) => item.id === `room:${root.id}`);
+      .items.find((item) => item.id === `${room}:${root.id}`);
     if (!row) throw Error("Missing two-step conversation");
     expect(row.readThrough).toEqual([
       {
-        target: { kind: "message", channelId: "room", messageId: root.id },
+        target: { kind: "message", channelId: room, messageId: root.id },
         messageId: root.id,
       },
       {
-        target: { kind: "thread", channelId: "room", rootId: root.id },
+        target: { kind: "thread", channelId: room, rootId: root.id },
         messageId: child.id,
       },
     ]);
@@ -2895,10 +2896,10 @@ it.each([false, true])(
 it("two-step read access loss during its first save stops before the second step", async () => {
   const h = fixture();
   const user = userEvent.setup();
-  const root = message(h.alice, "room", "Cancelled root", 30, [
+  const root = message(h.alice, room, "Cancelled root", 30, [
     ["p", h.viewer.pubkey],
   ]);
-  const child = message(h.alice, "room", "Cancelled reply", 31, [
+  const child = message(h.alice, room, "Cancelled reply", 31, [
     ["p", h.viewer.pubkey],
     ["e", root.id, "", "reply"],
   ]);
@@ -2912,7 +2913,7 @@ it("two-step read access loss during its first save stops before the second step
   expect(
     h.owner.session.unread
       .inbox()
-      .items.find((item) => item.id === `room:${root.id}`)?.readThrough,
+      .items.find((item) => item.id === `${room}:${root.id}`)?.readThrough,
   ).toHaveLength(2);
   const release = h.holdSave();
   try {
@@ -2944,10 +2945,10 @@ it("two-step read access loss during its first save stops before the second step
 
 it("stops a two-step Mark as read before a newer unread reminder, even on Retry", async () => {
   const h = fixture();
-  const root = message(h.alice, "room", "Reminder root", 30, [
+  const root = message(h.alice, room, "Reminder root", 30, [
     ["p", h.viewer.pubkey],
   ]);
-  const child = message(h.alice, "room", "Reminder reply", 31, [
+  const child = message(h.alice, room, "Reminder reply", 31, [
     ["p", h.viewer.pubkey],
     ["e", root.id, "", "reply"],
   ]);
@@ -2961,7 +2962,7 @@ it("stops a two-step Mark as read before a newer unread reminder, even on Retry"
   const item = () =>
     h.owner.session.unread
       .inbox()
-      .items.find((entry) => entry.id === `room:${root.id}`);
+      .items.find((entry) => entry.id === `${room}:${root.id}`);
   expect(item()?.readThrough).toHaveLength(2);
   const row = rows().find((entry) =>
     entry.textContent?.includes("Reminder reply"),
@@ -2978,7 +2979,7 @@ it("stops a two-step Mark as read before a newer unread reminder, even on Retry"
     // first step's save.
     reminder = h.owner.session.unread.markUnreadLocal({
       kind: "thread",
-      channelId: "room",
+      channelId: room,
       rootId: root.id,
     });
   } finally {
@@ -3009,10 +3010,10 @@ it("stops a two-step Mark as read before a newer unread reminder, even on Retry"
 
 it("a two-step Mark as read's Retry keeps its click's cut before a newer unread reminder", async () => {
   const h = fixture();
-  const root = message(h.alice, "room", "Retry root", 30, [
+  const root = message(h.alice, room, "Retry root", 30, [
     ["p", h.viewer.pubkey],
   ]);
-  const child = message(h.alice, "room", "Retry reply", 31, [
+  const child = message(h.alice, room, "Retry reply", 31, [
     ["p", h.viewer.pubkey],
     ["e", root.id, "", "reply"],
   ]);
@@ -3026,7 +3027,7 @@ it("a two-step Mark as read's Retry keeps its click's cut before a newer unread 
   expect(
     h.owner.session.unread
       .inbox()
-      .items.find((entry) => entry.id === `room:${root.id}`)?.readThrough,
+      .items.find((entry) => entry.id === `${room}:${root.id}`)?.readThrough,
   ).toHaveLength(2);
   const row = rows().find((entry) =>
     entry.textContent?.includes("Retry reply"),
@@ -3204,7 +3205,7 @@ it("keeps a From menu choice focused through incoming row updates", async () => 
   await user.keyboard("{End}");
   await user.keyboard("{ArrowUp}");
   await waitFor(() => expect(people).toHaveFocus());
-  const incoming = message(h.alice, "room", "Another review request", 50, [
+  const incoming = message(h.alice, room, "Another review request", 50, [
     ["p", h.viewer.pubkey],
   ]);
   h.addEvent(incoming);
@@ -3517,11 +3518,11 @@ it("classifies cached profile-only agents beyond the first 50 without unbounded 
     100,
   );
   const first = Array.from({ length: 51 }, (_, index) =>
-    message(h.unknown, "room", `Unknown ${index}`, 100 + index, [
+    message(h.unknown, room, `Unknown ${index}`, 100 + index, [
       ["p", h.viewer.pubkey],
     ]),
   );
-  const outside = message(h.profileAgent, "room", "Outside first fifty", 90, [
+  const outside = message(h.profileAgent, room, "Outside first fifty", 90, [
     ["p", h.viewer.pubkey],
   ]);
   h.events.push(agent, ...first, outside);
@@ -3584,7 +3585,7 @@ it("a newer manual intent invalidates retry of an earlier rejected read", async 
   await act(async () =>
     h.owner.session.unread.markUnreadLocal({
       kind: "message",
-      channelId: "room",
+      channelId: room,
       messageId: h.mention.id,
     }),
   );
@@ -3615,7 +3616,7 @@ it("same-value manual writes after a failed mark-unread supersede retry even wit
   // An explicit newer read at the same saved frontier has the same visual snapshot.
   await act(async () =>
     h.owner.session.unread.markThrough(
-      { kind: "message", channelId: "room", messageId: h.mention.id },
+      { kind: "message", channelId: room, messageId: h.mention.id },
       h.mention.id,
     ),
   );
@@ -3678,7 +3679,7 @@ it.each([true, false])(
   async (soloChannel) => {
     const h = fixture({ withWriter: true, soloChannel, memberAgents: 1 });
     if (soloChannel)
-      writeView(h.owner.session.scope, "draft:room", {
+      writeView(h.owner.session.scope, `draft:${room}`, {
         text: "@Scout Respond to this",
         recipients: [
           { pubkey: h.agent.pubkey, name: "Scout", start: 0, end: 6 },
@@ -3716,7 +3717,7 @@ it.each([true, false])(
     });
     const sent = h.published[0];
     if (!sent) throw Error("Missing publication");
-    expect(sent.tags).toContainEqual(["h", "room"]);
+    expect(sent.tags).toContainEqual(["h", room]);
     // A Solo chat is flat: Inbox replies continue it at the top level.
     expect(sent.tags.some(([name]) => name === "e")).toBe(!soloChannel);
     if (!soloChannel)
@@ -3732,7 +3733,7 @@ it("Inbox Solo chat activity shared with a person sends without a tag", async ()
     soloChannel: true,
     memberAgents: 2,
   });
-  writeView(h.owner.session.scope, "draft:room", {
+  writeView(h.owner.session.scope, `draft:${room}`, {
     text: "No tag needed",
     recipients: [],
   });
@@ -3755,7 +3756,7 @@ it("Inbox Solo chat activity shared with a person sends without a tag", async ()
 
 it("a Solo chat row includes ordinary agent responses under All, not DMs, keeping threads separate", async () => {
   const h = fixture({ soloChannel: true, memberAgents: 1 });
-  const progress = message(h.agent, "room", "Agent progress", 30);
+  const progress = message(h.agent, room, "Agent progress", 30);
   h.addEvent(progress);
   render(h.view);
   await waitFor(() => expect(rows()).toHaveLength(2));
@@ -3769,7 +3770,7 @@ it("a Solo chat row includes ordinary agent responses under All, not DMs, keepin
   fireEvent.click(
     within(rows()[0] as HTMLElement).getByRole("button", { name: /^Open / }),
   );
-  await waitFor(() => expect(h.journal()?.state.frontiers.room).toBe(30));
+  await waitFor(() => expect(h.journal()?.state.frontiers[room]).toBe(30));
   expect(h.journal()?.revision).toBe(before + 1);
   await waitFor(() =>
     expect(
@@ -3797,7 +3798,7 @@ it("Inbox keeps an open Solo chat timeline when a late reply regroups its mentio
   fireEvent.change(editor, { target: { value: "Draft in progress" } });
   act(() =>
     h.emit([
-      message(h.alice, "room", "Threaded follow-up", 30, [
+      message(h.alice, room, "Threaded follow-up", 30, [
         ["e", h.mention.id, "", "reply"],
         ["p", h.viewer.pubkey],
       ]),
@@ -3847,7 +3848,7 @@ it.each(["preview", "name", "history"])(
     );
     const before = h.owner.session.channels
       .list()
-      .channels.find((channel) => channel.id === "room");
+      .channels.find((channel) => channel.id === room);
     const revision = h.owner.session.unread.revision();
     const row = h.owner.session.unread
       .inbox()
@@ -3858,19 +3859,19 @@ it.each(["preview", "name", "history"])(
     expect(await screen.findByRole("alert")).toHaveTextContent("disk full");
     if (change === "name") act(() => h.renameRoom());
     else if (change === "preview")
-      act(() => h.emit([message(h.alice, "room", "Unrelated traffic", 60)]));
+      act(() => h.emit([message(h.alice, room, "Unrelated traffic", 60)]));
     else {
-      h.events.push(message(h.alice, "room", "Historical preview", 61));
-      act(() => h.owner.session.channels.ensure("room"));
+      h.events.push(message(h.alice, room, "Historical preview", 61));
+      act(() => h.owner.session.channels.ensure(room));
       await waitFor(() =>
-        expect(h.owner.session.channels.window("room").status).toBe("ready"),
+        expect(h.owner.session.channels.window(room).status).toBe("ready"),
       );
     }
     await waitFor(() =>
       expect(
         h.owner.session.channels
           .list()
-          .channels.find((channel) => channel.id === "room"),
+          .channels.find((channel) => channel.id === room),
       ).not.toBe(before),
     );
     expect(h.owner.session.unread.revision()).toBe(revision);
@@ -3963,10 +3964,10 @@ it("retiring a session removes its open unread menu without another write", asyn
 
 it("a two-step read retries its rejected thread prefix without losing the saved first step", async () => {
   const h = fixture();
-  const root = message(h.alice, "room", "Partial root", 30, [
+  const root = message(h.alice, room, "Partial root", 30, [
     ["p", h.viewer.pubkey],
   ]);
-  const child = message(h.alice, "room", "Partial reply", 31, [
+  const child = message(h.alice, room, "Partial reply", 31, [
     ["p", h.viewer.pubkey],
     ["e", root.id, "", "reply"],
   ]);
@@ -4004,7 +4005,7 @@ it("All activity stays chat-only when addressed project and approval evidence ar
       content: `Not an Inbox conversation ${kind}`,
       created_at: 40,
       tags: [
-        ["h", "room"],
+        ["h", room],
         ["p", h.viewer.pubkey],
         ["a", `30617:${h.alice.pubkey}:repo`],
       ],
@@ -4025,8 +4026,8 @@ it("All activity stays chat-only when addressed project and approval evidence ar
 
 it("keeps the captured reply selected when its older root is verified", async () => {
   const h = fixture();
-  const unknownRoot = message(h.alice, "room", "Late root", 39);
-  const reply = message(h.alice, "room", "Orphan addressed reply", 42, [
+  const unknownRoot = message(h.alice, room, "Late root", 39);
+  const reply = message(h.alice, room, "Orphan addressed reply", 42, [
     ["p", h.viewer.pubkey],
     ["e", unknownRoot.id, "", "reply"],
   ]);
@@ -4067,7 +4068,7 @@ it("a Solo chat row previewing unfinished workflow output that is not its eviden
     content: "OLD BODY",
     created_at: 39,
     tags: [
-      ["h", "room"],
+      ["h", room],
       ["p", h.viewer.pubkey],
       ["buzz:workflow", "true"],
       ["buzz:workflow-owner", h.viewer.pubkey],
@@ -4077,7 +4078,7 @@ it("a Solo chat row previewing unfinished workflow output that is not its eviden
   h.events.unshift(
     output,
     ...Array.from({ length: 49 }, (_, i) =>
-      message(h.viewer, "room", `Note ${i}`, 1 + i, [["p", h.viewer.pubkey]]),
+      message(h.viewer, room, `Note ${i}`, 1 + i, [["p", h.viewer.pubkey]]),
     ),
   );
   const release = h.holdAux();
@@ -4117,15 +4118,13 @@ it("a Solo chat row previewing unfinished workflow output that is not its eviden
 
 it("shows only the exact unfinished row's placeholder through held edits and retry, never an unverified body", async () => {
   const h = fixture();
-  const old = message(h.alice, "room", "OLD BODY", 39, [
-    ["p", h.viewer.pubkey],
-  ]);
+  const old = message(h.alice, room, "OLD BODY", 39, [["p", h.viewer.pubkey]]);
   const edit = signed(h.alice, {
     kind: 40003,
     content: "CURRENT BODY",
     created_at: 40,
     tags: [
-      ["h", "room"],
+      ["h", room],
       ["e", old.id],
     ],
   });
@@ -4193,10 +4192,10 @@ it("shows only the exact unfinished row's placeholder through held edits and ret
 
 it("freezes the top-level origin coordinate when read-state switches representative to a reply", async () => {
   const h = fixture();
-  const root = message(h.alice, "room", "New root mention", 30, [
+  const root = message(h.alice, room, "New root mention", 30, [
     ["p", h.viewer.pubkey],
   ]);
-  const reply = message(h.alice, "room", "New reply mention", 31, [
+  const reply = message(h.alice, room, "New reply mention", 31, [
     ["p", h.viewer.pubkey],
     ["e", root.id, "", "reply"],
   ]);
@@ -4246,7 +4245,7 @@ it("retires a deleted selected row", async () => {
         content: "",
         created_at: 99,
         tags: [
-          ["h", "room"],
+          ["h", room],
           ["e", h.mention.id],
         ],
       }),
@@ -4262,8 +4261,8 @@ it("retires a deleted selected row", async () => {
 
 it("keeps the exact selected group visibly incomplete when a held reply regroups under an older root", async () => {
   const h = fixture();
-  const root = message(h.alice, "room", "Older root", 29);
-  const reply = message(h.alice, "room", "ORIGINAL REPLY", 30, [
+  const root = message(h.alice, room, "Older root", 29);
+  const reply = message(h.alice, room, "ORIGINAL REPLY", 30, [
     ["p", h.viewer.pubkey],
     ["e", root.id, "", "reply"],
   ]);
@@ -4272,7 +4271,7 @@ it("keeps the exact selected group visibly incomplete when a held reply regroups
     content: "Edited reply",
     created_at: 31,
     tags: [
-      ["h", "room"],
+      ["h", room],
       ["e", reply.id],
     ],
   });
@@ -4297,7 +4296,8 @@ it("keeps the exact selected group visibly incomplete when a held reply regroups
         .inbox()
         .items.some(
           (row) =>
-            row.id === `room:${root.id}` && row.messageIds.includes(reply.id),
+            row.id === `${room}:${root.id}` &&
+            row.messageIds.includes(reply.id),
         ),
     ).toBe(true);
     const selected = screen.getByRole("button", {
@@ -4319,14 +4319,14 @@ it("keeps the exact selected group visibly incomplete when a held reply regroups
 
 it("retries the remaining captured prefix after a harmless new reply while the second save fails", async () => {
   const h = fixture();
-  const root = message(h.alice, "room", "Retry root", 30, [
+  const root = message(h.alice, room, "Retry root", 30, [
     ["p", h.viewer.pubkey],
   ]);
-  const child = message(h.alice, "room", "Retry reply", 31, [
+  const child = message(h.alice, room, "Retry reply", 31, [
     ["p", h.viewer.pubkey],
     ["e", root.id, "", "reply"],
   ]);
-  const arriving = message(h.alice, "room", "Later reply", 32, [
+  const arriving = message(h.alice, room, "Later reply", 32, [
     ["p", h.viewer.pubkey],
     ["e", root.id, "", "reply"],
   ]);
@@ -4364,14 +4364,14 @@ it("retries the remaining captured prefix after a harmless new reply while the s
   expect(
     h.owner.session.unread
       .inbox()
-      .items.find((item) => item.id === `room:${root.id}`)?.messageIds,
+      .items.find((item) => item.id === `${room}:${root.id}`)?.messageIds,
   ).toContain(arriving.id);
 });
 
 it("preserves a failed captured read across verified root regrouping", async () => {
   const h = fixture();
-  const root = message(h.alice, "room", "Late regroup root", 29);
-  const orphan = message(h.alice, "room", "Regrouped reply", 30, [
+  const root = message(h.alice, room, "Late regroup root", 29);
+  const orphan = message(h.alice, room, "Regrouped reply", 30, [
     ["p", h.viewer.pubkey],
     ["e", root.id, "", "reply"],
   ]);
@@ -4393,7 +4393,8 @@ it("preserves a failed captured read across verified root regrouping", async () 
       .inbox()
       .items.some(
         (item) =>
-          item.id === `room:${root.id}` && item.messageIds.includes(orphan.id),
+          item.id === `${room}:${root.id}` &&
+          item.messageIds.includes(orphan.id),
       ),
   ).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Retry activity" }));
@@ -4407,7 +4408,7 @@ it("DM read Retry retains the original cutoff and survives re-click of the selec
   const clickedAt = Math.floor(Date.now() / 1000);
   const now = vi.spyOn(Date, "now").mockReturnValue(clickedAt * 1000);
   const h = fixture({ withDm: true });
-  const releaseHistory = h.holdHistory("dm-room");
+  const releaseHistory = h.holdHistory(dmRoom);
   try {
     render(h.view);
     await screen.findByText("A direct reply");
@@ -4428,7 +4429,7 @@ it("DM read Retry retains the original cutoff and survives re-click of the selec
     now.mockReturnValue((clickedAt + 120) * 1000);
     const later = message(
       h.alice,
-      "dm-room",
+      dmRoom,
       "Arrived after failed read",
       clickedAt + 61,
     );
@@ -4438,9 +4439,9 @@ it("DM read Retry retains the original cutoff and survives re-click of the selec
     await waitFor(() => {
       const journal = h.journal();
       if (!journal) throw Error("Expected saved read journal");
-      expect(journal.state.frontiers["dm-room"]).toBe(clickedAt);
+      expect(journal.state.frontiers[dmRoom]).toBe(clickedAt);
     });
-    expect(h.owner.session.unread.attention("dm-room", later.id).unread).toBe(
+    expect(h.owner.session.unread.attention(dmRoom, later.id).unread).toBe(
       true,
     );
   } finally {
@@ -4598,8 +4599,8 @@ function seedDm(
   messages: readonly RelayEvent[],
 ) {
   const dm = [
-    roster(h.relayKey, "dm-room", [h.viewer.pubkey, h.alice.pubkey], 10),
-    metadata(h.relayKey, "dm-room", "Direct message", 10, [
+    roster(h.relayKey, dmRoom, [h.viewer.pubkey, h.alice.pubkey], 10),
+    metadata(h.relayKey, dmRoom, "Direct message", 10, [
       ["t", "dm"],
       ["hidden"],
     ]),
@@ -4611,7 +4612,7 @@ function seedDm(
     row: () =>
       h.owner.session.unread
         .inbox()
-        .items.find((item) => item.channelId === "dm-room"),
+        .items.find((item) => item.channelId === dmRoom),
     open: () =>
       fireEvent.click(screen.getByRole("button", { name: "Open Alice in DM" })),
   };
@@ -4714,8 +4715,8 @@ async function dmTabShows(shape: "whole" | "thread") {
 it("opens a DM row resuming at a thread reply in that thread, at the reply", async () => {
   const h = fixture();
   // Alice's only DM activity is a reply under the viewer's DM message.
-  const root = message(h.viewer, "dm-room", "Our DM topic", 23);
-  const reply = message(h.alice, "dm-room", "A DM thread reply", 24, [
+  const root = message(h.viewer, dmRoom, "Our DM topic", 23);
+  const reply = message(h.alice, dmRoom, "A DM thread reply", 24, [
     ["e", root.id, "", "reply"],
   ]);
   const dm = seedDm(h, [root, reply]);
@@ -4733,12 +4734,12 @@ it("opens a DM row resuming at a thread reply in that thread, at the reply", asy
 
 it("opens a DM whole when an older unread thread reply precedes newer top-level messages, and re-clicking keeps it whole", async () => {
   const h = fixture();
-  const root = message(h.viewer, "dm-room", "Our DM topic", 23);
-  const reply = message(h.alice, "dm-room", "A DM thread reply", 24, [
+  const root = message(h.viewer, dmRoom, "Our DM topic", 23);
+  const reply = message(h.alice, dmRoom, "A DM thread reply", 24, [
     ["e", root.id, "", "reply"],
   ]);
-  const one = message(h.alice, "dm-room", "Top level one", 25);
-  const two = message(h.alice, "dm-room", "Top level two", 26);
+  const one = message(h.alice, dmRoom, "Top level one", 25);
+  const two = message(h.alice, dmRoom, "Top level two", 26);
   const dm = seedDm(h, [root, reply, one, two]);
   render(h.view);
   await waitFor(() =>
@@ -4760,9 +4761,9 @@ it("opens a DM whole when an older unread thread reply precedes newer top-level 
 
 it("opens a DM whole when an older unread top-level message precedes a newer thread reply, and re-clicking keeps it whole once read", async () => {
   const h = fixture();
-  const root = message(h.viewer, "dm-room", "Our DM topic", 23);
-  const top = message(h.alice, "dm-room", "A top-level message", 24);
-  const reply = message(h.alice, "dm-room", "A DM thread reply", 25, [
+  const root = message(h.viewer, dmRoom, "Our DM topic", 23);
+  const top = message(h.alice, dmRoom, "A top-level message", 24);
+  const reply = message(h.alice, dmRoom, "A DM thread reply", 25, [
     ["e", root.id, "", "reply"],
   ]);
   const dm = seedDm(h, [root, top, reply]);
@@ -4788,8 +4789,8 @@ it("opens a DM whole when an older unread top-level message precedes a newer thr
 
 it("re-clicking a DM row opened as a thread opens the whole DM once a top-level message arrives", async () => {
   const h = fixture();
-  const root = message(h.viewer, "dm-room", "Our DM topic", 23);
-  const reply = message(h.alice, "dm-room", "A DM thread reply", 24, [
+  const root = message(h.viewer, dmRoom, "Our DM topic", 23);
+  const reply = message(h.alice, dmRoom, "A DM thread reply", 24, [
     ["e", root.id, "", "reply"],
   ]);
   const dm = seedDm(h, [root, reply]);
@@ -4802,7 +4803,7 @@ it("re-clicking a DM row opened as a thread opens the whole DM once a top-level 
       thread.querySelector(`[data-message-id="${reply.id}"]`),
     ).toBeInTheDocument(),
   );
-  const top = message(h.alice, "dm-room", "A new top-level message", 25);
+  const top = message(h.alice, dmRoom, "A new top-level message", 25);
   h.addEvent(top);
   act(() => h.emit([top]));
   await waitFor(() => expect(dm.row()?.messageIds).toContain(top.id));
@@ -4816,8 +4817,8 @@ it.each([false, true])(
   "a DM thread tab's dwell reads only up to a top-level message it never showed (returned to Activity: %s)",
   async (returned) => {
     const h = fixture();
-    const root = message(h.viewer, "dm-room", "Our DM topic", 23);
-    const reply = message(h.alice, "dm-room", "A DM thread reply", 24, [
+    const root = message(h.viewer, dmRoom, "Our DM topic", 23);
+    const reply = message(h.alice, dmRoom, "A DM thread reply", 24, [
       ["e", root.id, "", "reply"],
     ]);
     const dm = seedDm(h, [root, reply]);
@@ -4831,15 +4832,10 @@ it.each([false, true])(
     if (returned) view.unmount();
     // Alice then replies in the thread and posts at the top level.
     const now = Math.floor(Date.now() / 1000);
-    const later = message(h.alice, "dm-room", "A later thread reply", now + 5, [
+    const later = message(h.alice, dmRoom, "A later thread reply", now + 5, [
       ["e", root.id, "", "reply"],
     ]);
-    const top = message(
-      h.alice,
-      "dm-room",
-      "A new top-level message",
-      now + 10,
-    );
+    const top = message(h.alice, dmRoom, "A new top-level message", now + 10);
     for (const event of [later, top]) h.addEvent(event);
     act(() => h.emit([later, top]));
     await waitFor(() => expect(dm.row()?.messageIds).toContain(top.id));
@@ -4858,7 +4854,7 @@ it.each([false, true])(
     // A dwell reads the thread's new reply, but stops just before `top`.
     await dwellIn(
       within(tab).getByRole("region", { name: "Thread messages" }),
-      () => expect(h.journal()?.state.frontiers["dm-room"]).toBe(now + 9),
+      () => expect(h.journal()?.state.frontiers[dmRoom]).toBe(now + 9),
     );
     expect(dm.row()).toMatchObject({
       messageId: top.id,
@@ -4880,8 +4876,8 @@ it.each([false, true])(
 
 it("a DM row opened as its thread reads only up to a top-level message it never showed", async () => {
   const h = fixture();
-  const root = message(h.viewer, "dm-room", "Our DM topic", 23);
-  const reply = message(h.alice, "dm-room", "A DM thread reply", 24, [
+  const root = message(h.viewer, dmRoom, "Our DM topic", 23);
+  const reply = message(h.alice, dmRoom, "A DM thread reply", 24, [
     ["e", root.id, "", "reply"],
   ]);
   const dm = seedDm(h, [root, reply]);
@@ -4895,7 +4891,7 @@ it("a DM row opened as its thread reads only up to a top-level message it never 
   // Alice's top-level message reaches the unread owner after the row's last
   // render, and the click comes before the next one: the row still opens as
   // the thread.
-  const top = message(h.alice, "dm-room", "A new top-level message", 25);
+  const top = message(h.alice, dmRoom, "A new top-level message", 25);
   h.addEvent(top);
   act(() => {
     h.emit([top]);
@@ -4906,7 +4902,7 @@ it("a DM row opened as its thread reads only up to a top-level message it never 
   });
   await dmTabShows("thread");
   // The click reads the thread, but stops just before `top`.
-  await waitFor(() => expect(h.journal()?.state.frontiers["dm-room"]).toBe(24));
+  await waitFor(() => expect(h.journal()?.state.frontiers[dmRoom]).toBe(24));
   expect(dm.row()).toMatchObject({ messageId: top.id, unreadCount: 1 });
   // Re-clicking opens the whole DM, which shows it.
   dm.open();
@@ -4926,14 +4922,14 @@ it.each([false, true])(
       ),
     );
     await act(async () => {
-      await h.owner.session.unread.enterChannel("room");
+      await h.owner.session.unread.enterChannel(room);
       await h.owner.session.unread.markUnreadLocal({
         kind: "message",
-        channelId: "room",
+        channelId: room,
         messageId: h.mention.id,
       });
     });
-    if (leftChannel) act(() => h.owner.session.unread.leaveChannel("room"));
+    if (leftChannel) act(() => h.owner.session.unread.leaveChannel(room));
     const mark = h.journal()?.localUnread[`msg:${h.mention.id}`];
     expect(mark).toBeDefined();
     const thread = rows().find((row) =>
@@ -4954,7 +4950,7 @@ it.each([false, true])(
       ),
     );
     expect(h.journal()?.localUnread[`msg:${h.mention.id}`]).toBe(mark);
-    expect(h.owner.session.unread.attention("room", h.mention.id).unread).toBe(
+    expect(h.owner.session.unread.attention(room, h.mention.id).unread).toBe(
       true,
     );
   },
@@ -5109,7 +5105,7 @@ it("shows All caught up only while the unread list is complete", async () => {
   render(h.view);
   await waitFor(() => expect(rows()).toHaveLength(2));
   await act(async () => {
-    await h.owner.session.unread.markChannelRead("room");
+    await h.owner.session.unread.markChannelRead(room);
   });
   const real = h.session.unread.inbox;
   const retained = new WeakMap<object, ReturnType<typeof real>>();
@@ -5374,7 +5370,7 @@ it.each(["solo", "dm", "thread"] as const)(
       withDm: kind === "dm",
       withWriter: true,
     });
-    const channelId = kind === "dm" ? "dm-room" : "room";
+    const channelId = kind === "dm" ? dmRoom : room;
     const target = message(
       h.viewer,
       channelId,
@@ -5464,7 +5460,7 @@ it.each(["page", "preview"] as const)(
     expect(screen.getByRole("img", { name: "3 unread" })).toBeVisible();
 
     await act(async () => {
-      await preferences.setMute("room", true);
+      await preferences.setMute(room, true);
     });
     expect(screen.getByText("A direct reply")).toBeVisible();
     expect(screen.queryByText("A thread update")).not.toBeInTheDocument();
@@ -5478,7 +5474,7 @@ it.each(["page", "preview"] as const)(
 
     const threadMention = message(
       h.alice,
-      "room",
+      room,
       "Direct mention in thread",
       30,
       [
@@ -5486,7 +5482,7 @@ it.each(["page", "preview"] as const)(
         ["p", h.viewer.pubkey],
       ],
     );
-    const laterReply = message(h.alice, "room", "Another thread reply", 31, [
+    const laterReply = message(h.alice, room, "Another thread reply", 31, [
       ["e", root.id, "", "reply"],
     ]);
     act(() => h.emit([threadMention, laterReply]));
@@ -5504,7 +5500,7 @@ it.each(["page", "preview"] as const)(
 
     await act(async () => {
       await h.session.unread.markThrough(
-        { kind: "thread", channelId: "room", rootId: root.id },
+        { kind: "thread", channelId: room, rootId: root.id },
         threadMention.id,
       );
     });
@@ -5512,7 +5508,7 @@ it.each(["page", "preview"] as const)(
     expect(screen.getByRole("img", { name: "2 unread" })).toBeVisible();
 
     await act(async () => {
-      await preferences.setMute("room", false);
+      await preferences.setMute(room, false);
     });
     expect(screen.getByText("Another thread reply")).toBeVisible();
     expect(
@@ -5522,7 +5518,7 @@ it.each(["page", "preview"] as const)(
     expect(screen.getByRole("button", reaction)).toBeVisible();
     expect(screen.getByRole("img", { name: "3 unread" })).toBeVisible();
     await act(async () => {
-      await preferences.setMute("dm-room", true);
+      await preferences.setMute(dmRoom, true);
     });
     expect(screen.getByText("A direct reply")).toBeVisible();
     expect(screen.getByRole("img", { name: "3 unread" })).toBeVisible();
@@ -5533,12 +5529,7 @@ it.each(["page", "preview"] as const)(
   "keeps muted DM reactions in the %s",
   async (surface) => {
     const h = fixture({ withDm: true, withMutes: true });
-    const target = message(
-      h.viewer,
-      "dm-room",
-      "My DM acknowledged message",
-      25,
-    );
+    const target = message(h.viewer, dmRoom, "My DM acknowledged message", 25);
     h.addEvent(target);
     h.addEvent(
       signed(h.alice, {
@@ -5564,7 +5555,7 @@ it.each(["page", "preview"] as const)(
     };
     await screen.findByRole("button", reaction);
     await act(async () => {
-      await preferences.setMute("dm-room", true);
+      await preferences.setMute(dmRoom, true);
     });
     expect(screen.getByRole("button", reaction)).toBeVisible();
   },
@@ -5582,7 +5573,7 @@ it("hides an ordinary Activity-row Mark as unread after its channel is muted", a
   );
   await screen.findByText("A thread update");
   await chooseFilter("Threads");
-  await markRead(h, "room");
+  await markRead(h, room);
   const row = rows()[0];
   if (!row) throw new Error("Missing ordinary thread row");
   await waitFor(() => expect(row).not.toHaveAttribute("data-unread"));
@@ -5594,7 +5585,7 @@ it("hides an ordinary Activity-row Mark as unread after its channel is muted", a
   expect(screen.getByRole("img", { name: "1 unread" })).toBeVisible();
 
   await act(async () => {
-    await preferences.setMute("room", true);
+    await preferences.setMute(room, true);
   });
   expect(screen.queryByText("A thread update")).not.toBeInTheDocument();
   expect(screen.queryByRole("img", { name: "1 unread" })).toBeNull();
@@ -5617,7 +5608,7 @@ it("opens a muted mention at the mention rather than an ordinary reply", async (
   render(h.view);
   await screen.findByText("Please review this");
   await act(async () => {
-    await preferences.setMute("room", true);
+    await preferences.setMute(room, true);
   });
   const mentionRow = rows().find((row) =>
     row.textContent?.includes("Please review this"),
@@ -5634,7 +5625,7 @@ it("opens a muted mention at the mention rather than an ordinary reply", async (
 
 it("mixes hover reactions by time, preserves unread filtering, and opens the exact target", async () => {
   const h = fixture();
-  const target = message(h.viewer, "room", "Acknowledged reply", 24, [
+  const target = message(h.viewer, room, "Acknowledged reply", 24, [
     ["e", h.root?.id ?? "", "", "reply"],
   ]);
   h.addEvent(target);
@@ -5669,7 +5660,7 @@ it("mixes hover reactions by time, preserves unread filtering, and opens the exa
     version: 1,
     kind: "conversation",
     scope: h.scope,
-    channelId: "room",
+    channelId: room,
     messageId: target.id,
     threadRootId: h.root?.id,
   });
@@ -5680,7 +5671,7 @@ it("bounds mixed hover activity to 50 rows after sorting", async () => {
   for (let index = 0; index < 50; index++) {
     const target = message(
       h.viewer,
-      "room",
+      room,
       `Acknowledged ${index}`,
       100 + index,
     );

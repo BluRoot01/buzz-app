@@ -10,6 +10,7 @@ import {
 } from "./threads";
 import { byteSize } from "./budget";
 import { ReadError } from "./errors";
+import type { ReadFilter, RelayEvent } from "./events";
 import type { RelayReader } from "./reader";
 import type { OutgoingEvent } from "./outbox";
 import type { LiveCallbacks } from "./live";
@@ -22,17 +23,22 @@ import {
   roster,
   scriptedTransport,
   signed,
+  threadWindowBounds,
+  threadWindowPage,
 } from "./testing";
 
+const scope = "https://relay.example";
+const channel = "11111111-1111-4111-8111-111111111111";
 const relay = keypair(),
   viewer = keypair(),
   alice = keypair();
+const by = { relay, scope, viewer: viewer.pubkey };
 const owners: ReturnType<typeof createRelaySession>[] = [];
 afterEach(() => {
   for (const owner of owners.splice(0)) owner.dispose();
 });
 function setup(archiveAuthority?: string) {
-  const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey, { scope });
   let traffic!: LiveCallbacks;
   const owner = createRelaySession({
     ...wire.transport,
@@ -45,7 +51,46 @@ function setup(archiveAuthority?: string) {
   owners.push(owner);
   return { ...wire, ...owner, traffic };
 }
-const root = message(alice, "a", "Root", 1);
+type Wire = Pick<ReturnType<typeof setup>, "pending" | "next">;
+/** The next read, once the view sends it. The reader checks a thread window's
+ * signed bounds asynchronously, so the read after one starts later than a
+ * turn of the event loop. */
+async function sent(h: Wire) {
+  await vi.waitFor(() => expect(h.pending).not.toHaveLength(0), {
+    interval: 1,
+  });
+  return h.next();
+}
+/** Answer the thread window read with `rows` and the relay's signed bounds.
+ * `more` is the last row the relay scanned when older replies remain. */
+async function respondWindow(
+  h: Wire,
+  rows: readonly RelayEvent[],
+  more?: RelayEvent,
+) {
+  const read = await sent(h);
+  const [filter] = read.filters;
+  if (!filter?.thread_window) throw new Error("Expected a thread window read");
+  read.respond([
+    ...rows,
+    await threadWindowBounds(
+      by,
+      filter,
+      more ? { created_at: more.created_at, id: more.id } : null,
+    ),
+  ]);
+  return filter;
+}
+/** Answer a thread read: the root, then its window. */
+async function respondThread(
+  h: Wire,
+  rows: readonly RelayEvent[],
+  more?: RelayEvent,
+) {
+  (await sent(h)).respond([root]);
+  return respondWindow(h, rows, more);
+}
+const root = message(alice, channel, "Root", 1);
 const replacementId = "f".repeat(64);
 const membership = {
   type: "member_joined",
@@ -74,7 +119,7 @@ const reaction = {
 } satisfies ChannelMessage["reactions"][number];
 const rowValue = (): ChannelMessage => ({
   id: root.id,
-  channelId: "a",
+  channelId: channel,
   delivery: "sending",
   deliveryError: "pending",
   authorId: alice.pubkey,
@@ -93,14 +138,14 @@ const rowValue = (): ChannelMessage => ({
   participants: [alice.pubkey],
 });
 const reply = (text: string, time: number, parent = root.id) =>
-  message(alice, "a", text, time, [
+  message(alice, channel, text, time, [
     ["e", root.id, "", "root"],
     ["e", parent, "", "reply"],
   ]);
 function seeded() {
   const h = setup();
   h.traffic.receive([root]);
-  return { ...h, view: h.session.thread("a", root.id) };
+  return { ...h, view: h.session.thread(channel, root.id) };
 }
 
 it("drops shared row identity when any compared field changes", () => {
@@ -330,20 +375,20 @@ it("drops shared row identity when any compared field changes", () => {
 
 it("seeds a thread root and observed replies synchronously from retained session data", async () => {
   const h = setup();
-  h.traffic.receive([roster(relay, "a", [viewer.pubkey])]);
-  h.session.channels.ensure("a");
+  h.traffic.receive([roster(relay, channel, [viewer.pubkey])]);
+  h.session.channels.ensure(channel);
   h.next().respond([
     root,
-    bounds(relay, "a", "head", { has_more: false, next_cursor: null }),
+    bounds(relay, channel, "head", { has_more: false, next_cursor: null }),
   ]);
   await flush();
-  expect(h.session.channels.window("a").rows.map((row) => row.id)).toEqual([
+  expect(h.session.channels.window(channel).rows.map((row) => row.id)).toEqual([
     root.id,
   ]);
   const observedReply = reply("Observed reply", 2);
   h.traffic.receive([observedReply]);
 
-  const view = h.session.thread("a", root.id);
+  const view = h.session.thread(channel, root.id);
   expect(view.snapshot().root?.id).toBe(root.id);
   expect(view.snapshot().replies.map((row) => row.id)).toEqual([
     observedReply.id,
@@ -353,30 +398,29 @@ it("seeds a thread root and observed replies synchronously from retained session
 /** A thread opened while the stream is up, as a settled view's resume needs. */
 function live() {
   const h = setup();
-  h.traffic.established();
+  h.traffic.established(channel);
   h.traffic.receive([root]);
-  return { ...h, view: h.session.thread("a", root.id) };
+  return { ...h, view: h.session.thread(channel, root.id) };
 }
 it("reopens a closed thread at once from its last read and repairs it in the background", async () => {
   const h = live();
   const first = reply("first", 10);
   const loaded = h.view.refresh();
-  h.next().respond([root, first]);
+  await respondThread(h, [first]);
   await loaded;
   h.view.dispose();
 
-  const view = h.session.thread("a", root.id);
+  const view = h.session.thread(channel, root.id);
   expect(view.snapshot()).toMatchObject({
     status: "ready",
-    direction: "forward",
+    direction: "older",
   });
   expect(view.snapshot().root?.id).toBe(root.id);
   expect(view.snapshot().replies.map((row) => row.id)).toEqual([first.id]);
   const later = reply("later", 11);
   const repair = view.refresh();
-  const read = h.next();
   expect(view.snapshot().status).toBe("ready");
-  read.respond([root, first, later]);
+  await respondThread(h, [later, first]);
   await repair;
   expect(view.snapshot()).toMatchObject({ status: "ready" });
   expect(view.snapshot().replies.map((row) => row.id)).toEqual([
@@ -385,9 +429,8 @@ it("reopens a closed thread at once from its last read and repairs it in the bac
   ]);
   // Only the first refresh after reopening is a background repair.
   const next = view.refresh();
-  const again = h.next();
   expect(view.snapshot().status).toBe("loading");
-  again.respond([root, first, later]);
+  await respondThread(h, [later, first]);
   await next;
 });
 
@@ -395,7 +438,7 @@ it("reopens a thread at once after a route retargeted it to its root", async () 
   const h = live();
   const first = reply("first", 10);
   const loaded = h.view.refresh();
-  h.next().respond([root, first]);
+  await respondThread(h, [first]);
   await loaded;
   // Opening a thread from the timeline routes to its root, which the shown
   // view verifies in place.
@@ -405,12 +448,12 @@ it("reopens a thread at once after a route retargeted it to its root", async () 
   h.next().respond([]);
   expect(await selecting).toBe("selected");
   h.view.dispose();
-  const view = h.session.thread("a", root.id);
+  const view = h.session.thread(channel, root.id);
   expect(view.snapshot().status).toBe("ready");
   expect(view.snapshot().replies.map((row) => row.id)).toEqual([first.id]);
 
   view.dispose();
-  const reopened = h.session.thread("a", root.id);
+  const reopened = h.session.thread(channel, root.id);
   expect(reopened.snapshot().replies.map((row) => row.id)).toEqual([first.id]);
   reopened.dispose();
 });
@@ -420,22 +463,22 @@ it("reopens a thread from scratch after a cache clear, a close mid-read or an ex
   const first = reply("first", 10);
   const load = async (view: typeof h.view) => {
     const loaded = view.refresh();
-    h.next().respond([root, first]);
+    await respondThread(h, [first]);
     await loaded;
   };
   await load(h.view);
   h.view.dispose();
   // An exact view of the root ignores the resume and leaves it in place.
-  const exact = h.session.thread("a", root.id, { exact: true });
+  const exact = h.session.thread(channel, root.id, { exact: true });
   expect(exact.snapshot().status).toBe("idle");
   exact.dispose();
-  const resumed = h.session.thread("a", root.id);
+  const resumed = h.session.thread(channel, root.id);
   expect(resumed.snapshot().status).toBe("ready");
   resumed.dispose();
 
   await h.clearCache();
   h.traffic.receive([root]);
-  const cleared = h.session.thread("a", root.id);
+  const cleared = h.session.thread(channel, root.id);
   expect(cleared.snapshot().status).toBe("idle");
   await load(cleared);
   // Closed while a read runs, it keeps an earlier resume; here there is none.
@@ -444,9 +487,18 @@ it("reopens a thread from scratch after a cache clear, a close mid-read or an ex
   cleared.dispose();
   expect(read.signal?.aborted).toBe(true);
   await pending;
-  expect(h.session.thread("a", root.id).snapshot().status).toBe("idle");
+  expect(h.session.thread(channel, root.id).snapshot().status).toBe("idle");
 });
 
+/** What a relay holding `events` answers one filter of a thread view built
+ * directly, whose reader has no wire to verify. */
+async function held(
+  events: readonly RelayEvent[],
+  filter: ReadFilter | undefined,
+) {
+  if (filter?.thread_window) return threadWindowPage(by, filter, events);
+  return events.filter((event) => filter?.ids?.includes(event.id));
+}
 /** A thread view built directly: a session also replays the events it has
  * seen into a new view, so a resume would not be its only source of rows. */
 const direct = (
@@ -464,14 +516,14 @@ const direct = (
   } = {},
 ) =>
   createThreadView({
-    channelId: "a",
+    channelId: channel,
     messageId: root.id,
     relayAuthor: relay.pubkey,
     agentOwner,
     reader: {
-      read: async () => {
+      read: async ([filter]: readonly ReadFilter[]) => {
         if (events instanceof Error) throw events;
-        return events;
+        return held(events, filter);
       },
     } as unknown as RelayReader,
     canRefresh: () => false,
@@ -565,7 +617,7 @@ it("drops a resumed row its repair does not read again", async () => {
 
 it("a resumed relayed row is attributed by its agent's owner now, not when it closed", async () => {
   const agent = keypair();
-  const relayed = message(alice, "a", "Relayed", 10, [
+  const relayed = message(alice, channel, "Relayed", 10, [
     ["e", root.id, "", "root"],
     ["e", root.id, "", "reply"],
     ["relayed-from", agent.pubkey, "b"],
@@ -622,24 +674,24 @@ it("shows a reply sent from a reopened thread before its first read lands", asyn
 it("reopens without admitting retained replies when only the resume holds the root", async () => {
   const h = live();
   const loaded = h.view.refresh();
-  h.next().respond([root, first, gone]);
+  await respondThread(h, [gone, first]);
   await loaded;
   h.view.dispose();
   // Unrelated traffic evicts the root from the session's recent events, then
   // a replay brings back the reply the relay has since deleted.
   h.traffic.receive(
     Array.from({ length: 9 }, (_, index) =>
-      message(alice, "a", "x".repeat(1024 * 1024), 100 + index),
+      message(alice, channel, "x".repeat(1024 * 1024), 100 + index),
     ),
   );
   h.traffic.receive([gone]);
-  const view = h.session.thread("a", root.id);
+  const view = h.session.thread(channel, root.id);
   expect(view.snapshot().replies.map((row) => row.id)).toEqual([
     first.id,
     gone.id,
   ]);
   const repair = view.refresh();
-  h.next().respond([root, first]);
+  await respondThread(h, [first]);
   await repair;
   expect(view.snapshot().replies.map((row) => row.id)).toEqual([first.id]);
 });
@@ -648,19 +700,20 @@ it("keeps a reply selected during a reopened thread's repair", async () => {
   const h = live();
   const first = reply("first", 10);
   const loaded = h.view.refresh();
-  h.next().respond([root, first]);
+  await respondThread(h, [first]);
   await loaded;
   h.view.dispose();
-  const view = h.session.thread("a", root.id);
+  const view = h.session.thread(channel, root.id);
   const repair = view.refresh();
-  const window = h.next();
+  const rootRead = h.next();
   const selecting = view.retarget(first.id, new AbortController().signal);
   h.next().respond([first]);
   await flush();
   h.next().respond([]);
   expect(await selecting).toBe("selected");
   // Newer replies pushed it past the repair's range; it was still read.
-  window.respond([root]);
+  rootRead.respond([root]);
+  await respondWindow(h, []);
   await repair;
   expect(view.snapshot().replies.map((row) => row.id)).toEqual([first.id]);
 });
@@ -668,27 +721,27 @@ it("keeps a reply selected during a reopened thread's repair", async () => {
 it("keeps a resume when its reopened view closes mid-read, and drops every resume on lost access", async () => {
   const h = live();
   const loaded = h.view.refresh();
-  h.next().respond([root, reply("first", 10)]);
+  await respondThread(h, [reply("first", 10)]);
   await loaded;
   h.view.dispose();
   // StrictMode, or a quick switch away, closes a view while its repair runs.
-  const quick = h.session.thread("a", root.id);
+  const quick = h.session.thread(channel, root.id);
   const pending = quick.refresh();
   const read = h.next();
   quick.dispose();
   expect(read.signal?.aborted).toBe(true);
   await pending;
-  const view = h.session.thread("a", root.id);
+  const view = h.session.thread(channel, root.id);
   expect(view.snapshot().status).toBe("ready");
   const denied = view.refresh();
   h.next().fail(new ReadError("denied", "Relay read failed (403)"));
   await denied;
   view.dispose();
-  expect(h.session.thread("a", root.id).snapshot().status).toBe("idle");
+  expect(h.session.thread(channel, root.id).snapshot().status).toBe("idle");
 });
 
 it("resolves canonical marked ancestry, never arbitrary references or a lone root", () => {
-  const tags = (extra: string[][]) => message(alice, "a", "test", 1, extra);
+  const tags = (extra: string[][]) => message(alice, channel, "test", 1, extra);
   expect(threadReference(tags([["e", root.id]]))).toBeUndefined();
   expect(threadReference(tags([["e", root.id, "", "root"]]))).toBeUndefined();
   expect(threadReference(tags([["e", root.id, "", "reply"]]))).toEqual({
@@ -710,19 +763,33 @@ it("resolves canonical marked ancestry, never arbitrary references or a lone roo
   });
 });
 
+// A relay without `thread_window` pages a thread forward from its oldest
+// reply. Only a channel whose ID is not a UUID still reads that way.
+const legacyRoot = message(alice, "a", "Root", 1);
+const legacyReply = (text: string, time: number) =>
+  message(alice, "a", text, time, [
+    ["e", legacyRoot.id, "", "root"],
+    ["e", legacyRoot.id, "", "reply"],
+  ]);
+function legacySeeded() {
+  const h = setup();
+  h.traffic.receive([legacyRoot]);
+  return { ...h, view: h.session.thread("a", legacyRoot.id) };
+}
+
 it("keeps exact forward page cursors separate from concurrent live rows and auxiliary timestamps", async () => {
-  const h = seeded();
-  const first = reply("first", 10),
-    second = reply("second", 20),
-    live = reply("live", 100);
+  const h = legacySeeded();
+  const first = legacyReply("first", 10),
+    second = legacyReply("second", 20),
+    live = legacyReply("live", 100);
   const loading = h.view.refresh();
   const page = h.next();
   expect(page.filters).toEqual([
-    { ids: [root.id], "#h": ["a"], limit: 1 },
+    { ids: [legacyRoot.id], "#h": ["a"], limit: 1 },
     {
       kinds: [40002, 40008, 9],
       "#h": ["a"],
-      "#e": [root.id],
+      "#e": [legacyRoot.id],
       depth_limit: 100,
       include_aux: true,
       limit: 50,
@@ -730,7 +797,7 @@ it("keeps exact forward page cursors separate from concurrent live rows and auxi
   ]);
   h.traffic.receive([live]);
   page.respond([
-    root,
+    legacyRoot,
     first,
     second,
     signed(alice, {
@@ -752,7 +819,7 @@ it("keeps exact forward page cursors separate from concurrent live rows and auxi
     thread_cursor: 20,
     thread_cursor_id: second.id,
   });
-  next.respond([root, reply("third", 30)]);
+  next.respond([legacyRoot, legacyReply("third", 30)]);
   await more;
   expect(h.view.snapshot().replies.map((row) => row.createdAt)).toEqual([
     10, 20, 30, 100,
@@ -760,12 +827,12 @@ it("keeps exact forward page cursors separate from concurrent live rows and auxi
 });
 
 it("pages same-second ties, counts non-rendered content and keeps short pages continuable", async () => {
-  const h = seeded();
-  const tied = [reply("one", 10), reply("two", 10)].sort((a, b) =>
+  const h = legacySeeded();
+  const tied = [legacyReply("one", 10), legacyReply("two", 10)].sort((a, b) =>
     a.id.localeCompare(b.id),
   );
   const first = h.view.refresh();
-  h.next().respond([root, ...tied]);
+  h.next().respond([legacyRoot, ...tied]);
   await first;
   const more = h.view.loadMore();
   const page = h.next();
@@ -779,10 +846,10 @@ it("pages same-second ties, counts non-rendered content and keeps short pages co
     created_at: 11,
     tags: [
       ["h", "a"],
-      ["e", root.id, "", "reply"],
+      ["e", legacyRoot.id, "", "reply"],
     ],
   });
-  page.respond([root, other]);
+  page.respond([legacyRoot, other]);
   await more;
   expect(h.view.snapshot().canLoadMore).toBe(true);
   const end = h.view.loadMore();
@@ -791,7 +858,7 @@ it("pages same-second ties, counts non-rendered content and keeps short pages co
     thread_cursor: 11,
     thread_cursor_id: other.id,
   });
-  empty.respond([root]);
+  empty.respond([legacyRoot]);
   await end;
   expect(h.view.snapshot()).toMatchObject({
     status: "ready",
@@ -800,27 +867,37 @@ it("pages same-second ties, counts non-rendered content and keeps short pages co
   });
 });
 
+it("rejects a non-advancing forward cursor without erasing readable rows", async () => {
+  const h = legacySeeded();
+  const one = legacyReply("one", 10);
+  const first = h.view.refresh();
+  h.next().respond([legacyRoot, one]);
+  await first;
+  const more = h.view.loadMore();
+  h.next().respond([legacyRoot, one]);
+  await more;
+  expect(h.view.snapshot().error).toContain("did not advance");
+  expect(h.view.snapshot().replies).toHaveLength(1);
+});
+
 it("resolves a selected broadcast reply to its actual root", async () => {
   const h = setup();
   const selected = reply("nested", 3, "b".repeat(64));
-  const view = h.session.thread("a", selected.id);
+  const view = h.session.thread(channel, selected.id);
   const loading = view.refresh();
   h.next().respond([selected]);
-  await flush();
-  const page = h.next();
-  expect(page.filters[1]?.["#e"]).toEqual([root.id]);
-  page.respond([root, selected]);
+  const window = await respondThread(h, [selected]);
+  expect(window["#e"]).toEqual([root.id]);
   await loading;
   expect(view.snapshot().root?.id).toBe(root.id);
 });
 
 it("preserves folded identities across status changes and extends them across pages", async () => {
   const h = seeded();
-  const first = reply("first", 10);
+  const newest = reply("newest", 20);
   const initial = h.view.refresh();
-  const request = h.next();
   const loading = h.view.snapshot();
-  request.respond([root, first]);
+  await respondThread(h, [newest], newest);
   await initial;
 
   const ready = h.view.snapshot();
@@ -833,15 +910,14 @@ it("preserves folded identities across status changes and extends them across pa
   expect(h.view.snapshot()).toMatchObject({ status: "loading" });
   expect(h.view.snapshot().root).toBe(retainedRoot);
   expect(h.view.snapshot().replies).toBe(retainedReplies);
-  const second = reply("second", 20);
-  h.next().respond([root, second]);
+  await respondThread(h, [reply("older", 10)]);
   await more;
 
   expect(h.view.snapshot().root).toBe(retainedRoot);
-  expect(h.view.snapshot().replies[0]).toBe(retainedReply);
+  expect(h.view.snapshot().replies[1]).toBe(retainedReply);
   expect(h.view.snapshot().replies.map((row) => row.content)).toEqual([
-    "first",
-    "second",
+    "older",
+    "newest",
   ]);
 });
 
@@ -849,7 +925,7 @@ it("preserves folded identities when a page fails", async () => {
   const h = seeded();
   const first = reply("first", 10);
   const initial = h.view.refresh();
-  h.next().respond([root, first]);
+  await respondThread(h, [first], first);
   await initial;
   const ready = h.view.snapshot();
 
@@ -868,14 +944,14 @@ it("does not invalidate folded content for duplicate or unrelated live traffic",
   const h = seeded();
   const first = reply("first", 10);
   const loading = h.view.refresh();
-  h.next().respond([root, first]);
+  await respondThread(h, [first]);
   await loading;
   const before = h.view.snapshot();
 
   h.traffic.receive([
     first,
     message(alice, "b", "another channel", 11),
-    message(alice, "a", "not a reply", 12),
+    message(alice, channel, "not a reply", 12),
   ]);
 
   expect(h.view.snapshot().root).toBe(before.root);
@@ -887,11 +963,11 @@ it("updates nested replies and reply-targeted overlays without a new socket or a
   const parent = reply("parent", 10),
     child = reply("child", 11, parent.id);
   const loading = h.view.refresh();
-  h.next().respond([root, parent]);
+  await respondThread(h, [parent]);
   await loading;
   h.traffic.receive([
     child,
-    message(alice, "a", "reference only", 12, [["e", root.id]]),
+    message(alice, channel, "reference only", 12, [["e", root.id]]),
     message(alice, "b", "wrong channel", 12, [["e", root.id, "", "reply"]]),
   ]);
   const edit = signed(alice, {
@@ -914,21 +990,23 @@ it("updates nested replies and reply-targeted overlays without a new socket or a
 
 it("purges atomically on access loss, fences late results and allows explicit regrant recovery", async () => {
   const h = seeded();
-  h.traffic.receive([roster(relay, "a", [viewer.pubkey], 10)]);
+  h.traffic.receive([roster(relay, channel, [viewer.pubkey], 10)]);
   const loading = h.view.refresh();
-  const stale = h.next();
-  h.traffic.receive([roster(relay, "a", [], 11)]);
+  h.next().respond([root]);
+  const stale = await sent(h);
+  const [window] = stale.filters;
+  if (!window?.thread_window) throw new Error("Expected a thread window read");
+  h.traffic.receive([roster(relay, channel, [], 11)]);
   expect(stale.signal?.aborted).toBe(true);
   expect(h.view.snapshot().root).toBeUndefined();
   expect(h.view.snapshot().replies).toEqual([]);
-  h.traffic.receive([roster(relay, "a", [viewer.pubkey], 12)]);
-  stale.respond([root, reply("late", 10)]);
+  h.traffic.receive([roster(relay, channel, [viewer.pubkey], 12)]);
+  stale.respond([reply("late", 10), await threadWindowBounds(by, window)]);
   await loading;
   expect(h.view.snapshot().replies).toEqual([]);
   const fresh = h.view.refresh();
   h.next().respond([root]);
-  await flush();
-  h.next().respond([root, reply("fresh", 13)]);
+  await respondThread(h, [reply("fresh", 13)]);
   await fresh;
   expect(h.view.snapshot().replies.map((row) => row.content)).toEqual([
     "fresh",
@@ -943,96 +1021,107 @@ it("disposes pending work and never allocates beyond the shared owned-view budge
   expect(pending.signal?.aborted).toBe(true);
   pending.respond([root]);
   await loading;
-  for (let i = 0; i < 64; i++) h.session.thread("a", root.id);
-  expect(() => h.session.thread("a", root.id)).toThrow("capacity");
+  for (let i = 0; i < 64; i++) h.session.thread(channel, root.id);
+  expect(() => h.session.thread(channel, root.id)).toThrow("capacity");
 });
 
 it("repairs retained thread pages through the real channel-established catch-up path without head invalidation cancelling traversal", async () => {
   const h = seeded();
   h.traffic.receive([
-    roster(relay, "a", [viewer.pubkey]),
+    roster(relay, channel, [viewer.pubkey]),
     profile(alice, { name: "Alice" }),
   ]);
-  h.session.channels.ensure("a");
+  h.session.channels.ensure(channel);
   h.next().respond([
-    bounds(relay, "a", "head", { has_more: false, next_cursor: null }),
+    bounds(relay, channel, "head", { has_more: false, next_cursor: null }),
   ]);
   await flush();
+  const old = reply("old", 10),
+    missed = reply("missed", 15),
+    later = reply("later", 20);
   const first = h.view.refresh();
-  h.next().respond([root, reply("old", 10)]);
+  await respondThread(h, [later], later);
   await first;
   const more = h.view.loadMore();
-  h.next().respond([root, reply("later", 20)]);
+  await respondThread(h, [old]);
   await more;
   h.traffic.established("b");
   expect(h.pending).toHaveLength(0);
   h.traffic.state({ status: "connected", routes: [] });
   h.traffic.state({ status: "retrying", routes: [] });
   h.traffic.state({ status: "connected", routes: [] });
-  h.traffic.established("a");
+  h.traffic.established(channel);
   const repair = h.next();
   await flush(); // EOSE queues the actual retained channel catch-up.
   const head = h.next();
   expect(head.filters[0]?.depth_limit).toBeUndefined();
-  expect(head.filters[0]?.["#h"]).toEqual(["a"]);
+  expect(head.filters[0]?.["#h"]).toEqual([channel]);
   expect(repair.signal?.aborted).toBe(false);
   head.respond([
-    bounds(relay, "a", "head", { has_more: false, next_cursor: null }),
+    bounds(relay, channel, "head", { has_more: false, next_cursor: null }),
   ]);
-  repair.respond([root, reply("old", 10), reply("missed", 15)]);
-  await flush();
-  const next = h.next();
-  expect(next.filters[1]?.thread_cursor).toBe(15);
-  next.respond([root, reply("later", 20)]);
-  await flush();
-  expect(h.view.snapshot().replies.map((row) => row.content)).toEqual([
-    "old",
-    "missed",
-    "later",
-  ]);
+  // The repair reads both pages it held again, from the newest.
+  repair.respond([root]);
+  await respondWindow(h, [later, missed], missed);
+  expect(await respondWindow(h, [old])).toMatchObject({
+    until: missed.created_at,
+    before_id: missed.id,
+  });
+  await vi.waitFor(() =>
+    expect(h.view.snapshot().replies.map((row) => row.content)).toEqual([
+      "old",
+      "missed",
+      "later",
+    ]),
+  );
 });
 
 it("repairs a ready thread on stream establishment without notifying when nothing changed, then runs an older page requested meanwhile", async () => {
   const h = seeded();
+  const newer = reply("newer", 20);
   const first = h.view.refresh();
-  h.next().respond([root, reply("old", 10)]);
+  await respondThread(h, [newer], newer);
   await first;
   const ready = h.view.snapshot();
   const statuses: string[] = [];
   const stop = h.view.subscribe(() => statuses.push(h.view.snapshot().status));
 
-  h.traffic.established("a");
+  h.traffic.established(channel);
   const repair = h.next();
   expect(h.view.snapshot()).toBe(ready);
-  const more = h.view.loadMore();
+  void h.view.loadMore();
   expect(h.pending).toHaveLength(0);
-  repair.respond([root, reply("old", 10)]);
-  await flush();
+  repair.respond([root]);
+  await respondWindow(h, [newer], newer);
+  const page = await sent(h);
   // The unchanged repair published nothing; only the queued page shows loading.
   expect(statuses).toEqual(["loading"]);
   expect(h.view.snapshot()).toMatchObject({ readKind: "older" });
   expect(h.view.snapshot().replies).toBe(ready.replies);
 
-  const page = h.next();
-  expect(page.filters[1]?.thread_cursor).toBe(10);
-  page.respond([root, reply("later", 20)]);
-  await more;
-  await flush();
-  expect(h.view.snapshot().replies.map((row) => row.content)).toEqual([
-    "old",
-    "later",
-  ]);
-  expect(statuses.at(-1)).toBe("ready");
+  page.respond([root]);
+  expect(await respondWindow(h, [reply("old", 10)])).toMatchObject({
+    until: newer.created_at,
+    before_id: newer.id,
+  });
+  await vi.waitFor(() => {
+    expect(h.view.snapshot().replies.map((row) => row.content)).toEqual([
+      "old",
+      "newer",
+    ]);
+    expect(statuses.at(-1)).toBe("ready");
+  });
   stop();
 });
 
 it("keeps a failed establishment repair visible and drops the older page requested meanwhile", async () => {
   const h = seeded();
+  const old = reply("old", 10);
   const first = h.view.refresh();
-  h.next().respond([root, reply("old", 10)]);
+  await respondThread(h, [old], old);
   await first;
 
-  h.traffic.established("a");
+  h.traffic.established(channel);
   const repair = h.next();
   void h.view.loadMore();
   repair.fail(new Error("offline"));
@@ -1042,7 +1131,7 @@ it("keeps a failed establishment repair visible and drops the older page request
   expect(h.view.snapshot().error).toContain("offline");
 });
 
-it("offers retry on failures and rejects a non-advancing cursor without erasing readable rows", async () => {
+it("offers retry on a failed read without erasing readable rows", async () => {
   const h = seeded();
   const first = h.view.refresh();
   h.next().fail(new Error("offline"));
@@ -1054,13 +1143,13 @@ it("offers retry on failures and rejects a non-advancing cursor without erasing 
   const retry = h.view.refresh();
   await vi.waitFor(() => expect(h.pending).toHaveLength(1));
   const one = reply("one", 10);
-  h.next().respond([root, one]);
+  await respondThread(h, [one]);
   await retry;
-  const more = h.view.loadMore();
-  h.next().respond([root, one]);
-  await more;
-  expect(h.view.snapshot().error).toContain("did not advance");
-  expect(h.view.snapshot().replies).toHaveLength(1);
+  expect(h.view.snapshot()).toMatchObject({
+    status: "ready",
+    root: { id: root.id },
+    replies: [{ id: one.id }],
+  });
 });
 
 it("drops stale root content when the finite root is missing and exposes explicit page limits", async () => {
@@ -1069,12 +1158,17 @@ it("drops stale root content when the finite root is missing and exposes explici
   h.next().respond([]);
   await missing;
   expect(h.view.snapshot().root).toBeUndefined();
+  // Each page leaves older replies behind it, newest first.
+  const page = async (number: number) => {
+    const row = reply(String(number), (51 - number) * 10);
+    await respondThread(h, [row], row);
+  };
   const retry = h.view.refresh();
-  h.next().respond([root, reply("1", 10)]);
+  await page(1);
   await retry;
-  for (let page = 2; page <= 50; page++) {
+  for (let number = 2; number <= 50; number++) {
     const more = h.view.loadMore();
-    h.next().respond([root, reply(String(page), page * 10)]);
+    await page(number);
     await more;
   }
   expect(h.view.snapshot()).toMatchObject({
@@ -1088,12 +1182,16 @@ it("drops stale root content when the finite root is missing and exposes explici
 it("explicitly limits oversized evidence rather than evicting aux and resurrecting deleted rows", async () => {
   const h = seeded();
   const payload = "x".repeat(7 * 1024 * 1024);
+  const page = async (number: number) => {
+    const row = reply(payload, 10 - number);
+    await respondThread(h, [row], row);
+  };
   const loading = h.view.refresh();
-  h.next().respond([root, reply(payload, 2)]);
+  await page(1);
   await loading;
-  for (let page = 2; page <= 5; page++) {
+  for (let number = 2; number <= 5; number++) {
     const more = h.view.loadMore();
-    h.next().respond([root, reply(payload, page + 1)]);
+    await page(number);
     await more;
   }
   expect(h.view.snapshot()).toMatchObject({
@@ -1104,6 +1202,19 @@ it("explicitly limits oversized evidence rather than evicting aux and resurrecti
     replies: [],
   });
 });
+
+/** One answer holding all of `events` but the root, whatever the page size:
+ * for a view built directly, to read more evidence than a window carries. */
+async function whole(
+  events: readonly RelayEvent[],
+  filter: ReadFilter | undefined,
+) {
+  if (!filter?.thread_window) return held(events, filter);
+  return [
+    ...events.filter((event) => event.id !== root.id),
+    await threadWindowBounds(by, filter),
+  ];
+}
 
 // Sign this immutable evidence once at module setup, outside each test's clock.
 const summaryBudgetFixture = (() => {
@@ -1143,10 +1254,10 @@ it.each(["live", "read"])(
     const { deleted, summaries, events, tombstone, overflow } =
       summaryBudgetFixture;
     const thread = createThreadView({
-      channelId: "a",
+      channelId: channel,
       messageId: root.id,
       relayAuthor: relay.pubkey,
-      reader: { read: async () => events },
+      reader: { read: async ([filter]) => whole(events, filter) },
       seed: root,
       local: undefined,
       canAccess: () => true,
@@ -1207,7 +1318,7 @@ it("retains one authorized summary per target with replay-independent timestamp 
   const loser = winner === first ? second : first;
   const childSummary = summary(relay, answer.id, 2, 1);
   const thread = createThreadView({
-    channelId: "a",
+    channelId: channel,
     messageId: root.id,
     relayAuthor: relay.pubkey,
     reader: {} as RelayReader,
@@ -1237,7 +1348,7 @@ it("trips the live byte limit at exactly the whole-thread serialised size", asyn
   const h = seeded();
   const first = reply("first", 10);
   const loading = h.view.refresh();
-  h.next().respond([root, first]);
+  await respondThread(h, [first]);
   await loading;
   const limit = 32 * 1024 * 1024;
   const sized = (length: number) => reply("x".repeat(length), 11);
@@ -1258,7 +1369,7 @@ it("checks live overlays against retained thread targets after shared-cache evic
   const h = seeded();
   const row = reply("retained", 10);
   const first = h.view.refresh();
-  h.next().respond([root, row]);
+  await respondThread(h, [row]);
   await first;
   // Byte budget eviction with a few large, unrelated verified events.
   h.traffic.receive(
@@ -1289,7 +1400,7 @@ it("checks live overlays against retained thread targets after shared-cache evic
     signed(alice, { kind: 5, content: "", tags: [["e", row.id]] }),
   ]);
   expect(h.view.snapshot().replies).toEqual([]);
-  h.traffic.receive([roster(relay, "a", [], 200)]);
+  h.traffic.receive([roster(relay, channel, [], 200)]);
   h.traffic.receive([edit]);
   const raw = h.session.read([{ ids: [edit.id], limit: 1 }]);
   h.next().respond([edit]);
@@ -1302,7 +1413,7 @@ it("keeps pre-refresh live tombstones and edits when a stale finite repair omits
   const deleted = reply("deleted", 10),
     edited = reply("original", 11);
   const first = h.view.refresh();
-  h.next().respond([root, deleted, edited]);
+  await respondThread(h, [edited, deleted]);
   await first;
   h.traffic.receive([
     signed(alice, { kind: 5, content: "", tags: [["e", deleted.id]] }),
@@ -1312,7 +1423,7 @@ it("keeps pre-refresh live tombstones and edits when a stale finite repair omits
     "edited",
   ]);
   const refresh = h.view.refresh();
-  h.next().respond([root, deleted, edited]);
+  await respondThread(h, [edited, deleted]);
   await refresh;
   expect(h.view.snapshot().replies.map((row) => row.content)).toEqual([
     "edited",
@@ -1338,7 +1449,7 @@ it("keeps deleted edits and reactions removed, including a delete-of-aux arrivin
     tags: [["e", edit.id]],
   });
   const first = h.view.refresh();
-  h.next().respond([root, row, removeEdit, edit, reaction]);
+  await respondThread(h, [row, removeEdit, edit, reaction]);
   await first;
   expect(h.view.snapshot().replies[0]).toMatchObject({
     content: "original",
@@ -1360,7 +1471,7 @@ it("does not lose tombstones through missing-root recovery, and clears handles o
   const h = seeded();
   const row = reply("deleted", 10);
   const first = h.view.refresh();
-  h.next().respond([root, row]);
+  await respondThread(h, [row]);
   await first;
   h.traffic.receive([
     signed(alice, { kind: 5, content: "", tags: [["e", row.id]] }),
@@ -1370,7 +1481,7 @@ it("does not lose tombstones through missing-root recovery, and clears handles o
   await missing;
   expect(h.view.snapshot().root).toBeUndefined();
   const retry = h.view.refresh();
-  h.next().respond([root, row]);
+  await respondThread(h, [row]);
   await retry;
   expect(h.view.snapshot().root?.id).toBe(root.id);
   expect(h.view.snapshot().replies).toEqual([]);
@@ -1402,19 +1513,19 @@ it.each([
       created_at: 1,
       tags: [
         ["p", alice.pubkey],
-        ["h", "a"],
+        ["h", channel],
         ["buzz:workflow", "true"],
       ],
     });
-    h.traffic.receive([roster(relay, "a", [viewer.pubkey])]);
-    h.session.channels.ensure("a");
+    h.traffic.receive([roster(relay, channel, [viewer.pubkey])]);
+    h.session.channels.ensure(channel);
     h.next().respond([
       output,
-      bounds(relay, "a", "head", { has_more: false, next_cursor: null }),
+      bounds(relay, channel, "head", { has_more: false, next_cursor: null }),
     ]);
     await flush();
-    expect(h.session.channels.window("a").rows[0]?.authorId).toBe(author);
-    expect(h.session.thread("a", output.id).snapshot().root?.authorId).toBe(
+    expect(h.session.channels.window(channel).rows[0]?.authorId).toBe(author);
+    expect(h.session.thread(channel, output.id).snapshot().root?.authorId).toBe(
       author,
     );
   },
@@ -1427,10 +1538,10 @@ it("ignores known replay IDs while admitting new evidence after reads and purge"
   ];
   let hidden: string | undefined;
   const thread = createThreadView({
-    channelId: "a",
+    channelId: channel,
     messageId: root.id,
     relayAuthor: relay.pubkey,
-    reader: { read: async () => events },
+    reader: { read: async ([filter]) => whole(events, filter) },
     seed: root,
     local: undefined,
     canAccess: () => true,
@@ -1481,7 +1592,7 @@ it("re-folds for local operations and profiles only when the thread's own change
     content: "Spoken",
     created_at: 3,
     tags: [
-      ["h", "a"],
+      ["h", channel],
       ["e", answer.id],
     ],
   });
@@ -1492,7 +1603,7 @@ it("re-folds for local operations and profiles only when the thread's own change
   };
   let operations = [elsewhere];
   const thread = createThreadView({
-    channelId: "a",
+    channelId: channel,
     messageId: root.id,
     relayAuthor: relay.pubkey,
     agentOwner: () => owner,

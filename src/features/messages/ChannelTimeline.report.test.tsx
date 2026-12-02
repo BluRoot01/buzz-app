@@ -24,6 +24,7 @@ import {
   completeHeads,
   flush,
   scriptedTransport,
+  threadWindowPage,
   signed,
 } from "../relay/testing";
 import type { ConversationExtensions } from "../conversation/contracts";
@@ -78,13 +79,15 @@ vi.mock("virtua", async () => {
   };
 });
 
+const scope = "https://relay.example";
+const channel = "11111111-1111-4111-8111-111111111111";
 const viewer = keypair(),
   other = keypair(),
   relay = keypair();
-const target = message(other, "c", "Report me", 1, [
+const target = message(other, channel, "Report me", 1, [
   ["imeta", "url https://relay.test/media/a.png", "m image/png"],
 ]);
-const neighbor = message(other, "c", "Neighbor", 2);
+const neighbor = message(other, channel, "Neighbor", 2);
 const owners: { dispose(): void }[] = [];
 beforeEach(() => {
   view.visible = undefined;
@@ -120,11 +123,22 @@ async function mount(
   } = {},
 ) {
   let live: LiveCallbacks | undefined;
-  const wire = scriptedTransport(viewer.pubkey, relay.pubkey);
+  const wire = scriptedTransport(viewer.pubkey, relay.pubkey, { scope });
   const owner = createRelaySession(
     {
       ...wire.transport,
-      ...(threadRoot ? { query: async () => initial } : {}),
+      ...(threadRoot
+        ? {
+            query: async ([filter]) =>
+              filter?.thread_window
+                ? threadWindowPage(
+                    { relay, scope, viewer: viewer.pubkey },
+                    filter,
+                    initial,
+                  )
+                : initial,
+          }
+        : {}),
       ...(options.media ? { media: options.media } : {}),
       writer: { sign: async (template) => signed(viewer, template), publish },
       subscribe(callbacks) {
@@ -135,8 +149,8 @@ async function mount(
     { outboxStorage: { load: () => [], save() {} } },
   );
   owners.push(owner);
-  owner.session.channels.ensure("c");
-  live?.receive([roster(relay, "c", [viewer.pubkey], 1), ...initial]);
+  owner.session.channels.ensure(channel);
+  live?.receive([roster(relay, channel, [viewer.pubkey], 1), ...initial]);
   completeHeads(wire, relay, initial);
   await flush();
   const tree = () => (
@@ -147,16 +161,16 @@ async function mount(
             session={owner.session}
             scope="viewer"
             channelName="C"
-            channelId="c"
+            channelId={channel}
             messageId={threadRoot}
             onOpenLink={() => false}
           />
         ) : (
           <ChannelTimeline
-            channelId="c"
+            channelId={channel}
             scope="viewer"
             queries={owner.session}
-            window={owner.session.channels.window("c")}
+            window={owner.session.channels.window(channel)}
             onOpenLink={() => false}
             extensions={options.extensions}
           />
@@ -183,7 +197,7 @@ async function mount(
     // Scroll the target out of the virtualizer buffer.
     evict() {
       const index = owner.session.channels
-        .window("c")
+        .window(channel)
         .rows.findIndex((row) => row.id === neighbor.id);
       view.visible = new Set([index]);
       result.rerender(tree());
@@ -417,7 +431,7 @@ it.each([
 ] as const)(
   "keeps a row mounted while %s plays, then lets it go when playback stops",
   async (_, file, mime, control, stop) => {
-    const playing = message(other, "c", "Listen", 1, [
+    const playing = message(other, channel, "Listen", 1, [
       ["imeta", `url https://relay.test/media/${file}`, `m ${mime}`],
     ]);
     const h = await mount(
@@ -451,7 +465,7 @@ it.each([
 );
 
 it("keeps a row mounted while another of its players still plays", async () => {
-  const both = message(other, "c", "Listen", 1, [
+  const both = message(other, channel, "Listen", 1, [
     ["imeta", "url https://relay.test/media/a.mp3", "m audio/mpeg"],
     ["imeta", "url https://relay.test/media/a.mp4", "m video/mp4"],
   ]);
@@ -481,7 +495,7 @@ it("keeps a row mounted while another of its players still plays", async () => {
 });
 
 it("lets a playing row go when its voice note fails", async () => {
-  const failing = message(other, "c", "Listen", 1, [
+  const failing = message(other, channel, "Listen", 1, [
     ["imeta", "url https://relay.test/media/voice.m4a", "m audio/mp4"],
   ]);
   const h = await mount(
@@ -541,7 +555,7 @@ it.each([
 ] as const)(
   "lets a playing row go when its player %s",
   async (_, content, url) => {
-    const playing = message(other, "c", "Listen", 1, [
+    const playing = message(other, channel, "Listen", 1, [
       ["imeta", "url https://relay.test/media/a.mp3", "m audio/mpeg"],
     ]);
     const h = await mount(
@@ -568,7 +582,7 @@ it.each([
         content,
         created_at: 3,
         tags: [
-          ["h", "c"],
+          ["h", channel],
           ["e", playing.id],
           ["imeta", url],
         ],
@@ -581,8 +595,8 @@ it.each([
 );
 
 it("lets a playing agents row go when it collapses", async () => {
-  const root = message(viewer, "c", "Request", 1);
-  const step = message(other, "c", "Listen", 3, [
+  const root = message(viewer, channel, "Request", 1);
+  const step = message(other, channel, "Listen", 3, [
     ["audience", "agents"],
     ["imeta", "url https://relay.test/media/a.mp3", "m audio/mpeg"],
   ]);
@@ -637,7 +651,7 @@ it.each([
           release = resolve;
         }),
     );
-    const root = message(viewer, "c", "Request", 1);
+    const root = message(viewer, channel, "Request", 1);
     const tags =
       host === "thread"
         ? [
@@ -645,7 +659,7 @@ it.each([
             ["e", root.id, "", "reply"],
           ]
         : [];
-    const step = message(other, "c", "Working on the report", 2, [
+    const step = message(other, channel, "Working on the report", 2, [
       ["audience", "agents"],
       ...tags,
     ]);
@@ -671,7 +685,7 @@ it.each([
         await user.click(screen.getByRole("button", { name: "Submit report" }));
         await waitFor(() => expect(publish).toHaveBeenCalledOnce());
       }
-      h.receive(message(other, "c", "Finished the work", 3, tags));
+      h.receive(message(other, channel, "Finished the work", 3, tags));
       expect(h.row()).toBe(original);
       expect(
         screen.getByRole("dialog", { name: "Report message" }),

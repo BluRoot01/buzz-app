@@ -92,7 +92,13 @@ import { MessageEditScope, useMessageEditScope } from "./MessageEditScope";
 import { registerMessageList } from "./message-selection";
 import { setEditWithUpArrowPreference } from "./edit-key-preference";
 import { createRelaySession, type RelaySession } from "../relay/session";
-import { keypair, metadata, roster, signed } from "../relay/testing";
+import {
+  keypair,
+  metadata,
+  roster,
+  signed,
+  threadWindowPage,
+} from "../relay/testing";
 import type { EventTemplate } from "nostr-tools";
 import type { RelayEvent } from "../relay/events";
 import type {
@@ -1922,8 +1928,13 @@ function dropFiles(
   fireEvent(target, drop);
 }
 
+/** A channel whose threads the relay serves: a forwarded source is read as
+ * one, and a thread window names a channel UUID. */
+const sourceChannel = "11111111-1111-4111-8111-111111111111";
 async function mountUploadComposer(
   options: {
+    /** The composer's own channel; `sourceChannel` to read its threads. */
+    channel?: string;
     threadRootId?: string;
     sourceRootId?: string;
     sourceMessages?: boolean;
@@ -1957,6 +1968,7 @@ async function mountUploadComposer(
   );
   const viewer = keypair(),
     relay = keypair();
+  const channel = options.channel ?? "channel";
   const uploadCalls: {
     file: File;
     signal: AbortSignal;
@@ -1982,6 +1994,17 @@ async function mountUploadComposer(
         return result.promise;
       },
       async query(filters) {
+        const [window] = filters;
+        if (window?.thread_window)
+          return threadWindowPage(
+            {
+              relay,
+              scope: "https://relay.example.test",
+              viewer: viewer.pubkey,
+            },
+            window,
+            publish.mock.calls.map(([event]) => event),
+          );
         if (
           options.sourceMessages &&
           filters.some((filter) => filter.ids?.length)
@@ -2007,7 +2030,7 @@ async function mountUploadComposer(
               ? [
                   roster(
                     relay,
-                    "channel",
+                    channel,
                     [viewer.pubkey, ...(options.members ?? [])],
                     1700000000,
                   ),
@@ -2015,16 +2038,14 @@ async function mountUploadComposer(
               : filter.kinds?.includes(39000)
                 ? [
                     options.huddle
-                      ? metadata(
-                          relay,
-                          "channel",
-                          "huddle-channel",
-                          1700000000,
-                          [["private"], ["t", "stream"], ["ttl", "3600"]],
-                        )
+                      ? metadata(relay, channel, "huddle-channel", 1700000000, [
+                          ["private"],
+                          ["t", "stream"],
+                          ["ttl", "3600"],
+                        ])
                       : metadata(
                           relay,
-                          "channel",
+                          channel,
                           "General",
                           1700000000,
                           options.sourcePrivacy === "private"
@@ -2060,12 +2081,12 @@ async function mountUploadComposer(
   };
   await act(() =>
     owner.session.read([
-      { kinds: [39002], "#d": ["channel"], limit: 1 },
-      { kinds: [39000], "#d": ["channel"], limit: 1 },
+      { kinds: [39002], "#d": [channel], limit: 1 },
+      { kinds: [39000], "#d": [channel], limit: 1 },
     ]),
   );
   if (options.destination === "other") await otherMembership(true);
-  let destination = options.destination ?? "channel";
+  let destination = options.destination ?? channel;
   const scope = `https://relay.example.test:${viewer.pubkey}`;
   const composer = (presented = true, shown = true) => (
     <AgentsContext.Provider value={options.agents}>
@@ -2075,7 +2096,7 @@ async function mountUploadComposer(
           session={owner.session}
           scope={scope}
           channelId={destination}
-          channelName={destination === "channel" ? "General" : "Random"}
+          channelName={destination === channel ? "General" : "Random"}
           {...(options.mediaTimeSeconds !== undefined
             ? { mediaTimeSeconds: options.mediaTimeSeconds }
             : {})}
@@ -19075,6 +19096,7 @@ it.each(["channel", "thread", "task"])(
     const kept = [{ ...gate, hold }];
     const gates = { ...none, snapshot: () => kept };
     const h = await mountUploadComposer({
+      channel: sourceChannel,
       sourceMessages: true,
       ...(target === "thread" ? { threadRootId: root } : {}),
       ...(target === "task"
@@ -19091,7 +19113,10 @@ it.each(["channel", "thread", "task"])(
         sendGates: gates,
       },
     });
-    const id = h.owner.session.messages.send("channel", "Original **message**");
+    const id = h.owner.session.messages.send(
+      sourceChannel,
+      "Original **message**",
+    );
     await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
     const { forwardClipboard } = await import("./forward-clipboard");
     const { readForward } = await import("../relay/forwarded-message");
@@ -19099,7 +19124,7 @@ it.each(["channel", "thread", "task"])(
       {
         version: 1,
         origin: "https://relay.example.test",
-        channelId: "channel",
+        channelId: sourceChannel,
         id,
       },
       "Untrusted clipboard text",
@@ -19287,15 +19312,19 @@ it("keeps the note and disables Send for an inaccessible pasted forward until re
 it("preserves the selected video when pasting a timed forward into a two-video thread", async () => {
   const second = `https://relay.example.test/media/${"b".repeat(64)}.mp4`;
   const options = {
+    channel: sourceChannel,
     sourceMessages: true,
     threadRootId: "",
     mediaTimeSeconds: 21,
     mediaTargetUrl: second,
   };
   const h = await mountUploadComposer(options);
-  const source = h.owner.session.messages.send("channel", "Original message");
+  const source = h.owner.session.messages.send(
+    sourceChannel,
+    "Original message",
+  );
   const root = h.owner.session.messages.send(
-    "channel",
+    sourceChannel,
     "Two videos",
     [],
     [
@@ -19322,7 +19351,7 @@ it("preserves the selected video when pasting a timed forward into a two-video t
     {
       version: 1,
       origin: "https://relay.example.test",
-      channelId: "channel",
+      channelId: sourceChannel,
       id: source,
     },
     "fallback",
@@ -19343,7 +19372,7 @@ it("preserves the selected video when pasting a timed forward into a two-video t
   expect(event?.tags).toContainEqual(["buzz:media", second]);
   expect(event && readForward(event)?.note).toBe("⏱ 0:21 — Review this cut");
   const rows = foldMessages(
-    "channel",
+    sourceChannel,
     h.owner.session.viewer ?? "",
     h.publish.mock.calls.map(([value]) => value),
     { includeReplies: true },
@@ -19368,18 +19397,19 @@ it.each([
   "discloses pasted %s source in %s only when privacy requires it",
   async (sourcePrivacy, destination, expected) => {
     const h = await mountUploadComposer({
+      channel: sourceChannel,
       sourceMessages: true,
       sourcePrivacy,
-      destination,
+      destination: destination === "channel" ? sourceChannel : destination,
     });
-    const id = h.owner.session.messages.send("channel", "Source message");
+    const id = h.owner.session.messages.send(sourceChannel, "Source message");
     await waitFor(() => expect(h.publish).toHaveBeenCalledOnce());
     const { forwardClipboard } = await import("./forward-clipboard");
     const payload = forwardClipboard(
       {
         version: 1,
         origin: "https://relay.example.test",
-        channelId: "channel",
+        channelId: sourceChannel,
         id,
       },
       "Untrusted clipboard text",
@@ -19420,10 +19450,10 @@ it.each([
       );
       writeView(
         h.scope,
-        "draft:channel",
+        `draft:${sourceChannel}`,
         readView(h.scope, "draft:other", null),
       );
-      h.retargetChannel("channel");
+      h.retargetChannel(sourceChannel);
       await waitFor(() => expect(h.send()).toBeEnabled());
       expect(
         within(screen.getByRole("form")).queryByText(

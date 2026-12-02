@@ -11,11 +11,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createRelaySession } from "../relay/session";
-import { keypair, message } from "../relay/testing";
+import { keypair, message, threadWindowPage } from "../relay/testing";
 import { AttachmentImage } from "./AttachmentImage";
 import { MediaAttachment } from "./MediaAttachment";
 import { MediaReviewViewer } from "./MediaReviewViewer";
 
+const scope = "https://relay.example";
+const channel = "11111111-1111-4111-8111-111111111111";
 const owners: ReturnType<typeof createRelaySession>[] = [];
 afterEach(() => {
   cleanup();
@@ -54,8 +56,9 @@ function setup(kind: "image" | "video", reduced = false) {
     },
   );
   const viewer = keypair();
+  const relay = keypair();
   const attachment = { url: `https://fixture.test/${kind}`, kind };
-  const root = message(viewer, "one", "Media", 1, [
+  const root = message(viewer, channel, "Media", 1, [
     [
       "imeta",
       `url ${attachment.url}`,
@@ -68,9 +71,17 @@ function setup(kind: "image" | "video", reduced = false) {
   });
   const owner = createRelaySession({
     viewer: viewer.pubkey,
-    relayAuthor: keypair().pubkey,
+    relayAuthor: relay.pubkey,
+    scope,
     media: (url) => url,
     async query(filters) {
+      const [window] = filters;
+      if (window?.thread_window)
+        return threadWindowPage(
+          { relay, scope, viewer: viewer.pubkey },
+          window,
+          [root],
+        );
       if (filters.some((filter) => filter.ids?.includes(root.id))) {
         await gate;
         return [root];
@@ -108,7 +119,7 @@ function setup(kind: "image" | "video", reduced = false) {
             attachment={attachment}
             session={owner.session}
             scope="motion-test"
-            channelId="one"
+            channelId={channel}
             channelName="One"
             messageId={root.id}
             initialTime={0}

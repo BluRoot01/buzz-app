@@ -20,13 +20,23 @@ import { useState } from "react";
 import type { EventTemplate } from "nostr-tools";
 import { afterEach, assert, expect, it, vi } from "vitest";
 import type { LiveCallbacks } from "../relay/live";
-import type { RelayEvent } from "../relay/events";
+import type { ReadFilter, RelayEvent } from "../relay/events";
 import { createRelaySession } from "../relay/session";
-import { keypair, message, metadata, roster, signed } from "../relay/testing";
+import {
+  keypair,
+  message,
+  metadata,
+  roster,
+  signed,
+  threadWindowPage,
+} from "../relay/testing";
 import { MediaReviewViewer } from "./MediaReviewViewer";
 import { ThreadPanel } from "./ThreadPanel";
 import { LinkThreadTabContext } from "../conversation/LinkLabelContext";
 
+const scope = "https://relay.example";
+const channel = "11111111-1111-4111-8111-111111111111";
+const privateSource = "22222222-2222-4222-8222-222222222222";
 const owners: ReturnType<typeof createRelaySession>[] = [];
 
 afterEach(() => {
@@ -87,14 +97,14 @@ async function setupReview({
     url: `https://fixture.test/${kind}.${kind === "video" ? "mp4" : "png"}`,
     kind,
   };
-  const root = message(viewer, "one", `${kind} root`, 1, [
+  const root = message(viewer, channel, `${kind} root`, 1, [
     ...(attachmentInReply
       ? []
       : [["imeta", `url ${attachment.url}`, `m ${mime(kind)}`]]),
     ...extraRootTags,
   ]);
   const attachmentOwner = attachmentInReply
-    ? message(viewer, "one", "Video attached inside a reply", 2, [
+    ? message(viewer, channel, "Video attached inside a reply", 2, [
         ["e", root.id, "", "reply"],
         ["imeta", `url ${attachment.url}`, `m ${mime(kind)}`],
       ])
@@ -107,7 +117,7 @@ async function setupReview({
     signed(viewer, template),
   );
   const publish = vi.fn(async () => {});
-  const source = message(viewer, "private-source", "Private forward source", 1);
+  const source = message(viewer, privateSource, "Private forward source", 1);
   const events = [
     ...(forwardSource ? [source] : []),
     root,
@@ -127,22 +137,30 @@ async function setupReview({
     {
       viewer: viewer.pubkey,
       relayAuthor: relay.pubkey,
+      scope,
       media,
       writer: { sign, publish },
       async query(filters) {
+        const [window] = filters;
+        if (window?.thread_window)
+          return threadWindowPage(
+            { relay, scope, viewer: viewer.pubkey },
+            window,
+            events,
+          );
         return filters.flatMap((filter) => {
           if (filter.kinds?.includes(0))
             return events.filter((event) => event.kind === 0);
           if (filter.kinds?.includes(39002) || filter.kinds?.includes(39000))
             return [
-              roster(relay, "one", [viewer.pubkey]),
-              metadata(relay, "one", "One"),
+              roster(relay, channel, [viewer.pubkey]),
+              metadata(relay, channel, "One"),
               ...(forwardSource
                 ? [
-                    roster(relay, "private-source", [viewer.pubkey]),
+                    roster(relay, privateSource, [viewer.pubkey]),
                     metadata(
                       relay,
-                      "private-source",
+                      privateSource,
                       "Private source",
                       1_700_000_000,
                       [["private"]],
@@ -152,12 +170,6 @@ async function setupReview({
             ];
           if (filter.ids)
             return events.filter((event) => filter.ids?.includes(event.id));
-          if (filter.depth_limit)
-            return replies.filter(
-              (event) =>
-                filter.thread_cursor === undefined ||
-                event.created_at > filter.thread_cursor,
-            );
           return [];
         });
       },
@@ -166,7 +178,7 @@ async function setupReview({
   );
   owners.push(owner);
   await owner.session.read([
-    { kinds: [39002, 39000], "#d": ["one"], limit: 10 },
+    { kinds: [39002, 39000], "#d": [channel], limit: 10 },
   ]);
   const user = userEvent.setup();
   const openReview = vi.fn();
@@ -180,7 +192,7 @@ async function setupReview({
         attachment={attachment}
         session={owner.session}
         scope={`review-${kind}`}
-        channelId="one"
+        channelId={channel}
         channelName="One"
         messageId={selectedId}
         initialTime={selectedTime}
@@ -192,7 +204,7 @@ async function setupReview({
       <ThreadPanel
         session={owner.session}
         scope={`review-${kind}`}
-        channelId="one"
+        channelId={channel}
         channelName="One"
         messageId={root.id}
         close={() => {}}
@@ -242,7 +254,7 @@ it.each([
     }));
     const root = message(
       viewer,
-      "one",
+      channel,
       "Six attachments",
       1,
       attachments.map((item) => [
@@ -253,10 +265,21 @@ it.each([
     );
     let gate: ReturnType<typeof deferredRead> | undefined;
     let events = [root];
-    const query = vi.fn(async () => (gate ? gate.promise : events));
+    // Every read answers from what the relay holds once its gate opens.
+    const query = vi.fn(async ([filter]: readonly ReadFilter[]) => {
+      const held = gate ? await gate.promise : events;
+      return filter?.thread_window
+        ? threadWindowPage(
+            { relay, scope, viewer: viewer.pubkey },
+            filter,
+            held,
+          )
+        : held;
+    });
     const owner = createRelaySession({
       viewer: viewer.pubkey,
       relayAuthor: relay.pubkey,
+      scope,
       media: (url) => url,
       query,
       subscribe(callbacks) {
@@ -265,7 +288,7 @@ it.each([
       },
     });
     owners.push(owner);
-    traffic.receive([roster(relay, "one", [viewer.pubkey], 10)]);
+    traffic.receive([roster(relay, channel, [viewer.pubkey], 10)]);
     gate = deferredRead();
     const opener = attachments[3];
     const last = attachments[5];
@@ -277,7 +300,7 @@ it.each([
         initialAttachments={attachments}
         session={owner.session}
         scope="failed-gallery"
-        channelId="one"
+        channelId={channel}
         channelName="One"
         messageId={root.id}
         initialTime={0}
@@ -309,7 +332,7 @@ it.each([
         content: root.content,
         created_at: time,
         tags: [
-          ["h", "one"],
+          ["h", channel],
           ["e", root.id],
           ...items.map((item) => [
             "imeta",
@@ -365,7 +388,7 @@ it.each([
       ).not.toBeInTheDocument(),
     );
     expect(selectedMedia()).toHaveAttribute("src", last.url);
-    await act(async () => traffic.receive([roster(relay, "one", [], 11)]));
+    await act(async () => traffic.receive([roster(relay, channel, [], 11)]));
     await waitFor(() =>
       expect(
         screen.queryByRole("img", { name: "Attachment preview" }),
@@ -437,11 +460,11 @@ it("keeps timed reactions on the exact video while moving through a gallery", as
     kind: "video",
     extraRootTags: [["imeta", `url ${secondUrl}`, "m video/mp4"]],
     replies: (viewer, root) => [
-      message(viewer, "one", "⏱ 0:11 — first cut", 2, [
+      message(viewer, channel, "⏱ 0:11 — first cut", 2, [
         ["e", root.id, "", "reply"],
         ["buzz:media", firstUrl],
       ]),
-      message(viewer, "one", "⏱ 0:21 — 😍", 3, [
+      message(viewer, channel, "⏱ 0:21 — 😍", 3, [
         ["e", root.id, "", "reply"],
         ["buzz:media", secondUrl],
       ]),
@@ -456,7 +479,7 @@ it("keeps timed reactions on the exact video while moving through a gallery", as
   });
   fireEvent.durationChange(firstVideo);
   expect(
-    within(dialog).getByRole("button", { name: /^Seek to 0:11,/ }),
+    await within(dialog).findByRole("button", { name: /^Seek to 0:11,/ }),
   ).toBeVisible();
   expect(
     within(dialog).queryByRole("button", { name: /^Seek to 0:21,/ }),
@@ -525,7 +548,7 @@ it("publishes checked video review comments as time-prefixed kind 9 replies to t
   expect(event.content).toBe("⏱ 1:12 — adjust the cut");
   expect(event.tags).toEqual(
     expect.arrayContaining([
-      ["h", "one"],
+      ["h", channel],
       ["e", root.id, "", "reply"],
       ["buzz:media", "https://fixture.test/video.mp4"],
     ]),
@@ -599,7 +622,7 @@ it("seeks the review video from a timecode reply when the thread has one video",
   const { user } = await setupReview({
     kind: "video",
     replies: (viewer, root) => [
-      message(viewer, "one", "⏱ 0:42 — jump here", 2, [
+      message(viewer, channel, "⏱ 0:42 — jump here", 2, [
         ["e", root.id, "", "reply"],
       ]),
     ],
@@ -634,7 +657,7 @@ it.each([
       fromThread: true,
       attachmentInReply: true,
       replies: (viewer, root) => [
-        message(viewer, "one", `[${timestamp}] Seek the reply video`, 3, [
+        message(viewer, channel, `[${timestamp}] Seek the reply video`, 3, [
           ["e", root.id, "", "reply"],
         ]),
       ],
@@ -669,7 +692,7 @@ it("keeps thread timestamps noninteractive when a reply video conflicts with a r
       ["imeta", "url https://fixture.test/other.mp4", "m video/mp4"],
     ],
     replies: (viewer, root) => [
-      message(viewer, "one", "[00:42.5] Ambiguous target", 3, [
+      message(viewer, channel, "[00:42.5] Ambiguous target", 3, [
         ["e", root.id, "", "reply"],
       ]),
     ],
@@ -688,7 +711,7 @@ it("keeps root-parented legacy timecodes visible across a reply-video gallery", 
       ["imeta", "url https://fixture.test/other.mp4", "m video/mp4"],
     ],
     replies: (viewer, root) => [
-      message(viewer, "one", "⏱ 0:42 — legacy comment", 3, [
+      message(viewer, channel, "⏱ 0:42 — legacy comment", 3, [
         ["e", root.id, "", "reply"],
       ]),
     ],
@@ -701,7 +724,9 @@ it("keeps root-parented legacy timecodes visible across a reply-video gallery", 
     value: 60,
   });
   fireEvent.durationChange(firstVideo);
-  expect(within(dialog).getByRole("button", { name: "0:42" })).toBeVisible();
+  expect(
+    await within(dialog).findByRole("button", { name: "0:42" }),
+  ).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "Next media" }));
   const secondVideo = dialog.querySelector("video");
@@ -724,7 +749,7 @@ it.each([false, true])(
         ["imeta", "url https://fixture.test/other.mp4", "m video/mp4"],
       ],
       replies: (viewer, root) => [
-        message(viewer, "one", "⏱ 0:42 — keep text", 2, [
+        message(viewer, channel, "⏱ 0:42 — keep text", 2, [
           ["e", root.id, "", "reply"],
         ]),
       ],
@@ -763,7 +788,7 @@ it.each(["[00:42.5]", "[00:42.5]No space", "[00:42.5]\nNew line"])(
     const { user } = await setupReview({
       kind: "video",
       replies: (viewer, root) => [
-        message(viewer, "one", content, 3, [["e", root.id, "", "reply"]]),
+        message(viewer, channel, content, 3, [["e", root.id, "", "reply"]]),
       ],
     });
     const chip = await screen.findByRole("button", { name: "00:42.5" });
@@ -785,7 +810,7 @@ it.each([
         kind: "video",
         ...entry,
         replies: (viewer, root) => [
-          message(viewer, "one", "[00:42.5] Shared comment", 3, [
+          message(viewer, channel, "[00:42.5] Shared comment", 3, [
             ["e", root.id, "", "reply"],
           ]),
         ],
@@ -825,7 +850,7 @@ it("shares legacy fractional timecodes between timeline markers and sidebar and 
   const { user, sign, root } = await setupReview({
     kind: "video",
     replies: (viewer, root) => [
-      message(viewer, "one", "[00:42.5] A fractional timestamp comment", 2, [
+      message(viewer, channel, "[00:42.5] A fractional timestamp comment", 2, [
         ["e", root.id, "", "reply"],
       ]),
     ],
@@ -895,7 +920,7 @@ it("keeps comment message links inert beneath a host tab opener", async () => {
     openComments: false,
     openThreadTab,
     replies: (viewer, root) => [
-      message(viewer, "one", `See <${target}>`, 2, [
+      message(viewer, channel, `See <${target}>`, 2, [
         ["e", root.id, "", "reply"],
       ]),
     ],
@@ -920,7 +945,7 @@ it("opens image comments by default when the thread contains replies", async () 
     kind: "image",
     openComments: false,
     replies: (viewer, root) => [
-      message(viewer, "one", "Photo feedback", 2, [
+      message(viewer, channel, "Photo feedback", 2, [
         ["e", root.id, "", "reply"],
       ]),
     ],
@@ -938,7 +963,9 @@ it.each(["image", "video"] as const)(
     const { owner, root } = await setupReview({ kind, typingAgent });
     const agent = typingAgent.pubkey;
     await owner.session.profiles.ensure([agent], "background");
-    const typing = [{ pubkey: agent, channelId: "one", threadRootId: root.id }];
+    const typing = [
+      { pubkey: agent, channelId: channel, threadRootId: root.id },
+    ];
     vi.spyOn(owner.session.typing, "snapshot").mockReturnValue(typing);
     // Closing and reopening the comments mounts the real host with the new signal.
     fireEvent.click(screen.getByRole("button", { name: "Hide comments" }));
@@ -966,7 +993,7 @@ it("uses only the stripped sender note in a timed forward marker", async () => {
         content: "Copied content",
       };
       return [
-        message(viewer, "one", forwardBody(snapshot, note), 2, [
+        message(viewer, channel, forwardBody(snapshot, note), 2, [
           ["e", root.id, "", "reply"],
           forwardTag(snapshot),
         ]),
@@ -1007,7 +1034,7 @@ it("keeps the comment composer forward announcer inside the media-review modal",
     {
       version: 1,
       origin: partition.communityOrigin,
-      channelId: "private-source",
+      channelId: privateSource,
       id: source.id,
     },
     "Private forward source",

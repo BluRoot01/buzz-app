@@ -5,7 +5,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { eventDto } from "../relay/events";
 import { createRelaySession } from "../relay/session";
-import { keypair, message, profile } from "../relay/testing";
+import { keypair, message, profile, threadWindowPage } from "../relay/testing";
 import { ThreadPanel } from "./ThreadPanel";
 import { MediaReviewViewer } from "./MediaReviewViewer";
 
@@ -19,15 +19,17 @@ it.each(["thread", "media"])(
     const relay = keypair(),
       viewer = keypair(),
       workflowOwner = keypair();
+    const scope = "https://relay.example";
+    const channel = "11111111-1111-4111-8111-111111111111";
     const attachment = {
       url: "https://fixture.test/image.png",
       kind: "image" as const,
     };
-    const root = message(viewer, "one", "Image", 1, [
+    const root = message(viewer, channel, "Image", 1, [
       ["imeta", `url ${attachment.url}`, "m image/png"],
     ]);
     // No p tag: the verified workflow-owner field itself must create profile demand.
-    const reply = message(relay, "one", "Automated comment", 2, [
+    const reply = message(relay, channel, "Automated comment", 2, [
       ["e", root.id, "", "reply"],
       ["buzz:workflow", "true"],
       ["buzz:workflow-owner", workflowOwner.pubkey],
@@ -41,8 +43,18 @@ it.each(["thread", "media"])(
       viewer: viewer.pubkey,
       relayAuthor: relay.pubkey,
       archiveAuthority: relay.pubkey,
+      scope,
       media: (url) => url,
       async query(filters) {
+        const [window] = filters;
+        if (window?.thread_window)
+          return (
+            await threadWindowPage(
+              { relay, scope, viewer: viewer.pubkey },
+              window,
+              [root, reply],
+            )
+          ).map(eventDto);
         if (
           filters.some(
             (filter) =>
@@ -60,8 +72,6 @@ it.each(["thread", "media"])(
               return [root, reply].filter((event) =>
                 filter.ids?.includes(event.id),
               );
-            if (filter.depth_limit)
-              return filter.thread_cursor === undefined ? [reply] : [];
             return [];
           })
           .map(eventDto);
@@ -74,7 +84,7 @@ it.each(["thread", "media"])(
       const props = {
         session: owner.session,
         scope: "workflow-profile-test",
-        channelId: "one",
+        channelId: channel,
         channelName: "One",
         messageId: root.id,
         close: () => {},

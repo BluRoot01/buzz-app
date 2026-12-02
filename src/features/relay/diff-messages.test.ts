@@ -1,19 +1,21 @@
 import { expect, it, vi } from "vitest";
 import { createRelaySession } from "./session";
-import { bounds, keypair, roster, signed } from "./testing";
+import { bounds, keypair, roster, signed, threadWindowPage } from "./testing";
 import type { LiveCallbacks } from "./live";
 import type { ReadFilter } from "./events";
 
-it("reads diff history, live roots/replies and exact targets through the real session", async () => {
+it("reads diff roots, live roots/replies and exact targets through the real session", async () => {
   const viewer = keypair(),
     relay = keypair(),
     author = keypair();
+  const scope = "https://relay.example";
+  const channel = "11111111-1111-4111-8111-111111111111";
   const diff = (time: number, tags: string[][] = []) =>
     signed(author, {
       kind: 40008,
       created_at: time,
       content: `patch ${time}`,
-      tags: [["h", "a"], ["file", "a.ts"], ...tags],
+      tags: [["h", channel], ["file", "a.ts"], ...tags],
     });
   const root = diff(1),
     reply = diff(2, [["e", root.id, "", "reply"]]);
@@ -23,6 +25,7 @@ it("reads diff history, live roots/replies and exact targets through the real se
   const owner = createRelaySession({
     viewer: viewer.pubkey,
     relayAuthor: relay.pubkey,
+    scope,
     media: () => undefined,
     subscribe(callbacks) {
       live = callbacks;
@@ -30,11 +33,19 @@ it("reads diff history, live roots/replies and exact targets through the real se
     },
     async query(filters) {
       reads.push(...filters);
+      const [window] = filters;
+      if (window?.thread_window)
+        return threadWindowPage(
+          { relay, scope, viewer: viewer.pubkey },
+          window,
+          events,
+        );
       return filters.flatMap((f) => {
         const matched = events.filter(
           (event) =>
             (!f.kinds || f.kinds.includes(event.kind)) &&
             (!f.ids || f.ids.includes(event.id)) &&
+            (!f.top_level || !event.tags.some(([key]) => key === "e")) &&
             (!f["#h"] ||
               event.tags.some(
                 ([key, value]) =>
@@ -53,7 +64,7 @@ it("reads diff history, live roots/replies and exact targets through the real se
         return f.top_level && f["#h"]
           ? [
               ...matched,
-              bounds(relay, "a", "head", {
+              bounds(relay, channel, "head", {
                 has_more: false,
                 next_cursor: null,
               }),
@@ -63,35 +74,40 @@ it("reads diff history, live roots/replies and exact targets through the real se
     },
   });
   try {
-    live.receive([roster(relay, "a", [viewer.pubkey, author.pubkey])]);
-    owner.session.channels.ensure("a");
+    live.receive([roster(relay, channel, [viewer.pubkey, author.pubkey])]);
+    owner.session.channels.ensure(channel);
     await vi.waitFor(() =>
-      expect(owner.session.channels.window("a").status).toBe("ready"),
+      expect(owner.session.channels.window(channel).status).toBe("ready"),
     );
     expect(
-      owner.session.channels.window("a").rows.map((row) => row.id),
+      owner.session.channels.window(channel).rows.map((row) => row.id),
     ).toEqual([root.id]);
-    expect(owner.session.channels.window("a").rows[0]?.diff?.filePath).toBe(
+    expect(owner.session.channels.window(channel).rows[0]?.diff?.filePath).toBe(
       "a.ts",
     );
-    const thread = owner.session.thread("a", root.id);
+    const thread = owner.session.thread(channel, root.id);
     await thread.refresh();
-    expect(thread.snapshot().replies.map((row) => row.id)).toEqual([reply.id]);
-    expect(
-      reads.some((f) => f["#e"]?.includes(root.id) && f.kinds?.includes(40008)),
-    ).toBe(true);
+    // The relay serves a thread window only under a conversation row, never a
+    // diff, and signs no bounds for one: the thread's history fails closed.
+    expect(thread.snapshot()).toMatchObject({
+      status: "error",
+      root: { id: root.id, diff: { filePath: "a.ts" } },
+      replies: [],
+    });
+    const windows = reads.filter((f) => f.thread_window);
+    expect(windows.map((f) => f["#e"])).toEqual([[root.id]]);
+    expect(windows.some((f) => f.kinds?.includes(40008))).toBe(false);
     const liveRoot = diff(3),
       liveReply = diff(4, [["e", root.id, "", "reply"]]);
     events.push(liveRoot, liveReply);
     live.receive([liveRoot, liveReply]);
     expect(
-      owner.session.channels.window("a").rows.map((row) => row.id),
+      owner.session.channels.window(channel).rows.map((row) => row.id),
     ).toEqual([root.id, liveRoot.id]);
     expect(thread.snapshot().replies.map((row) => row.id)).toEqual([
-      reply.id,
       liveReply.id,
     ]);
-    const exact = owner.session.thread("a", reply.id, { exact: true });
+    const exact = owner.session.thread(channel, reply.id, { exact: true });
     await exact.refresh();
     expect(exact.snapshot()).toMatchObject({
       targetStatus: "ready",
