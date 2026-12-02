@@ -1066,7 +1066,7 @@ it("does not steal focus from another open menu when a selected message's menu c
               rowRef={rowRef}
               messageId="a"
               copyText={() => "a"}
-              overflowItems={<MenuItem>Edit a</MenuItem>}
+              menuItems={{ edit: <MenuItem>Edit a</MenuItem> }}
             >
               <div data-message-id="a">
                 <div ref={rowRef} tabIndex={-1} data-testid="message a">
