@@ -95,6 +95,7 @@ import {
   useReplyHold,
 } from "./reply-hold";
 import { publishOutgoing, type OutgoingMessage } from "./outgoing-message";
+import { attachmentDraft } from "./attachment-draft";
 import { MessageMarkdown } from "./MessageMarkdown";
 import { InlineChip } from "../../shared/design-system/ui/InlineChip";
 import { MessageEditScope, useMessageEditScope } from "./MessageEditScope";
@@ -2134,7 +2135,9 @@ async function mountUploadComposer(
   let held = false;
   // Another view's composer for the same draft, and whether its workspace holds.
   let twin: boolean | undefined;
-  const one = (active: boolean, shown: boolean) => (
+  // Work that runs in the commit that holds the composer.
+  let onHeld: (() => void) | undefined;
+  const one = (active: boolean, shown: boolean, probe = false) => (
     <StillHeld active={active}>
       <MessageComposer
         shown={shown}
@@ -2158,12 +2161,13 @@ async function mountUploadComposer(
           : {})}
         {...(options.onSend ? { onSend: options.onSend } : {})}
       />
+      {probe && <InHeldCommit run={onHeld} />}
     </StillHeld>
   );
   const composer = (presented = true, shown = true) => (
     <AgentsContext.Provider value={options.agents}>
       <ConversationPresentation value={presented}>
-        {one(held, shown)}
+        {one(held, shown, true)}
         {twin !== undefined && one(twin, shown)}
       </ConversationPresentation>
     </AgentsContext.Provider>
@@ -2196,10 +2200,18 @@ async function mountUploadComposer(
     },
     present: (presented: boolean, shown = true) =>
       view.rerender(composer(presented, shown)),
-    hold: (next: boolean) => {
+    hold: (next: boolean, during?: () => void) => {
       held = next;
+      onHeld = during;
       view.rerender(composer());
     },
+    /** The composer's file queue. */
+    files: () =>
+      attachmentDraft(
+        owner.session,
+        `${scope}:draft:${destination}`,
+        destination,
+      ),
     /** Mounts, holds or (undefined) unmounts the other view's composer. */
     twin: (next: boolean | undefined) => {
       twin = next;
@@ -2226,6 +2238,14 @@ const firstMentionTool = {
   snapshot: () => firstMentionTools,
   subscribe: () => () => {},
 };
+
+function InHeldCommit({ run }: { run: (() => void) | undefined }) {
+  const { held } = useReplyHold();
+  useLayoutEffect(() => {
+    if (held) run?.();
+  }, [held, run]);
+  return null;
+}
 
 function pickAttachments(container: HTMLElement, files: readonly File[]) {
   const picker =
@@ -2666,6 +2686,27 @@ it("starts no queued upload while its workspace is held", async () => {
   expect(h.uploadCalls).toHaveLength(1);
   h.hold(false);
   await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
+});
+
+it("holds queued uploads from the commit that holds Send", async () => {
+  const h = await mountUploadComposer();
+  pickAttachments(h.container, [
+    attachmentFile("one.txt"),
+    attachmentFile("two.txt"),
+  ]);
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(1));
+  // The queue moves on in the commit that holds Send, before passive effects.
+  let next: string | undefined;
+  h.hold(true, () => {
+    h.files().remove(h.files().snapshot()[0]?.id ?? "");
+    next = h.files().snapshot()[0]?.status;
+  });
+  expect(next).toBe("queued");
+  await act(async () => {});
+  expect(h.uploadCalls).toHaveLength(1);
+  h.hold(false);
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
+  expect(h.uploadCalls[1]?.file.name).toBe("two.txt");
 });
 
 it.each([

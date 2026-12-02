@@ -1907,7 +1907,8 @@ function Composer({
     else attachments.store.resume();
   }, [disabled, attachments.store]);
   // Queued uploads wait for the release too; they resume where they were.
-  useEffect(() => {
+  // The hold starts in the commit that holds Send, before an upload settles.
+  useLayoutEffect(() => {
     if (replyHeld) return attachments.store.hold();
   }, [replyHeld, attachments.store]);
   useEffect(() => {
