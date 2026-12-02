@@ -280,18 +280,20 @@ export function parseGfm(content: string): GfmParse {
 }
 
 /** Measure GFM without literal autolinks, for a check that renders nothing:
- * `measureTree` up to `maxDepth`, or `undefined` for text whose parse would
- * take quadratic time. GFM's literal autolink parse can take time that grows
- * with the square of the text, such as for `www.a_` repeated. The tables are
- * GFM's. Only literal autolinks change the tree: GFM nests one a level
- * deeper, and one can take text that would start other syntax, which can
- * then nest more or less deeply. */
+ * whether the tree goes past `maxDepth`, and the cells of its tables, also
+ * past that depth. `undefined` for text whose parse would take quadratic
+ * time. GFM's literal autolink parse can take time that grows with the
+ * square of the text, such as for `www.a_` repeated. The tables are GFM's.
+ * Only literal autolinks change the tree: GFM nests one a level deeper, and
+ * one can take text that would start other syntax, which can then nest more
+ * or less deeply. */
 export function measureGfmWithoutAutolinks(content: string, maxDepth: number) {
   if (parseTooCostly(content, true)) return undefined;
-  return measureTree(
-    fromMarkdown(content, GFM_WITHOUT_AUTOLINK_OPTIONS),
-    maxDepth,
-  );
+  const tree = fromMarkdown(content, GFM_WITHOUT_AUTOLINK_OPTIONS);
+  const measured = measureTree(tree, maxDepth);
+  if (measured) return { tooDeep: false, tableCells: measured.tableCells };
+  const all = measureTree(tree, Number.POSITIVE_INFINITY);
+  return { tooDeep: true, tableCells: all?.tableCells ?? 0 };
 }
 
 /** Peek the GFM cache without parsing. */

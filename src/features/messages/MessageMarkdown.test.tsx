@@ -418,6 +418,8 @@ second
       `[^1]\n\n[^1]: ${"> ".repeat(95)}+ [x] hi\n\n[x]: u`,
       `[^1]\n\n[^1]: ${"> ".repeat(96)}+ [x] hi\n\n[x]: u`,
       `[^1]\n\n[^1]: ${"> ".repeat(96)}www.example.com/*a **b***`,
+      `[^1]\n\n[^1]: ${"> ".repeat(96)}www.example.com/*a **b***\n\n${table(73, 136)}`,
+      `[^1]\n\n[^1]: ${"> ".repeat(96)}www.example.com/*a **b***\n\n${table(100, 99)}`,
       `www.example.com ${"~a ".repeat(1000)}b${" a~".repeat(1000)}`,
       `${"> ".repeat(101)}x`,
       "**bold** and ~~gone~~",

@@ -162,14 +162,19 @@ describe("markdown parse cache", () => {
     // Root, paragraph, text, delete and its text: no link.
     expect(
       measureGfmWithoutAutolinks("www.example.com ~~a~~", MAX_MARKDOWN_DEPTH),
-    ).toEqual({ nodes: 5, tableCells: 0 });
+    ).toEqual({ tooDeep: false, tableCells: 0 });
     // The short row is padded to the header's 2 cells.
     expect(
       measureGfmWithoutAutolinks("| h | i |\n|-|-|\n| b |", 100)?.tableCells,
     ).toBe(4);
     // The text is at depth 4.
-    expect(measureGfmWithoutAutolinks("> > x", 4)).toBeDefined();
-    expect(measureGfmWithoutAutolinks("> > x", 3)).toBeUndefined();
+    expect(measureGfmWithoutAutolinks("> > x", 4)?.tooDeep).toBe(false);
+    expect(measureGfmWithoutAutolinks("> > x", 3)?.tooDeep).toBe(true);
+    // Tables count past the depth too.
+    expect(
+      measureGfmWithoutAutolinks("> > x\n\n| h | i |\n|-|-|\n| b |", 3),
+    ).toEqual({ tooDeep: true, tableCells: 4 });
+    // Too costly to parse.
     expect(
       measureGfmWithoutAutolinks(`${"> ".repeat(150)}x`, 1_000),
     ).toBeUndefined();

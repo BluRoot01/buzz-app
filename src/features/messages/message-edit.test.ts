@@ -98,6 +98,18 @@ describe("message edit round trips", () => {
       `[^1]\n\n[^1]: ${"> ".repeat(96)}www.example.com/*a **b***`,
       true,
     ],
+    // Literal autolinks do not change tables, so tables over the budget show
+    // as text at any depth.
+    [
+      "an autolink past the limit with tables over the budget",
+      `[^1]\n\n[^1]: ${"> ".repeat(96)}www.example.com/*a **b***\n\n${table(73, 136)}`,
+      false,
+    ],
+    [
+      "an autolink past the limit with tables at the budget",
+      `[^1]\n\n[^1]: ${"> ".repeat(96)}www.example.com/*a **b***\n\n${table(100, 99)}`,
+      true,
+    ],
     // Chat's parse has the same cost check.
     [
       "strikethrough too costly to parse",
