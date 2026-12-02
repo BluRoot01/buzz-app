@@ -5,6 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { guardDocument } from "./guard";
 import {
   isMarkdownTooDeep,
+  MAX_MARKDOWN_DEPTH,
+  measureGfmWithoutAutolinks,
   parseCommonMark,
   parseGfm,
   parseGfmTable,
@@ -154,5 +156,22 @@ describe("markdown parse cache", () => {
     const secondDeep = parseCommonMark(deepDense);
     expect(secondDeep).not.toBe(firstDeep);
     expect(fromMarkdown).toHaveBeenCalledTimes(1);
+  });
+
+  it("measures GFM without literal autolinks up to a depth", () => {
+    // Root, paragraph, text, delete and its text: no link.
+    expect(
+      measureGfmWithoutAutolinks("www.example.com ~~a~~", MAX_MARKDOWN_DEPTH),
+    ).toEqual({ nodes: 5, tableCells: 0 });
+    // The short row is padded to the header's 2 cells.
+    expect(
+      measureGfmWithoutAutolinks("| h | i |\n|-|-|\n| b |", 100)?.tableCells,
+    ).toBe(4);
+    // The text is at depth 4.
+    expect(measureGfmWithoutAutolinks("> > x", 4)).toBeDefined();
+    expect(measureGfmWithoutAutolinks("> > x", 3)).toBeUndefined();
+    expect(
+      measureGfmWithoutAutolinks(`${"> ".repeat(150)}x`, 1_000),
+    ).toBeUndefined();
   });
 });

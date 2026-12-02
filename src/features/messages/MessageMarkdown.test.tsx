@@ -488,6 +488,11 @@ second
       `${"> ".repeat(98)}a&commat;example.com`,
       `${"> ".repeat(98)}x`,
       `${"> ".repeat(150)}www.example.com`,
+      // With GFM syntax too.
+      `${"> ".repeat(97)}www.example.com ~`,
+      `${"> ".repeat(98)}www.example.com ~`,
+      `[^1]: ${"> ".repeat(96)}a@example.com`,
+      `[^1]: ${"> ".repeat(97)}a@example.com`,
     ]) {
       const body = `${content}\n\n**marker**`;
       expect(fitsMessageBudget(body)).toBe(
@@ -506,6 +511,20 @@ second
     expect(fitsMessageBudget(body(98, "a & b"))).toBe(false);
     expect(fitsMessageBudget(body(97, "a & b"))).toBe(true);
     expect(fitsMessageBudget(body(98, "a b"))).toBe(true);
+    expect(fitsMessageBudget(body(98, "a & ~b"))).toBe(false);
+    expect(fitsMessageBudget(body(97, "a & ~b"))).toBe(true);
+    expect(fitsMessageBudget(body(98, "a ~b"))).toBe(true);
+  });
+
+  it("gives previews their verdict without GFM's literal autolink parse", () => {
+    // GFM's literal autolink parse takes seconds for this text. A table, a
+    // footnote or a `~` makes the verdict parse GFM.
+    for (const suffix of ["", " ~", " [^", " -:", "\n\n|a|\n|-|"]) {
+      const body = `x ${"www.a_".repeat(2_666)}${suffix}`;
+      const start = performance.now();
+      expect(fitsMessageBudget(body)).toBe(true);
+      expect(performance.now() - start).toBeLessThan(500);
+    }
   });
 
   it("bounds the depth of the text that protection binds, not only the signed text", () => {

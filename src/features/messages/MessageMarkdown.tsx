@@ -40,7 +40,7 @@ import {
   isMarkdownTooDeep,
   isOverCellBudget,
   MAX_MARKDOWN_DEPTH,
-  measureGfm,
+  measureGfmWithoutAutolinks,
   peekGfm,
   remarkCachedTree,
   remarkSingletonGfm,
@@ -1017,8 +1017,8 @@ function renderPlainFallback(
 
 /** GFM builds a table only on a delimiter row, which has a `-` and a `|` or,
  * with no pipes, a `:`. A footnote definition needs `[^`, and strikethrough a
- * `~`. Without them, GFM's tree is CommonMark's with at most a literal
- * autolink added, one level. */
+ * `~`. Without them, GFM's tree is CommonMark's with literal autolinks
+ * added. */
 const mayNestOrTabulate = (content: string) =>
   (content.includes("-") && (content.includes("|") || content.includes(":"))) ||
   content.includes("[^") ||
@@ -1026,7 +1026,7 @@ const mayNestOrTabulate = (content: string) =>
 
 /** A literal autolink needs `www.`, `http://`, `https://` or, for an email,
  * an `@`. GFM also finds one in text that an escape or a character reference
- * makes, such as `www\.` or `&commat;`. */
+ * makes, such as `www\.` or `&commat;`. The link adds a level. */
 const mayHoldAutolink = (content: string) =>
   content.includes("@") ||
   content.includes("\\") ||
@@ -1042,24 +1042,27 @@ const messageBudgets = recentResults<boolean>(
 /** Whether `parsedMarkdownBody` renders a protected body as Markdown, not as
  * text, without rendering it: for previews, which must not chip a body that
  * the conversation shows as text. Without GFM syntax, a CommonMark depth
- * scan decides; a preview's flatten reads that same scan. When the body can
- * hold a literal autolink, the scan leaves a level for the link, so a body
- * at the limit can show as text here and as Markdown in the conversation.
- * The scan does not find text that GFM nests more than one level deeper: a
- * `www.` or `http(s)://` autolink can take a backtick, and then the text of
- * a code span can become emphasis. A GFM parse would find it, but GFM's
- * autolink parse can take seconds on crafted text. */
+ * scan decides; a preview's flatten reads that same scan. With GFM syntax,
+ * GFM without literal autolinks decides, because their parse can take
+ * seconds on crafted text. So when the body can hold a literal autolink,
+ * the tree must leave a level for the link, and a body at the limit can show
+ * as text here and as Markdown in the conversation. This does not find text
+ * that GFM nests more than one level deeper: a `www.` or `http(s)://`
+ * autolink can take a backtick or a backslash, and then the text of a code
+ * span can become emphasis, or an escaped `*` or `~` can open emphasis or
+ * strikethrough. */
 export const fitsMessageBudget = (content: string) =>
   isPlainProse(content) ||
   messageBudgets(content, () => {
-    if (mayNestOrTabulate(content)) {
-      const parsed = measureGfm(content);
-      return !parsed.tooDeep && parsed.tableCells <= DOCUMENT_RENDER_CELLS;
-    }
-    const scan = scanMarkdown(content);
-    return mayHoldAutolink(content)
-      ? scan.depth < MAX_MARKDOWN_DEPTH
-      : !scan.tooDeep;
+    const maxDepth = mayHoldAutolink(content)
+      ? MAX_MARKDOWN_DEPTH - 1
+      : MAX_MARKDOWN_DEPTH;
+    if (!mayNestOrTabulate(content))
+      return scanMarkdown(content).depth <= maxDepth;
+    const measured = measureGfmWithoutAutolinks(content, maxDepth);
+    return (
+      measured !== undefined && measured.tableCells <= DOCUMENT_RENDER_CELLS
+    );
   });
 
 /** Single GFM depth boundary for message rendering: returns `null` when GFM

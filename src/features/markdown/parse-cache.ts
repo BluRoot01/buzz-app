@@ -1,8 +1,12 @@
 import type { Root } from "mdast";
 import { fromMarkdown, type Options } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfmFootnoteFromMarkdown } from "mdast-util-gfm-footnote";
+import { gfmStrikethroughFromMarkdown } from "mdast-util-gfm-strikethrough";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
 import { gfm } from "micromark-extension-gfm";
+import { gfmFootnote } from "micromark-extension-gfm-footnote";
+import { gfmStrikethrough } from "micromark-extension-gfm-strikethrough";
 import { gfmTable } from "micromark-extension-gfm-table";
 import remarkGfm from "remark-gfm";
 import { ByteLru } from "../relay/budget.ts";
@@ -89,6 +93,14 @@ const GFM_OPTIONS: Options = {
 const GFM_TABLE_OPTIONS: Options = {
   extensions: [gfmTable()],
   mdastExtensions: [gfmTableFromMarkdown()],
+};
+const GFM_WITHOUT_AUTOLINK_OPTIONS: Options = {
+  extensions: [gfmFootnote(), gfmStrikethrough(), gfmTable()],
+  mdastExtensions: [
+    gfmFootnoteFromMarkdown(),
+    gfmStrikethroughFromMarkdown(),
+    gfmTableFromMarkdown(),
+  ],
 };
 
 // AST entries hold deep node graphs (tens to hundreds of heap objects each).
@@ -199,9 +211,10 @@ const TOO_DEEP_GFM: GfmParse = Object.freeze({
 
 /** Walk a GFM tree iteratively: its node count and the cells its tables
  * render once every row is padded to its header's width, or `undefined` past
- * `MAX_MARKDOWN_DEPTH`. Tables anywhere count, including in footnotes. */
+ * `maxDepth`. Tables anywhere count, including in footnotes. */
 export function measureTree(
   tree: Root,
+  maxDepth = MAX_MARKDOWN_DEPTH,
 ): Readonly<{ nodes: number; tableCells: number }> | undefined {
   let tableCells = 0;
   let nodes = 0;
@@ -213,7 +226,7 @@ export function measureTree(
     if (!current) continue;
     nodes++;
     const { node, depth } = current;
-    if (depth > MAX_MARKDOWN_DEPTH) return undefined;
+    if (depth > maxDepth) return undefined;
     if (node.type === "table") {
       tableCells +=
         (node.children?.[0]?.children?.length ?? 0) *
@@ -258,10 +271,19 @@ export function parseGfm(content: string): GfmParse {
   return parsed;
 }
 
-/** `parseGfm` that does not keep its result, for text that only its caller
- * reads, such as placeholder-rewritten message bodies. */
-export function measureGfm(content: string): GfmParse {
-  return gfmCache.get(content) ?? measuredGfm(content)[0];
+/** Measure GFM without literal autolinks and task list items, for a check
+ * that renders nothing: `measureTree` up to `maxDepth`, or `undefined` for
+ * text whose parse would take quadratic time. GFM's literal autolink parse
+ * can take time that grows with the square of the text, such as for
+ * `www.a_` repeated. The tables are GFM's. GFM nests a literal autolink a
+ * level deeper, or more when the link takes a backtick that would open a
+ * code span, and a task list item removes its checkbox text. */
+export function measureGfmWithoutAutolinks(content: string, maxDepth: number) {
+  if (parseTooCostly(content, true)) return undefined;
+  return measureTree(
+    fromMarkdown(content, GFM_WITHOUT_AUTOLINK_OPTIONS),
+    maxDepth,
+  );
 }
 
 /** Peek the GFM cache without parsing. */
