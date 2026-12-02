@@ -230,8 +230,38 @@ async function changeDraft(
               (record.revision === null &&
                 mutation.cursor !== undefined &&
                 history[0] > mutation.cursor))
-          )
-            return { result: same ? "saved" : "changed" };
+          ) {
+            if (wasRetired(history, revision, mutation.cursor))
+              return { result: same ? "saved" : "changed" };
+            if (!key.endsWith(":files")) return { result: "changed" };
+          }
+          if (mutation?.type === "replay" && key.endsWith(":files")) {
+            const base = Array.isArray(expected) ? expected[0] : expected;
+            const retired =
+              typeof base === "string" &&
+              wasRetired(history, base, mutation.cursor);
+            if (retired || !matches) {
+              const stored = attachmentEntries(record.revision);
+              const before = attachmentEntries(base);
+              const after = attachmentEntries(revision);
+              if (!stored || !before || !after) return { result: "changed" };
+              // Once the original list has been retired, the delta only owns
+              // its additions. A subsequent window may have added a file back.
+              const merged = mergeDraftAttachments(
+                stored,
+                before,
+                retired ? [...before, ...after] : after,
+              );
+              return merged === undefined
+                ? { result: "changed" }
+                : {
+                    result: "saved",
+                    ...(merged !== record.revision && {
+                      record: { ...record, revision: merged },
+                    }),
+                  };
+            }
+          }
           const retiredDigest =
             mutation?.type === "accept"
               ? mutation.digest
@@ -819,33 +849,18 @@ async function restoreDraftHandoffs() {
         (revision === null ||
           !draftWasRetired(scope, key, revision, cursor ?? undefined))
       ) {
-        let result = await changeDraft(scope, key, expected, revision, purge, {
-          type: "replay",
-          cursor: cursor ?? undefined,
-        });
+        const result = await changeDraft(
+          scope,
+          key,
+          expected,
+          revision,
+          purge,
+          {
+            type: "replay",
+            cursor: cursor ?? undefined,
+          },
+        );
         const attachmentEdit = key.endsWith(":files");
-        if (attachmentEdit && result === "changed") {
-          const base = Array.isArray(expected) ? expected[0] : expected;
-          if (
-            viewScopePurgeToken(scope) === purge &&
-            (typeof base !== "string" ||
-              !draftWasRetired(scope, key, base, cursor ?? undefined))
-          ) {
-            const current = viewRevision(scope, key);
-            const stored = attachmentEntries(current);
-            const before = attachmentEntries(base);
-            const after = attachmentEntries(revision);
-            const merged =
-              stored && before && after
-                ? mergeDraftAttachments(stored, before, after)
-                : undefined;
-            if (merged !== undefined)
-              result = await changeDraft(scope, key, current, merged, purge, {
-                type: "replay",
-                cursor: cursor ?? undefined,
-              });
-          }
-        }
         if (
           attachmentEdit &&
           result !== "saved" &&

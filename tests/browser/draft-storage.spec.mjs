@@ -869,7 +869,12 @@ storageTest(
   },
 );
 
-for (const mode of ["removal", "addition", "concurrent addition"])
+for (const mode of [
+  "removal",
+  "addition",
+  "concurrent addition",
+  "addition after retirement",
+])
   storageTest(
     `an attachment ${mode} survives an aborted save and reload`,
     async ({ page, context, sourceOrigin }) => {
@@ -880,9 +885,8 @@ for (const mode of ["removal", "addition", "concurrent addition"])
       await page.goto(url);
       const reopened = await page.evaluate(async (mode) => {
         const removal = mode === "removal";
-        const { initializeDraftStorage, saveDraftRevision } = await import(
-          "/src/shared/view-state.ts"
-        );
+        const { clearView, initializeDraftStorage, saveDraftRevision } =
+          await import("/src/shared/view-state.ts");
         const { attachmentDraft } = await import(
           "/src/features/messages/attachment-draft.ts"
         );
@@ -902,6 +906,20 @@ for (const mode of ["removal", "addition", "concurrent addition"])
             key,
             null,
             JSON.stringify([file]),
+            null,
+          );
+        if (mode === "addition after retirement")
+          await saveDraftRevision(
+            scope,
+            key,
+            null,
+            JSON.stringify([
+              {
+                ...file,
+                name: "retired.txt",
+                url: "https://example.com/retired.txt",
+              },
+            ]),
             null,
           );
         const session = { attachments: {} };
@@ -933,6 +951,7 @@ for (const mode of ["removal", "addition", "concurrent addition"])
           .snapshot()
           .map(({ file }) => file.name);
         await interrupted;
+        if (mode === "addition after retirement") await clearView(scope, key);
         if (mode === "concurrent addition") {
           await saveDraftRevision(
             scope,
@@ -965,7 +984,7 @@ for (const mode of ["removal", "addition", "concurrent addition"])
       ).toEqual(
         mode === "removal"
           ? []
-          : mode === "addition"
+          : mode === "addition" || mode === "addition after retirement"
             ? ["draft.txt"]
             : ["peer.txt", "draft.txt"],
       );
