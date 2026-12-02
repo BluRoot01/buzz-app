@@ -92,6 +92,7 @@ import {
   MainComposer,
   ReplyHold,
   StillHeld,
+  useReplyHold,
 } from "./reply-hold";
 import { publishOutgoing, type OutgoingMessage } from "./outgoing-message";
 import { MessageMarkdown } from "./MessageMarkdown";
@@ -292,8 +293,17 @@ function mount(
     useLayoutEffect(() => {
       commands = props;
     });
+    // What a nested composer the tool opens would read.
+    const hold = useReplyHold();
     return (
       <>
+        <span
+          hidden
+          data-testid="tool-hold"
+          data-held={hold.held}
+          data-draft={hold.draftKey}
+          data-release={hold.release}
+        />
         <button type="button" onClick={() => props.insertMention(first)}>
           First Honey
         </button>
@@ -780,9 +790,16 @@ it("carries a held edit not yet saved to the target confirmed in the same render
   const c = mount();
   c.holdReplies(true);
   fillComposer(c.input(), "Quick words");
+  // A tool inside the composer, and any composer it opens, sees only the hold.
+  const tool = () => screen.getByTestId("tool-hold");
+  expect(tool()).toHaveAttribute("data-held", "true");
+  expect(tool()).not.toHaveAttribute("data-draft");
   c.holdReplies(false, { threadRootId: "root" });
   expect(c.input()).toHaveAccessibleName("Reply to thread");
   expect(c.input()).toHaveProperty("value", "Quick words");
+  expect(tool()).toHaveAttribute("data-held", "false");
+  expect(tool()).not.toHaveAttribute("data-draft");
+  expect(tool()).not.toHaveAttribute("data-release");
 });
 
 it("publishes typing for text edits but not caret-driven token expansion", () => {
@@ -2624,6 +2641,20 @@ it("does not focus after a picker upload fails or is later retried", async () =>
   await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
   await act(() => h.uploadCalls[1]?.result.resolve(uploadDescriptor()));
   expect(trigger).toHaveFocus();
+});
+
+it("starts no queued upload while its workspace is held", async () => {
+  const h = await mountUploadComposer();
+  pickAttachments(h.container, [
+    attachmentFile("one.txt"),
+    attachmentFile("two.txt"),
+  ]);
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(1));
+  h.hold(true);
+  await act(() => h.uploadCalls[0]?.result.resolve(uploadDescriptor()));
+  expect(h.uploadCalls).toHaveLength(1);
+  h.hold(false);
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
 });
 
 it("retries no upload while its workspace is held", async () => {

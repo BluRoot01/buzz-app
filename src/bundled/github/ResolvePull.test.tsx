@@ -94,12 +94,12 @@ function harness({
       ],
     },
   } as unknown as PullChecklist;
-  const node = (held: boolean) => (
+  const node = (held: boolean, root = rootId) => (
     <StillHeld active={held}>
       <ResolvePull
         relay={relay}
         channelId="chat"
-        rootId={rootId}
+        rootId={root}
         url={url}
         pull={pull}
         action={action}
@@ -111,6 +111,9 @@ function harness({
     ...view,
     hold(held: boolean) {
       view.rerender(node(held));
+    },
+    retarget(held: boolean, root: string) {
+      view.rerender(node(held, root));
     },
     send,
     reply,
@@ -230,6 +233,26 @@ it("sends nothing while its workspace is held", async () => {
     screen.getByRole("button", { name: "Resolve failures" }),
   );
   await waitFor(() => expect(h.send).toHaveBeenCalledOnce());
+});
+it("drops a request when its panel moves to another thread", async () => {
+  const h = harness({ rootId: "b".repeat(64), type: "stream" });
+  let refreshed!: (channel: typeof h.channel) => void;
+  h.refreshMembership.mockReturnValueOnce(
+    new Promise((resolve) => {
+      refreshed = resolve;
+    }),
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Resolve failures" }),
+  );
+  h.retarget(true, "c".repeat(64));
+  h.retarget(false, "c".repeat(64));
+  await act(async () => refreshed(h.channel));
+  expect(h.reply).not.toHaveBeenCalled();
+  expect(h.send).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole("button", { name: "Resolve failures" }),
+  ).toBeEnabled();
 });
 it("drops an in-flight request when its panel unmounts", async () => {
   const h = harness();

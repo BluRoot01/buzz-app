@@ -517,7 +517,8 @@ function TargetComposer({
   });
   if (carrying && !keepHeld) return null;
   return (
-    // The same tree either way, so the held composer is not remounted.
+    // The same tree either way, so the held composer is not remounted. Tools
+    // and dialogs inside it see the hold but not the held draft.
     <StillHeld active={keepHeld}>
       <TypingPresentation active key={key}>
         <TargetOpenerProvider
@@ -525,9 +526,17 @@ function TargetComposer({
           open={props.onOpenLink}
         >
           {props.ownSoloConversation ? (
-            <PersonalComposer {...props} ownerProvenance={ownerProvenance} />
+            <PersonalComposer
+              {...props}
+              ownerProvenance={ownerProvenance}
+              heldSlot={hold.draftKey}
+            />
           ) : (
-            <Composer {...props} ownerProvenance={ownerProvenance} />
+            <Composer
+              {...props}
+              ownerProvenance={ownerProvenance}
+              heldSlot={hold.draftKey}
+            />
           )}
         </TargetOpenerProvider>
       </TypingPresentation>
@@ -535,7 +544,11 @@ function TargetComposer({
   );
 }
 
-type OwnedComposerProps = MessageComposerProps & { ownerProvenance: boolean };
+type OwnedComposerProps = MessageComposerProps & {
+  ownerProvenance: boolean;
+  /** The workspace's held slot, which only this editor may read. */
+  heldSlot?: string | undefined;
+};
 function PersonalComposer(props: OwnedComposerProps) {
   const { session, channelId, submission, agentFilter } = props;
   const choices = useAgentChoices(session, true, true);
@@ -641,6 +654,7 @@ function sameAttachmentSelection(
 }
 
 function Composer({
+  heldSlot,
   session,
   extensions,
   scope,
@@ -700,7 +714,7 @@ function Composer({
   // A held page still takes typing; nothing sends until it confirms where.
   const hold = useReplyHold();
   const replyHeld = hold.held;
-  const heldDraftKey = replyHeld && !submission ? hold.draftKey : undefined;
+  const heldDraftKey = replyHeld && !submission ? heldSlot : undefined;
   const sendHeld = useRef(replyHeld);
   sendHeld.current = replyHeld;
   const [sending, setSending] = useState(false);
@@ -1247,7 +1261,7 @@ function Composer({
   // Typing continues across a release, which remounts this composer.
   // biome-ignore lint/correctness/useExhaustiveDependencies: A hold and its release each mount their own composer.
   useLayoutEffect(() => {
-    const key = !submission && hold.draftKey;
+    const key = !submission && heldSlot;
     if (!key) return;
     const editor = input.current;
     // Focus that moved on while the target loaded stays where it went.
@@ -1888,10 +1902,11 @@ function Composer({
     !active || editingDisabled || !!editing.target || !canAttach || replyHeld,
     refuseAttachment,
   );
+  // Queued uploads wait for the release too; they resume where they were.
   useEffect(() => {
-    if (disabled) attachments.store.cancel();
+    if (disabled || replyHeld) attachments.store.cancel();
     else attachments.store.resume();
-  }, [disabled, attachments.store]);
+  }, [disabled, replyHeld, attachments.store]);
   useEffect(() => {
     const pending = pickerFocus.current;
     if (!pending) return;

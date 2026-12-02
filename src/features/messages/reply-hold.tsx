@@ -98,7 +98,8 @@ export function ReplyHold({
   );
 }
 
-/** Keeps a released composer held for the commit that moves its text. */
+/** Passes the hold, and no held draft, to what a composer renders. `active`
+ * keeps a released composer held for the commit that moves its text. */
 export function StillHeld({
   active,
   children,
@@ -106,11 +107,8 @@ export function StillHeld({
   active: boolean;
   children: ReactNode;
 }) {
-  const hold = useReplyHold();
-  const value = useMemo(
-    () => (active ? { ...hold, held: true } : hold),
-    [active, hold],
-  );
+  const held = useReplyHold().held || active;
+  const value = useMemo(() => ({ held }), [held]);
   return <ReplyHoldContext value={value}>{children}</ReplyHoldContext>;
 }
 

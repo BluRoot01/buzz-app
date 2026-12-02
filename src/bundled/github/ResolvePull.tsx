@@ -29,7 +29,16 @@ export function ResolvePull({
   const state = useSyncExternalStore(relay.subscribe, relay.snapshot);
   return state.status === "ready" ? (
     <SessionResolve
-      key={`${state.generation}:${url}:${pull.head}:${action}`}
+      // A request belongs to the chat and thread it started in. A panel that
+      // moves to another drops it, as an unmounted panel does.
+      key={JSON.stringify([
+        state.generation,
+        url,
+        pull.head,
+        action,
+        channelId,
+        rootId,
+      ])}
       session={state.session}
       channelId={channelId}
       rootId={rootId}
