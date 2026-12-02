@@ -121,6 +121,7 @@ import { profileTarget } from "../profiles/target";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { setRememberAgentsPreference } from "./mention-preferences";
 import * as modelStorage from "./solo-model-picks-storage";
+import { forgetSoloModelPicks } from "./solo-model-picks";
 import { setSendWithModEnterPreference } from "./send-key-preference";
 import { setMarkdownAsTypedPreference } from "./markdown-input-preference";
 import { setDefaultAgent } from "../solo/default-agent";
@@ -187,6 +188,7 @@ const resource = { uri: entityHref(resourceRoute), label: "Fix login" };
 beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
+  forgetSoloModelPicks();
   Object.defineProperty(navigator, "locks", {
     configurable: true,
     value: {
@@ -5948,6 +5950,110 @@ it("keeps initial saved choices pending, then supports retry without submitting 
   await send(h);
   await waitFor(() => expect(h.messages.send).toHaveBeenCalledOnce());
   expect(h.messages.send.mock.calls[0]?.at(-1)).toEqual({
+    [first.pubkey]: { model: "deep" },
+  });
+});
+
+it("reuses confirmed Solo choices across remounts until they change", async () => {
+  const transact = modelStorage.transactModelPicks;
+  // Held storage calls run once released, as IDB does behind a long task.
+  let held: ReturnType<typeof deferred<void>> | undefined;
+  const storage = vi
+    .spyOn(modelStorage, "transactModelPicks")
+    .mockImplementation((...args) =>
+      held ? held.promise.then(() => transact(...args)) : transact(...args),
+    );
+  onTestFinished(() => storage.mockRestore());
+  const holdReads = () => {
+    held = deferred<void>();
+    return held;
+  };
+  const release = async (reads: ReturnType<typeof deferred<void>>) => {
+    held = undefined;
+    await act(async () => reads.resolve());
+  };
+  const busy = (h: ReturnType<typeof mount>) =>
+    h
+      .input()
+      .closest("form")
+      ?.querySelector('.buzz-loading-region[aria-busy="true"]');
+  writeView("scope", "solo:model-picks:channel", {
+    [first.pubkey]: { model: "deep", type: "test/agent" },
+  });
+  const { mountChat, write, openPicker, modelButton, send } =
+    soloModelPreferenceHarness();
+  const cold = mountChat();
+  await choicesLoaded();
+  cold.unmount();
+
+  // Unchanged: the remount neither waits for storage nor loses the choice.
+  const reads = holdReads();
+  const unchanged = mountChat();
+  expect(busy(unchanged)).toBeNull();
+  await write(unchanged, "Unchanged");
+  expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+  await openPicker(unchanged);
+  expect(modelButton()).toHaveTextContent("Deep");
+  unchanged.unmount();
+  await release(reads);
+
+  // Another window changes the choice while no composer is mounted.
+  const storageKey = `buzz-view.v1:${JSON.stringify(["scope", "solo:model-picks:channel"])}`;
+  const fast = JSON.stringify({
+    [first.pubkey]: { model: "fast", type: "test/agent" },
+  });
+  act(() => {
+    localStorage.setItem(storageKey, fast);
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: storageKey,
+        newValue: fast,
+        storageArea: localStorage,
+      }),
+    );
+  });
+  const fresh = holdReads();
+  const changed = mountChat();
+  await write(changed, "Changed elsewhere");
+  expect(busy(changed)).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+  await release(fresh);
+  await choicesLoaded();
+  await openPicker(changed);
+  expect(modelButton()).toHaveTextContent("Fast");
+
+  // A remount while a choice made here is saving does not reuse the old copy.
+  const lock = deferred<void>();
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request: (_name: string, run: () => unknown) => lock.promise.then(run),
+    },
+  });
+  await changed.user.click(modelButton());
+  await changed.user.click(
+    await screen.findByRole("menuitemradio", { name: "Deep" }),
+  );
+  await changed.user.keyboard("{Escape}");
+  changed.unmount();
+  const saving = holdReads();
+  const remounted = mountChat();
+  expect(busy(remounted)).not.toBeNull();
+  await act(async () => lock.resolve());
+  await release(saving);
+  await choicesLoaded();
+  await openPicker(remounted);
+  await waitFor(() => expect(modelButton()).toHaveTextContent("Deep"));
+
+  // The reread after that save is the copy the next remount reuses.
+  remounted.unmount();
+  holdReads();
+  const next = mountChat();
+  expect(busy(next)).toBeNull();
+  await write(next, "Changed here");
+  await send(next);
+  await waitFor(() => expect(next.messages.send).toHaveBeenCalledOnce());
+  expect(next.messages.send.mock.calls[0]?.at(-1)).toEqual({
     [first.pubkey]: { model: "deep" },
   });
 });

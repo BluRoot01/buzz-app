@@ -5,8 +5,11 @@ import { ComposerForward, useComposerForward } from "./ComposerForward";
 import { draftEditorId, traceDraft } from "../../shared/draft-diagnostics";
 import {
   soloModelPicksKey,
+  confirmedSoloModelPicks,
   parseSoloModelPicks,
   readSoloModelPicks,
+  rememberSoloModelPicks,
+  type SavedSoloModelPicks,
   updateSoloModelPicks,
 } from "./solo-model-picks";
 import { subscribeModelPicks } from "./solo-model-picks-storage";
@@ -977,13 +980,28 @@ function Composer({
   const stickyPicks = !!ownSoloConversation;
   const stickyPicksKey =
     submission?.modelPicksKey ?? soloModelPicksKey(channelId);
+  // A remount reuses the picks another composer confirmed, so Send needs no read.
+  const [mountedPicks] = useState(() =>
+    stickyPicks ? confirmedSoloModelPicks(scope, stickyPicksKey) : undefined,
+  );
   const [picksSnapshot, setPicksSnapshot] = useState<{
     picks: DraftPicks;
     revision: string | null | undefined;
-  }>({ picks: {}, revision: stickyPicks ? undefined : null });
+  }>(() =>
+    mountedPicks
+      ? {
+          picks: parseSoloModelPicks(mountedPicks.revision),
+          revision: mountedPicks.version,
+        }
+      : { picks: {}, revision: stickyPicks ? undefined : null },
+  );
   const [pickReadFailed, setPickReadFailed] = useState(false);
-  const [picksLoaded, setPicksLoaded] = useState(!stickyPicks);
-  const [pickReadPending, setPickReadPending] = useState(stickyPicks);
+  const [picksLoaded, setPicksLoaded] = useState(
+    !stickyPicks || !!mountedPicks,
+  );
+  const [pickReadPending, setPickReadPending] = useState(
+    stickyPicks && !mountedPicks,
+  );
   const committedPicks = useRef(picksSnapshot);
   const awaitingPickCommit = useRef<typeof picksSnapshot | undefined>(
     undefined,
@@ -1011,40 +1029,59 @@ function Composer({
   const pendingPickSaves = useRef(0);
   const [pickStorageFailed, setPickStorageFailed] = useState(false);
   const pickReadRequest = useRef(0);
-  const refreshPicks = useCallback(async () => {
-    const request = ++pickReadRequest.current;
-    picksRevision.current = undefined;
-    setPickReadPending(true);
-    try {
-      const { revision, version } = await readSoloModelPicks(
-        scope,
-        stickyPicksKey,
-      );
-      if (!live.current || request !== pickReadRequest.current) return;
+  const applyPicks = useCallback(
+    ({ revision, version }: SavedSoloModelPicks) => {
+      const unchanged =
+        picksRevision.current === version && !unsavedPicks.current.size;
       picksRevision.current = version;
-      const merged = { ...parseSoloModelPicks(revision) };
-      for (const [pubkey, { pick }] of unsavedPicks.current) {
-        if (pick) merged[pubkey] = pick;
-        else delete merged[pubkey];
+      if (!unchanged) {
+        const merged = { ...parseSoloModelPicks(revision) };
+        for (const [pubkey, { pick }] of unsavedPicks.current) {
+          if (pick) merged[pubkey] = pick;
+          else delete merged[pubkey];
+        }
+        setPicks(merged, true);
       }
-      setPicks(merged, true);
       setPickReadFailed(false);
       setPicksLoaded(true);
       setPickReadPending(false);
       setPickStorageFailed(
         [...unsavedPicks.current.values()].some((intent) => !intent.pending),
       );
-    } catch {
-      if (live.current && request === pickReadRequest.current) {
-        setPickReadFailed(true);
-        setPickReadPending(false);
+    },
+    [setPicks],
+  );
+  // `reuse`: start from confirmed picks and reread without holding Send. A
+  // change notification always holds Send until its reread.
+  const refreshPicks = useCallback(
+    async (reuse = false) => {
+      const request = ++pickReadRequest.current;
+      const confirmed = reuse
+        ? confirmedSoloModelPicks(scope, stickyPicksKey)
+        : undefined;
+      if (confirmed) applyPicks(confirmed);
+      else {
+        picksRevision.current = undefined;
+        setPickReadPending(true);
       }
-    }
-  }, [scope, stickyPicksKey, setPicks]);
+      try {
+        const saved = await readSoloModelPicks(scope, stickyPicksKey);
+        if (!live.current || request !== pickReadRequest.current) return;
+        applyPicks(saved);
+        rememberSoloModelPicks(scope, stickyPicksKey, saved);
+      } catch {
+        if (live.current && request === pickReadRequest.current) {
+          setPickReadFailed(true);
+          setPickReadPending(false);
+        }
+      }
+    },
+    [scope, stickyPicksKey, applyPicks],
+  );
   useEffect(() => {
     if (!stickyPicks) return;
     const stop = subscribeModelPicks(scope, () => void refreshPicks());
-    void refreshPicks();
+    void refreshPicks(true);
     return () => {
       stop();
       pickReadRequest.current++;
