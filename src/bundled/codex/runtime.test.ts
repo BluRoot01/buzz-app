@@ -14986,7 +14986,6 @@ it("keeps the first observation of an item batched with the native start reply",
   }
 });
 
-
 it("switches active Solo work to voice and back to text on the same Codex thread", async () => {
   vi.stubGlobal("RTCPeerConnection", class {});
   const f = fixture();

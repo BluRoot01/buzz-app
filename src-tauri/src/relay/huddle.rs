@@ -3,11 +3,11 @@
 mod audio;
 mod speech;
 
-use super::{origin, request_url, send, verify_signature, Result};
+use super::{Result, origin, request_url, send, verify_signature};
 use crate::federated_identity::FederatedIdentity;
 use crate::identity::{EventTemplate, IdentityHost};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1001,7 +1001,11 @@ mod tests {
             let with_card = create(
                 &room,
                 &parent,
-                Some(&TranscriptOrigin { root, card: true, transcription: None }),
+                Some(&TranscriptOrigin {
+                    root,
+                    card: true,
+                    transcription: None,
+                }),
                 Some(&card),
             );
             assert!(super::super::channel_writes::creation(&with_card));
@@ -1041,21 +1045,25 @@ mod tests {
             publication_receipt(200, r#"{"event_id":"id","accepted":true}"#, "id", operation),
             Ok(())
         );
-        assert!(publication_receipt(
-            200,
-            r#"{"event_id":"other","accepted":true}"#,
-            "id",
-            operation
-        )
-        .is_err());
-        assert!(publication_receipt(
-            200,
-            r#"{"event_id":"id","accepted":false,"message":"duplicate"}"#,
-            "id",
-            operation
-        )
-        .unwrap_err()
-        .ends_with(": duplicate"));
+        assert!(
+            publication_receipt(
+                200,
+                r#"{"event_id":"other","accepted":true}"#,
+                "id",
+                operation
+            )
+            .is_err()
+        );
+        assert!(
+            publication_receipt(
+                200,
+                r#"{"event_id":"id","accepted":false,"message":"duplicate"}"#,
+                "id",
+                operation
+            )
+            .unwrap_err()
+            .ends_with(": duplicate")
+        );
     }
     /// Seats the agent `owner` holds in a community that would accept any dial,
     /// with `viewer` on the call: the refusal, and whether anything was dialed.

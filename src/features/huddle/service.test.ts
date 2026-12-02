@@ -1415,3 +1415,54 @@ it.each([
     }
   },
 );
+
+it.each(["room", "off"] as const)(
+  "applies the persisted %s transcription choice when joining",
+  async (mode) => {
+    const room = "00000000-0000-4000-8000-000000000002";
+    const origin = { channelId: destination.channelId, root: "a".repeat(64) };
+    const h = harness([
+      {
+        id: destination.channelId,
+        name: "Design",
+        members: [destination.viewer],
+      },
+      {
+        id: room,
+        name: "Huddle",
+        huddle: true,
+        parentChannelId: destination.channelId,
+        huddleTranscript: origin,
+        huddleTranscription: mode,
+        members: [destination.viewer],
+      },
+    ]);
+    try {
+      await h.service.join(destination, room);
+      h.receive({
+        type: "connected",
+        room,
+        participants: [destination.viewer],
+      });
+      await vi.waitFor(() =>
+        expect(h.service.snapshot().transcriptDestination).toEqual(origin),
+      );
+      for (let i = 0; i < 10; i++) h.send(new Array<number>(960).fill(0.05));
+      for (let i = 0; i < 35; i++) h.send(new Array<number>(960).fill(0));
+      if (mode === "room") {
+        await vi.waitFor(() =>
+          expect(h.transcribe).toHaveBeenCalledExactlyOnceWith(
+            room,
+            undefined,
+            "spoken words",
+          ),
+        );
+      } else {
+        expect(h.bridge.recognize).not.toHaveBeenCalled();
+        expect(h.transcribe).not.toHaveBeenCalled();
+      }
+    } finally {
+      await h.dispose();
+    }
+  },
+);
