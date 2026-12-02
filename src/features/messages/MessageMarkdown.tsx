@@ -66,6 +66,7 @@ import {
 } from "../relay/message-content";
 import styles from "./Messages.module.css";
 import {
+  checkedHandle,
   profileMentionNames,
   renderedProfileMentionParts,
 } from "./profile-mentions";
@@ -272,6 +273,8 @@ function inlineProtectionKey(
   const mentions = identities.map((id) => [
     id,
     ...profileMentionNames(profiles?.get(id)),
+    // Only a checked handle outranks namesakes, so its status rebinds.
+    checkedHandle(profiles?.get(id)),
   ]);
   const mentioned = new Set(identities);
   const agentNames = agents
@@ -650,6 +653,15 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
       protectionKey,
     ],
   );
+  const frozenHandles = useMemo(
+    () =>
+      new Map(
+        (sourceRow.mentionLabels ?? []).flatMap(({ id, handle }) =>
+          handle ? [[id, handle] as const] : [],
+        ),
+      ),
+    [sourceRow.mentionLabels],
+  );
   const components = useMemo<MessageComponents>(() => {
     const renderLink = (url: string, label?: string, children?: ReactNode) => {
       const channel = channelForLink(url, directory.channels);
@@ -659,6 +671,7 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
           label={label}
           directoryLabel={channelLinkLabel(url, directory.channels)}
           registry={extensions?.links}
+          panels={extensions?.linkPanels}
           onOpenLink={onOpenLink}
           canOpenLink={canOpenLink}
           session={session}
@@ -711,7 +724,7 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
     };
     // Explicit profile links are identity locators, not signed notification intent.
     // Reuse the same control and availability gate as bound prose mentions.
-    const renderProfile = (text: unknown, target: unknown) => {
+    const renderProfile = (text: unknown, target: unknown, signed = false) => {
       if (typeof text !== "string" || typeof target !== "string")
         return undefined;
       const clickable = interactive && !!canOpenLink?.(target);
@@ -724,6 +737,8 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
           viewer={session?.viewer}
           resolveName={resolveName}
           onOpen={clickable ? onOpenLink : undefined}
+          signed={signed}
+          handles={frozenHandles}
         />
       );
     };
@@ -782,7 +797,7 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
           "data-profile-target"?: unknown;
           "data-literal-text"?: unknown;
         };
-        const profile = renderProfile(text, target);
+        const profile = renderProfile(text, target, true);
         if (profile) return profile;
         return typeof text === "string" ? (
           literalText === "true" ? (
@@ -816,6 +831,7 @@ const PreparedMessageMarkdown = memo(function PreparedMessageMarkdown({
     canOpenLink,
     profiles,
     resolveName,
+    frozenHandles,
     largeEmoji,
     interactive,
     edited,

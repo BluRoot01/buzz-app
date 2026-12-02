@@ -48,6 +48,7 @@ export type GfmParse = Readonly<{
   tree: Root;
   tooDeep: boolean;
   tableCells: number;
+  imageCount: number;
 }>;
 
 const TOO_DEEP = Symbol("tooDeep");
@@ -215,16 +216,21 @@ const TOO_DEEP_GFM: GfmParse = Object.freeze({
   tree: EMPTY_ROOT,
   tooDeep: true,
   tableCells: 0,
+  imageCount: 0,
 });
 
-/** Walk a GFM tree iteratively: its node count and the cells its tables
- * render once every row is padded to its header's width, or `undefined` past
- * `maxDepth`. Tables anywhere count, including in footnotes. */
+/** Walk a GFM tree iteratively: its node count, its images and the cells its
+ * tables render once every row is padded to its header's width, or
+ * `undefined` past `maxDepth`. Tables anywhere count, including in
+ * footnotes. */
 export function measureTree(
   tree: Root,
   maxDepth = MAX_MARKDOWN_DEPTH,
-): Readonly<{ nodes: number; tableCells: number }> | undefined {
+):
+  | Readonly<{ nodes: number; tableCells: number; imageCount: number }>
+  | undefined {
   let tableCells = 0;
+  let imageCount = 0;
   let nodes = 0;
   const pending: { node: MarkdownNode; depth: number }[] = [
     { node: tree as unknown as MarkdownNode, depth: 0 },
@@ -240,12 +246,13 @@ export function measureTree(
         (node.children?.[0]?.children?.length ?? 0) *
         (node.children?.length ?? 0);
     }
+    if (node.type === "image" || node.type === "imageReference") imageCount++;
     for (let index = (node.children?.length ?? 0) - 1; index >= 0; index--) {
       const child = node.children?.[index];
       if (child) pending.push({ node: child, depth: depth + 1 });
     }
   }
-  return { nodes, tableCells };
+  return { nodes, tableCells, imageCount };
 }
 
 /** Parse full GFM, with the parse's weight in the cache. */
@@ -265,6 +272,7 @@ function measuredGfm(content: string): [GfmParse, number] {
     tree,
     tooDeep: false,
     tableCells: measured.tableCells,
+    imageCount: measured.imageCount,
   });
   return [parsed, astWeight(content.length, measured.nodes)];
 }
