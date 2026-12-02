@@ -16,6 +16,11 @@
         "bundled": true
       },
       {
+        "id": "goose-home",
+        "program": "bash",
+        "args": ["-c"]
+      },
+      {
         "id": "read-protected",
         "program": "buzz-agent-command",
         "bundled": true,

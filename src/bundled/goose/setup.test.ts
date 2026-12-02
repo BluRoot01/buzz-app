@@ -761,6 +761,7 @@ describe("GooseSetup", () => {
     expect(tested?.env).toMatchObject({
       GOOSE_PROVIDER: null,
       GOOSE_MODEL: null,
+      GOOSE_PATH_ROOT: expect.stringMatching(/\/goose-home$/),
     });
     expect(tested?.opened[0]).toMatchObject({
       mcpServers: [],

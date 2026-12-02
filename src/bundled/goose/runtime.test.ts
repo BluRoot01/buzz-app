@@ -413,14 +413,18 @@ it("reads a protected Goose file under containment and reviews the captured text
         })
       ).result,
     ).not.toMatchObject({ isError: true });
-    expect(f.spawn).toHaveBeenCalledExactlyOnceWith(
-      "read-protected",
-      expect.objectContaining({
-        cwd: DEFAULT_CONFIG.workspace,
-        args: ["notes.md"],
-        protection: protection.processProtection,
-      }),
-    );
+    expect(
+      f.spawn.mock.calls.filter(([id]) => id === "read-protected"),
+    ).toEqual([
+      [
+        "read-protected",
+        expect.objectContaining({
+          cwd: DEFAULT_CONFIG.workspace,
+          args: ["notes.md"],
+          protection: protection.processProtection,
+        }),
+      ],
+    ]);
     expect(f.readFile).not.toHaveBeenCalled();
     expect(check).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -3931,6 +3935,7 @@ it("opens voice after a typed session that was opening when voice switched on fa
   const f = setup({
     scope: "channel",
     wrap: (real) => async (id, options) => {
+      if (id === "goose-home") return real(id, options);
       if (++spawns === 1) {
         start();
         return spawn;
@@ -3991,6 +3996,7 @@ it("opens a later seat after a voice seat's own opening fails across a switch ch
   const f = setup({
     scope: "channel",
     wrap: (real) => async (id, options) => {
+      if (id === "goose-home") return real(id, options);
       if (++spawns === 1) {
         start();
         return spawn;
@@ -4137,7 +4143,7 @@ it("holds typed admission until a voice-settings process refresh has exited", as
     scope: "channel",
     wrap: (spawn) => async (id, options) => {
       const process = await spawn(id, options);
-      if (++spawned !== 1) return process;
+      if (id === "goose-home" || ++spawned !== 1) return process;
       return {
         ...process,
         kill: async () => {

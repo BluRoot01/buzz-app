@@ -190,6 +190,17 @@ export function fakeSpawn(
     id: string,
     process: HostProcessOptions = {},
   ): Promise<HostProcess> => {
+    // `goose-home.sh` prints Buzz's goose home and exits.
+    if (id === "goose-home") {
+      process.onStdout?.(`${options.home ?? "/home/test"}/goose-home\n`);
+      const done = async () => {};
+      return {
+        write: done,
+        end: done,
+        kill: done,
+        exited: Promise.resolve(0),
+      } as unknown as HostProcess;
+    }
     let resolveExit!: (code: number | null) => void;
     const exited = new Promise<number | null>((resolve) => {
       resolveExit = resolve;

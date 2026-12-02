@@ -445,6 +445,7 @@ describe("AgentSessions", () => {
     expect(goose?.env).toMatchObject({
       GOOSE_PROVIDER: null,
       GOOSE_MODEL: null,
+      GOOSE_PATH_ROOT: expect.stringMatching(/\/goose-home$/),
     });
     expect(goose?.opened[0]?._meta).toMatchObject({ provider: "openai" });
     expect(goose?.configured).toEqual(["session-1 model=gpt-4.1"]);
@@ -457,7 +458,7 @@ describe("AgentSessions", () => {
   it("applies a provider change made during a turn at the next turn", async () => {
     const { fake, sessions, choose } = setup({}, true);
     const first = sessions.deliver("a", "one", 1);
-    await flush(30);
+    await vi.waitFor(() => expect(fake.geese[0]?.turns).toHaveLength(1));
     choose({ provider: "openai", model: "" });
     const second = sessions.deliver("a", "two", 2);
     await flush(30);

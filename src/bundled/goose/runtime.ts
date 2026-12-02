@@ -1,4 +1,5 @@
 import { GooseVoiceSettings } from "./voice-settings";
+import { homeEnv } from "./home";
 import { openVoice, seatBound, VOICE_STOP_TIMEOUT_MS } from "./voice";
 import { ownerInstructions } from "../../features/agent-harness/plugin-instructions";
 import {
@@ -1612,7 +1613,7 @@ export class GooseRuntime {
         start: async (env, onProcess) =>
           GooseProcess.start(desktop.spawn, {
             cwd: await workspace(),
-            env,
+            env: { ...env, ...(await homeEnv(desktop)) },
             // Its Buzz tools' server counts in the pool sessions share.
             serve: entry.sessions.pooled((handler) => this.serve(handler)),
             onProcess,

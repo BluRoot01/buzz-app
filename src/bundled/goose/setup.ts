@@ -24,6 +24,7 @@ import {
   type GooseHost,
   type Spawn,
 } from "./goose";
+import { homeEnv } from "./home";
 import {
   type ConfigValue,
   valuesOf,
@@ -379,10 +380,11 @@ export class GooseSetup {
     if (REVIEW_REFUSED.has(model.provider ?? "")) throw refused(model.provider);
     return (async () => {
       const cwd = await host.resolveDirectory("~");
+      const env = await homeEnv(host);
       signal.throwIfAborted();
       const goose = await GooseProcess.start(
         (_id, options) => spawn(options ?? {}),
-        { cwd, protected: true, signal },
+        { cwd, env, protected: true, signal },
       );
       const cancel = () => void goose.kill();
       signal.addEventListener("abort", cancel, { once: true });
@@ -740,10 +742,11 @@ export async function briefly<T>(
 ): Promise<T> {
   if (!host) throw new Error("goose runs only in the desktop app");
   const cwd = await host.resolveDirectory("~");
+  const home = await homeEnv(host);
   signal?.throwIfAborted();
   const goose = await GooseProcess.start(host.spawn, {
     cwd,
-    env,
+    env: { ...env, ...home },
     ...(deviceEnv && { secrets: ["agent-env" as const] }),
     ...(signal && { signal }),
   });

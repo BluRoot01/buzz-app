@@ -8,6 +8,7 @@ import {
 import type { AgentProtection } from "../../features/agent-protection/service";
 import { nativeProtectionBridge } from "../../features/agent-protection/native-bridge";
 import { GooseProcess, type GooseHost, type ServeMcp } from "./goose";
+import { homeEnv } from "./home";
 import type {
   SavedConversation,
   SessionStore,
@@ -87,7 +88,10 @@ export class AgentProcess {
               ...(limit && { compactAt: limit }),
               cwd: await this.host.resolveDirectory("~"),
               serve: this.serve,
-              env: { GOOSE_LIVE_VOICE_ENABLED: String(this.voiceEnabled()) },
+              env: {
+                ...(await homeEnv(this.host)),
+                GOOSE_LIVE_VOICE_ENABLED: String(this.voiceEnabled()),
+              },
               onProcess: (goose) => {
                 start.process = goose;
               },
