@@ -333,19 +333,17 @@ export function AllPlugins({
                 else onPinnedOrderChange(result.pins);
               }}
             >
-              {pinned.length > 0 && (
-                <ul className={styles.list} aria-label="Pinned">
+              {(pinned.length > 0 || rest.length > 0) && (
+                // One list that fills down each column: the pins lead the
+                // first column, a divider sits under them in that column only,
+                // and the rest flow on A–Z.
+                <ul className={styles.list} aria-label="Your plugins">
                   {pinned.map((plugin, index) => (
                     <li key={plugin.key}>{row(plugin, index)}</li>
                   ))}
-                </ul>
-              )}
-              {rest.length > 0 && (
-                <ul
-                  className={styles.list}
-                  data-after-pinned={pinned.length > 0 || undefined}
-                  aria-label={pinned.length > 0 ? "Other plugins" : undefined}
-                >
+                  {pinned.length > 0 && rest.length > 0 && (
+                    <li className={styles.divider} aria-hidden="true" />
+                  )}
                   {rest.map((plugin, index) => (
                     <li key={plugin.key}>{row(plugin, index)}</li>
                   ))}

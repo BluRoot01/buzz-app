@@ -26,7 +26,11 @@
   gap: var(--space-2);
   padding: var(--space-2) var(--space-2) 0 var(--space-3);
 }
+/* Search stays a small filter: half the popover once it spreads into
+   columns, never narrower than one column. */
 .search {
+  box-sizing: border-box;
+  width: min(100%, max(var(--size-navigator), 50%));
   padding: var(--space-2) var(--space-2) 0;
 }
 .body {
@@ -48,9 +52,8 @@
   break-inside: avoid;
 }
 /* Pinned plugins and the rest read as two groups without headings. */
-.list[data-after-pinned] {
-  margin-top: var(--space-1);
-  padding-top: var(--space-1);
+.divider {
+  margin-block: var(--space-1);
   border-top: 1px solid var(--border-standard);
 }
 .row {
