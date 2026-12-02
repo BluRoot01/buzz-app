@@ -13,6 +13,8 @@ import {
   draftRetirementCursor,
   draftWasRetired,
   initializeDraftStorage,
+  MAX_DRAFT_ATTACHMENTS,
+  mergeDraftAttachments,
   parseDraftView,
   readView,
   saveDraftRevision,
@@ -123,7 +125,7 @@ export function subscribeAttachmentDraftCounts(
   };
 }
 
-export const MAX_ATTACHMENT_FILES = 10;
+export const MAX_ATTACHMENT_FILES = MAX_DRAFT_ATTACHMENTS;
 const MAX_RETAINED_BYTES = 2 * UPLOAD_MAX_BYTES;
 /** A refusal names this many files, then counts the rest. */
 const NAMED_REFUSALS = 3;
@@ -200,22 +202,7 @@ export function attachmentDraft(
     const records = storedAttachments(
       parsed && parsed !== "oversized" ? parsed.value : undefined,
     );
-    const before = new Set(savedFiles.map((file) => JSON.stringify(file)));
-    const after = new Set(files.map((file) => JSON.stringify(file)));
-    const merged = records.filter((file) => {
-      const item = JSON.stringify(file);
-      return !before.has(item) || after.has(item);
-    });
-    const known = new Set(merged.map((file) => JSON.stringify(file)));
-    for (const file of files) {
-      const item = JSON.stringify(file);
-      if (!before.has(item) && !known.has(item)) {
-        merged.push(file);
-        known.add(item);
-      }
-    }
-    if (merged.length <= MAX_ATTACHMENT_FILES)
-      return merged.length ? JSON.stringify(merged) : null;
+    return mergeDraftAttachments(records, savedFiles, files);
   };
   const stageLatest = () => {
     if (!saved || filesRevision === undefined) return;

@@ -611,6 +611,40 @@ export function stageDraftHandoff(
   }
 }
 
+export const MAX_DRAFT_ATTACHMENTS = 10;
+
+/** Apply only this editor's additions and removals to the saved attachment list. */
+export function mergeDraftAttachments<T>(
+  stored: readonly T[],
+  before: readonly T[],
+  after: readonly T[],
+) {
+  const prior = new Set(before.map((file) => JSON.stringify(file)));
+  const wanted = new Set(after.map((file) => JSON.stringify(file)));
+  const merged = stored.filter((file) => {
+    const item = JSON.stringify(file);
+    return !prior.has(item) || wanted.has(item);
+  });
+  const known = new Set(merged.map((file) => JSON.stringify(file)));
+  for (const file of after) {
+    const item = JSON.stringify(file);
+    if (!prior.has(item) && !known.has(item)) {
+      merged.push(file);
+      known.add(item);
+    }
+  }
+  if (merged.length <= MAX_DRAFT_ATTACHMENTS)
+    return merged.length ? JSON.stringify(merged) : null;
+}
+
+function attachmentEntries(revision: string | null | undefined) {
+  if (revision === null) return [];
+  const draft = parseDraftView(revision);
+  return draft && draft !== "oversized" && Array.isArray(draft.value)
+    ? (draft.value as unknown[])
+    : undefined;
+}
+
 // IndexedDB may abort when the document unloads before the debounce commits.
 // Reopen the same tab with its last edit, using the original revision fence.
 async function restoreDraftHandoffs() {
@@ -652,19 +686,39 @@ async function restoreDraftHandoffs() {
         (revision === null ||
           !draftWasRetired(scope, key, revision, cursor ?? undefined))
       ) {
-        const result = await changeDraft(
-          scope,
-          key,
-          expected,
-          revision,
-          purge,
-          {
-            type: "replay",
-            cursor: cursor ?? undefined,
-          },
-        );
+        let result = await changeDraft(scope, key, expected, revision, purge, {
+          type: "replay",
+          cursor: cursor ?? undefined,
+        });
         const attachmentEdit = key.endsWith(":files");
-        if (result === "failed" && attachmentEdit) continue;
+        if (attachmentEdit && result === "changed") {
+          const base = Array.isArray(expected) ? expected[0] : expected;
+          if (
+            viewScopePurgeToken(scope) === purge &&
+            (typeof base !== "string" ||
+              !draftWasRetired(scope, key, base, cursor ?? undefined))
+          ) {
+            const current = viewRevision(scope, key);
+            const stored = attachmentEntries(current);
+            const before = attachmentEntries(base);
+            const after = attachmentEntries(revision);
+            const merged =
+              stored && before && after
+                ? mergeDraftAttachments(stored, before, after)
+                : undefined;
+            if (merged !== undefined)
+              result = await changeDraft(scope, key, current, merged, purge, {
+                type: "replay",
+                cursor: cursor ?? undefined,
+              });
+          }
+        }
+        if (
+          attachmentEdit &&
+          result !== "saved" &&
+          viewScopePurgeToken(scope) === purge
+        )
+          continue;
         if (
           result !== "saved" &&
           revision !== null &&

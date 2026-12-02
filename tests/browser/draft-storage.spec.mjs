@@ -89,6 +89,36 @@ test("a conversation draft survives an interrupted save after switching chats", 
   );
 });
 
+test("a successful retry retires older text staged before an interrupted save", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (record, ...args) {
+      const request = put.call(this, record, ...args);
+      if (record.revision?.includes("Older text")) {
+        IDBObjectStore.prototype.put = put;
+        window.dispatchEvent(new PageTransitionEvent("pagehide"));
+        this.transaction.abort();
+      }
+      return request;
+    };
+  });
+  const composer = alphaComposer(page);
+  await composer.fill("Older text");
+  const retry = page.getByRole("button", { name: "Retry draft save" });
+  await expect(retry).toBeVisible();
+  await composer.fill("Replace the older text");
+  await expect(retry).toHaveCount(0);
+  await open(page, app);
+  await expect(composer).toHaveJSProperty("value", "Replace the older text");
+  await expect(
+    page.getByRole("button", { name: "Load saved draft" }),
+  ).toHaveCount(0);
+});
+
 test("a composer can retry after IndexedDB fails to open", async ({
   page,
   app,
@@ -472,16 +502,17 @@ storageTest(
   },
 );
 
-for (const removal of [true, false])
+for (const mode of ["removal", "addition", "concurrent addition"])
   storageTest(
-    `an attachment ${removal ? "removal" : "addition"} survives an aborted save and reload`,
+    `an attachment ${mode} survives an aborted save and reload`,
     async ({ page, context, sourceOrigin }) => {
       const url = `${sourceOrigin}/attachment-handoff-test`;
       await context.route(url, (route) =>
         route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
       );
       await page.goto(url);
-      await page.evaluate(async (removal) => {
+      await page.evaluate(async (mode) => {
+        const removal = mode === "removal";
         const { initializeDraftStorage, saveDraftRevision } = await import(
           "/src/shared/view-state.ts"
         );
@@ -528,7 +559,22 @@ for (const removal of [true, false])
         if (removal) draft.remove(draft.snapshot()[0].id);
         else draft.addUploaded(file);
         await interrupted;
-      }, removal);
+        if (mode === "concurrent addition") {
+          await saveDraftRevision(
+            scope,
+            key,
+            null,
+            JSON.stringify([
+              {
+                ...file,
+                name: "peer.txt",
+                url: "https://example.com/peer.txt",
+              },
+            ]),
+            null,
+          );
+        }
+      }, mode);
       await page.reload();
       expect(
         await page.evaluate(async () => {
@@ -540,7 +586,13 @@ for (const removal of [true, false])
             ({ name }) => name,
           );
         }),
-      ).toEqual(removal ? [] : ["draft.txt"]);
+      ).toEqual(
+        mode === "removal"
+          ? []
+          : mode === "addition"
+            ? ["draft.txt"]
+            : ["peer.txt", "draft.txt"],
+      );
     },
   );
 
