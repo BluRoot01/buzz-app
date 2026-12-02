@@ -36,8 +36,10 @@ import { ownedSoloAgents } from "../relay/solo-admins";
 import {
   readView,
   draftRetirementCursor,
+  draftWasRetired,
   retireDraftRevision,
   saveDraftRevision,
+  stageAcceptedDraft,
   viewScopePurgeToken,
   writeView,
   writeDraftView,
@@ -672,6 +674,8 @@ export function SoloDraft({
         firstPicks,
         recipients,
       );
+      const emptyPrompt = JSON.stringify(source ? null : "");
+      let clearAcceptance: (() => void) | undefined;
       try {
         signMessageTokens(draftTokens(draft), () =>
           sendWithOwnerMentions(
@@ -695,6 +699,14 @@ export function SoloDraft({
                     ...(uploaded.length ? [uploaded] : []),
                   ),
           ),
+        );
+        clearAcceptance = stageAcceptedDraft(
+          scope,
+          promptKey,
+          sentRevision,
+          emptyPrompt,
+          purge,
+          sentCursor,
         );
         files.clear();
         await writeDraftView(
@@ -728,12 +740,18 @@ export function SoloDraft({
         scope,
         promptKey,
         sentRevision,
-        JSON.stringify(source ? null : ""),
+        emptyPrompt,
         sentCursor,
         purge,
       );
       if (retired === "failed")
         notify("Could not clear the sent prompt from New chat.", "error");
+      else if (
+        retired === "saved" ||
+        (sentRevision != null &&
+          draftWasRetired(scope, promptKey, sentRevision, sentCursor))
+      )
+        clearAcceptance?.();
       writeView(scope, `${draftKey}:new-draft:agents`, null);
       writeView(scope, `${draftKey}:new-project`, null);
       let savedChatPicks = !Object.keys(retainedPicks).length;
@@ -785,6 +803,7 @@ export function SoloDraft({
       // messages' own Retry.
       void ready.catch((reason: unknown) => {
         if (!(reason instanceof ChatNotStarted)) return;
+        clearAcceptance?.();
         if (startKey) writeView(scope, startKey, null);
         const why = /[.!?]$/.test(reason.message)
           ? reason.message

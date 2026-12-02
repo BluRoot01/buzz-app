@@ -468,6 +468,108 @@ test("a composer can retry after IndexedDB fails to open", async ({
   );
 });
 
+test.describe("New chat send cleanup", () => {
+  test.use({
+    channelWriteKinds: [9, 9000, 9007, 30315],
+    soloAgentNames: ["Owned Honey"],
+  });
+  test("an admitted first message does not reopen after interrupted cleanup", async ({
+    page,
+    app,
+  }) => {
+    await page.route("**/api/relay/primary/session", async (route) => {
+      const response = await route.fetch();
+      const session = await response.json();
+      await route.fulfill({
+        json: { ...session, channelIdentity: true, memberAdministration: true },
+      });
+    });
+    await page.route(
+      /\/api\/relay\/primary\/(?:member-administration-)?sign$/,
+      async (route) => {
+        const event = route.request().postDataJSON();
+        if (![9007, 9000, 9].includes(event.kind)) return route.continue();
+        await route.fulfill({ json: app.sign(event) });
+      },
+    );
+    await page.route(
+      /\/api\/relay\/primary\/(?:member-administration-)?publish$/,
+      async (route) => {
+        const event = route.request().postDataJSON();
+        if (![9007, 9000, 9].includes(event.kind)) return route.continue();
+        await route.fulfill({ json: { accepted: true, event_id: event.id } });
+      },
+    );
+    await page.route("**/api/relay/primary/query", (route) => {
+      const filters = route.request().postDataJSON();
+      return filters.every(
+        ({ kinds }) => kinds?.length === 1 && kinds[0] === 45010,
+      )
+        ? route.fulfill({ json: [] })
+        : route.continue();
+    });
+    await page.goto(app.origin);
+    await newChat(page);
+    const prompt = page.getByRole("textbox", { name: "Message your agents" });
+    await expect(
+      page.getByRole("button", {
+        name: "Sending to Owned Honey. Change agents",
+      }),
+    ).toBeVisible();
+    await prompt.fill("Already sent to the new Solo chat");
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (record, ...args) {
+        const request = put.call(this, record, ...args);
+        if (record.key === "solo:new-draft" && record.history?.[0]) {
+          IDBObjectStore.prototype.put = put;
+          this.transaction.abort();
+          window.interruptedSoloCleanup = true;
+        }
+        return request;
+      };
+    });
+    await page
+      .getByRole("button", { name: "Send message", exact: true })
+      .click();
+    await expect
+      .poll(() => page.evaluate(() => window.interruptedSoloCleanup))
+      .toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            new Promise((resolve, reject) => {
+              const opening = indexedDB.open("buzz-outbox-v2", 2);
+              opening.onerror = () => reject(opening.error);
+              opening.onsuccess = () => {
+                const database = opening.result;
+                const transaction = database.transaction("events");
+                const saved = transaction.objectStore("events").getAll();
+                transaction.oncomplete = () => {
+                  database.close();
+                  resolve(
+                    saved.result.some(
+                      ({ operation: { event } }) =>
+                        event.kind === 9 &&
+                        event.content.includes(
+                          "Already sent to the new Solo chat",
+                        ),
+                    ),
+                  );
+                };
+                transaction.onerror = () => reject(transaction.error);
+              };
+            }),
+        ),
+      )
+      .toBe(true);
+    await page.reload();
+    await newChat(page);
+    await expect(prompt).toHaveJSProperty("value", "");
+  });
+});
+
 test("a New chat draft survives reload during its IndexedDB save", async ({
   page,
   app,
