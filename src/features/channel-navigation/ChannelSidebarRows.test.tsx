@@ -194,6 +194,27 @@ it("restores a row that reappears during its exit without replacing its node", a
   );
 });
 
+it("shows an initial row that returns after its exit finished", async () => {
+  vi.useFakeTimers();
+  const view = render(rows(["alpha", "beta", "gamma"]));
+  const alpha = screen.getByRole("button", { name: "alpha" });
+  // Step frame by frame so Motion sees each animation's progress.
+  const elapse = async (ms: number) => {
+    for (let elapsed = 0; elapsed < ms; elapsed += 10)
+      await act(() => vi.advanceTimersByTimeAsync(10));
+  };
+  view.rerender(rows(["beta", "gamma"]));
+  await elapse(80);
+  // A later exit keeps alpha mounted after its own exit finishes.
+  view.rerender(rows(["gamma"]));
+  await elapse(50);
+  expect(alpha.parentElement).toHaveStyle({ opacity: "0" });
+  view.rerender(rows(["alpha", "gamma"]));
+  await elapse(300);
+  expect(screen.getByRole("button", { name: "alpha" })).toBe(alpha);
+  expect(alpha.parentElement).toHaveStyle({ opacity: "1" });
+});
+
 it("combines a burst into the latest order after a quiet period", async () => {
   vi.useFakeTimers();
   const view = render(rows(["alpha", "beta", "gamma"]));

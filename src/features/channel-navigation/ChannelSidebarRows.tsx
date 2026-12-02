@@ -103,6 +103,13 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
   const pending = useRef(new Set<string>());
   const batchStart = useRef<number | null>(null);
   const generation = useRef(animationGeneration);
+  // Before Motion 13.4.4, AnimatePresence initial={false} also blocks the enter
+  // of a row that returns after its exit finished, leaving it invisible. Skip
+  // only the first render's fade, per row.
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+  }, []);
   const ids: string[] = JSON.parse(order);
   const byId = new Map(children.map((child) => [String(child.key), child]));
   const sameMembers =
@@ -177,15 +184,12 @@ export const ChannelSidebarRows = memo(function ChannelSidebarRows({
     : children;
   return (
     <div ref={container} className={styles.rows}>
-      <AnimatePresence
-        initial={false}
-        mode="popLayout"
-        presenceAffectsLayout={false}
-      >
+      <AnimatePresence mode="popLayout" presenceAffectsLayout={false}>
         {rows.map((child, index) => (
           <ChannelRow
             key={child.key}
             animated={animated}
+            appear={mounted.current}
             slide={animated && sameMembers}
             index={index}
             positions={positions}
@@ -216,6 +220,7 @@ function sameRows(
 type ChannelRowProps = {
   children: ReactElement;
   animated: boolean;
+  appear: boolean;
   slide: boolean;
   index: number;
   positions: RowPositions;
@@ -232,7 +237,7 @@ function sameRow(
 
 const ChannelRow = memo(
   forwardRef<HTMLDivElement, ChannelRowProps>(function ChannelRow(
-    { children, animated, slide, index, positions, hiding, onHidden },
+    { children, animated, appear, slide, index, positions, hiding, onHidden },
     forwardedRef,
   ) {
     const ref = useRef<HTMLDivElement>(null);
@@ -330,7 +335,7 @@ const ChannelRow = memo(
         ref={ref}
         className={styles.row}
         data-card-row=""
-        initial={{ opacity: animated ? 0 : 1 }}
+        initial={appear && { opacity: animated ? 0 : 1 }}
         animate={{ opacity: hiding ? 0 : 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: animated ? fadeSeconds : 0 }}
