@@ -2388,6 +2388,30 @@ function ChannelWorkspace({
         inline: rootId,
       });
   };
+  // A working thread just sent opens once the relay has it, so its thread
+  // read finds the root.
+  const [sentWorking, setSentWorking] = useState<{
+    channelId: string;
+    id: string;
+  }>();
+  const openWorkingRef = useRef(openWorkingThread);
+  openWorkingRef.current = openWorkingThread;
+  useEffect(() => {
+    if (!sentWorking) return;
+    const { channelId, id } = sentWorking;
+    const check = () => {
+      const row = queries.channels
+        .window(channelId)
+        .rows.find((item) => item.id === id);
+      if (!row || (row.delivery && row.delivery !== "accepted" && row.delivery !== "seen"))
+        return;
+      setSentWorking(undefined);
+      if (channelId === currentId) openWorkingRef.current(id);
+    };
+    const stop = queries.channels.subscribeWindow(channelId, check);
+    check();
+    return stop;
+  }, [sentWorking, queries, currentId]);
   const openThread = useCallback(
     (messageId: string, threadRootId: string, intent?: "reply") => {
       if (currentId)
@@ -3116,7 +3140,8 @@ function ChannelWorkspace({
                 : undefined
             }
             onSend={(id, sentAs) => {
-              if (sentAs?.workingThread) openWorkingThread(id);
+              if (sentAs?.workingThread)
+                setSentWorking({ channelId: current.id, id });
               else onComposerSend(id);
             }}
             onCommand={handleCommand}
