@@ -245,7 +245,7 @@ it("reads image size from the leading header chunk only", () => {
 });
 
 it("refuses oversized images it can't scale with a dimensions error", async () => {
-  const prepare = (bytes: Uint8Array, name: string) =>
+  const prepare = (bytes: Uint8Array<ArrayBuffer>, name: string) =>
     prepareAttachment(new File([bytes], name), new AbortController().signal);
   const animatedPng = (width: number, height: number) =>
     join([
@@ -284,7 +284,11 @@ it("redraws oversized still images and refuses unreadable headers before drawing
     throw drawn;
   });
   try {
-    const prepare = (bytes: Uint8Array, name: string, strip = false) =>
+    const prepare = (
+      bytes: Uint8Array<ArrayBuffer>,
+      name: string,
+      strip = false,
+    ) =>
       prepareAttachment(
         new File([bytes], name),
         new AbortController().signal,
