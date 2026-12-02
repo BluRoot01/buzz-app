@@ -313,6 +313,7 @@ it("keeps a group the viewer is in readable across full passes, never listed", a
   });
   const groupMetadata = metadata(relay, group, "Release captains", undefined, [
     ["public"],
+    ["restricted"],
     ["admin_adds"],
     ["t", "group"],
   ]);
