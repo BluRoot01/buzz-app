@@ -12,6 +12,7 @@ import {
   readRecords,
   recordKey,
   readTeams,
+  preserveCalendarTimerHistory,
   setAttention,
   removeRecord,
   splitLegacyRecords,
@@ -630,15 +631,24 @@ it("keeps a scheduled timer's run count and wake history when an older build rew
     },
   };
   await writeRecord(storage, saved);
-  const raw = JSON.parse(storage.getItem(recordKey(pubkey)) ?? "{}");
+  let raw = JSON.parse(storage.getItem(recordKey(pubkey)) ?? "{}");
   // The normal history remains visible to earlier calendar-aware readers.
   expect(raw.attentionHistory).toEqual(saved.attentionHistory);
+  expect(raw.attention["watch/recap"].value.timer_state.history).toEqual(
+    saved.attentionHistory?.["watch/recap"],
+  );
   const currentHistory = { "watch/recap": { lastWokeAt: 90_000 } };
   raw.attentionHistory = currentHistory;
   storage.setItem(recordKey(pubkey), JSON.stringify(raw));
   expect(readRecords(storage)[pubkey]?.attentionHistory).toEqual(
     currentHistory,
   );
+
+  // An existing Beta record may never have been saved by this build.
+  delete raw.attention["watch/recap"].value.timer_state.history;
+  storage.setItem(recordKey(pubkey), JSON.stringify(raw));
+  await preserveCalendarTimerHistory(storage, pubkey);
+  raw = JSON.parse(storage.getItem(recordKey(pubkey)) ?? "{}");
 
   // Stable skips the timer and drops its top-level state and history on save.
   expect(
@@ -649,7 +659,7 @@ it("keeps a scheduled timer's run count and wake history when an older build rew
   storage.setItem(recordKey(pubkey), JSON.stringify(raw));
   const restored = readRecords(storage)[pubkey];
   expect(restored?.timers).toEqual(saved.timers);
-  expect(restored?.attentionHistory).toEqual(saved.attentionHistory);
+  expect(restored?.attentionHistory).toEqual(currentHistory);
   expect(restored?.attention["watch/recap"]?.value).toEqual(timer);
 });
 

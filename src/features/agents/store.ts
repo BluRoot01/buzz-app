@@ -547,6 +547,47 @@ export async function writeRecord(storage: AgentStore, record: AgentRecord) {
   if (storage.get(key) !== text) await storage.set(key, text);
 }
 
+/** Protects history written before calendar timers carried a copy of it.
+ * Keep the rest of the saved record intact. */
+export async function preserveCalendarTimerHistory(
+  storage: AgentStore,
+  key: AgentKey,
+) {
+  const storageKey = recordKey(key);
+  const saved = parsed(await storage.read(storageKey)) as
+    | AgentRecord
+    | undefined;
+  if (!saved?.attentionHistory) return;
+  const record = readRecord(key, saved);
+  if (!record) return;
+  const attention = { ...saved.attention };
+  let changed = false;
+  for (const [slug, { value }] of Object.entries(record.attention)) {
+    if (
+      value.type !== "timer" ||
+      !value.schedule ||
+      sealed(attention, value.interest_id)
+    )
+      continue;
+    const history = saved.attentionHistory[slug];
+    const object = attention[slug];
+    if (!object || !history || !record.attentionHistory?.[slug]) continue;
+    const timer = object.value as TimerWatch & {
+      timer_state?: Partial<TimerState> & { history?: AttentionHistory };
+    };
+    if (JSON.stringify(history) === JSON.stringify(timer.timer_state?.history))
+      continue;
+    const carried = {
+      ...timer,
+      timer_state: { ...timer.timer_state, history },
+    };
+    attention[slug] = { ...object, value: carried };
+    changed = true;
+  }
+  if (changed)
+    await storage.set(storageKey, JSON.stringify({ ...saved, attention }));
+}
+
 /** Replaces or deletes (`value: null`) one attention object, after validating it
  * and the count limits. A timer keeps its run state while its `armed_at` is
  * unchanged, as Janet's do: a new interval applies from its next run, and

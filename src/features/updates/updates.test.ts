@@ -349,6 +349,35 @@ it("checks the same selected feed again with manual eligibility after a backgrou
   await vi.waitFor(() => expect(state()).toBe("up-to-date"));
 });
 
+it("installs an older release only after saved data is ready", async () => {
+  const prepared = deferred();
+  platform.channels = async () => channels;
+  updates = createUpdates(
+    platform,
+    channelStorage().host,
+    () => prepared.promise,
+  );
+  (await check(0)).resolve(null);
+  await vi.advanceTimersByTimeAsync(0);
+  const manual = updates.checkForUpdate();
+  const older = handle("1.0.0", true);
+  (await check(1)).resolve(older.update);
+  older.download.resolve();
+  await manual;
+  await vi.waitFor(() => expect(state()).toBe("ready"));
+  const installation = updates.installAndRelaunch();
+  expect(state()).toBe("installing");
+  expect(older.update.install).not.toHaveBeenCalled();
+  prepared.reject(new Error("Could not save agent data"));
+  await installation;
+  expect(updates.snapshot()).toEqual({
+    state: "error",
+    message: "Could not save agent data",
+  });
+  expect(older.update.install).not.toHaveBeenCalled();
+  expect(platform.relaunch).not.toHaveBeenCalled();
+});
+
 it("keeps the channel fixed while downloading or installing", async () => {
   const { host, storage } = channelStorage();
   platform.channels = async () => channels;

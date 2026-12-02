@@ -68,8 +68,10 @@ An unsupported or unreadable saved choice pauses checks until the user selects
 a supported channel. A failed save keeps the previous choice and shows an error.
 
 Stable builds that only support interval timers skip daily and weekly
-Attention runs. The track switch preserves calendar timer settings, run
-counts, and wake history for when you return to a build that supports them.
+Attention runs. Before installing an older version, Buzz prepares existing
+calendar timer history so the older build can save agent settings safely.
+Calendar timer settings, run counts, and wake history are available when you
+return to a build that supports them.
 
 ## Previews
 

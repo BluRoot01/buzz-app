@@ -286,6 +286,7 @@ import { agentKey, pubkeyOf, type AgentKey } from "./membership";
 import {
   readArchiveUnchecked,
   readRecords,
+  RECORD_PREFIX,
   recordKey,
   recordText,
   readTeams,
@@ -294,6 +295,7 @@ import {
   writeArchiveUnchecked,
   recentEntries,
   removeRecord,
+  preserveCalendarTimerHistory,
   splitLegacyRecords,
   writeRecord,
   writeTeams,
@@ -8965,6 +8967,20 @@ export class AgentsService extends Service implements Agents {
       if (this.changes.get(key) === tail) this.changes.delete(key);
     });
     return run;
+  }
+
+  /** An older build can save an agent before this build has rewritten it. */
+  async prepareDowngrade() {
+    const storage = executionStorage(this.storage);
+    const records = await storage.scan(RECORD_PREFIX);
+    await Promise.all(
+      Object.keys(records).map((key) => {
+        const agent = key.slice(RECORD_PREFIX.length);
+        return this.queued(agent, () =>
+          preserveCalendarTimerHistory(storage, agent),
+        );
+      }),
+    );
   }
   /** Saves `next` over `base` in the membership's own key, then keeps it.
    * Only this key: others may be another program's to change. A record

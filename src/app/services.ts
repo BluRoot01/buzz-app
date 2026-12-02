@@ -94,7 +94,6 @@ import { createExternalApps } from "../features/agents/external-connection";
 export function createServices() {
   const appearance = createAppearance();
   const shortcutBindings = createShortcutBindings();
-  const updates = createUpdates();
   const ctx = new Context();
   const externalApps = createExternalApps();
   ctx.provide("externalApps", externalApps);
@@ -192,6 +191,9 @@ export function createServices() {
     decisions,
     undefined,
     deviceSettings(appearance),
+  );
+  const updates = createUpdates(undefined, undefined, () =>
+    agents.prepareDowngrade(),
   );
   ctx.effect(() =>
     localAgents.bind({

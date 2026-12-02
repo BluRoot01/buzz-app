@@ -82,6 +82,7 @@ const isUpdaterUnavailable = (message: string) =>
 export function createUpdates(
   platform: UpdatePlatform = tauriPlatform,
   host: Window | undefined = typeof window === "undefined" ? undefined : window,
+  prepareDowngrade?: () => Promise<void>,
 ) {
   let status: UpdateStatus = { state: "idle" };
   let channelsLoaded = false;
@@ -144,6 +145,7 @@ export function createUpdates(
     installInFlight = true;
     try {
       setStatus({ ...status, state: "installing" });
+      if (status.isOlder) await prepareDowngrade?.();
       await current.install();
       update = null;
       await platform.relaunch();
