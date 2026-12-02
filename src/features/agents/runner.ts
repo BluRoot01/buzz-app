@@ -1342,7 +1342,7 @@ export class AgentRunners {
     let finishing = 0;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     const streaming =
-      destination && seat.streamTranscript
+      !seat.transcriptDisabled && destination && seat.streamTranscript
         ? streamVoiceTranscript(
             destination,
             publication.signal,
@@ -1374,7 +1374,8 @@ export class AgentRunners {
       ...(start.synced && { synced: start.synced }),
       ...(team && { team }),
       async transcript(speaker, text) {
-        if (seat.signal.aborted || !text.trim()) return;
+        if (seat.transcriptDisabled || seat.signal.aborted || !text.trim())
+          return;
         if (destination && speaker === "owner") return;
         if (streaming) {
           finishing++;

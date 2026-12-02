@@ -5,7 +5,10 @@ import { dmVoiceAgent } from "../../features/huddle/dm-agent";
 import type { ChatMenuProps } from "../../features/conversation/service";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ChannelLauncherProps } from "../../features/panels/service";
-import type { HuddleDestination } from "../../features/huddle/bridge";
+import type {
+  HuddleDestination,
+  HuddleTranscription,
+} from "../../features/huddle/bridge";
 import type { RelayData } from "../../features/relay/service";
 import { useRelayConnection } from "../../features/relay/react";
 import { useIncomingHuddle } from "../../features/huddle/use-incoming";
@@ -18,6 +21,8 @@ import {
   UsersIcon,
 } from "../../shared/design-system/icons";
 import { AlertDialog } from "../../shared/design-system/ui/AlertDialog";
+import { Select } from "../../shared/design-system/ui/Select";
+import { Switch } from "../../shared/design-system/ui/Switch";
 import { Button } from "../../shared/design-system/ui/Button";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import {
@@ -126,6 +131,9 @@ export function HuddleLauncher(props: Props) {
   const [confirming, setConfirming] = useState<string>();
   if (confirming && confirming !== target) setConfirming(undefined);
   const proceed = useRef<HTMLButtonElement>(null);
+  const [transcribe, setTranscribe] = useState(true);
+  const [transcriptTarget, setTranscriptTarget] =
+    useState<Exclude<HuddleTranscription, "off">>("origin");
   const active = ["connecting", "connected", "leaving"].includes(call.phase);
   const here =
     call.phase === "connected" &&
@@ -162,33 +170,89 @@ export function HuddleLauncher(props: Props) {
             : parent?.channelType === "solo"
               ? "Start a huddle"
               : "Start or join a huddle";
-  const activate = () => {
+  const activate = (transcription?: HuddleTranscription) => {
     if (!available()) return;
     if (call.phase === "connecting") void huddles.leave();
     else if (active) {
       if (document.getElementById("huddle-capsule")) focusPlayer();
       else void props.showWindow().catch(() => {});
     } else if (joinable) void huddles.join(context, incoming.id);
-    else void huddles.start(context);
+    else if (transcription) void huddles.start({ ...context, transcription });
+    else setConfirming(target);
   };
+  const close = () => setConfirming(undefined);
+  const confirmation = confirming === target && (
+    <AlertDialog
+      title="Start a huddle?"
+      description={
+        voiceAgent
+          ? `Your microphone will turn on and ${voiceAgent.name} will join automatically.`
+          : "Your microphone will turn on."
+      }
+      initialFocus={proceed}
+      onClose={close}
+      actions={
+        <>
+          <Button onClick={close}>Cancel</Button>
+          <Button
+            ref={proceed}
+            variant="primary"
+            onClick={() => {
+              close();
+              activate(transcribe ? transcriptTarget : "off");
+              props.onActivate?.();
+            }}
+          >
+            Start huddle
+          </Button>
+        </>
+      }
+    >
+      <Switch
+        label="Transcription"
+        checked={transcribe}
+        onCheckedChange={setTranscribe}
+      />
+      <Select
+        label="Post transcript to"
+        variant="field"
+        value={transcriptTarget}
+        disabled={!transcribe}
+        groups={[
+          {
+            label: "",
+            options: [
+              { value: "room", label: "Huddle only" },
+              { value: "origin", label: "Original conversation" },
+            ],
+          },
+        ]}
+        onValueChange={(value) =>
+          setTranscriptTarget(value === "room" ? "room" : "origin")
+        }
+      />
+    </AlertDialog>
+  );
   if (props.menu)
     return (
-      <MenuItem
-        onClick={() => {
-          props.onActivate?.();
-          activate();
-        }}
-      >
-        <MenuIcon>
-          <HeadphonesIcon size={16} />
-        </MenuIcon>
-        {context.root && !joinable ? "Start huddle in thread" : label}
-      </MenuItem>
+      <>
+        <MenuItem
+          closeOnClick={false}
+          onClick={() => {
+            if (joinable) props.onActivate?.();
+            activate();
+          }}
+        >
+          <MenuIcon>
+            <HeadphonesIcon size={16} />
+          </MenuIcon>
+          {context.root && !joinable ? "Start huddle in thread" : label}
+        </MenuItem>
+        {confirmation}
+      </>
     );
   // Keep active/incoming calls visible; idle Solo calls live in Chat actions.
   if (parent?.channelType === "solo" && !active && !joinable) return null;
-  // The header button is easy to hit by accident, so a new call asks first.
-  const close = () => setConfirming(undefined);
   return (
     <span className={joinable ? styles.activeLauncher : undefined}>
       <IconButton
@@ -198,35 +262,9 @@ export function HuddleLauncher(props: Props) {
         style={joinable ? { color: "var(--status-online)" } : undefined}
         aria-label={label}
         title={label}
-        onClick={active || joinable ? activate : () => setConfirming(target)}
+        onClick={() => activate()}
       />
-      {confirming === target && (
-        <AlertDialog
-          title="Start a huddle?"
-          description={
-            voiceAgent
-              ? `Your microphone will turn on and ${voiceAgent.name} will join automatically. Transcripts appear in this chat.`
-              : `Your microphone will turn on. Transcripts appear in this ${context.root ? "thread" : "channel"}.`
-          }
-          initialFocus={proceed}
-          onClose={close}
-          actions={
-            <>
-              <Button onClick={close}>Cancel</Button>
-              <Button
-                ref={proceed}
-                variant="primary"
-                onClick={() => {
-                  close();
-                  activate();
-                }}
-              >
-                Start huddle
-              </Button>
-            </>
-          }
-        />
-      )}
+      {confirmation}
     </span>
   );
 }

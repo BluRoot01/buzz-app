@@ -74,7 +74,7 @@ export function HuddleAudioSettings({
                 }
               />
               <Switch
-                label="Live transcripts"
+                label="Show partial transcripts"
                 checked={routing.liveTranscript}
                 onCheckedChange={(enabled) =>
                   setRouting("liveTranscript", enabled)

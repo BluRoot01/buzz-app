@@ -497,25 +497,31 @@ export function createHuddles(
           });
           if (!valid(attempt)) return;
           const metadata = connection.session.channels.get?.(roomId);
-          const transcriptDestination =
+          const origin =
             metadata?.parentChannelId === destination.channelId &&
             !metadata.cached
               ? metadata.huddleTranscript
               : undefined;
-          if (transcriptDestination) {
+          if (origin) {
             const { root: _launchRoot, ...place } = destination;
             update({
               ...snapshot,
               destination: {
                 ...place,
-                ...(transcriptDestination.root !==
-                  transcriptDestination.parentId &&
-                  transcriptDestination.root && {
-                    root: transcriptDestination.root,
+                ...(origin.root !== origin.parentId &&
+                  origin.root && {
+                    root: origin.root,
                   }),
               },
-              transcriptDestination,
+              transcriptDestination: origin,
             });
+            const mode = metadata?.huddleTranscription;
+            if (mode === "off") {
+              void inviteAgent(roomId);
+              return;
+            }
+            const transcriptDestination =
+              mode === "room" ? { channelId: roomId } : origin;
             const canTranscribe = () => {
               const active = relay.snapshot();
               return (

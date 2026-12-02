@@ -218,12 +218,11 @@ if that desktop app is up and running.
 ## Huddles
 
 Huddles need the desktop app. Use the headphone button in a channel or DM,
-**Start a huddle** in the Solo chat menu, or **Start huddle in thread** on a
-message. In a channel, speech appears in replies to the Huddle card. If you start
-inside a thread, the card has its own replies there. In Solo chats and DMs,
-speech appears in the main timeline. The Huddle's **Messages** panel shows
-that same conversation. Use the Huddle card to join, and the reply summary
-below it to open its replies. The Huddle ends when the last person leaves.
+or start a Huddle from a thread. Before starting, choose whether to turn on
+**Transcription** and where to **Post transcript to**. **Huddle only** sends
+speech to the private Huddle chat. **Original conversation** posts to the
+chat or thread where the Huddle started. The Huddle card still opens or joins
+the call. The Huddle ends when the last person leaves.
 
 Buzz uses the provider in **Settings → Speech to text** to transcribe your microphone during a Huddle. On macOS, if the provider is unavailable, Apple on-device recognition posts a finished message after each utterance.
 

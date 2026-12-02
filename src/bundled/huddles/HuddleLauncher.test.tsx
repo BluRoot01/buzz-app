@@ -80,7 +80,8 @@ it("moves idle Solo huddles to the menu while preserving Team's header action", 
     await userEvent.click(
       await screen.findByRole("menuitem", { name: "Start a huddle" }),
     );
-    expect(start).toHaveBeenCalledWith(context);
+    await userEvent.click(screen.getByRole("button", { name: "Start huddle" }));
+    expect(start).toHaveBeenCalledWith({ ...context, transcription: "origin" });
     const connecting = {
       phase: "connecting" as const,
       muted: false,
@@ -164,7 +165,19 @@ it("moves idle Solo huddles to the menu while preserving Team's header action", 
     expect(start).not.toHaveBeenCalled();
     await userEvent.click(headphones);
     await userEvent.click(screen.getByRole("button", { name: "Start huddle" }));
-    expect(start).toHaveBeenCalledWith(context);
+    expect(start).toHaveBeenCalledWith({ ...context, transcription: "origin" });
+    await userEvent.click(headphones);
+    await userEvent.click(
+      screen.getByRole("switch", { name: "Transcription" }),
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Post transcript to" }),
+    ).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Start huddle" }));
+    expect(start).toHaveBeenLastCalledWith({
+      ...context,
+      transcription: "off",
+    });
     // A pending confirmation never carries over to another conversation.
     await userEvent.click(headphones);
     const other = { ...context, channelId: "other", channelName: "Other" };
@@ -274,11 +287,18 @@ it("offers voice for a capable agent DM, explains automatic joining, and keeps o
     );
     expect(
       screen.getByText(
-        "Your microphone will turn on and Codex will join automatically. Transcripts appear in this chat.",
+        "Your microphone will turn on and Codex will join automatically.",
       ),
     ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Post transcript to" }),
+    );
+    await userEvent.click(screen.getByRole("option", { name: "Huddle only" }));
     await userEvent.click(screen.getByRole("button", { name: "Start huddle" }));
-    expect(start).toHaveBeenCalledWith(props.context);
+    expect(start).toHaveBeenCalledWith({
+      ...props.context,
+      transcription: "room",
+    });
     voice = false;
     view.rerender(<HuddleLauncher {...props} />);
     expect(

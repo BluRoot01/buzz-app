@@ -57,6 +57,7 @@ export function createHuddleVoices(
     transcriptDestination:
       | NonNullable<ReturnType<Huddles["snapshot"]>["transcriptDestination"]>
       | undefined,
+    transcription: "off" | "room" | undefined,
   ): Seat {
     const id = crypto.randomUUID();
     const callSession = session;
@@ -242,8 +243,12 @@ export function createHuddleVoices(
               };
             },
           },
+          ...(transcription === "off" && { transcriptDisabled: true }),
           ...(transcriptDestination && {
-            transcriptDestination,
+            transcriptDestination:
+              transcription === "room"
+                ? { channelId: room }
+                : transcriptDestination,
             streamTranscript: () =>
               huddles.snapshot().routing?.liveTranscript === true,
             resumeOnClose: () => {
@@ -400,7 +405,15 @@ export function createHuddleVoices(
       if (voice && !seats.has(agent.pubkey))
         seats.set(
           agent.pubkey,
-          open(agent, voice, call.id, destination, room, transcriptDestination),
+          open(
+            agent,
+            voice,
+            call.id,
+            destination,
+            room,
+            transcriptDestination,
+            channel.huddleTranscription,
+          ),
         );
     }
   }

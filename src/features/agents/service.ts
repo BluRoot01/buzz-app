@@ -1191,6 +1191,7 @@ export type AgentVoicePipe = Omit<
     parentId?: string;
   }>;
   streamTranscript?(): boolean;
+  transcriptDisabled?: true;
 };
 type HostedAgentType = Omit<AgentType, "voice"> & {
   voice?(seat: AgentVoicePipe): Promise<AgentVoiceConnection>;

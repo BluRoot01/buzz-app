@@ -109,7 +109,10 @@ export function createHuddleDiscussion(
         );
       }
       resolved = true;
-      destination = metadata?.huddleTranscript;
+      destination =
+        metadata?.huddleTranscription === "room"
+          ? undefined
+          : metadata?.huddleTranscript;
       if (destination && destination.channelId !== parent)
         throw new Error("Invalid Huddle conversation");
       if (!available()) {

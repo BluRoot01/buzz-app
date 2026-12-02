@@ -515,6 +515,9 @@ export class DiscoveryState {
       id,
       ...(huddle || legacyHuddle ? { huddle: true as const } : {}),
       ...(huddle ? { parentChannelId: huddle.parent } : {}),
+      ...(huddle?.transcription && {
+        huddleTranscription: huddle.transcription,
+      }),
       ...(huddle?.transcriptDestination && {
         huddleTranscript: huddle.transcriptDestination,
       }),

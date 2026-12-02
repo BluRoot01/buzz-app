@@ -74,6 +74,15 @@ struct TranscriptOrigin {
     root: Option<String>,
     #[serde(default)]
     card: bool,
+    transcription: Option<Transcription>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Transcription {
+    Off,
+    Room,
+    Origin,
 }
 
 #[derive(Clone, Serialize)]
@@ -174,7 +183,12 @@ fn create(
         vec!["ttl".into(), "3600".into()],
     ];
     if let Some(origin) = origin {
-        tags.push(vec!["t".into(), "huddle:transcripts".into()]);
+        let label = match origin.transcription {
+            Some(Transcription::Off) => "huddle:transcription:off",
+            Some(Transcription::Room) => "huddle:transcription:room",
+            Some(Transcription::Origin) | None => "huddle:transcripts",
+        };
+        tags.push(vec!["t".into(), label.into()]);
         // NIP-CL labels are limited to 64 characters, including the prefix.
         for (name, id) in [
             ("root", origin.root.as_deref().or(card_id)),
@@ -562,7 +576,7 @@ async fn run(
                 // the channel window's fold that suppresses Huddle cards.
                 start.content = json!({
                     "ephemeral_channel_id": room,
-                    "transcripts_in_origin": true,
+                    "transcripts_in_origin": !matches!(origin.transcription, Some(Transcription::Off | Transcription::Room)),
                     "thread_root": origin.root,
                     "card_id": card_id,
                 }).to_string();
@@ -955,6 +969,7 @@ mod tests {
             Some(&TranscriptOrigin {
                 root: Some(root.clone()),
                 card: false,
+                transcription: None,
             }),
             None,
         );
@@ -974,6 +989,7 @@ mod tests {
             Some(&TranscriptOrigin {
                 root: None,
                 card: false,
+                transcription: None,
             }),
             None,
         );
@@ -985,7 +1001,7 @@ mod tests {
             let with_card = create(
                 &room,
                 &parent,
-                Some(&TranscriptOrigin { root, card: true }),
+                Some(&TranscriptOrigin { root, card: true, transcription: None }),
                 Some(&card),
             );
             assert!(super::super::channel_writes::creation(&with_card));

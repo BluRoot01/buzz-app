@@ -27,15 +27,22 @@ export function huddleRoomMetadata(
     .slice(prefix.length)
     .split("\n");
   if (!parent || !uuid.test(parent) || extra.length) return;
-  if (
-    tags.some(([tag, label]) => tag === "t" && label === "huddle:transcripts")
-  ) {
+  const labels = new Set(
+    tags.filter(([tag]) => tag === "t").map(([, label]) => label),
+  );
+  const transcription = labels.has("huddle:transcription:off")
+    ? "off"
+    : labels.has("huddle:transcription:room")
+      ? "room"
+      : undefined;
+  if (transcription || labels.has("huddle:transcripts")) {
     const root = transcriptLabelId(tags, "root");
     const parentId = transcriptLabelId(tags, "card");
     if (root === null || parentId === null || (parentId && !root))
-      return { parent };
+      return { parent, ...(transcription && { transcription }) };
     return {
       parent,
+      ...(transcription && { transcription }),
       transcriptDestination: {
         channelId: parent,
         ...(root && { root }),
