@@ -7,14 +7,16 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { RelaySession } from "../relay/session";
 import { type DetailsState, DetailsMessage } from "./DetailsMessage";
 import { setDetailsDisplayPreference } from "./details-preference";
 import { MessageRow } from "./MessageRow";
+import styles from "./Messages.module.css";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   localStorage.clear();
   setDetailsDisplayPreference("open");
 });
@@ -111,14 +113,14 @@ const session = (owner: string) =>
       ensure: async () => {},
     },
   }) as unknown as RelaySession;
-const row = (viewer: string, latest: boolean) => (
+const row = (viewer: string, latest: boolean, content = long) => (
   <MessageRow
     row={{
       id: "root",
       channelId: "channel",
       authorId: "agent",
       audience: "details",
-      content: long,
+      content,
       createdAt: 1,
       mentions: [],
       participants: [],
@@ -162,4 +164,48 @@ it.each([
   expect(
     screen.getByRole("button", { name: open ? "Show less" : "Show more" }),
   ).toBeInTheDocument();
+});
+
+it("folds a details row that the chat shows as text past a parse limit", () => {
+  // GFM pads the 60 one-cell rows to the header's 200 columns: 12,200 cells,
+  // past the table budget.
+  const table = `|${"h|".repeat(200)}\n|${"-|".repeat(200)}\n${"|x|\n".repeat(60)}`;
+  const content = `Plain brief\n\n${table}Plain ending`;
+  const view = render(row("owner", true, content));
+  expect(screen.getByText(/^Plain brief/).className).toBe(styles.plainText);
+  // It opens whole, as the latest from the viewer's agent, and folds.
+  fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+  expect(screen.getByRole("button", { name: "Show more" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  view.unmount();
+  render(row("other", true, content));
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+});
+
+it("folds text past a parse limit that is longer than the brief's lines", () => {
+  // Past the depth limit: one line of text, which the style sheet clips.
+  const content = `Plain brief [^1]\n\n[^1]: ${"- ".repeat(5_000)}x`;
+  render(row("other", true, content));
+  expect(screen.getByText(/^Plain brief/).className).toBe(styles.plainText);
+  expect(screen.queryByRole("button", { name: /Show/ })).toBeNull();
+  cleanup();
+  // As a browser lays it out, clipped to the brief's lines.
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.className === styles.plainText ? 900 : 0;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.className === styles.plainText ? 86 : 0;
+    },
+  );
+  render(row("other", true, content));
+  expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
 });

@@ -4727,6 +4727,18 @@ html[data-keyboard-navigation]
   -webkit-box-orient: vertical;
   -webkit-line-clamp: var(--details-lines);
 }
+/* Past a parse limit, the body is one block of text: its first lines show. */
+.detailsClip > .plainText {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--details-lines);
+  max-height: calc(
+    var(--details-lines) *
+    var(--text-message) *
+    var(--text-message--line-height)
+  );
+  overflow: hidden;
+}
 .detailsPreview .detailsClip .text > :is(h1, h2, h3, h4, h5, h6) {
   margin-bottom: 0;
   font-size: var(--text-message);

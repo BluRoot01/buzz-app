@@ -5,12 +5,26 @@ import styles from "./Messages.module.css";
 
 const HEADING = /^H[1-6]$/;
 
+/** The lines of the brief, from the style sheet. */
+const briefLines = (clip: HTMLElement) =>
+  Number.parseInt(
+    getComputedStyle(clip).getPropertyValue("--details-lines"),
+    10,
+  ) || 4;
+
 /** Whether the chat holds back any of the message: a later block, or a brief
  * longer than its lines. The brief follows a leading heading when an older
- * details message has one. */
+ * details message has one. Past a parse limit, the chat shows the body as one
+ * block of text, and the brief is its first lines. */
 function holdsBack(clip: HTMLElement) {
   const text = clip.firstElementChild;
   if (!text) return false;
+  if (text.classList.contains(styles.plainText ?? ""))
+    return (
+      text.scrollHeight > text.clientHeight + 1 ||
+      // Expanded, nothing clips it, so count the lines that it breaks.
+      (text.textContent ?? "").trimEnd().split("\n").length > briefLines(clip)
+    );
   const blocks = [...text.children];
   const shown = blocks[0] && HEADING.test(blocks[0].tagName) ? 2 : 1;
   return (
