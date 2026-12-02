@@ -607,52 +607,67 @@ it.each([true, false])(
     }
   },
 );
-it("keeps both prompts when a newer draft is saved during refused-start recovery", async () => {
-  const test = setup();
-  const onStarted = vi.fn();
-  const onFailed = vi.fn();
-  const user = userEvent.setup();
-  const refuse = refusedStart(test);
-  writeView("test", "solo:new-draft", taggedDraft("First prompt"));
-  const view = (
-    <SoloDraft
-      session={test.session}
-      scope="test"
-      onStarted={onStarted}
-      onFailed={onFailed}
-    />
-  );
-  const first = render(view);
-  await user.click(screen.getByRole("button", { name: "Send message" }));
-  await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
-  first.unmount();
-  render(view);
-  const saveDraft = viewState.saveDraftRevision;
-  const save = vi
-    .spyOn(viewState, "saveDraftRevision")
-    .mockImplementationOnce((...args) => {
-      writeView("test", "solo:new-draft", taggedDraft("Newer prompt"));
-      return saveDraft(...args);
-    });
-  try {
-    await refuse();
-    await waitFor(() => expect(onFailed).toHaveBeenCalledOnce());
-    const retry = onFailed.mock.calls[0]?.[2];
-    expect(retry).toEqual(expect.any(Function));
-    await act(async () => {
-      await retry();
-    });
-    expect(screen.getByRole("textbox")).toHaveTextContent("Newer prompt");
-    expect(onFailed.mock.lastCall?.[2]).toBe(retry);
-    await act(async () => {
-      writeView("test", "solo:new-draft", "");
-      await retry();
-    });
-    expect(screen.getByRole("textbox")).toHaveTextContent("First prompt");
-  } finally {
-    save.mockRestore();
-  }
-});
+it.each(["before restoration commits", "after restoration commits"])(
+  "keeps both prompts when a newer draft is saved %s",
+  async (timing) => {
+    const test = setup();
+    const onStarted = vi.fn();
+    const onFailed = vi.fn();
+    const user = userEvent.setup();
+    const refuse = refusedStart(test);
+    writeView("test", "solo:new-draft", taggedDraft("First prompt"));
+    const view = (
+      <SoloDraft
+        session={test.session}
+        scope="test"
+        onStarted={onStarted}
+        onFailed={onFailed}
+      />
+    );
+    const first = render(view);
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+    first.unmount();
+    render(view);
+    const saveDraft = viewState.saveDraftRevision;
+    let savedRecovery: (() => void) | undefined;
+    const save = vi
+      .spyOn(viewState, "saveDraftRevision")
+      .mockImplementationOnce((...args) => {
+        if (timing === "after restoration commits") {
+          const saved = saveDraft(...args);
+          return new Promise((resolve) => {
+            savedRecovery = () => resolve(saved);
+          });
+        }
+        writeView("test", "solo:new-draft", taggedDraft("Newer prompt"));
+        return saveDraft(...args);
+      });
+    try {
+      await refuse();
+      if (timing === "after restoration commits") {
+        await waitFor(() => expect(savedRecovery).toBeDefined());
+        await user.type(screen.getByRole("textbox"), "Newer prompt");
+        await act(async () => savedRecovery?.());
+      }
+      await waitFor(() => expect(onFailed).toHaveBeenCalledOnce());
+      const retry = onFailed.mock.calls[0]?.[2];
+      expect(retry).toEqual(expect.any(Function));
+      await act(async () => {
+        await retry();
+      });
+      expect(screen.getByRole("textbox")).toHaveTextContent("Newer prompt");
+      expect(onFailed.mock.lastCall?.[2]).toBe(retry);
+      await act(async () => {
+        writeView("test", "solo:new-draft", "");
+        await retry();
+      });
+      expect(screen.getByRole("textbox")).toHaveTextContent("First prompt");
+    } finally {
+      save.mockRestore();
+    }
+  },
+);
 
 it("a prompt that can't be saved back leaves an open New chat as it is", async () => {
   const test = setup(),

@@ -165,10 +165,14 @@ function blankNewChat(
   key: string,
   choices: string | null,
   allowUnclearedPicks = false,
+  recoveredPrompt?: string,
 ) {
   const saved = mentionDraft(readView<unknown>(scope, `${key}:new-draft`, ""));
   return (
-    (!composerMarkdown(saved).trim() || addressingOnly(saved)) &&
+    (!composerMarkdown(saved).trim() ||
+      addressingOnly(saved) ||
+      (recoveredPrompt !== undefined &&
+        viewRevision(scope, `${key}:new-draft`) === recoveredPrompt)) &&
     !attachmentDraftCount(session, `${scope}:${key}:new-draft`) &&
     (!Object.keys(parseSoloModelPicks(choices)).length ||
       allowUnclearedPicks) &&
@@ -205,6 +209,7 @@ const openNewChats = new Set<{
   scope: string;
   key: string;
   editing(): boolean;
+  edits(): number;
   restored(): void;
 }>();
 /** The prompt last given back to each New chat, as saved, so a later refusal
@@ -363,11 +368,13 @@ export function SoloDraft({
   const [restored, setRestored] = useState({ count: 0, focus: false });
   // Whether the composer holds text or model choices it has not saved.
   const unsaved = useRef(false);
+  const promptEdits = useRef(0);
   useEffect(() => {
     const chat = {
       scope,
       key: draftKey,
       editing: () => settingsOpen || unsaved.current,
+      edits: () => promptEdits.current,
       restored() {
         const focus = !!prompt.current?.contains(document.activeElement);
         setRestored(({ count }) => ({ count: count + 1, focus }));
@@ -882,12 +889,14 @@ export function SoloDraft({
               if (!blank) await undoPrepared();
               // The text first: when it can't be saved, an open New chat may hold
               // unsaved text of its own, so nothing else is given back.
+              const restoredRevision = JSON.stringify(draft);
+              const edits = new Map(open().map((chat) => [chat, chat.edits()]));
               const result = blank
                 ? await saveDraftRevision(
                     scope,
                     promptKey,
                     expected,
-                    JSON.stringify(draft),
+                    restoredRevision,
                     purge,
                   )
                 : undefined;
@@ -896,9 +905,33 @@ export function SoloDraft({
                 failedPromptWrite = true;
                 throw new Error("The recovered prompt could not be saved.");
               }
-              if (result === "changed") blockedByNewerPrompt = true;
-              const returned = result === "saved";
+              const returned =
+                result === "saved" &&
+                viewRevision(scope, promptKey) === restoredRevision &&
+                viewScopePurgeToken(scope) === purge &&
+                blankNewChat(
+                  session,
+                  scope,
+                  draftKey,
+                  saved.before,
+                  clearedPicks === "failed",
+                  restoredRevision,
+                ) &&
+                !open().some(
+                  (chat) =>
+                    chat.editing() || chat.edits() !== (edits.get(chat) ?? 0),
+                );
+              if (result === "changed" || (result === "saved" && !returned))
+                blockedByNewerPrompt = true;
               if (!returned && blockedByNewerPrompt) {
+                if (result === "saved" && expected !== undefined)
+                  await saveDraftRevision(
+                    scope,
+                    promptKey,
+                    restoredRevision,
+                    expected,
+                    purge,
+                  );
                 await undoPrepared();
                 onFailed?.(
                   channelId,
@@ -907,14 +940,12 @@ export function SoloDraft({
                 );
                 return;
               }
-              await writeDraftView(scope, `draft:${channelId}`, null);
-              clearAttachmentDraft(session, `${scope}:draft:${channelId}`);
               // What else could not be saved: the toast says so, since a retry
               // would otherwise silently use the defaults instead.
               const missing: string[] = [];
               const returnedTo = `${scope}\n${draftKey}`;
               if (returned) {
-                restoredPrompts.set(returnedTo, JSON.stringify(draft));
+                restoredPrompts.set(returnedTo, restoredRevision);
                 if (source && !writeView(scope, draftKey, source))
                   missing.push("link");
                 if (!writeView(scope, `${draftKey}:settings`, draftSettings))
@@ -946,6 +977,8 @@ export function SoloDraft({
                 ).adopt(attached);
                 for (const chat of open()) chat.restored();
               }
+              await writeDraftView(scope, `draft:${channelId}`, null);
+              clearAttachmentDraft(session, `${scope}:draft:${channelId}`);
               const earlier = restoredPrompts.get(returnedTo);
               const outcome = returned
                 ? missing.length
@@ -1047,7 +1080,10 @@ export function SoloDraft({
           unsaved: (held) => {
             unsaved.current = held;
           },
-          onDraftChange: draftEdited,
+          onDraftChange: (draft) => {
+            promptEdits.current++;
+            draftEdited(draft);
+          },
           submit: (
             draft,
             files,
