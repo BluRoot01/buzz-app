@@ -199,29 +199,33 @@ export class NotificationsService extends Service implements Notifications {
     });
     ctx.effect(() => {
       let stopBadge = () => {};
-      const sync = () => {
-        stopBadge();
-        stopBadge = () => {};
-        this.refreshDockBadge = () => this.indicator.setBadgeCount(undefined);
+      const selectBadge = () => {
         const badges = this.dockBadges.snapshot();
         const bundled = badges.filter(isBundledContribution);
         const candidates = bundled.length > 0 ? bundled : badges;
         const owners = new Set(candidates.map(({ pluginId }) => pluginId));
-        const badge = (
+        return (
           bundled.length > 0 || owners.size <= 1 ? [...candidates] : []
         ).sort(
           (a, b) =>
             (a.order ?? 0) - (b.order ?? 0) || a.key.localeCompare(b.key),
         )[0];
+      };
+      const sync = () => {
+        stopBadge();
+        stopBadge = () => {};
+        this.refreshDockBadge = () => this.indicator.setBadgeCount(undefined);
+        const badge = selectBadge();
         if (!badge) {
           this.indicator.setBadgeCount(undefined);
           return;
         }
         let active = true;
         const update = () => {
-          if (!active) return;
+          if (!active || selectBadge() !== badge) return;
           try {
             const count = badge.count((target) => this.gated(target));
+            if (!active || selectBadge() !== badge) return;
             this.indicator.setBadgeCount(
               Number.isSafeInteger(count) && count >= 0 ? count : undefined,
             );
@@ -235,6 +239,15 @@ export class NotificationsService extends Service implements Notifications {
         } catch {
           active = false;
           this.indicator.setBadgeCount(undefined);
+          return;
+        }
+        if (selectBadge() !== badge) {
+          active = false;
+          try {
+            stopContribution();
+          } catch {
+            // A retired callback cannot block the replacement projection.
+          }
           return;
         }
         const stopGates = this.subscribeGates(update);

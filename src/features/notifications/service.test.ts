@@ -923,6 +923,66 @@ it("chooses Dock badge ownership by order and falls back when the winner retires
   retirePreferred();
   expect(setBadgeCount).toHaveBeenLastCalledWith(9);
 });
+it("keeps the replacement when a Dock badge retires during subscription setup", async () => {
+  const t = setup();
+  const setBadgeCount = vi.spyOn(t.service.indicator, "setBadgeCount");
+  let addBadge: Notifications["dockBadge"] | undefined;
+  let retirePreferred = () => {};
+  let setups = 0;
+  t.install({
+    inject: ["notifications"],
+    apply(ctx) {
+      addBadge = (badge) => ctx.notifications.dockBadge(badge);
+      retirePreferred = ctx.notifications.dockBadge({
+        id: "preferred",
+        order: -1,
+        count: () => 7,
+        subscribe() {
+          setups++;
+          if (setups === 2) retirePreferred();
+          return () => {};
+        },
+      });
+    },
+  });
+  await vi.waitFor(() => expect(setBadgeCount).toHaveBeenLastCalledWith(7));
+  addBadge?.({
+    id: "fallback",
+    count: () => 2,
+    subscribe: () => () => {},
+  });
+  expect(setBadgeCount).toHaveBeenLastCalledWith(2);
+});
+it("keeps the replacement when a Dock badge retires while counting", async () => {
+  const t = setup();
+  const setBadgeCount = vi.spyOn(t.service.indicator, "setBadgeCount");
+  let addBadge: Notifications["dockBadge"] | undefined;
+  let retirePreferred = () => {};
+  let counts = 0;
+  t.install({
+    inject: ["notifications"],
+    apply(ctx) {
+      addBadge = (badge) => ctx.notifications.dockBadge(badge);
+      retirePreferred = ctx.notifications.dockBadge({
+        id: "preferred",
+        order: -1,
+        count() {
+          counts++;
+          if (counts === 2) retirePreferred();
+          return 7;
+        },
+        subscribe: () => () => {},
+      });
+    },
+  });
+  await vi.waitFor(() => expect(setBadgeCount).toHaveBeenLastCalledWith(7));
+  addBadge?.({
+    id: "fallback",
+    count: () => 2,
+    subscribe: () => () => {},
+  });
+  expect(setBadgeCount).toHaveBeenLastCalledWith(2);
+});
 it("keeps the host dot when external plugins compete for Dock ownership", async () => {
   const t = setup();
   const setBadgeCount = vi.spyOn(t.service.indicator, "setBadgeCount");
