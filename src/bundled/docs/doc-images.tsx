@@ -102,8 +102,8 @@ export function DocImageNotice({
   const allow = () => {
     if (imagePreference.snapshot().loadExternal) return;
     if (imagePreference.set(true)) {
-      notify("Docs will now show external images automatically.", "success", {
-        label: "Open Docs settings",
+      notify("Docs will now always show external images.", "success", {
+        label: "Open settings",
         onClick: openImageSettings,
         reachableOverModal: true,
       });

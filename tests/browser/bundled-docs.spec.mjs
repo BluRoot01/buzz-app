@@ -127,7 +127,7 @@ recordedTest(
       name: "Always show images",
     });
     const toast = page.getByRole("dialog", {
-      name: /Docs will now show external images/,
+      name: "Docs will now always show external images.",
     });
     await showRevisionImages.dblclick();
     await expect(revision.getByRole("img", { name: "Timeline" })).toBeVisible();
@@ -136,7 +136,7 @@ recordedTest(
     await allow.click();
     await expect(toast).toBeVisible();
     const openSettings = toast.getByRole("button", {
-      name: "Open Docs settings",
+      name: "Open settings",
     });
     await page.keyboard.press("F6");
     const tab =

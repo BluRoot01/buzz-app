@@ -394,7 +394,7 @@ unavailable”. Docs displays up to 50 previews per document.
 External images are hidden by default. Each placeholder shows the image's host.
 Choose **Show images** to load external images while viewing the doc or revision.
 Then choose **Always show images** to load them across Docs on this device.
-Choose **Open Docs settings** in the confirmation toast or go to **Settings →
+Choose **Open settings** in the confirmation toast or go to **Settings →
 Plugins → Docs** to switch off **Load external images automatically**. Buzz-hosted
 images load automatically.
 Use Markdown source to edit image URLs, alt text, and table cells.
