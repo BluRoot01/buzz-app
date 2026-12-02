@@ -873,6 +873,7 @@ test.describe("reply hold", () => {
     await expect(beta).toHaveJSProperty("value", "Moving words");
     await hold(page, false);
     await expect(beta).toHaveJSProperty("value", "Beta saved\n\nMoving words");
+    await expect(beta).toBeFocused();
     // The old target keeps only its own draft.
     await select(page, { channelId: "alpha" });
     await expect(alpha).toHaveJSProperty("value", "Alpha saved");
@@ -897,5 +898,104 @@ test.describe("reply hold", () => {
     await select(page, { channelId: "alpha" });
     await expect(alpha).toHaveJSProperty("value", "Unconfirmed");
     await expect(sendButton(page)).toBeDisabled();
+  });
+  test("held text reaches a moved thread whose composer mounts after the release", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app, { cold: true });
+    const from = app.histories
+      .get("primary/alpha")
+      .find((row) => row.content === "Thread root 0");
+    // Beta was never opened, so no cached history can mount B's composer early.
+    const to = app.histories.get("primary/beta")[0];
+    const reply = page.locator(
+      '[aria-label="Reply to thread"][role="textbox"]',
+    );
+    const views = () =>
+      page.evaluate(() =>
+        Object.fromEntries(
+          Object.keys(localStorage)
+            .filter((key) => key.startsWith("buzz-view.v1:"))
+            .map((key) => [JSON.parse(key.slice(13))[1], localStorage[key]]),
+        ),
+      );
+    // Thread B already has a saved draft with formatting.
+    await textbox(page, "Alpha").fill("Alpha saved");
+    await expect.poll(async () => (await views())["draft:alpha"]).toBeTruthy();
+    await page.evaluate((root) => {
+      const key = Object.keys(localStorage).find((key) =>
+        key.endsWith(',"draft:alpha"]'),
+      );
+      const [scope] = JSON.parse(key.slice(13));
+      localStorage.setItem(
+        `buzz-view.v1:${JSON.stringify([scope, `draft:beta:thread:${root}`])}`,
+        JSON.stringify({
+          text: "B saved",
+          recipients: [],
+          document: {
+            version: 1,
+            content: {
+              type: "doc",
+              content: [
+                {
+                  type: "paragraph",
+                  content: [
+                    { type: "text", text: "B", marks: [{ type: "bold" }] },
+                    { type: "text", text: " saved" },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      );
+    }, to.id);
+
+    await select(page, { channelId: "alpha", threadId: from.id, hold: true });
+    await reply.pressSequentially("Moving words");
+    await expect(sendButton(page)).toBeDisabled();
+    // Thread B's root read finishes only after the page confirms it.
+    let arrive;
+    const arrived = new Promise((resolve) => {
+      arrive = resolve;
+    });
+    let asked;
+    const asking = new Promise((resolve) => {
+      asked = resolve;
+    });
+    await page.route("**/api/relay/primary/query", async (route) => {
+      if (
+        route
+          .request()
+          .postDataJSON()
+          .some((filter) => filter.ids?.includes(to.id))
+      ) {
+        asked();
+        await arrived;
+      }
+      await route.continue().catch(() => {});
+    });
+    // One render moves the target and releases the hold.
+    await select(page, { channelId: "beta", threadId: to.id });
+    await asking;
+    await expect(reply).toHaveCount(0);
+    arrive();
+    await expect(reply).toHaveJSProperty("value", "B saved\n\nMoving words");
+    await expect(reply.locator("strong")).toHaveText("B");
+    await expect(reply).toBeFocused();
+    await expect(sendButton(page)).toBeEnabled();
+    const saved = await views();
+    expect(
+      Object.keys(saved).filter((key) => key.startsWith("reply-hold:")),
+    ).toEqual([]);
+    expect(saved["draft:alpha"]).not.toContain("Moving words");
+    expect(saved[`draft:alpha:thread:${from.id}`] ?? "").not.toContain(
+      "Moving words",
+    );
+    // Opening it again adds nothing twice.
+    await select(page, { channelId: "alpha" });
+    await select(page, { channelId: "beta", threadId: to.id });
+    await expect(reply).toHaveJSProperty("value", "B saved\n\nMoving words");
   });
 });

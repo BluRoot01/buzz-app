@@ -69,7 +69,11 @@ export function ConversationWorkspace(
   props: ConversationWorkspaceProps & HostProps,
 ) {
   return (
-    <ReplyHold id={props.id} held={!!props.replyHold}>
+    <ReplyHold
+      id={props.id}
+      held={!!props.replyHold}
+      target={JSON.stringify(props.target)}
+    >
       <PageTabs {...props} workspace={props}>
         {() => null}
       </PageTabs>

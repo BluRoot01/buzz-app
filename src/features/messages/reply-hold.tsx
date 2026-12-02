@@ -1,10 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useLayoutEffect,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { clearView, readView, writeView } from "../../shared/view-state";
 import {
   composerSchema,
@@ -20,51 +14,82 @@ import {
 type ReplyHold = {
   /** Nothing under the workspace sends while its page confirms the target. */
   held: boolean;
-  /** The page confirmed the target; held composers hand over their text. */
-  releasing?: boolean;
   /** Where the main composer keeps text typed while held. */
   draftKey?: string | undefined;
+  /** Counts releases. While set, the confirmed target's main composer takes
+   * the held text when it mounts, however late its conversation loads. */
+  release?: number | undefined;
 };
 
 const ReplyHoldContext = createContext<ReplyHold>({ held: false });
-const WorkspaceDraft = createContext<string | undefined>(undefined);
+const WorkspaceDraft = createContext<Omit<ReplyHold, "held">>({});
 
 export function useReplyHold() {
   return useContext(ReplyHoldContext);
 }
+
+type Visit = { held: boolean; release?: { visit: string; count: number } };
+// A page often renders the release with a new workspace tree, so the hold
+// and its release outlive the components that show them.
+const workspaces = new Map<string, Visit>();
 
 /** Holds a workspace's replies. Text typed while held belongs to this
  * workspace `id`, not to the target it shows, until a release confirms one. */
 export function ReplyHold({
   id,
   held,
+  target,
   children,
 }: {
   id: string;
   held: boolean;
+  /** Identifies the target shown; a release confirms only this one. */
+  target: string;
   children: ReactNode;
 }) {
-  // A release takes one more commit, in which held composers hand their text
-  // to the confirmed target before the released ones read it.
-  const [shown, setShown] = useState(held);
-  if (held && !shown) setShown(true);
-  const releasing = shown && !held;
-  useLayoutEffect(() => {
-    if (releasing) setShown(false);
-  }, [releasing]);
+  const visit = `${id}\n${target}`;
+  const last = workspaces.get(id);
+  let release = last?.release;
+  if (last && held !== last.held)
+    release = held ? undefined : { visit, count: (release?.count ?? 0) + 1 };
+  // A later move was never confirmed.
+  else if (release && release.visit !== visit) release = undefined;
+  if (!held && !release) workspaces.delete(id);
+  else if (held !== last?.held || release !== last?.release)
+    workspaces.set(id, { held, ...(release ? { release } : {}) });
   return (
-    <ReplyHoldContext value={{ held: shown, releasing }}>
-      <WorkspaceDraft value={`reply-hold:${id}`}>{children}</WorkspaceDraft>
+    <ReplyHoldContext value={{ held }}>
+      <WorkspaceDraft
+        value={{ draftKey: `reply-hold:${id}`, release: release?.count }}
+      >
+        {children}
+      </WorkspaceDraft>
+    </ReplyHoldContext>
+  );
+}
+
+/** Keeps a released composer held for the commit that moves its text. */
+export function StillHeld({
+  active,
+  children,
+}: {
+  active: boolean;
+  children: ReactNode;
+}) {
+  const hold = useReplyHold();
+  return (
+    <ReplyHoldContext value={active ? { ...hold, held: true } : hold}>
+      {children}
     </ReplyHoldContext>
   );
 }
 
 /** Marks the workspace's main composer, the one that keeps held text. */
 export function HeldReplies({ children }: { children: ReactNode }) {
-  const hold = useReplyHold();
-  const draftKey = useContext(WorkspaceDraft);
+  const { held } = useReplyHold();
+  const workspace = useContext(WorkspaceDraft);
   return (
-    <ReplyHoldContext value={{ ...hold, draftKey }}>
+    <ReplyHoldContext value={{ held, ...workspace }}>
       {children}
     </ReplyHoldContext>
   );
@@ -79,7 +104,8 @@ const untouched = (draft: MentionDraft) =>
 
 /** Moves held text into the confirmed target's draft. A saved draft keeps its
  * content and formatting, and the held text follows it after an empty line.
- * Once moved, the held text is gone, so a repeated call adds nothing. */
+ * The held text is removed only after the draft has it, so a repeated call
+ * adds nothing and a failed write loses nothing. */
 export function carryHeldDraft(scope: string, from: string, to: string) {
   const stored = readView<unknown>(scope, from, null);
   if (stored === null) return;

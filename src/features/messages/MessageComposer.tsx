@@ -217,7 +217,7 @@ import { followUpQueue } from "./follow-up-queue";
 import { followUpMessage } from "./follow-up-message";
 import { heldBySendGate } from "./outgoing-message";
 import { QueuedFollowUps } from "./QueuedFollowUps";
-import { carryHeldDraft, useReplyHold } from "./reply-hold";
+import { carryHeldDraft, StillHeld, useReplyHold } from "./reply-hold";
 
 const noChannels: ReturnType<ComposerSession["channels"]["list"]> = {
   status: "idle",
@@ -455,29 +455,77 @@ export type MessageComposerProps = {
 };
 
 /** Safe to retarget through ordinary props; callers do not own internal remount keys. */
-export function MessageComposer({
+export function MessageComposer(
+  props: MessageComposerProps & {
+    evidenceOwner?: typeof hostComposerProvenance;
+  },
+) {
+  return (
+    <TargetComposer
+      key={`${props.submission?.draftKey ?? ""}:${messageViewKey(
+        props.session,
+        props.scope,
+        props.channelId,
+        props.threadRootId,
+      )}`}
+      {...props}
+    />
+  );
+}
+
+function TargetComposer({
   evidenceOwner,
   ...props
 }: MessageComposerProps & { evidenceOwner?: typeof hostComposerProvenance }) {
   const ownerProvenance = evidenceOwner === hostComposerProvenance;
   const hold = useReplyHold();
+  // The confirmed target's composer takes the held text before it shows its
+  // draft. It can mount long after the release, once its thread loads.
+  const heldKey = props.submission ? undefined : hold.draftKey;
+  const release = !hold.held && heldKey ? hold.release : undefined;
+  const [carried, setCarried] = useState(() =>
+    heldKey && viewRevision(props.scope, heldKey) == null ? release : undefined,
+  );
+  const carrying = release !== undefined && carried !== release;
+  // A held composer stays, with its focus, until its text has moved.
+  const shownHeld = useRef(false);
+  const keepHeld = carrying && shownHeld.current;
   // Held text has its own draft; a release reopens the target's.
-  const key = `${props.submission?.draftKey ?? ""}:${messageViewKey(
-    props.session,
-    props.scope,
-    props.channelId,
-    props.threadRootId,
-  )}${hold.held && hold.draftKey ? `:${hold.draftKey}` : ""}`;
+  const key = (hold.held || keepHeld) && hold.draftKey ? hold.draftKey : "";
+  useLayoutEffect(() => {
+    shownHeld.current = hold.held;
+    if (!carrying || !heldKey) return;
+    if (flushPendingDraft(props.scope, heldKey))
+      carryHeldDraft(
+        props.scope,
+        heldKey,
+        props.threadRootId
+          ? threadDraftKey(
+              props.channelId,
+              props.threadRootId,
+              props.sourceRootId,
+            )
+          : `draft:${props.channelId}`,
+      );
+    setCarried(release);
+  });
+  if (carrying && !keepHeld) return null;
   return (
-    <TypingPresentation active key={key}>
-      <TargetOpenerProvider canOpen={props.canOpenLink} open={props.onOpenLink}>
-        {props.ownSoloConversation ? (
-          <PersonalComposer {...props} ownerProvenance={ownerProvenance} />
-        ) : (
-          <Composer {...props} ownerProvenance={ownerProvenance} />
-        )}
-      </TargetOpenerProvider>
-    </TypingPresentation>
+    // The same tree either way, so the held composer is not remounted.
+    <StillHeld active={keepHeld}>
+      <TypingPresentation active key={key}>
+        <TargetOpenerProvider
+          canOpen={props.canOpenLink}
+          open={props.onOpenLink}
+        >
+          {props.ownSoloConversation ? (
+            <PersonalComposer {...props} ownerProvenance={ownerProvenance} />
+          ) : (
+            <Composer {...props} ownerProvenance={ownerProvenance} />
+          )}
+        </TargetOpenerProvider>
+      </TypingPresentation>
+    </StillHeld>
   );
 }
 
@@ -665,9 +713,8 @@ function Composer({
   const threadKey = threadRootId
     ? threadDraftKey(channelId, threadRootId, sourceRootId)
     : undefined;
-  const targetDraftKey =
-    submission?.draftKey ?? threadKey ?? `draft:${channelId}`;
-  const draftKey = heldDraftKey ?? targetDraftKey;
+  const draftKey =
+    heldDraftKey ?? submission?.draftKey ?? threadKey ?? `draft:${channelId}`;
   // Held text can still wait in the composer that this one replaces.
   useState(() => heldDraftKey && flushPendingDraft(scope, heldDraftKey));
   const [admitting, setAdmitting] = useState(false);
@@ -1197,7 +1244,10 @@ function Composer({
     const key = !submission && hold.draftKey;
     if (!key) return;
     const editor = input.current;
-    if (typingThroughRelease.delete(key) && editor) {
+    // Focus that moved on while the target loaded stays where it went.
+    const resting =
+      !document.activeElement || document.activeElement === document.body;
+    if (typingThroughRelease.delete(key) && editor && resting) {
       editor.focus();
       editor.setSelectionRange(editor.value.length, editor.value.length);
     }
@@ -1350,18 +1400,6 @@ function Composer({
   useLayoutEffect(() => {
     if (!presented) flushDraft();
   }, [presented, flushDraft]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Only a release hands held text over.
-  useLayoutEffect(() => {
-    if (!heldDraftKey || !hold.releasing) return;
-    flushDraft();
-    // Handing the text over is this composer's own write, not a conflict.
-    writing.current = true;
-    try {
-      carryHeldDraft(scope, heldDraftKey, targetDraftKey);
-    } finally {
-      writing.current = false;
-    }
-  }, [hold.releasing]);
   useLayoutEffect(() => {
     const unregister = registerDraftSave(recoveryKey, flushDraft);
     const hide = () => {
