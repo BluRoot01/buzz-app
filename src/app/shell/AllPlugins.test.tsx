@@ -165,10 +165,12 @@ it("resolves drags between pinned and unpinned plugins", () => {
   );
 });
 
-it("spreads long lists into two, then three columns, but not while searching", () => {
+it("spreads long lists into up to four columns, but not while searching", () => {
   expect(pluginColumns(19, false)).toBe(1);
   expect(pluginColumns(20, false)).toBe(2);
-  expect(pluginColumns(39, false)).toBe(2);
-  expect(pluginColumns(40, false)).toBe(3);
+  expect(pluginColumns(30, false)).toBe(2);
+  expect(pluginColumns(31, false)).toBe(3);
+  expect(pluginColumns(46, false)).toBe(4);
+  expect(pluginColumns(200, false)).toBe(4);
   expect(pluginColumns(50, true)).toBe(1);
 });
