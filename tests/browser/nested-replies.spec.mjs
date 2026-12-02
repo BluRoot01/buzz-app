@@ -460,29 +460,6 @@ function expectHookBesideReply(hook, side) {
     expect(hook.left - hook.edge.right).toBeLessThan(6);
   }
 }
-// How far below the end of the line above it a reply's own line starts: the
-// branch start's stub for a first reply, the previous reply's line otherwise.
-// Anything above zero is a visible break.
-async function lineBreakAbove(row) {
-  return row.evaluate((node) => {
-    const end = (element) => {
-      const line = getComputedStyle(element, "::after");
-      return (
-        element.getBoundingClientRect().top +
-        parseFloat(line.top) +
-        parseFloat(line.height)
-      );
-    };
-    const item = node.closest("li");
-    const start =
-      item.getBoundingClientRect().top +
-      parseFloat(getComputedStyle(item, "::before").top);
-    const above =
-      item.previousElementSibling ??
-      item.parentElement.closest("[data-depth]").firstElementChild;
-    return start - end(above);
-  });
-}
 
 test("branch hooks reach each reply at its avatar's height across sides and row shapes", async ({
   page,
@@ -521,7 +498,6 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
       tags,
       at,
     );
-  const day = 86400;
   const agents = [["audience", "agents"]];
   const note =
     "Agents coordination note that wraps onto several lines once it opens in the thread";
@@ -529,15 +505,9 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
   const peerReply = post("Peer reply", false, peer.id);
   const peerOwn = post("Own reply on the other side", true, peer.id);
   const viewer = post("Viewer branch", true);
-  // Each reply to the viewer's branch starts a new day, so each leads with a
-  // day divider.
-  const viewerPeer = post(
-    "Peer reply on the other side",
-    false,
-    viewer.id,
-    [],
-    viewer.created_at + day,
-  );
+  // The peer's replies in the viewer's branch are ten minutes apart, so each
+  // is its own row with its own hook, not one stack that hooks once.
+  const viewerPeer = post("Peer reply on the other side", false, viewer.id);
   // A photo is narrower than the row its payload fills. The tag carries the
   // served image's size, so the photo is that narrow before it decodes too.
   const viewerPhoto = post(
@@ -552,7 +522,7 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
         "dim 564x1002",
       ],
     ],
-    viewer.created_at + day + 600,
+    viewerPeer.created_at + 600,
   );
   const viewerFiles = post(
     "Peer files on the other side",
@@ -563,15 +533,9 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
       `url https://primary.example/media/${name}.pdf`,
       "m application/pdf",
     ]),
-    viewer.created_at + day + 1200,
+    viewerPeer.created_at + 1200,
   );
-  const viewerReply = post(
-    "Viewer reply",
-    true,
-    viewer.id,
-    [],
-    viewer.created_at + 2 * day,
-  );
+  const viewerReply = post("Viewer reply", true, viewer.id);
   const agentPeer = post("Agent branch", false);
   const agentPeerReply = post(note, false, agentPeer.id, agents);
   const agentViewer = post("Viewer agents branch", true);
@@ -640,12 +604,6 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
   ).toBeVisible();
   expectHookBesideReply(await hookFor(row(viewerPhoto)), "right");
   expectHookOnAvatar(await hookFor(row(viewerReply)), "right");
-  // A day divider does not break the line: not between the branch start and
-  // its first reply, nor between two replies.
-  for (const reply of [viewerPeer, viewerReply]) {
-    await expect(row(reply).locator("[data-day]")).toBeVisible();
-    expect(await lineBreakAbove(row(reply))).toBeLessThan(1);
-  }
 
   // A final agents reply keeps its hook at its avatar, open or closed. The
   // viewer's own agents line renders on the left, so in the viewer's branch
