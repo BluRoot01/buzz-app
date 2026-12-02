@@ -94,9 +94,10 @@ export function Tour({
   };
   const tour = useRef<HTMLDivElement>(null);
   // Focus was in the tour when the page changed, so a control the new page
-  // removes (Next, replaced by the choice) hands it on instead of dropping it.
+  // removes (Next, replaced by the choice; Back, gone on the first page) hands
+  // it to the page's way forward instead of dropping it.
   const focused = useRef(false);
-  const accept = (button: HTMLButtonElement | null) => {
+  const forward = (button: HTMLButtonElement | null) => {
     if (!button || !focused.current) return;
     focused.current = false;
     const active = document.activeElement;
@@ -206,7 +207,7 @@ export function Tour({
                 {declineLabel}
               </Button>
               <Button
-                ref={accept}
+                ref={forward}
                 variant="prominent"
                 size="sm"
                 onClick={() => onDismiss("finished")}
@@ -237,6 +238,7 @@ export function Tour({
               )}
               {!choice && (
                 <Button
+                  ref={forward}
                   variant="prominent"
                   size="sm"
                   onClick={() => (last ? onDismiss("finished") : go(index + 1))}

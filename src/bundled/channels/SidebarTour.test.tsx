@@ -183,3 +183,14 @@ test("hands focus to the answer when Next gives way to the question", async () =
     await user.keyboard("{Enter}");
   expect(screen.getByRole("button", { name: "Tidy it up" })).toHaveFocus();
 });
+
+test("hands focus to Next when Back leaves the first page", async () => {
+  const user = userEvent.setup();
+  mount();
+  screen.getByRole("button", { name: "Next" }).focus();
+  await user.keyboard("{Enter}");
+  screen.getByRole("button", { name: "Back" }).focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByText(firstTitle)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Next" })).toHaveFocus();
+});

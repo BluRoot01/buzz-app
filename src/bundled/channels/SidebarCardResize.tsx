@@ -159,11 +159,13 @@ export function SidebarCardResize({
     [owner],
   );
   const [count, setCount] = useState(0);
+  // Rows the default would hide: none when they all fit, as icons can.
+  const [trims, setTrims] = useState(0);
   useEffect(() => {
     const rows = list.current;
-    if (!tidy || !rows || count <= DEFAULT_SIZE) return;
-    return tidyShow.register(tidy.key, rows, count - DEFAULT_SIZE, tidy.keep);
-  }, [tidy, count]);
+    if (!tidy || !rows || trims <= 0) return;
+    return tidyShow.register(tidy.key, rows, trims, tidy.keep);
+  }, [tidy, trims]);
   // Rows the card shows now, for assistive technology.
   const [shown, setShown] = useState(0);
   // The size the card last settled on or was stepped to, ahead of any glide:
@@ -194,6 +196,9 @@ export function SidebarCardResize({
   const apply = useCallback(
     (rows: HTMLElement, size: number | undefined, glide = false) => {
       const next = clip(rows, size, glide);
+      // What the default would hide, after tiles round up to fill a line.
+      const ends = stops(rows);
+      setTrims(ends.length - shownAt(ends, DEFAULT_SIZE));
       // Unclipped, as before the card is laid out, every row shows.
       committed.current = rows.style.maxHeight
         ? next
@@ -215,7 +220,7 @@ export function SidebarCardResize({
   // double-click or drag that changes nothing does not.
   const learned = () => seen?.mark(gripTipKey);
   const toggle = () => {
-    if (shown < count || (size === ALL && count > DEFAULT_SIZE)) learned();
+    if (shown < count || (size === ALL && trims > 0)) learned();
     onToggle();
   };
   // Apply the saved size before paint, and again whenever rows come, go,
@@ -563,6 +568,18 @@ export function SidebarCardResize({
  * round up to fill their last row. Rows past the clip are inert, so focus and
  * the keyboard skip what the card hides. Returns how many rows show.
  */
+/** How many rows show at `size`: tiles round up to fill their last line. */
+function shownAt(ends: readonly number[], size: number) {
+  const total = ends.length;
+  const wanted = Math.min(size, total);
+  // A hidden card has no layout, so every stop is zero: show the count as it
+  // is until the card is shown and can be measured.
+  const laidOut = (ends.at(-1) ?? 0) > 0;
+  return laidOut && wanted > 0
+    ? Math.min(through(ends, ends[wanted - 1] ?? 0), total)
+    : wanted;
+}
+
 function clip(
   list: HTMLElement,
   size: number | undefined,
@@ -571,14 +588,8 @@ function clip(
   unpin(list);
   const ends = stops(list);
   const total = ends.length;
-  const wanted = Math.min(size ?? DEFAULT_SIZE, total);
-  // A hidden card has no layout, so every stop is zero: show the count as it
-  // is until the card is shown and can be measured.
   const laidOut = (ends.at(-1) ?? 0) > 0;
-  const shown =
-    laidOut && wanted > 0
-      ? Math.min(through(ends, ends[wanted - 1] ?? 0), total)
-      : wanted;
+  const shown = shownAt(ends, size ?? DEFAULT_SIZE);
   const clipped = shown < total;
   const end = ends[shown - 1] ?? 0;
   const rows = [...list.querySelectorAll<HTMLElement>("[data-card-row]")];

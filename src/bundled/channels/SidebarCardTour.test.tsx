@@ -12,7 +12,7 @@ import type { SeenStore } from "../../shared/design-system/ui/EducationHint";
 import { readView, writeView } from "../../shared/view-state";
 import { SidebarCardResize, useSidebarCardSize } from "./SidebarCardResize";
 import { SeenContext, sidebarTourKey } from "./seen-context";
-import { keepMessy, runTidyShow } from "./tidy-show";
+import { keepMessy, runTidyShow, tidyShow } from "./tidy-show";
 
 /** How the sidebar's cards size around the tour: full until it's answered in
  * a community coming from the earlier sidebar, then what the answer saved. */
@@ -33,6 +33,8 @@ const seen: SeenStore = {
   },
 };
 const answer = () => act(() => seen.mark(sidebarTourKey));
+/** Reports from the cards' size observers, as a re-wrap would send. */
+let resized: () => void = () => {};
 
 beforeEach(() => {
   localStorage.clear();
@@ -44,6 +46,9 @@ beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
+      constructor(report: () => void) {
+        resized = report;
+      }
       observe() {}
       unobserve() {}
       disconnect() {}
@@ -94,18 +99,21 @@ const size = (card: string) => screen.getByTestId(card).dataset.size;
 const saved = () => readView<unknown>("scope", "sidebar:card-sizes", {});
 const ALL = String(Number.MAX_SAFE_INTEGER);
 
-/** jsdom has no layout: stack every list's rows at a fixed pitch. */
-function layOut() {
+/** jsdom has no layout: stack every list's rows at a fixed pitch, or wrap
+ * them as tiles, `perRow` to a line. */
+function layOut(perRow = 1) {
   for (const list of document.querySelectorAll<HTMLElement>(
     "[data-card-row]:first-child",
   )) {
     const parent = list.parentElement as HTMLElement;
     const rows = [...parent.querySelectorAll<HTMLElement>("[data-card-row]")];
-    for (const [index, row] of rows.entries())
+    for (const [index, row] of rows.entries()) {
+      const line = Math.floor(index / perRow);
       row.getBoundingClientRect = () =>
-        ({ top: index * ROW, bottom: (index + 1) * ROW }) as DOMRect;
+        ({ top: line * ROW, bottom: (line + 1) * ROW }) as DOMRect;
+    }
     parent.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
-    const full = rows.length * ROW;
+    const full = Math.ceil(rows.length / perRow) * ROW;
     Object.defineProperty(parent, "scrollHeight", {
       value: full,
       configurable: true,
@@ -184,4 +192,16 @@ it("keeps focus on the grip when a keyboard resize retires its tip", () => {
   expect(
     screen.getByRole("separator", { name: "Resize group:work" }),
   ).toHaveFocus();
+});
+
+it("doesn't count icons that all fit at the default as trimming", () => {
+  sidebar({ "group:work": 8 });
+  // Eight icons, four to a line: seven rounds up to all eight.
+  layOut(4);
+  act(() => resized());
+  expect(tidyShow.pending()).toBe(false);
+  fireEvent.doubleClick(
+    screen.getByRole("separator", { name: "Resize group:work" }),
+  );
+  expect(marks.has(gripTip)).toBe(false);
 });
