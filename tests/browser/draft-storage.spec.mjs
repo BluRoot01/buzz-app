@@ -90,6 +90,30 @@ test("a conversation draft survives an interrupted save after switching chats", 
   );
 });
 
+test("open windows receive draft updates without BroadcastChannel", async ({
+  page,
+  app,
+  context,
+}) => {
+  await context.addInitScript(() => {
+    Object.defineProperty(window, "BroadcastChannel", {
+      configurable: true,
+      value: undefined,
+    });
+  });
+  await open(page, app);
+  const peer = await context.newPage();
+  await open(peer, app);
+  await alphaComposer(page).fill("Synchronize this draft");
+  await expect(alphaComposer(peer)).toHaveJSProperty(
+    "value",
+    "Synchronize this draft",
+  );
+  await alphaComposer(page).fill("");
+  await expect(alphaComposer(peer)).toHaveJSProperty("value", "");
+  await peer.close();
+});
+
 test.describe("Conversation draft recovery", () => {
   test.use({ productionBroker: true });
   for (const peerEdit of [false, true])

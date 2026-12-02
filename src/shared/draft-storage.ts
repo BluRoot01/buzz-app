@@ -12,6 +12,7 @@ const purgePrefix = "buzz-view-purge.v1:";
 
 // The empty key holds the scope's purge token.
 const purgeKey = "";
+const draftChangeKey = "buzz-draft-change.v1";
 const newMessageDraftKey =
   /^direct-message:draft:([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,7})$/;
 
@@ -232,21 +233,49 @@ export function createDraftStorage(
     notify(scope, key);
   }
 
-  if (channel)
-    channel.onmessage = ({ data }) => {
-      if (
-        Array.isArray(data) &&
-        typeof data[0] === "string" &&
-        (data[1] === undefined || typeof data[1] === "string")
-      )
-        void refresh(data[0], data[1]).catch(() => {});
-    };
+  function observeChange(data: unknown) {
+    if (
+      Array.isArray(data) &&
+      typeof data[0] === "string" &&
+      (data[1] === undefined || data[1] === null || typeof data[1] === "string")
+    )
+      void refresh(data[0], data[1] ?? undefined).catch(() => {});
+  }
+
+  if (channel) channel.onmessage = ({ data }) => observeChange(data);
+  else
+    window.addEventListener("storage", (event) => {
+      if (event.key !== draftChangeKey || event.newValue === null) return;
+      try {
+        if (event.storageArea === localStorage)
+          observeChange(JSON.parse(event.newValue));
+      } catch {
+        // Storage can become unavailable while a window closes.
+      }
+    });
+
+  function signalChange(scope: string, key?: string) {
+    if (channel) {
+      channel.postMessage([scope, key]);
+      return;
+    }
+    try {
+      // Only the coordinate travels. Each receiver reads the committed IDB row.
+      localStorage.setItem(
+        draftChangeKey,
+        JSON.stringify([scope, key, Math.random()]),
+      );
+      localStorage.removeItem(draftChangeKey);
+    } catch {
+      // IndexedDB already committed even when this notification cannot fit.
+    }
+  }
 
   function publish(records: readonly DraftRecord[]) {
     for (const record of records) apply(record);
     for (const { scope, key } of records) {
       notify(scope, key);
-      channel?.postMessage([scope, key]);
+      signalChange(scope, key);
     }
   }
 
@@ -388,7 +417,7 @@ export function createDraftStorage(
       ) {
         notify(scope, key);
       }
-      if (next.written) channel?.postMessage([scope, key]);
+      if (next.written) signalChange(scope, key);
       return next.result;
     },
     async erase(
@@ -421,7 +450,7 @@ export function createDraftStorage(
       for (const record of erased) apply(record);
       for (const key of keys) {
         notify(scope, key);
-        channel?.postMessage([scope, key]);
+        signalChange(scope, key);
       }
     },
     async purge(scope: string, token: string) {
@@ -437,7 +466,7 @@ export function createDraftStorage(
       scopes.delete(scope);
       apply(marker);
       notify(scope);
-      channel?.postMessage([scope]);
+      signalChange(scope);
     },
   };
 }
