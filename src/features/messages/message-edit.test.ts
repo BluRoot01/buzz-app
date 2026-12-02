@@ -91,6 +91,19 @@ describe("message edit round trips", () => {
       `[^1]\n\n[^1]: ${"> ".repeat(96)}+ [x] hi\n\n[x]: u`,
       false,
     ],
+    // A literal autolink takes the emphasis opener: GFM stays within the
+    // limit, but GFM without literal autolinks goes past it.
+    [
+      "an autolink that keeps GFM within the limit",
+      `[^1]\n\n[^1]: ${"> ".repeat(96)}www.example.com/*a **b***`,
+      true,
+    ],
+    // Chat's parse has the same cost check.
+    [
+      "strikethrough too costly to parse",
+      `www.example.com ${"~a ".repeat(1000)}b${" a~".repeat(1000)}`,
+      false,
+    ],
   ])("links names only where chat shows chips: %s", (_, rest, links) => {
     const content = `Hello @Sam\n\n${rest}`;
     const tags = [

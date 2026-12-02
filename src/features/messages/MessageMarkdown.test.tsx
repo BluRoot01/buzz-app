@@ -417,6 +417,8 @@ second
       `[^1]\n\n[^1]: ${"> ".repeat(98)}x`,
       `[^1]\n\n[^1]: ${"> ".repeat(95)}+ [x] hi\n\n[x]: u`,
       `[^1]\n\n[^1]: ${"> ".repeat(96)}+ [x] hi\n\n[x]: u`,
+      `[^1]\n\n[^1]: ${"> ".repeat(96)}www.example.com/*a **b***`,
+      `www.example.com ${"~a ".repeat(1000)}b${" a~".repeat(1000)}`,
       `${"> ".repeat(101)}x`,
       "**bold** and ~~gone~~",
       "plain words",
@@ -427,6 +429,18 @@ second
         render(body).startsWith(fallback),
       );
     }
+  });
+
+  it("links names in Edit and Copy where a literal autolink hides the depth", () => {
+    // Chat shows this body as text. GFM without literal autolinks cannot tell
+    // it from a body where an autolink keeps GFM within the limit, so Edit
+    // and Copy link the names: a link keeps the mention when an edit is saved.
+    const body = `Hello @Mic\n\n[^1]\n\n[^1]: ${"> ".repeat(98)}www.example.com`;
+    const { row } = props(body);
+    expect(render(body)).toMatch(
+      new RegExp(`^<div class="${styles.plainText}">`),
+    );
+    expect(rendersAsText(row, profiles, [])).toBe(false);
   });
 
   it("holds a cached GFM parse to the table cell budget", () => {

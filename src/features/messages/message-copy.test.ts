@@ -42,6 +42,19 @@ it.each([
   // CommonMark reads the label as text, so only GFM nests the quotes.
   ["GFM nested too deep", `[^1]\n\n[^1]: ${"> ".repeat(98)}x`, false],
   ["GFM nested to the limit", `[^1]\n\n[^1]: ${"> ".repeat(97)}x`, true],
+  // A literal autolink takes the emphasis opener: GFM stays within the
+  // limit, but GFM without literal autolinks goes past it.
+  [
+    "an autolink that keeps GFM within the limit",
+    `[^1]\n\n[^1]: ${"> ".repeat(96)}www.example.com/*a **b***`,
+    true,
+  ],
+  // Chat's parse has the same cost check.
+  [
+    "strikethrough too costly to parse",
+    `www.example.com ${"~a ".repeat(1000)}b${" a~".repeat(1000)}`,
+    false,
+  ],
 ])(
   "copies names as links only where chat shows chips: %s",
   (_, rest, links) => {

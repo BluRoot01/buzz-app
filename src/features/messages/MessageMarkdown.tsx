@@ -41,6 +41,7 @@ import {
   isOverCellBudget,
   MAX_MARKDOWN_DEPTH,
   measureGfmWithoutAutolinks,
+  parseTooCostly,
   peekGfm,
   remarkCachedTree,
   remarkSingletonGfm,
@@ -1072,8 +1073,12 @@ export const fitsMessageBudget = (content: string) =>
  * cells. Edit and Copy read it, so that they turn names into profile links
  * only where the conversation shows chips. As for previews, GFM without
  * literal autolinks decides, so no autolink parse runs. Literal autolinks do
- * not change tables, but they can change the depth at the limit (see
- * `fitsMessageBudget`). */
+ * not change tables, but they can change the depth (see
+ * `fitsMessageBudget`). So past the depth limit, the answer is "text" only
+ * when the body cannot hold a literal autolink. A name that Edit keeps as
+ * text in a body that chat shows with chips loses its mention when the edit
+ * is saved. A name that Edit links in a body that chat shows as text keeps
+ * its mention, and chat shows the link syntax, as it does on main. */
 export function rendersAsText(
   row: Parameters<typeof protectInlineContent>[0],
   profiles: ReadonlyMap<string, Profile> | undefined,
@@ -1092,7 +1097,11 @@ export function rendersAsText(
   // scanned, with literal autolinks added.
   if (isPlainProse(content) || !mayNestOrTabulate(content)) return false;
   const measured = measureGfmWithoutAutolinks(content, MAX_MARKDOWN_DEPTH);
-  return measured === undefined || measured.tableCells > DOCUMENT_RENDER_CELLS;
+  if (measured) return measured.tableCells > DOCUMENT_RENDER_CELLS;
+  // Chat's parse has the same cost check. Past the depth limit, a literal
+  // autolink can take the characters that start deeper syntax, so GFM can
+  // nest less deeply and chat can show chips.
+  return parseTooCostly(content, true) || !mayHoldAutolink(content);
 }
 
 /** Single GFM depth boundary for message rendering: returns `null` when GFM
