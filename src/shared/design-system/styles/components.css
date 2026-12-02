@@ -884,6 +884,7 @@
     overflow-y: auto;
     gap: var(--space-1);
     @apply floating-surface;
+    box-shadow: var(--shadow-popover);
     padding: var(--space-4);
     pointer-events: none;
     transform-origin: var(--transform-origin);
@@ -2867,6 +2868,7 @@
     max-height: var(--available-height);
     overflow-y: auto;
     @apply floating-surface;
+    box-shadow: var(--shadow-popover);
     color: var(--text-standard);
   }
   .buzz-menu-popup[data-size="wide"] {
@@ -2969,6 +2971,7 @@
   }
   .buzz-popover-popup {
     @apply floating-surface;
+    box-shadow: var(--shadow-popover);
     --floating-inset: var(--space-3);
     width: 20rem;
     max-width: min(var(--available-width), calc(100vw - var(--space-4)));
@@ -3169,6 +3172,7 @@
     max-height: var(--available-height);
     overflow-y: auto;
     @apply floating-surface;
+    box-shadow: var(--shadow-popover);
     color: var(--text-standard);
     z-index: var(--layer-popover);
     opacity: 1;

@@ -2272,7 +2272,12 @@ export const ELEVATION = [
   {
     token: "shadow-panel",
     variable: "--shadow-panel",
-    use: "Workspace panels and floating surfaces: translucent contour and subtle lift; a quiet light rim in dark mode.",
+    use: "Workspace panels and in-layout floating surfaces: translucent contour and subtle lift; a quiet light rim in dark mode.",
+  },
+  {
+    token: "shadow-popover",
+    variable: "--shadow-popover",
+    use: "Popovers, menus, selects and preview cards: the panel contour plus a deeper drop, so they read as above the panels.",
   },
   {
     token: "shadow-xs",
