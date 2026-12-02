@@ -2839,13 +2839,13 @@ export function EditableInput({
                 return whole;
               };
               const edit = bare(url) ? editLink() : null;
+              let linked = false;
+              if (edit)
+                messageLinkParts(edit.text, undefined, () => (linked = true));
               // A whitespace-only label is not a link the timeline recognises,
-              // and pasting over a selected URL swaps it rather than labelling it.
-              if (
-                edit?.text.trim() &&
-                !bare(edit.text.trim()) &&
-                edit.save(edit.text, url)
-              )
+              // and a selection holding a URL is replaced, not labelled: the
+              // URL would otherwise become label text inside the new link.
+              if (edit?.text.trim() && !linked && edit.save(edit.text, url))
                 return true;
             }
             const pasteText = (

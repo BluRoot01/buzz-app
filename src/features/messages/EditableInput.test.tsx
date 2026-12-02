@@ -1246,6 +1246,12 @@ describe("pasting a bare URL over a selection", () => {
     act(() => labelled.input.setSelectionRange(6, 27));
     paste(labelled.input, url);
     expect(labelled.markdown()).toBe(`Check ${url} before Friday`);
+
+    // Select all and paste the same URL again: it replaces, never nests.
+    const repeat = mount(`See ${url} `);
+    act(() => repeat.input.setSelectionRange(0, repeat.input.value.length));
+    paste(repeat.input, url);
+    expect(repeat.markdown()).toBe(`${url} `);
   });
 
   it.each([
