@@ -954,12 +954,14 @@ describe("discovery", () => {
         joinRole: "member",
         members: [alice.pubkey, bob.pubkey].sort(),
         owners: [],
+        viewerMembership: { pubkey: alice.pubkey, joined: true },
       },
       {
         id: "zeta",
         name: "zeta".slice(0, 8),
         members: [alice.pubkey],
         owners: [],
+        viewerMembership: { pubkey: alice.pubkey, joined: true },
       },
     ]);
     expect(
@@ -1498,6 +1500,31 @@ it("honours a relayed-from claim only while the author owns the named agent", ()
     [["relayed-from", alice.pubkey]],
   ])
     expect(fold(relayed(tags), alice.pubkey)?.relayedFrom).toBeUndefined();
+});
+
+it("marks only a top-level message with one exact thread-title tag", () => {
+  const root = message(alice, channel, "Fix the login test", 10, [
+    ["thread-title", "1"],
+  ]);
+  const fold = (event: ReturnType<typeof message>) =>
+    foldMessages(channel, relay.pubkey, [event], { includeReplies: true })[0];
+  expect(fold(root)?.threadTitle).toBe(true);
+  for (const tags of [
+    [["thread-title", "0"]],
+    [["thread-title", "1", "extra"]],
+    [
+      ["thread-title", "1"],
+      ["thread-title", "1"],
+    ],
+    [
+      ["thread-title", "1"],
+      ["e", root.id, "", "reply"],
+    ],
+  ])
+    expect(
+      fold(message(alice, channel, "Fix the login test", 11, tags))
+        ?.threadTitle,
+    ).toBeUndefined();
 });
 
 it("replaces a shared row when only its relayed claim's verification changes", () => {

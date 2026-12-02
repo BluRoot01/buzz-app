@@ -6,6 +6,7 @@ import type { Attachment, ChannelMessage } from "../relay/contracts";
 import type { RelaySession } from "../relay/session";
 import type { ComposerSession } from "../messages/composer-session";
 import type { OutgoingMessage } from "../messages/outgoing-message";
+import type { Panels } from "../panels/service";
 
 /**
  * Opens a target, such as a plugin panel URL, where the conversation host
@@ -324,6 +325,7 @@ export type ConversationExtensions = Readonly<{
   inline: ContributionReader<InlineRenderer>;
   completions?: ContributionReader<ComposerCompletion>;
   links?: ContributionReader<LinkRenderer>;
+  linkPanels?: Pick<Panels, "resolve" | "subscribe"> | undefined;
   linkPreviews?: ContributionReader<LinkPreviewRenderer>;
   /** Plugin Settings cards by `plugin/card` key, for a link preview's setup card. */
   settings?: LinkPreviewSettings | undefined;
@@ -551,11 +553,13 @@ export type ConversationWorkspaceProps = {
   intro?: ReactNode;
   /** Controls in the main tab's toolbar, before the actions menu. */
   headerActions?: ReactNode;
-  /** A card over the bottom of the channel timeline; a thread ignores it.
-   * At rest its first `restHeight` pixels show below the latest message.
-   * Scrolling over the card grows it, then slides it up; `expanded` is true
-   * once it has grown. `toggle()` grows it to near the view's top, or back.
-   * Render the whole card at rest too: growing scrolls it into view. */
+  /** A card over the bottom of the main tab's history: the channel
+   * timeline, or the replies when `target` names a thread, so the page
+   * already knows which. At rest its first `restHeight` pixels show below
+   * the latest message. Scrolling over the card grows it, then slides it
+   * up; `expanded` is true once it has grown. `toggle()` grows it to near
+   * the view's top, or back. Render the whole card at rest too: growing
+   * scrolls it into view. */
   trailing?: {
     restHeight: number;
     content(state: { expanded: boolean; toggle(): void }): ReactNode;
@@ -564,9 +568,9 @@ export type ConversationWorkspaceProps = {
    * `asideWidth` over the history's end edge, beside its scrollbar, from the
    * history's top to the reader's bottom; the history and composer keep to
    * the width beside it. When the reader would get too narrow, the aside
-   * floats over the history instead, above the composer, shown only while
-   * open. The box draws nothing: the content draws
-   * its own card, sizes to it, and scrolls itself when taller than the box.
+   * floats over the history and the composer's end instead, shown only
+   * while open. The box draws nothing: the content draws its own card, sizes
+   * to it, and scrolls itself when taller than the box.
    * Only the content takes pointer input, so the wheel beside or below it
    * scrolls the history. */
   aside?: ReactNode;

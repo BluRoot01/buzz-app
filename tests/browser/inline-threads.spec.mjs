@@ -1,6 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 import { hoverMessage } from "./message-actions.mjs";
-import { clickRow, open, settle } from "./timeline.mjs";
+import { anchor, clickRow, expectAnchor, open, settle } from "./timeline.mjs";
 
 // Browser-only: the inline thread and details are dialogs on the conversation
 // visit. Only real history events, layout around a composer and the composer's
@@ -37,9 +37,11 @@ const threadTab = (page, root) =>
 const reply = (scope) =>
   scope.getByRole("textbox", { name: "Reply to thread", exact: true });
 const side = (page) => page.locator("[data-panel-workspace]");
+const history = (page) =>
+  page.getByRole("region", { name: "Channel message history" });
 const filler = "More of it follows here. ".repeat(30);
 /** A peer's details message: in `root`'s thread, or the channel's own. */
-const details = (app, text, root) =>
+const details = (app, text, root, attachments = []) =>
   app.append(
     "primary",
     "alpha",
@@ -48,7 +50,7 @@ const details = (app, text, root) =>
     false,
     root?.id,
     undefined,
-    [["audience", "details"]],
+    [["audience", "details"], ...attachments],
   );
 const showMore = (scope, text) =>
   scope
@@ -100,6 +102,35 @@ test.describe("Side panel", () => {
     details(app, "Tab findings", root);
     await expandsInPlace(page, side(page), "Tab findings");
     await expect(reply(side(page))).toBeVisible();
+    // Expanded, a wide table scrolls inside the bubble, not past its edge,
+    // even one that was hidden while collapsed.
+    const cell = "a long cell that will not wrap ".repeat(6);
+    details(
+      app,
+      `Wide findings\n\nHidden until expanded.\n\n| A | B |\n| - | - |\n| ${cell} | ${cell} |`,
+      root,
+    );
+    const wide = side(page)
+      .locator("[data-message-id]")
+      .filter({ hasText: "Wide findings" });
+    await wide.getByRole("button", { name: "Show more", exact: true }).click();
+    await expect(
+      wide.getByRole("button", { name: "Show less", exact: true }),
+    ).toBeVisible();
+    const right = (locator) =>
+      locator.evaluate((element) => element.getBoundingClientRect().right);
+    expect(await right(wide.getByRole("table"))).toBeLessThanOrEqual(
+      await right(wide.locator("[data-bubble]")),
+    );
+    // A wheel scrolls it; a clipped table with overflow hidden would not.
+    const table = wide.getByRole("table");
+    await table.hover();
+    await expect
+      .poll(async () => {
+        await page.mouse.wheel(200, 0);
+        return table.evaluate((element) => element.scrollLeft);
+      })
+      .toBeGreaterThan(0);
   });
 });
 
@@ -129,6 +160,17 @@ test.describe("Inline", () => {
     await expect(sheet(page).getByText("Unread reply 0")).toBeVisible();
     await expect(reply(sheet(page))).toBeFocused();
     await expect(threadTab(page, root)).toHaveCount(0);
+    await settle(page);
+    const before = await anchor(page);
+    const historyBox = await history(page).boundingBox();
+    const sheetBox = await sheet(page).boundingBox();
+    await page.mouse.move(
+      historyBox.x + historyBox.width / 2,
+      (historyBox.y + sheetBox.y) / 2,
+    );
+    await page.mouse.wheel(0, -160);
+    await settle(page);
+    await expectAnchor(page, before);
     // Back closes the dialog and stays in the channel; Forward reopens it.
     await page.goBack();
     await expect(sheet(page)).toHaveCount(0);
@@ -202,13 +244,111 @@ test.describe("Inline", () => {
       undefined,
       [["audience", "details"]],
     );
+    // The pointer still rests where the last Show more was. The new reply can
+    // land under it, and its hover actions then cover its own Show more.
+    await page.mouse.move(0, 0);
     await showMore(sheet(page), "Long findings").click();
     await expect(sheet(page).getByText("Long findings")).toBeInViewport();
     await page.goBack();
     await expect(sheet(page)).toHaveCount(0);
   });
 
-  test("a thread sheet fits its content, starts at its header's edge and fades into its own surface", async ({
+  test("a thread sheet keeps its composer fixed and accepts replies during the entrance", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const [, long] = roots(app);
+    for (let index = 0; index < 30; index++) app.reply(long.id, false, false);
+    const composer = page.locator("[data-message-composer]").first();
+    const before = await composer.boundingBox();
+    // Delay the read so the thread starts with no reply box.
+    await page.route("**/query", async (route) => {
+      const filters = route.request().postDataJSON();
+      if (filters.some((filter) => filter["#e"]?.includes(long.id)))
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      await route.continue();
+    });
+    // Every frame from the click on: whether the thread shows, and what of
+    // it is there to show.
+    await page.evaluate(() => {
+      // Hold the entrance at its first frame. A slow animation must never
+      // delay the reply box. Close must also be reachable from that frame.
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const animation = animate.apply(this, args);
+        if (this.matches("[data-details-sheet-surface]")) {
+          animation.pause();
+          animation.currentTime = 0;
+          Element.prototype.animate = animate;
+          window.__sheetEntrance = animation;
+        }
+        return animation;
+      };
+      const frames = [];
+      window.__sheetFrames = frames;
+      const sample = () => {
+        const surface = document.querySelector("[data-details-sheet-surface]");
+        const body = surface?.querySelector("[data-sheet-body]");
+        if (body)
+          frames.push({
+            shown: getComputedStyle(body).opacity === "1",
+            rows: body.querySelectorAll(
+              "[data-message-scroller] [data-message-id]",
+            ).length,
+            reply: !!surface.querySelector(
+              '[data-message-composer] [role="textbox"]',
+            ),
+            positioning: !!body.querySelector("[data-positioning]"),
+            composerTop: document
+              .querySelector("[data-composer-above], [data-composer-covered]")
+              ?.getBoundingClientRect().top,
+          });
+        // Until well after it shows: a loaded machine can take seconds to
+        // get there, so the frames are not capped by count.
+        const shown = frames.findIndex((frame) => frame.shown);
+        if (shown < 0 || frames.length - shown < 30)
+          requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+    await clickRow(page, viewThread(page, long));
+    const editor = reply(sheet(page));
+    await expect(editor).toBeFocused();
+    expect(await page.evaluate(() => window.__sheetEntrance?.playState)).toBe(
+      "paused",
+    );
+    await page.keyboard.type("Ready to reply");
+    await expect(editor).toHaveText("Ready to reply");
+    // Focus can land before the next frame is sampled: wait for the frames
+    // after the thread first shows.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const frames = window.__sheetFrames;
+          const shown = frames.findIndex((frame) => frame.shown);
+          return shown >= 0 && frames.length - shown >= 30;
+        }),
+      )
+      .toBe(true);
+    const frames = await page.evaluate(() => window.__sheetFrames);
+    const first = frames.findIndex((frame) => frame.shown);
+    expect(first).toBeGreaterThan(0);
+    // Hidden until it is ready, then drawn whole: rows, reply box and
+    // position all land in the frame it first shows.
+    expect(frames[first]).toMatchObject({ reply: true, positioning: false });
+    expect(frames[first].rows).toBeGreaterThan(10);
+    for (const frame of frames.slice(first))
+      expect(frame).toMatchObject({ shown: true, reply: true });
+    // The view's composer holds still while the sheet rises around it.
+    for (const frame of frames.slice(0, first))
+      if (frame.composerTop !== undefined)
+        expect(Math.abs(frame.composerTop - before.y)).toBeLessThan(1);
+    await close(sheet(page)).click();
+    await expect(sheet(page)).toHaveCount(0);
+  });
+
+  test("a thread sheet starts at its header's edge and fades into its own surface", async ({
     page,
     app,
   }) => {
@@ -228,17 +368,15 @@ test.describe("Inline", () => {
             .getBoundingClientRect().bottom,
       );
     await expect.poll(() => sheet(page).evaluate(lead)).toBeLessThan(4);
-    // A short thread hugs its rows instead of taking the full height.
     const room = (element) =>
       Number.parseFloat(getComputedStyle(element).maxHeight) -
       element.getBoundingClientRect().height;
-    await expect.poll(() => sheet(page).evaluate(room)).toBeGreaterThan(100);
     await page.keyboard.press("Escape");
     await expect(sheet(page)).toHaveCount(0);
     for (let index = 0; index < 30; index++) app.reply(long.id, false, false);
     await clickRow(page, viewThread(page, long));
     await expect(sheet(page).getByText("Unread reply 1")).toBeVisible();
-    // A long one grows to the maximum and reads up from its reply box.
+    // A long one takes the maximum and reads up from its reply box.
     await expect.poll(() => sheet(page).evaluate(room)).toBeLessThan(1);
     await sheet(page)
       .locator("[data-message-scroller]")
@@ -259,33 +397,31 @@ test.describe("Inline", () => {
     ).toBe("none");
   });
 
-  test("details in the conversation read over its composer", async ({
+  test("details in the channel expand in place under its composer", async ({
     page,
     app,
   }) => {
     await open(page, app);
-    details(app, "Channel findings");
+    details(app, "Channel findings", undefined, [
+      [
+        "imeta",
+        "url https://primary.example/media/report.pdf",
+        "m application/pdf",
+        "filename report.pdf",
+      ],
+    ]);
     const timeline = page.locator("[data-channel-timeline]");
-    await showMore(timeline, "Channel findings").click();
-    const reader = detailsSheet(page);
-    await expect(reader).toBeVisible();
-    await expect(reader).toBeFocused();
-    // The composer stays usable above the reader.
-    const composer = page.getByRole("textbox", { name: "Message #Alpha" });
-    await composer.click();
-    await composer.pressSequentially("Thanks");
-    await expect(reader).toBeVisible();
-    await page.goBack();
-    await expect(reader).toHaveCount(0);
-    await page.goForward();
-    await expect(detailsSheet(page)).toBeVisible();
-    await page.reload();
-    await expect(detailsSheet(page)).toBeVisible();
-    await detailsSheet(page).focus();
-    await page.keyboard.press("Escape");
-    await expect(detailsSheet(page)).toHaveCount(0);
-    await page.goForward();
-    await expect(detailsSheet(page)).toHaveCount(0);
+    await expandsInPlace(page, timeline, "Channel findings");
+    // Its attachments stay under it, in the row's own list.
+    await expect(
+      timeline
+        .locator("[data-message-id]")
+        .filter({ hasText: "Channel findings" })
+        .getByText("report.pdf"),
+    ).toHaveCount(1);
+    await expect(
+      page.getByRole("textbox", { name: "Message #Alpha" }),
+    ).toBeVisible();
   });
 
   test("Move to side panel hands the thread, its draft and the reply it answers to a tab", async ({
@@ -389,33 +525,5 @@ test.describe("Inline", () => {
     } finally {
       release();
     }
-  });
-});
-
-test.describe("Sending", () => {
-  test.use({ productionBroker: false, sendChannels: ["alpha"] });
-
-  test("a send from the composer closes the details read over it", async ({
-    page,
-    app,
-  }) => {
-    await open(page, app);
-    details(app, "Channel findings");
-    await showMore(
-      page.locator("[data-channel-timeline]"),
-      "Channel findings",
-    ).click();
-    await expect(detailsSheet(page)).toBeVisible();
-    const composer = page.getByRole("textbox", { name: "Message #Alpha" });
-    await composer.click();
-    await composer.pressSequentially("Thanks, merging");
-    await composer.press("Enter");
-    await expect(detailsSheet(page)).toHaveCount(0);
-    await expect(
-      page.locator("[data-channel-timeline]").getByText("Thanks, merging"),
-    ).toBeVisible();
-    // Like ✕, the send retired the visit: Forward does not reopen it.
-    await page.goForward();
-    await expect(detailsSheet(page)).toHaveCount(0);
   });
 });

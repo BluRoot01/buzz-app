@@ -1,5 +1,10 @@
 import { retryRead } from "./read-retry";
-import { channelRowKind, rowProfileIds, messagePreview } from "./membership";
+import {
+  channelRowKind,
+  rowProfileIds,
+  messagePreview,
+  viewerMember,
+} from "./membership";
 import type { Outbox } from "./outbox";
 import { MessageProjection } from "./message-projection";
 import { createRelayProfiler, type RelayProfiler } from "./profiling";
@@ -49,11 +54,7 @@ import {
   type WindowCursor,
 } from "./window";
 import { ByteLru, byteSize, listByteSize, PROFILE_CACHE_BASE } from "./budget";
-import {
-  MAX_BYTES as MIRROR_BYTES,
-  type HeadPersistence,
-  type SavedHead,
-} from "./persistence";
+import type { HeadPersistence, SavedHead } from "./persistence";
 import { createMediaPreparation, saveData } from "./media";
 import { relayDebug } from "./debug";
 import { clientMetrics } from "../developer/client-metrics";
@@ -63,6 +64,7 @@ import { locate, SEEK_PAGE, type SeekRead } from "./history-seek";
 import type { WindowPage } from "./window";
 import { MatchRank, matchRank } from "../search/match";
 import { RESUME_READ_AGE } from "./live";
+import { freezeArray, publishStable } from "../../shared/freeze-array.ts";
 
 type Listener = () => void;
 type WindowState = {
@@ -197,6 +199,9 @@ export type ChannelStoreOptions = {
   notifyListener?: (listener: () => void) => void;
 };
 const EMPTY_ROWS: readonly ChannelMessage[] = Object.freeze([]);
+const noOpenDirectory: ReturnType<
+  NonNullable<ChannelQueries["openDirectory"]>
+> = Object.freeze([]);
 
 const sameKeys = (a?: readonly string[], b?: readonly string[]) =>
   a === b ||
@@ -437,7 +442,7 @@ export function createChannelStore(
   }>;
   let rosterRefresh: RosterRefresh = Object.freeze({ state: "idle" });
   let list: ChannelList = transport
-    ? Object.freeze({ status: "idle", channels: Object.freeze([]) })
+    ? Object.freeze({ status: "idle", channels: freezeArray([]) })
     : unavailableReason
       ? Object.freeze({ ...UNAVAILABLE, error: unavailableReason })
       : UNAVAILABLE;
@@ -551,6 +556,8 @@ export function createChannelStore(
         old.metadataCached === metadataCached &&
         old.visibility === channel.visibility &&
         old.joinRole === channel.joinRole &&
+        old.viewerMembership?.pubkey === channel.viewerMembership?.pubkey &&
+        old.viewerMembership?.joined === channel.viewerMembership?.joined &&
         old.viewerRole === channel.viewerRole &&
         old.preview === preview &&
         old.hidden === channel.hidden &&
@@ -590,7 +597,7 @@ export function createChannelStore(
       return;
     list = Object.freeze({
       ...next,
-      channels: sameChannels ? list.channels : Object.freeze(channels),
+      channels: sameChannels ? list.channels : freezeArray(channels),
     });
     if (!sameChannels)
       directory.protect(
@@ -638,12 +645,13 @@ export function createChannelStore(
           (state.ceiling === undefined || event.created_at < state.ceiling));
       // Notices read beside a head wait for a page to land (see `adoptHead`).
       const notices = state.floor === undefined ? [] : state.notices.values();
-      const combined = new Map(
-        [...state.events, ...notices, ...state.traffic.values()]
-          .filter(shown)
-          .map((event) => [event.id, event as import("./events").EventData]),
-      );
-      const ids = new Set(combined.keys());
+      const combined = new Map<string, import("./events").EventData>();
+      for (const source of [state.events, notices, state.traffic.values()])
+        for (const event of source)
+          if (shown(event))
+            combined.set(event.id, event as import("./events").EventData);
+      const ownIds = new Set<string>();
+      const known = (id: string) => combined.has(id) || ownIds.has(id);
       const outbox = local?.snapshot() ?? [];
       // An unconfirmed send's row is the only place that offers Retry. Only
       // rows the outbox still holds need the exemption.
@@ -667,12 +675,12 @@ export function createChannelStore(
             (tag) => tag[0] === "h" && tag[1] === state.channelId,
           )
         )
-          ids.add(item.event.id);
+          ownIds.add(item.event.id);
       const operations = own.filter((item) =>
         item.event.tags.some(
           (tag) =>
             (tag[0] === "h" && tag[1] === state.channelId) ||
-            (tag[0] === "e" && ids.has(tag[1] ?? "")),
+            (tag[0] === "e" && known(tag[1] ?? "")),
         ),
       );
       for (const item of operations) {
@@ -834,11 +842,15 @@ export function createChannelStore(
   async function fetchProfiles(
     rows: readonly ChannelMessage[],
     warmChannelId?: string,
+    liveDelivered = false,
   ) {
     try {
       const ids = rows.flatMap(rowProfileIds);
       relayDebug("profiles warm", ids.length, "ids");
-      await directory.queries.ensure(ids, "background", { withStatuses: true });
+      await directory.queries.ensure(ids, "background", {
+        withStatuses: true,
+        live: liveDelivered,
+      });
       if (!disposed && intent) prepareMedia(intent);
       // Profiles are the prerequisite for resolving a channel's avatar URLs.
       if (!disposed && warmChannelId) prepareWarmMedia(warmChannelId);
@@ -1144,7 +1156,7 @@ export function createChannelStore(
         );
         if (!added.length) continue;
         const fold = (events: readonly RelayEvent[]) =>
-          Object.freeze(
+          freezeArray(
             foldChannelMessages(channelId, source.relayAuthor, events),
           );
         let merged: readonly RelayEvent[] = [...state.events, ...added];
@@ -1333,7 +1345,7 @@ export function createChannelStore(
       setList(
         {
           ...list,
-          channels: Object.freeze(
+          channels: freezeArray(
             list.channels.filter((channel) => channel.id !== channelId),
           ),
         },
@@ -1413,7 +1425,7 @@ export function createChannelStore(
       const retained = heads.peek(channelId);
       if (retained?.events === events) return retained;
       head = {
-        rows: Object.freeze(
+        rows: freezeArray(
           foldChannelMessages(channelId, transport.relayAuthor, page.events),
         ),
         cursor: page.cursor,
@@ -1551,7 +1563,7 @@ export function createChannelStore(
       for (const event of page.events) combined.set(event.id, event);
       let retained = [...combined.values()];
       const fold = (events: readonly RelayEvent[]) =>
-        Object.freeze(
+        freezeArray(
           foldChannelMessages(state.channelId, transport.relayAuthor, events),
         );
       const over = (events: readonly RelayEvent[], folded = fold(events)) =>
@@ -1792,14 +1804,14 @@ export function createChannelStore(
     events: readonly RelayEvent[],
     own: ReadonlySet<string> = new Set(),
   ) {
+    let counted = 0;
+    for (const event of events)
+      if (channelRowKind(event.kind) && !own.has(event.id)) counted++;
+    if (counted <= maxHistoryRows && listByteSize(events) <= maxHistoryBytes)
+      return events;
     const rows = events
       .filter((event) => channelRowKind(event.kind) && !own.has(event.id))
       .sort(newestFirst);
-    if (
-      rows.length <= maxHistoryRows &&
-      listByteSize(events) <= maxHistoryBytes
-    )
-      return events;
     const retain = (kept: readonly RelayEvent[]) =>
       retainAbout(events, new Set([...own, ...kept.map((event) => event.id)]));
     let kept = rows.slice(0, maxHistoryRows);
@@ -1920,7 +1932,7 @@ export function createChannelStore(
           transport.relayAuthor,
           accessibleEvents,
         );
-        const rows = Object.freeze(
+        const rows = freezeArray(
           foldChannelMessages(
             record.channelId,
             transport.relayAuthor,
@@ -2062,26 +2074,17 @@ export function createChannelStore(
       ].slice(-PROFILE_CACHE_BASE);
     }
     const events = [...directory.recent(PROFILE_CACHE_BASE), ...savedVerified];
-    // Statuses take only the room names leave, newest first and never cut,
-    // so large tags cannot push the mirror past what the host writes.
-    let room = MIRROR_BYTES - listByteSize(events);
-    const statuses = [...(transport?.statuses?.saved() ?? [])].reverse();
-    const kept = statuses.filter((event) => {
-      // Its bytes plus the comma before it.
-      const size = listByteSize([event]) - 1;
-      if (size > room) return false;
-      room -= size;
-      return true;
-    });
-    events.push(...kept.reverse());
+    // Statuses are optional: they take the room the store leaves, least
+    // recently changed giving way first.
+    const statuses = transport?.statuses?.saved() ?? [];
     // Sorted, so reads that only reorder the LRU never rewrite the mirror.
-    const signature = events
+    const signature = [...events, ...statuses]
       .map((event) => event.id)
       .sort()
       .join(":");
     if (signature === mirrored) return;
     mirrored = signature;
-    void persistence.writeProfiles(events).catch(() => {
+    void persistence.writeProfiles(events, statuses).catch(() => {
       mirrored = undefined;
     });
   }
@@ -2387,7 +2390,7 @@ export function createChannelStore(
         discovery.canAccess(channel.id),
     );
     const readable = discovery.readable();
-    const channels = Object.freeze(discovery.channels(readable));
+    const channels = freezeArray(discovery.channels(readable));
     // A system channel never lists but stays readable: its saved history is
     // kept and restored like any other channel's.
     const nextAllowed = new Set(readable.map((channel) => channel.id));
@@ -2875,7 +2878,7 @@ export function createChannelStore(
           void options.channelMedia?.retain([]).catch(() => {});
           setList({
             status: "error",
-            channels: Object.freeze([]),
+            channels: freezeArray([]),
             coverage: "partial",
             error: describe(error),
           });
@@ -3134,9 +3137,6 @@ export function createChannelStore(
         pages?: ReturnType<NonNullable<ChannelQueries["openDirectory"]>>;
       }
     | undefined;
-  const noOpenDirectory: ReturnType<
-    NonNullable<ChannelQueries["openDirectory"]>
-  > = Object.freeze([]);
   function latestPublicMetadata(
     events: readonly RelayEvent[],
     previous?: ReadonlyMap<string, RelayEvent>,
@@ -3167,7 +3167,7 @@ export function createChannelStore(
     });
   }
   function openDirectoryChannels(events: readonly RelayEvent[]) {
-    return Object.freeze(
+    return freezeArray(
       [...latestPublicMetadata(events).entries()].flatMap(([id, event]) => {
         const channel = directoryChannel(id, event);
         return channel ? [channel] : [];
@@ -3191,7 +3191,7 @@ export function createChannelStore(
         channels.set(id, directoryChannel(id, next));
       }
       folded = events.length;
-      return Object.freeze(
+      return freezeArray(
         [...channels.values()].filter(
           (channel): channel is DirectoryChannel => !!channel,
         ),
@@ -4064,7 +4064,7 @@ export function createChannelStore(
   function describeReference(id: string): ChannelReference {
     const channel = discovery?.get(id);
     if (channel) {
-      const joined = !!discovery && channel.members?.includes(discovery.viewer);
+      const joined = !!discovery && viewerMember(channel, discovery.viewer);
       return {
         state: "found",
         name: channel.name,
@@ -4243,7 +4243,7 @@ export function createChannelStore(
         id: channel.id,
         name: channel.name,
         channelType: "solo",
-        members: Object.freeze(
+        members: publishStable(
           [...new Set([transport.viewer, ...channel.members])].sort(),
         ),
         labels: channel.labels,
@@ -4623,7 +4623,7 @@ export function createChannelStore(
       if (ownersChanged(foldOwners.get(head.rows)))
         heads.replace(id, {
           ...head,
-          rows: Object.freeze(
+          rows: freezeArray(
             foldChannelMessages(id, transport.relayAuthor, head.events),
           ),
         });
@@ -4702,7 +4702,7 @@ export function createChannelStore(
     }
   });
   /** Verified traffic shares the same fold as reads and local intent. Window bounds remain read-owned. */
-  function accept(events: readonly RelayEvent[]) {
+  function accept(events: readonly RelayEvent[], liveDelivered = false) {
     if (disposed || !transport) return;
     const generation = epoch;
     const changedChannels = new Set(
@@ -4741,13 +4741,14 @@ export function createChannelStore(
       if (disposed || generation !== epoch) return;
       if (!authorized(state.channelId)) continue;
       const ids = new Set(state.events.map((event) => event.id));
-      const incomingIds = new Set(ids);
+      const incomingIds = new Set<string>();
       const incoming: RelayEvent[] = [];
       let changed = true;
-      while (changed && incomingIds.size < ids.size + events.length) {
+      while (changed && incomingIds.size < events.length) {
         changed = false;
         for (const event of events) {
           if (
+            ids.has(event.id) ||
             incomingIds.has(event.id) ||
             !(
               channelRowKind(event.kind) ||
@@ -4759,7 +4760,8 @@ export function createChannelStore(
             !event.tags.some(
               (tag) =>
                 (tag[0] === "h" && tag[1] === state.channelId) ||
-                (tag[0] === "e" && incomingIds.has(tag[1] ?? "")),
+                (tag[0] === "e" &&
+                  (ids.has(tag[1] ?? "") || incomingIds.has(tag[1] ?? ""))),
             )
           )
             continue;
@@ -4789,13 +4791,16 @@ export function createChannelStore(
         ? merged
         : trimOldest(state, merged, localIds);
       const trimmed = retained.length < merged.length;
-      const retainedIds = new Set(retained.map((event) => event.id));
-      if (trimmed) {
+      const retainedIds = trimmed
+        ? new Set(retained.map((event) => event.id))
+        : undefined;
+      if (retainedIds) {
         for (const id of state.traffic.keys())
           if (!retainedIds.has(id)) state.traffic.delete(id);
       }
       for (const event of incoming)
-        if (retainedIds.has(event.id)) state.traffic.set(event.id, event);
+        if (!retainedIds || retainedIds.has(event.id))
+          state.traffic.set(event.id, event);
       state.events = retained;
       setWindow(
         state,
@@ -4804,7 +4809,12 @@ export function createChannelStore(
           : {},
       );
       if (disposed || generation !== epoch) return;
-      void fetchProfiles(state.snapshot.rows.slice(-12));
+      // Live events reach everyone at once. Spread the resulting profile reads.
+      void fetchProfiles(
+        state.snapshot.rows.slice(-12),
+        undefined,
+        liveDelivered,
+      );
     }
     for (const channelId of changedChannels) {
       const tail = tails.peek(channelId);
@@ -4859,7 +4869,7 @@ export function createChannelStore(
         heads.set(id, {
           ...head,
           events,
-          rows: Object.freeze(
+          rows: freezeArray(
             foldChannelMessages(id, transport.relayAuthor, events),
           ),
         });

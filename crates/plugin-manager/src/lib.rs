@@ -1,5 +1,6 @@
 //! Installation and settings never execute plugin code. Both desktop and CLI use this crate.
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use cap_fs_ext::DirExt as _;
 use nostr::{
     event::{Event, EventBuilder, FinalizeEvent, Kind, Tag},
     key::{Keys, SecretKey},
@@ -446,7 +447,6 @@ const BUILDERLAB_FI_ROUTES: &[&str] = &[
     "v1/buzz/communities",
     "v1/buzz/communities/archive",
     "v1/buzz/communities/unarchive",
-    "v1/buzz/communities/delete",
     "v1/buzz/communities/transfer",
     "v1/buzz/known-communities/list",
     "v1/buzz/known-communities/add",
@@ -624,8 +624,6 @@ fn bundled_manifests_for(gateway: Option<&gateway::Native>) -> Vec<Manifest> {
         .expect("performance diagnostics manifest"),
         serde_json::from_str(include_str!("../../../src/bundled/focus/manifest.json"))
             .expect("focus manifest"),
-        serde_json::from_str(include_str!("../../../src/bundled/finder/manifest.json"))
-            .expect("finder manifest"),
         serde_json::from_str(include_str!(
             "../../../src/bundled/changesets/manifest.json"
         ))
@@ -719,6 +717,15 @@ impl ReloadSource {
         }
         validate_candidate_path(&path)?;
         Ok(Self { root, path })
+    }
+
+    fn read_error(&self, reason: String) -> String {
+        let label = if self.path == "." {
+            "Selected folder"
+        } else {
+            &self.path
+        };
+        format!("{label}: {reason}")
     }
 }
 // Untagged keeps existing {root, path} folder metadata readable without migration.
@@ -1243,10 +1250,17 @@ impl Manager {
             }
         }
         let renamed = migrate_agent_flag::migrate(&mut r);
+        // Only bundled settings move. An external install keeps its artifact and ID.
+        let docs_enabled = r.bundled_overrides.remove("com.squareup.docs");
+        if let Some(enabled) = docs_enabled {
+            r.bundled_overrides
+                .entry("buzz.docs".into())
+                .or_insert(enabled);
+        }
         let pinned = pin_bundled_defaults(&mut r, self.existing_profile);
         if renamed {
             self.save(&r)?;
-        } else if pinned {
+        } else if pinned || docs_enabled.is_some() {
             // Readable settings must remain usable when the default snapshot
             // cannot be written. Later reads retry; explicit edits still fail.
             let _ = self.save(&r);
@@ -1775,17 +1789,24 @@ fn prepare_reload_artifact(source: &InstallSource) -> Result<Release> {
     let InstallSource::Folder(source) = source else {
         return Err("Plugin was not installed from a reloadable folder".into());
     };
-    let relative = validate_candidate_path(&source.path)?;
-    if !fs::symlink_metadata(&source.root)
-        .map_err(err)?
-        .file_type()
-        .is_dir()
-    {
-        return Err("Reload source root must be a regular folder".into());
-    }
-    let directory = cap_std::fs::Dir::open_ambient_dir(&source.root, cap_std::ambient_authority())
-        .map_err(err)?;
-    imports::read_package(&directory, &relative)
+    let read = || {
+        let relative = validate_candidate_path(&source.path)?;
+        if !fs::symlink_metadata(&source.root)
+            .map_err(err)?
+            .file_type()
+            .is_dir()
+        {
+            return Err("Reload source root must be a regular folder".into());
+        }
+        let mut directory =
+            cap_std::fs::Dir::open_ambient_dir(&source.root, cap_std::ambient_authority())
+                .map_err(err)?;
+        for part in relative.iter() {
+            directory = directory.open_dir_nofollow(part).map_err(err)?;
+        }
+        imports::read_package(&directory, Path::new("."))
+    };
+    read().map_err(|reason| source.read_error(reason))
 }
 fn validate_candidate_path(path: &str) -> Result<PathBuf> {
     // Recorded paths are lossless folder identities; spaces are part of valid names.
@@ -3191,6 +3212,8 @@ mod tests {
                 "POST {base}v3/beekeeper/get-agent-session-messages"
             )));
             assert!(operations.contains(&format!("POST {base}v1/buzz/nsec-backups/status")));
+            // Plugins act with the native session, so community deletion stays on the web.
+            assert!(!operations.contains(&format!("POST {base}v1/buzz/communities/delete")));
             assert_eq!(operations.len(), super::BUILDERLAB_FI_ROUTES.len());
         }
         assert!(grants.commands.is_empty());

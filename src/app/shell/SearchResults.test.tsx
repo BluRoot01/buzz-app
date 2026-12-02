@@ -523,7 +523,7 @@ it("previews the newest unread reply of a channel unread only through threads an
   const rowsOf = (group: string) =>
     within(screen.getByRole("group", { name: group })).getAllByRole("option");
   const row = (name: string) =>
-    rowsOf("Unread").find((option) => option.textContent?.startsWith(name));
+    rowsOf("Unread").find((option) => within(option).queryByText(name));
   try {
     render(
       <SearchResults
@@ -576,7 +576,7 @@ it("previews the newest unread reply of a channel unread only through threads an
     expect(
       rowsOf("Unread")
         .slice(0, 2)
-        .map((option) => option.textContent?.match(/^(Larry|Moe)/)?.[0])
+        .map((option) => option.textContent?.match(/(Larry|Moe)/)?.[0])
         .sort(),
     ).toEqual(["Larry", "Moe"]);
     // The newest unread reply of the newest thread, by its author, not a root.
@@ -633,7 +633,7 @@ it("previews the newest unread reply of a channel unread only through threads an
   }
 });
 
-it("leads with DMs, then mentions of you, then threads, then the rest, showing a muted channel only for a mention", async () => {
+it("leads with DMs, then mentions of you, then threads, then the rest, showing a muted channel only for a mention or a marked message", async () => {
   const relay = keypair(),
     viewer = keypair(),
     larry = keypair();
@@ -688,11 +688,12 @@ it("leads with DMs, then mentions of you, then threads, then the rest, showing a
   );
   const mention = [["p", viewer.pubkey]];
   const threadRoot = message(viewer, "thread", "thread root", 10);
+  const quiet = message(larry, "quiet", "muted chatter", 15);
   const rowsOf = (group: string) =>
     within(screen.getByRole("group", { name: group })).getAllByRole("option");
   try {
     await owner.session.sidebarPreferences.refresh();
-    render(
+    const mounted = render(
       <SearchResults
         session={owner.session}
         query=""
@@ -715,13 +716,13 @@ it("leads with DMs, then mentions of you, then threads, then the rest, showing a
         ]),
         message(larry, "ping", "can you look at this", 13, mention),
         message(larry, "quiet-ping", "you too", 14, mention),
-        message(larry, "quiet", "muted chatter", 15),
+        quiet,
         message(larry, "solo", "hey there", 16),
       ]),
     );
     await waitFor(() => expect(rowsOf("Unread")).toHaveLength(5));
     const rows = rowsOf("Unread").map((row) => row.textContent ?? "");
-    expect(rows[0]).toMatch(/^Larry.*DM$/);
+    expect(rows[0]).toMatch(/Larry.*DM$/);
     expect(rows.slice(1, 3).sort()).toEqual([
       expect.stringMatching(
         /^ping.*Mention, Larry: can you look at this.*Mentioned$/,
@@ -733,12 +734,48 @@ it("leads with DMs, then mentions of you, then threads, then the rest, showing a
     expect(rows[4]).not.toMatch(/(DM|Mentioned|Thread)$/);
     // A DM shows its newest unread message; a channel with only its own
     // messages unread keeps naming what it is.
-    expect(rows[0]).toMatch(/^Larry.*hey there.*DM$/);
+    expect(rows[0]).toMatch(/Larry.*hey there.*DM$/);
     expect(rows[0]).not.toMatch(/Direct message/);
     expect(rows[4]).toMatch(/Conversation/);
     // Muted without a mention stays quiet.
     expect(rows.some((row) => row.startsWith("quiet "))).toBe(false);
     expect(rows.filter((row) => row.startsWith("quiet"))).toHaveLength(1);
+    // A message marked unread lets a muted channel in, in the last tier.
+    await act(() => owner.session.unread.markMessageRead("quiet", quiet.id));
+    await act(() =>
+      owner.session.unread.markUnreadLocal({
+        kind: "message",
+        channelId: "quiet",
+        messageId: quiet.id,
+      }),
+    );
+    await waitFor(() => expect(rowsOf("Unread")).toHaveLength(6));
+    const marked = rowsOf("Unread").map((row) => row.textContent ?? "");
+    expect(marked.slice(0, 4)).toEqual(rows.slice(0, 4));
+    expect(marked.slice(4).sort()).toEqual([
+      expect.stringMatching(/^chatter/),
+      expect.stringMatching(/^quietConversation/),
+    ]);
+    expect(marked.find((row) => row.startsWith("quietC"))).not.toMatch(
+      /(DM|Mentioned|Thread)$/,
+    );
+    // Searched for, the person's row shows the same unread message.
+    mounted.rerender(
+      <SearchResults
+        session={owner.session}
+        query="larry"
+        onQueryChange={() => {}}
+        input={createRef()}
+        pages={[]}
+        openNewMessage={() => {}}
+        openConversation={() => {}}
+      />,
+    );
+    await waitFor(() =>
+      expect(rowsOf("People").map((row) => row.textContent)).toEqual([
+        expect.stringMatching(/Larry.*hey there.*Unread$/),
+      ]),
+    );
   } finally {
     cleanup();
     owner.dispose();
@@ -8804,6 +8841,173 @@ it("opens an existing DM from a person row, and a draft to someone without one",
   }
 });
 
+it("lists people and your DMs with them as one People list, closest and most recent first", async () => {
+  const relay = keypair(),
+    viewer = keypair(),
+    older = keypair(),
+    newer = keypair(),
+    other = keypair(),
+    robin = keypair(),
+    jordan = keypair(),
+    busam = keypair(),
+    ann = keypair(),
+    quinn = keypair(),
+    zed = keypair();
+  // A DM is named after its members' profiles.
+  const profiles = [
+    profile(busam, { name: "Busam Kay" }),
+    profile(quinn, { name: "Quinn Lake", is_agent: true }),
+    profile(zed, { name: "Zed Moss", is_agent: true }),
+    profile(robin, { name: "Robin Jordan" }),
+    profile(older, { name: "Sam Older" }),
+  ];
+  const owner = createRelaySession({
+    ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
+    async query(filters) {
+      return profiles.filter((event) =>
+        filters.some((filter) => matchFilter(filter as Filter, event)),
+      );
+    },
+  });
+  const t = peopleSession(owner.session, [
+    { pubkey: other.pubkey, name: "Sam Other" },
+    { pubkey: older.pubkey, name: "Sam Older", username: "samo" },
+    { pubkey: newer.pubkey, name: "Sam Newer" },
+    { pubkey: jordan.pubkey, name: "Jordan Other" },
+    { pubkey: robin.pubkey, name: "Robin Jordan" },
+    { pubkey: busam.pubkey, name: "Busam Kay" },
+    { pubkey: ann.pubkey, name: "Ann Quinn" },
+  ]);
+  const now = Math.floor(Date.now() / 1000);
+  const dm = (pubkey: string, lastActivityAt: number) => ({
+    id: `dm-${pubkey.slice(0, 8)}`,
+    name: "",
+    channelType: "dm" as const,
+    participants: [pubkey],
+    lastActivityAt,
+  });
+  const base = t.session.channels.list();
+  const list = {
+    ...base,
+    channels: [
+      ...base.channels,
+      dm(older.pubkey, now - 3 * 86400),
+      dm(newer.pubkey, now - 2 * 3600),
+      dm(robin.pubkey, now - 600),
+      {
+        ...dm(busam.pubkey, now),
+        id: "group",
+        participants: [busam.pubkey, robin.pubkey],
+      },
+      dm(ann.pubkey, now - 60),
+      // A group DM with two agents, who are listed under Agents, not People.
+      {
+        ...dm(quinn.pubkey, now - 120),
+        id: "group-quinn",
+        participants: [quinn.pubkey, zed.pubkey],
+      },
+    ],
+  };
+  const session = {
+    ...t.session,
+    channels: { ...t.session.channels, list: () => list },
+  } as typeof t.session;
+  const props = {
+    session,
+    onQueryChange: () => {},
+    input: createRef<HTMLInputElement>(),
+    pages: [],
+    openNewMessage: () => {},
+    openConversation: () => {},
+  };
+  const rows = () =>
+    within(screen.getByRole("group", { name: "People" }))
+      .getAllByRole("option")
+      .map((row) => row.textContent);
+  try {
+    await owner.session.profiles.ensure([
+      busam.pubkey,
+      robin.pubkey,
+      older.pubkey,
+      quinn.pubkey,
+      zed.pubkey,
+    ]);
+    const mounted = render(<SearchResults {...props} query="sam" />);
+    // People you DM come first; equal matches put the newer conversation
+    // first, whatever the directory's order. A DM found only inside a word
+    // follows every person, however recent.
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        expect.stringMatching(/Sam Newer.*Last message 2 hours ago$/),
+        expect.stringMatching(/Sam Older.*Last message 3 days ago$/),
+        expect.stringMatching(/Sam Other.*Start a direct message$/),
+        expect.stringMatching(/Busam Kay, Robin Jordan/),
+      ]),
+    );
+    expect(screen.queryByRole("group", { name: "Direct messages" })).toBeNull();
+    // Someone you DM, found by a later word, goes before a person whose name
+    // starts with the text, and a group DM with them goes between; the
+    // heading names the best match.
+    mounted.rerender(<SearchResults {...props} query="jordan" />);
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        expect.stringMatching(/Robin Jordan.*Last message 10 minutes ago$/),
+        expect.stringMatching(/Busam Kay, Robin Jordan/),
+        expect.stringMatching(/Jordan Other.*Start a direct message$/),
+      ]),
+    );
+    expect(
+      within(screen.getByRole("group", { name: "People" })).getByText(
+        /Name starts with it/,
+      ),
+    ).toBeInTheDocument();
+    // The grade comes from the best row, not the first: a person you DM,
+    // found by a later word, leads, and a group DM whose name starts with the
+    // text follows.
+    mounted.rerender(<SearchResults {...props} query="quinn" />);
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        expect.stringMatching(/Ann Quinn.*Last message 1 minute ago$/),
+        expect.stringMatching(/Quinn Lake, Zed Moss/),
+      ]),
+    );
+    expect(
+      within(screen.getByRole("group", { name: "People" })).getByText(
+        /Name starts with it/,
+      ),
+    ).toBeInTheDocument();
+    // The words of a shown name in any order grade as words in the name.
+    mounted.rerender(<SearchResults {...props} query="jordan robin" />);
+    await waitFor(() =>
+      expect(rows()[0]).toMatch(/Robin Jordan.*Last message 10 minutes ago$/),
+    );
+    expect(
+      within(screen.getByRole("group", { name: "People" })).getByText(
+        /Words in the name/,
+      ),
+    ).toBeInTheDocument();
+    // A DM chosen before for the text still leads, through its person's row.
+    mounted.unmount();
+    localStorage.clear();
+    recordChoice(
+      "people-picks",
+      "sam",
+      `channel:dm-${older.pubkey.slice(0, 8)}`,
+    );
+    render(<SearchResults {...props} usageScope="people-picks" query="sam" />);
+    await waitFor(() => expect(rows()[0]).toMatch(/Sam Older/));
+    expect(
+      within(screen.getByRole("group", { name: "People" })).getByText(
+        /You picked this before/,
+      ),
+    ).toBeInTheDocument();
+  } finally {
+    localStorage.clear();
+    cleanup();
+    owner.dispose();
+  }
+});
+
 it("opens a DM from a person row through the confirmed open until the relay's hidden DMs load", async () => {
   // Before the first visibility snapshot, a DM the relay hides looks
   // visible. The confirmed open asks the relay to unhide it, so the sidebar
@@ -9305,23 +9509,25 @@ it.each([true, false])(
         />,
       );
       const direct = within(
-        await screen.findByRole("group", { name: "Direct messages" }),
+        await screen.findByRole("group", { name: "People" }),
       );
       expect(
         await direct.findByRole("option", { name: /Scooter/ }),
       ).toBeVisible();
       if (!solo) {
-        expect(
-          await direct.findByRole("option", { name: /Scout/ }),
-        ).toBeVisible();
-        // An agent without a DM still offers one, as before.
+        // Without Solo, Scout's own row opens its DM, as a person's does, so
+        // the DM has no second row.
         const agents = within(
           await screen.findByRole("group", { name: "Agents" }),
         );
         expect(
+          await agents.findByRole("option", { name: /Scout/ }),
+        ).toHaveTextContent("Direct message");
+        expect(direct.queryByRole("option", { name: /Scout/ })).toBeNull();
+        // An agent without a DM still offers one, as before.
+        expect(
           agents.getByRole("option", { name: /Scotia/ }),
         ).toHaveTextContent("Start a direct message");
-        expect(agents.queryByRole("option", { name: /Scout/ })).toBeNull();
         return;
       }
       const agents = within(
@@ -9378,7 +9584,7 @@ it.each([true, false])(
       );
       expect(
         await within(
-          await screen.findByRole("group", { name: "Direct messages" }),
+          await screen.findByRole("group", { name: "People" }),
         ).findByRole("option", { name: /Scout/ }),
       ).toBeVisible();
       expect(screen.queryByRole("group", { name: "Agents" })).toBeNull();
@@ -9613,9 +9819,7 @@ it("puts the viewer's Bestie DM right under its new chat, ahead of its chats", a
     // The DM follows its new chat at once, before any chat.
     expect(options.indexOf(bestieDm)).toBe(1);
     // Other agents keep their chats-then-DM order, and the Bestie DM shows once.
-    const direct = within(
-      await screen.findByRole("group", { name: "Direct messages" }),
-    );
+    const direct = within(await screen.findByRole("group", { name: "People" }));
     expect(direct.getByRole("option", { name: /Scotia/ })).toBeVisible();
     expect(direct.queryByRole("option", { name: /Scout/ })).toBeNull();
     fireEvent.click(bestieDm);
@@ -9710,9 +9914,7 @@ it("promotes no Bestie DM that the sidebar hides", async () => {
   const { dispose } = renderBestieSearch({ query: "sco", hideBestieDm: true });
   try {
     const agents = within(await screen.findByRole("group", { name: "Agents" }));
-    const direct = within(
-      await screen.findByRole("group", { name: "Direct messages" }),
-    );
+    const direct = within(await screen.findByRole("group", { name: "People" }));
     await waitFor(() =>
       expect(direct.getByRole("option", { name: /Scotia/ })).toBeVisible(),
     );
@@ -9748,9 +9950,9 @@ it.each([
     name: "puts exact names ahead of an agent's new chat",
     picked: undefined,
     exactName: "Sco",
-    // Chats leads with its exact name; Channels and Direct messages have
-    // exact names too, so they come before the partly matching agent.
-    groups: ["Chats", "Channels", "Direct messages", "Agents"],
+    // Chats leads with its exact name; Channels and People have exact names
+    // too, so they come before the partly matching agent.
+    groups: ["Chats", "Channels", "People", "Agents"],
     chats: ["sco", "Plan the week"],
     first: /^sco/,
   },
@@ -9831,9 +10033,7 @@ it.each([
         openAgentSession={vi.fn()}
       />,
     );
-    const direct = within(
-      await screen.findByRole("group", { name: "Direct messages" }),
-    );
+    const direct = within(await screen.findByRole("group", { name: "People" }));
     await direct.findByRole("option", {
       name: new RegExp(`^${exactName}(?!ut)`),
     });
@@ -10462,14 +10662,21 @@ it("leaves sidebar-hidden DMs out of the rows but keeps their message hits", asy
         sidebarScope={scope}
       />,
     );
-    const direct = within(
-      await screen.findByRole("group", { name: "Direct messages" }),
+    const direct = within(await screen.findByRole("group", { name: "People" }));
+    // Each person shows once, hidden DM or not; a hidden DM has no row of its
+    // own.
+    await waitFor(() =>
+      expect(
+        direct.getAllByRole("option").map((row) => row.textContent),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/Scott(?!y)/),
+          expect.stringMatching(/Scotty/),
+          expect.stringMatching(/Scooby/),
+        ]),
+      ),
     );
-    expect(
-      await direct.findByRole("option", { name: /^Scott(?!y)/ }),
-    ).toBeVisible();
-    expect(direct.queryByRole("option", { name: /Scotty/ })).toBeNull();
-    expect(direct.queryByRole("option", { name: /Scooby/ })).toBeNull();
+    expect(direct.getAllByRole("option")).toHaveLength(3);
     expect(
       await screen.findByRole("option", { name: /sco from local/ }),
     ).toBeVisible();
@@ -10520,11 +10727,28 @@ it("loads verified names for a settled search page in the background and shows t
     signal: AbortSignal | undefined;
     release: () => void;
   }[] = [];
+  const discovery = [
+    metadata(relay, "notes", "notes"),
+    roster(relay, "notes", [viewer.pubkey]),
+  ];
+  // A full first page of hits, so Messages answer the text strongly.
+  const hits = Array.from({ length: 20 }, (_, i) =>
+    message(viewer, "notes", `fake note ${i}`, 1700000100 - i),
+  );
   const owner = createRelaySession({
     ...scriptedTransport(viewer.pubkey, relay.pubkey).transport,
     verifiedProfiles: { pubkey: relay.pubkey, multipleIssuers: false },
     async query(filters, signal) {
-      if (!filters.some((filter) => filter.kinds?.includes(30382))) return [];
+      if (
+        filters.some(
+          (filter) => filter.search !== undefined && !filter.kinds?.includes(0),
+        )
+      )
+        return hits;
+      if (!filters.some((filter) => filter.kinds?.includes(30382)))
+        return discovery.filter((event) =>
+          filters.some((filter) => matchFilter(filter as Filter, event)),
+        );
       await new Promise<void>((release) =>
         reads.push({ subjects: filters[0]?.["#d"], signal, release }),
       );
@@ -10591,6 +10815,15 @@ it("loads verified names for a settled search page in the background and shows t
         /fnameFake Name · Start a direct message$/,
       ),
     );
+    // The label is now a username without the text, but the full name starts
+    // with it, so People still lead a full page of message hits.
+    await screen.findByRole("option", { name: /fake note 0/ });
+    expect(
+      within(screen.getByRole("listbox"))
+        .getAllByRole("group")
+        .map((group) => group.getAttribute("aria-label")),
+    ).toEqual(["People", "Messages"]);
+    expect(people).toHaveTextContent("Name starts with it");
     // Refining the query keeps the row by its verified full name and does not
     // ask about someone already looked up.
     mounted.rerender(<SearchResults {...props} query="fake n" />);

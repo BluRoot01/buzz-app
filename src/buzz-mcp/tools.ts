@@ -1,5 +1,6 @@
 import { readSubthread } from "../features/relay/subthread";
 import { messageAuthor } from "../features/relay/fold";
+import { contextTags } from "../features/relay/context-size";
 // The Buzz tools: what an agent does in Buzz, in the wire formats the `buzz`
 // CLI writes. Names, arguments and descriptions are kept short because every
 // session pays for them in context. Each tool answers in plain text.
@@ -62,6 +63,7 @@ import {
 } from "../features/agents/compact-at";
 import { attestedOwner } from "../features/agents/owner-attestation";
 import type { AgentSettingsProposal } from "../features/agents/settings-proposal";
+import { type BuzzToolName, TOOL_TITLES } from "./tool-titles";
 import type {
   BuzzClient,
   BuzzEvent,
@@ -106,13 +108,14 @@ const joinRole = {
     "Role for people who join or are added without one. guest on an open channel: anyone reads, only members post.",
 } as const;
 const tool = (
-  name: string,
+  name: BuzzToolName,
   description: string,
   properties: Readonly<Record<string, object>>,
   required: readonly string[] = [],
   annotations?: Readonly<{ readOnlyHint: boolean; destructiveHint?: boolean }>,
 ) => ({
-  name,
+  name: name as string,
+  title: TOOL_TITLES[name],
   description,
   inputSchema: {
     type: "object",
@@ -428,7 +431,7 @@ export const TOOLS: readonly Tool[] = [
   ),
   tool(
     "users",
-    "Profiles by pubkey or name: each row's quoted profile name, then, for a name search, (verified: …) when the relay verified a different name, then the quoted about text, then archived for an identity the relay archived. A name search leaves archived identities out unless include_archived is true; ids always returns them.",
+    "Profiles by pubkey or name: each row's quoted profile name, then (verified: …) when the relay verified a different name, then @username, the handle to mention them by, when the relay verified one, then the quoted about text, then archived for an identity the relay archived. A name search leaves archived identities out unless include_archived is true; ids always returns them.",
     { ids: strs, q: str, include_archived: { type: "boolean" } },
   ),
   tool(
@@ -472,14 +475,17 @@ export const TOOLS: readonly Tool[] = [
     ["name"],
   ),
   tool("notes_rm", "Delete your note.", { name: str }, ["name"]),
-  tool("canvas_get", "Read a channel's canvas.", { channel: str }),
+  tool("canvas_get", "Read a channel's canvas and its version.", {
+    channel: str,
+  }),
   tool(
     "canvas_set",
-    `Replace a channel's canvas (at most ${LIVE_CANVAS_BYTES / 1024} KiB).`,
+    `Write a channel's canvas (at most ${LIVE_CANVAS_BYTES / 1024} KiB). To replace one, pass the version from your latest canvas_get or canvas_set of it as expected; without expected it only creates.`,
     {
       channel: str,
       content: str,
       path: str,
+      expected: str,
     },
   ),
   tool(
@@ -776,7 +782,10 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
       );
     const audienceTags = [...audienceOf(args), ...requestOf(args)];
     const thread = reply ? await tools.threadTags(reply, channel) : [];
-    return post(tools, channel, args, thread, audienceTags);
+    // The thread a reply joins: its reply link, which names the task
+    // subthread rather than the physical root.
+    const joined = thread.find(([, , , marker]) => marker === "reply")?.[1];
+    return post(tools, channel, args, thread, audienceTags, joined);
   },
 
   async reply_in_subthread(tools, args) {
@@ -805,6 +814,12 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
             ["e", parent, "", "reply"],
           ],
       audienceTags,
+      // Under the task message, or any message below it, the reply is in
+      // the task's own subthread. Unsure is no.
+      parent === context.root ||
+        (target && (await tools.inTaskSubthread(target, channel)))
+        ? context.root
+        : root,
     );
   },
 
@@ -1360,11 +1375,12 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     // One deadline bounds the key both the search and the archive check use.
     const deadline = archiveDeadline();
     const relay = tools.relayKey(deadline);
-    const [people, byId, archived] = await Promise.all([
-      ids.length ? undefined : tools.searchPeople(q ?? "", relay),
+    const [people, byId, verifiedById, archived] = await Promise.all([
+      ids.length ? undefined : tools.searchPeople(q ?? "", relay, deadline),
       ids.length
         ? client.query([{ kinds: [0], authors: ids, limit: ids.length }])
         : undefined,
+      ids.length ? tools.verifiedNames(ids, deadline, relay) : undefined,
       // The standalone lookup serves both the search and the archive list.
       tools.archivedIdentities(deadline, client.relayAuthorLookup && relay),
     ]);
@@ -1375,11 +1391,13 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
       key !== client.pubkey &&
       !!archived?.has(key);
     const profiles = people?.profiles ?? byId ?? [];
-    const verified = people?.verified ?? new Map<string, VerifiedProfile>();
+    const verified =
+      people?.verified ?? verifiedById ?? new Map<string, VerifiedProfile>();
     const shown = (pubkey: string, name: string) => {
       const found = verified.get(pubkey);
-      const label = found && (found.fullName ?? found.displayName);
-      return label && label !== name ? ` (verified: ${label})` : "";
+      if (!found) return "";
+      const label = found.fullName ?? found.displayName;
+      return `${label !== name ? ` (verified: ${label})` : ""} @${found.username}`;
     };
     const byKey = new Map<string, { aliases: readonly string[]; row: string }>([
       ...newest(profiles).map((event) => {
@@ -1730,7 +1748,7 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     const channel = text(args.channel) ?? tools.context.channel;
     if (!channel) throw new Error("channel is required here.");
     const head = await canvas(tools, channel);
-    return head?.content || "No canvas.";
+    return head ? `version: ${head.id}\n\n${head.content}` : "No canvas.";
   },
 
   async canvas_set(tools, args) {
@@ -1738,18 +1756,65 @@ const HANDLERS: Readonly<Record<string, Handler>> = {
     const channel = text(args.channel) ?? context.channel;
     if (!channel) throw new Error("channel is required here.");
     const content = (await tools.body(args, true, "content")) as string;
+    const expected = text(args.expected);
+    // A copied canvas_get reply would save its header into the canvas.
+    if (/^version: [0-9a-f]{64}\n/.test(content))
+      throw new Error(
+        "Leave out the version line from canvas_get; pass the version as expected.",
+      );
     if (new TextEncoder().encode(content).length > LIVE_CANVAS_BYTES)
       throw new Error(
         `The canvas is over its limit of ${LIVE_CANVAS_BYTES} bytes.`,
       );
     const head = await canvas(tools, channel);
+    // Others may have saved since this session read the canvas: replacing
+    // needs the version it was shown, so nothing it never saw is lost.
+    const changed = () =>
+      new Error(
+        head
+          ? `The canvas changed since version ${head.id}. Read it again with canvas_get, merge your change into it, and pass the new version as expected.`
+          : "Another canvas was just saved. Read it with canvas_get, merge your change into it, and pass its version as expected.",
+      );
+    if (!head && expected)
+      throw new Error(
+        `No canvas in ${channel} to replace; leave out expected to create it.`,
+      );
+    if (head && !expected)
+      throw new Error(
+        "The channel has a canvas. Read it with canvas_get, keep what still holds, and pass its version as expected.",
+      );
+    if (head && expected !== head.id)
+      throw new Error(
+        `The canvas changed since version ${expected}. Read it again with canvas_get, merge your change into it, and pass the new version as expected.`,
+      );
     // The newest canvas wins, so a write must be dated after the current one.
     const after = head ? (head.created_at + 1) * 1000 : 0;
     if (after - Date.now() > 5000)
       throw new Error("The canvas was just changed; try again.");
     await waitUntil(after);
-    await client.publish({ kind: 40100, content, tags: [["h", channel]] });
-    return "saved";
+    // The relay refuses it if the canvas moved past the head read above.
+    const saved = await client
+      .publish({
+        kind: 40100,
+        content,
+        tags: [
+          ["h", channel],
+          ["expected-revision", head?.id ?? "none"],
+        ],
+      })
+      .catch((error: unknown) => {
+        throw reason(error).includes("conflict:") ? changed() : error;
+      });
+    const selected = await canvas(tools, channel).catch((error: unknown) => {
+      throw new Error(
+        `saved as version ${saved.id}, but the canvas could not be read back to confirm it is current: ${reason(error)}. Read canvas_get before you write again.`,
+      );
+    });
+    if (selected?.id !== saved.id)
+      throw new Error(
+        `conflict: the canvas was saved as version ${saved.id}, but another (${selected?.id ?? "none"}) is now current. Read canvas_get, merge your change into it, and pass its version as expected.`,
+      );
+    return `saved; version ${saved.id}`;
   },
 
   async canvas_history(tools, args) {
@@ -1986,28 +2051,63 @@ function audienceOf(args: Args): string[][] {
   return audience === "everyone" ? [] : [["audience", audience]];
 }
 
+/** Whether a message in `channel`, in the thread `root` or at the top level
+ * when undefined, is in the calling session's own conversation: its channel
+ * when the session is the whole channel, otherwise its thread. Unsure is no. */
+function ownConversation(
+  { client, context }: Tools,
+  channel: string,
+  root: string | undefined,
+) {
+  if (channel !== context.channel) return false;
+  if (context.wholeChannel) return true;
+  if (context.root) return root === context.root;
+  // With no thread, the session is the channel, apart from threads that
+  // the host says have, or may have, sessions of their own.
+  return (
+    root === undefined ||
+    !client.threadsApart ||
+    client.threadsApart(channel) === false
+  );
+}
+
 /** Publishes `args`' text, files and mentions as a message in `channel`,
- * with `thread`'s e-tags and any `extra` tags. */
+ * with `thread`'s e-tags and any `extra` tags. In the thread `root`, or at
+ * the top level when undefined: a message in the session's own conversation
+ * carries its context size, which measures no other. */
 async function post(
   tools: Tools,
   channel: string,
   args: Args,
   thread: readonly string[][],
-  extra: readonly string[][] = [],
+  extra: readonly string[][],
+  root: string | undefined,
 ) {
   const paths = list(args.files);
   const body = (await tools.body(args, !paths.length)) ?? "";
   // Refuse an overlong message before uploading its files.
   checkLength(args.audience as "everyone" | "details" | "agents", body);
   // Uploads come after every refusal; their links name no one.
-  const mentions = await tools.mentions(channel, body, list(args.mentions));
+  // One deadline bounds every relay read the recipients need, so a stalled
+  // relay delays a send once, not once per read.
+  const deadline = archiveDeadline();
+  const mentions = await tools.mentions(
+    channel,
+    body,
+    list(args.mentions),
+    deadline,
+  );
   // The runner suppresses every relay event authored by this agent. A post
   // receipt must not suggest that a self-mention scheduled another session.
   if (mentions.includes(tools.client.pubkey))
     throw new Error(
       "Self-mentions do not wake your other sessions. Nothing was posted. Use self_handoff with channel, text, and thread outside a Solo chat.",
     );
-  const warning = await tools.unarchived(mentions, "Nothing was posted.");
+  const warning = await tools.unarchived(
+    mentions,
+    "Nothing was posted.",
+    deadline,
+  );
   const files = await tools.attach(paths);
   const content = `${body}${files.links}`;
   const template: Template = {
@@ -2020,6 +2120,9 @@ async function post(
       ...files.tags,
       ...(await tools.emoji(content)),
       ...extra,
+      ...(ownConversation(tools, channel, root)
+        ? contextTags(tools.client.contextTokens?.())
+        : []),
     ],
   };
   const event = await (files.managedAttachments.length
@@ -2085,23 +2188,35 @@ class Tools {
           throw new Error("The task thread is in a different channel.");
         return taskTags;
       }
-      if (
-        channel === taskChannel &&
-        tag(target, "h") === channel &&
-        threadReference(target)?.rootId === sourceRoot
-      ) {
-        const branch = await readSubthread(
-          [target],
-          { channel, root: sourceRoot, anchor },
-          THREAD,
-          (filters) => this.client.query(filters),
-        );
-        if (branch.events.length) return taskTags;
-        if (branch.incomplete)
-          throw new Error("Could not verify the task reply's parent thread.");
-      }
+      const inTask = await this.inTaskSubthread(target, channel);
+      if (inTask) return taskTags;
+      if (inTask === undefined)
+        throw new Error("Could not verify the task reply's parent thread.");
     }
     return [["e", target ? rootOf(target) : parent, "", "reply"]];
+  }
+
+  /** Whether `target`, in `channel`, sits in the session's task subthread:
+   * under its anchor message rather than elsewhere in the physical thread.
+   * Undefined when the relay could not show the whole branch. */
+  async inTaskSubthread(target: BuzzEvent, channel: string) {
+    const { channel: taskChannel, root: anchor, sourceRoot } = this.context;
+    if (
+      !anchor ||
+      !sourceRoot ||
+      channel !== taskChannel ||
+      tag(target, "h") !== channel ||
+      threadReference(target)?.rootId !== sourceRoot
+    )
+      return false;
+    const branch = await readSubthread(
+      [target],
+      { channel, root: sourceRoot, anchor },
+      THREAD,
+      (filters) => this.client.query(filters),
+    );
+    if (branch.events.length) return true;
+    return branch.incomplete ? undefined : false;
   }
 
   /** Visit matching events in relay order, retaining only what the caller needs.
@@ -2641,15 +2756,23 @@ class Tools {
     };
   }
 
+  /** The standalone host's relay key lookup, made once per call however
+   * many reads need it. */
+  private relayAuthorLookup() {
+    const { relayAuthorLookup } = this.client;
+    return relayAuthorLookup && this.once("relay-author", relayAuthorLookup);
+  }
+
   /** The relay's key: rejects when it can't be learned now, or by
    * `deadline`; undefined when the relay has none. */
   async relayKey(deadline?: number): Promise<string | undefined> {
-    const { relayAuthor, relayAuthorLookup } = this.client;
-    if (relayAuthor !== undefined || !relayAuthorLookup) return relayAuthor;
-    if (deadline === undefined) return relayAuthorLookup();
+    const { relayAuthor } = this.client;
+    const lookup = this.relayAuthorLookup();
+    if (relayAuthor !== undefined || !lookup) return relayAuthor;
+    if (deadline === undefined) return lookup;
     const found = await within(
       deadline,
-      relayAuthorLookup().then((key) => ({ key })),
+      lookup.then((key) => ({ key })),
       undefined,
     );
     if (!found) throw new Error("The relay's key took too long");
@@ -2663,7 +2786,7 @@ class Tools {
    * gives neither can't tell; a relay with no self key archives no one. */
   async archivedIdentities(
     deadline: number,
-    lookup = this.client.relayAuthorLookup?.(),
+    lookup = this.relayAuthorLookup(),
   ): Promise<ReadonlySet<string> | undefined> {
     const client = this.client;
     if (!lookup && !("signingAuthority" in client)) return undefined;
@@ -2719,9 +2842,12 @@ class Tools {
 
   /** Fails, naming them, when the relay archived any of `people`; otherwise
    * "", or a warning line when the archive list can't be read. */
-  async unarchived(people: readonly string[], outcome: string) {
+  async unarchived(
+    people: readonly string[],
+    outcome: string,
+    deadline = archiveDeadline(),
+  ) {
     if (!people.length) return "";
-    const deadline = archiveDeadline();
     const archived = await this.archivedIdentities(deadline);
     if (!archived)
       return `\n${ARCHIVE_UNREAD}, so archived identities were not checked.`;
@@ -2741,7 +2867,9 @@ class Tools {
     );
   }
 
-  async searchPeople(q: string, key = this.relayKey()) {
+  /** People matching `q`. With `deadline`, a verified-name read still open
+   * then is stopped and the search goes on with the verification it found. */
+  async searchPeople(q: string, key = this.relayKey(), deadline?: number) {
     let unknownKey = false;
     const [named, relay] = await Promise.all([
       [...q].length <= PROFILE_SEARCH_QUERY_MAX
@@ -2769,11 +2897,25 @@ class Tools {
       ),
     ];
     const heads = named?.filter((event) => event.kind !== 0) ?? [];
-    const { names: verified, failed } = await this.verifiedNamesBy(
-      authority,
-      order,
-      heads,
-    );
+    const stop = new AbortController();
+    const read = this.verifiedNamesBy(authority, order, heads, stop.signal);
+    const { names: verified, failed } = await (deadline === undefined
+      ? read
+      : within(deadline, read, undefined)
+          .then(
+            async (found) =>
+              found ?? {
+                ...(await this.verifiedNamesBy(
+                  authority,
+                  order,
+                  heads,
+                  undefined,
+                  false,
+                )),
+                failed: true,
+              },
+          )
+          .finally(() => stop.abort()));
     return {
       searched: !!named,
       profiles,
@@ -2835,7 +2977,7 @@ class Tools {
    * weight: lower wins when people share a name. A relay-verified name
    * outranks a name someone gave their own profile, so a profile cannot take
    * a verified person's name. */
-  async aliases(pubkeys: readonly string[]) {
+  async aliases(pubkeys: readonly string[], deadline = archiveDeadline()) {
     const wanted = [...new Set(pubkeys)];
     const aliases = new Map<string, Map<string, number>>();
     const add = (pubkey: string, name: unknown, weight: number) => {
@@ -2854,7 +2996,10 @@ class Tools {
       add(event.pubkey, profile.display_name, NAME_WEIGHT.displayName);
       add(event.pubkey, profile.name, NAME_WEIGHT.name);
     }
-    for (const [pubkey, verified] of await this.verifiedNames(wanted)) {
+    for (const [pubkey, verified] of await this.verifiedNames(
+      wanted,
+      deadline,
+    )) {
       add(pubkey, verified.displayName, NAME_WEIGHT.verifiedDisplayName);
       add(pubkey, verified.username, NAME_WEIGHT.verifiedUsername);
       add(pubkey, verified.fullName, NAME_WEIGHT.verifiedFullName);
@@ -2864,27 +3009,45 @@ class Tools {
 
   /** The relay's verified names (kind 30382) for `pubkeys`, read as the app
    * reads them, so `send` and the app agree on who is verified. None without
-   * the connection's relay key. */
-  async verifiedNames(pubkeys: readonly string[]) {
-    return (
-      await this.verifiedNamesBy(
-        relayAuthorityOf(this.client.relayAuthor),
-        pubkeys,
+   * the relay's key, and none when the key or the names can't be read by
+   * `deadline`, so a stalled read leaves callers the names people gave
+   * themselves. */
+  async verifiedNames(
+    pubkeys: readonly string[],
+    deadline = archiveDeadline(),
+    key = this.relayKey(deadline),
+  ) {
+    const none = new Map<string, VerifiedProfile>();
+    const stop = new AbortController();
+    const read = key
+      .then((relay) =>
+        this.verifiedNamesBy(relayAuthorityOf(relay), pubkeys, [], stop.signal),
       )
-    ).names;
+      .then(
+        ({ names }) => names,
+        () => none,
+      );
+    try {
+      return await within(deadline, read, none);
+    } finally {
+      // A read still open past the deadline is no longer wanted.
+      stop.abort();
+    }
   }
 
   private async verifiedNamesBy(
     authority: VerifiedProfileAuthority | undefined,
     pubkeys: readonly string[],
     known: readonly unknown[] = [],
+    signal?: AbortSignal,
+    read = true,
   ) {
     const names = new Map<string, VerifiedProfile>();
     let failed = false;
     if (!authority) return { names, failed };
     const subjects = [...new Set(pubkeys)].filter((key) => HEX_KEY.test(key));
     const batches: string[][] = [];
-    for (let at = 0; at < subjects.length; at += VERIFIED_PROFILE_BATCH)
+    for (let at = 0; read && at < subjects.length; at += VERIFIED_PROFILE_BATCH)
       batches.push(subjects.slice(at, at + VERIFIED_PROFILE_BATCH));
     const found = [
       ...known,
@@ -2892,7 +3055,9 @@ class Tools {
         await Promise.all(
           batches.map((batch) =>
             this.client
-              .query([verifiedProfileFilter(authority.pubkey, batch)])
+              .query([verifiedProfileFilter(authority.pubkey, batch)], {
+                signal,
+              })
               .catch(() => {
                 failed = true;
                 return [];
@@ -2956,6 +3121,7 @@ class Tools {
     channel: string,
     content: string,
     explicit: readonly string[],
+    deadline = archiveDeadline(),
   ) {
     const keys = new Set(explicit.map(pubkey));
     for (const match of content.matchAll(/nostr:(npub1[02-9ac-hj-np-z]{58})/g))
@@ -2963,20 +3129,28 @@ class Tools {
     const prose = content
       .replace(/^```[\s\S]*?^```/gm, " ")
       .replace(/`[^`\n]*`/g, " ");
-    if (!prose.includes("@") && !keys.size) return [];
+    // Only an @ that starts a word can name someone, so an email address or
+    // a URL reads no names.
+    const tags = [...prose.matchAll(/(^|\s)@/g)];
+    if (!tags.length && !keys.size) return [];
     const members = await this.members(channel);
-    if (prose.includes("@")) {
-      const byName = await this.aliases(members.map((member) => member.pubkey));
+    if (tags.length) {
+      const byName = await this.aliases(
+        members.map((member) => member.pubkey),
+        deadline,
+      );
       const longest = [...byName.keys()].sort((a, b) => b.length - a.length);
       const unknown: string[] = [];
-      for (const match of prose.matchAll(/(^|\s)@/g)) {
+      for (const match of tags) {
         const rest = prose
           .slice((match.index ?? 0) + match[0].length)
           .toLowerCase();
         const name = longest.find(
           (candidate) =>
             rest.startsWith(candidate) &&
-            /^($|[\s,;.!?:)\]}])/.test(rest.slice(candidate.length)),
+            /^($|[\s,;!?:)\]}]|\.(?![a-z0-9_-]))/.test(
+              rest.slice(candidate.length),
+            ),
         );
         const found = name ? bestNamed(byName.get(name)) : [];
         if (found.length === 1) keys.add(found[0] as string);
@@ -3532,10 +3706,11 @@ async function leads(
 const unread = (error: unknown) =>
   new Error(`its state could not be read back: ${reason(error)}`);
 
-/** The channel's newest canvas, once the channel is known to be visible. */
+/** The channel's newest canvas, once the channel is known to be visible.
+ * Read from the writer, as the app does, so its version is the real head. */
 async function canvas(tools: Tools, channel: string) {
   const [head] = await tools.client.query([
-    { kinds: [40100], "#h": [channel], limit: 1 },
+    { kinds: [40100], "#h": [channel], limit: 1, consistency: "strong" },
   ]);
   if (!head && !(await tools.metadata(channel))) throw unseen(channel);
   return head;
