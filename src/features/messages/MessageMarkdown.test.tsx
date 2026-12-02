@@ -118,6 +118,26 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("copies a chat link around an image as its destination", () => {
+  const url = "https://example.com/report";
+  renderDom(
+    <MessageMarkdown
+      {...props(`[![Logo](https://example.com/logo.png)](${url})`)}
+    />,
+  );
+  const link = screen.getByRole("link", { name: "Logo" });
+  const selection = document.getSelection() as Selection;
+  const range = document.createRange();
+  range.selectNodeContents(link);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  try {
+    expect(serializeSelection(selection, "text")).toBe(url);
+  } finally {
+    selection.removeAllRanges();
+  }
+});
+
 it("admits registered panel links from cached Markdown and rechecks activation", () => {
   const target = "example-plugin://task/123";
   let installed = false;

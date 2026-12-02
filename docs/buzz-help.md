@@ -387,7 +387,11 @@ Conflicting edits preserve the draft until you reconcile the newer revision.
 Doc references open beside the conversation, with normal Back/Forward and tab
 close behavior. Choose **Open in Docs** from the tab’s context menu or Doc
 actions to see the same doc in the main Docs view. Tables display as grids in
-Viewing and formatted Editing. Use Markdown source to change table cells.
+Viewing and formatted Editing. HTTPS Markdown images display inline in Viewing.
+Formatted Editing previews inline image syntax and keeps reference-style images
+as editable Markdown. Images that fail to load show their alt text or “Image
+unavailable”. Docs displays up to 50 previews per document.
+Use Markdown source to edit image URLs, alt text, and table cells.
 Agents can call `doc_help`, create and verify a Doc,
 post its returned reference, then update the same document on follow-ups. The execution
 host must have Docs enabled. Saving requires relay support for NIP-AR doc
