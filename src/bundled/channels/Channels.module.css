@@ -1239,26 +1239,19 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
 .sheetHost:empty {
   display: none;
 }
-/* While the sheet is open, the list behind blurs under a scrim, so its
-   cards and unread cues stop competing with the sheet. The scrim fades and
-   the sheet rises and sinks in SidebarSectionSheet's scripted motion. */
+/* Holds the sheet over the list; the sheet rises and sinks in
+   SidebarSectionSheet's scripted motion. */
 .sheetLayer {
   position: absolute;
   inset: 0;
   z-index: 4;
 }
-.sheetScrim {
-  position: absolute;
-  inset: 0;
-  backdrop-filter: blur(var(--blur-sm));
-}
-/* A drawer over the cards, full width, with room above so the cards behind
-   show. Its foot meets the conversation's, with the card's rounded corners,
-   and it rises from there like PR #3551's rail sheet. Its top shadow lifts
-   it. */
+/* A drawer over the whole list, full width. Its foot meets the
+   conversation's, with the card's rounded corners, and it rises from there
+   like PR #3551's rail sheet. Its top shadow lifts it. */
 .sectionSheet {
   position: absolute;
-  inset: var(--space-16) 0 var(--sidebar-scroll-overhang-end, 0px);
+  inset: 0 0 var(--sidebar-scroll-overhang-end, 0px);
   display: grid;
   min-width: 0;
   min-height: 0;
