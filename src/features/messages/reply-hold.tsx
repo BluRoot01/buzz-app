@@ -1,5 +1,13 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  type ReactNode,
+} from "react";
 import { clearView, readView, writeView } from "../../shared/view-state";
+import type { RelaySession } from "../relay/session";
+import { followUpQueue } from "./follow-up-queue";
 import {
   composerSchema,
   projectComposerDocument,
@@ -21,8 +29,14 @@ type ReplyHold = {
   release?: number | undefined;
 };
 
+type Draft = Omit<ReplyHold, "held">;
+const none: Draft = {};
 const ReplyHoldContext = createContext<ReplyHold>({ held: false });
-const WorkspaceDraft = createContext<Omit<ReplyHold, "held">>({});
+const WorkspaceDraft = createContext<Draft>(none);
+// The draft the workspace's main reader offers to its own composer.
+const MainDraft = createContext<Draft>(none);
+// The draft a reader claimed, for the one composer it marks as its own.
+const ClaimedDraft = createContext<Draft>(none);
 
 export function useReplyHold() {
   return useContext(ReplyHoldContext);
@@ -42,12 +56,17 @@ export function ReplyHold({
   id,
   held,
   target,
+  session,
+  channelId,
   children,
 }: {
   id: string;
   held: boolean;
   /** Identifies the target shown; a release confirms only this one. */
   target: string;
+  /** The target's chat, whose queued messages wait while held. */
+  session: RelaySession;
+  channelId: string;
   children: ReactNode;
 }) {
   const visit = `${id}\n${target}`;
@@ -60,6 +79,11 @@ export function ReplyHold({
   if (!held && !release) workspaces.delete(id);
   else if (held !== last?.held || release !== last?.release)
     workspaces.set(id, { held, ...(release ? { release } : {}) });
+  // Queued messages wait for the workspace, not for a composer it shows, so
+  // the hold lasts while a reader swaps one composer for another.
+  useLayoutEffect(() => {
+    if (held) return followUpQueue(session).hold(channelId);
+  }, [held, session, channelId]);
   // Every message row reads the hold, so its value changes only with it.
   const hold = useMemo(() => ({ held }), [held]);
   const count = release?.count;
@@ -90,39 +114,55 @@ export function StillHeld({
   return <ReplyHoldContext value={value}>{children}</ReplyHoldContext>;
 }
 
-/** Marks the workspace's main composer, the one that keeps held text. */
+/** Marks the workspace's main reader. Only the one composer it marks keeps
+ * held text; anything else it shows keeps its own draft. */
 export function HeldReplies({ children }: { children: ReactNode }) {
-  const { held } = useReplyHold();
-  const workspace = useContext(WorkspaceDraft);
-  const value = useMemo(() => ({ held, ...workspace }), [held, workspace]);
-  return <ReplyHoldContext value={value}>{children}</ReplyHoldContext>;
+  return <MainDraft value={useContext(WorkspaceDraft)}>{children}</MainDraft>;
 }
 
-/** Gives a composer other than the main one its own draft. It stays held. */
-export function OwnDraft({ children }: { children: ReactNode }) {
-  const { held } = useReplyHold();
-  const value = useMemo(() => ({ held }), [held]);
-  return <ReplyHoldContext value={value}>{children}</ReplyHoldContext>;
+/** Takes a reader's offered draft for its own composer and offers nothing to
+ * the readers it shows. */
+export function ClaimMainDraft({ children }: { children: ReactNode }) {
+  const draft = useContext(MainDraft);
+  return (
+    <MainDraft value={none}>
+      <ClaimedDraft value={draft}>{children}</ClaimedDraft>
+    </MainDraft>
+  );
 }
 
-/** Leaves released text in its slot until the page shows which composer is
- * the confirmed target's main one. */
-export function CarryWhen({
-  known,
+/** Offers the claimed draft to a reader that this one shows in its place. */
+export function PassMainDraft({ children }: { children: ReactNode }) {
+  const draft = useContext(ClaimedDraft);
+  return (
+    <ClaimedDraft value={none}>
+      <MainDraft value={draft}>{children}</MainDraft>
+    </ClaimedDraft>
+  );
+}
+
+/** The reader's own composer. Until `known` shows it is the target's composer,
+ * a released workspace keeps it held and its text in the held slot. */
+export function MainComposer({
+  known = true,
   children,
 }: {
-  known: boolean;
+  known?: boolean;
   children: ReactNode;
 }) {
-  const hold = useReplyHold();
+  const { held } = useReplyHold();
+  const draft = useContext(ClaimedDraft);
+  const waiting = !known && draft.release !== undefined;
   const value = useMemo(
     () =>
-      known || hold.release === undefined
-        ? hold
-        : { held: hold.held, draftKey: hold.draftKey },
-    [known, hold],
+      waiting ? { held: true, draftKey: draft.draftKey } : { held, ...draft },
+    [waiting, held, draft],
   );
-  return <ReplyHoldContext value={value}>{children}</ReplyHoldContext>;
+  return (
+    <ClaimedDraft value={none}>
+      <ReplyHoldContext value={value}>{children}</ReplyHoldContext>
+    </ClaimedDraft>
+  );
 }
 
 const untouched = (draft: MentionDraft) =>

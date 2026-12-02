@@ -127,20 +127,29 @@ it("waits for existing work, survives lost evidence, and permits Send now", () =
   expect(entry.publish).toHaveBeenCalledOnce();
 });
 
-it("keeps a held chat's queued message until every hold ends", () => {
+it("holds only a held chat's automatic release, until every hold ends", () => {
   const h = fixture(),
-    entry = h.entry("next");
-  h.work("previous", "working");
-  h.queue.submit(entry);
+    independent = h.entry("independent"),
+    entry = h.entry("next"),
+    later = h.entry("later");
   const first = h.queue.hold("chat"),
     second = h.queue.hold("chat");
-  h.work("previous", "done");
-  expect(entry.publish).not.toHaveBeenCalled();
+  // A confirmed view of the same chat still sends.
+  expect(h.queue.submit(independent, true)).toBe("independent");
+  h.work("independent", "working");
+  h.queue.submit(entry);
+  h.queue.submit(later);
+  h.work("independent", "done");
   first();
   first();
   expect(entry.publish).not.toHaveBeenCalled();
-  second();
+  h.queue.sendNow(h.queue.snapshot()[0]?.id ?? "missing");
   expect(entry.publish).toHaveBeenCalledOnce();
+  h.work("next", "working");
+  h.work("next", "done");
+  expect(later.publish).not.toHaveBeenCalled();
+  second();
+  expect(later.publish).toHaveBeenCalledOnce();
 });
 
 it("uses explicit remote completion, never a stale unknown state", () => {

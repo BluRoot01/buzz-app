@@ -198,7 +198,6 @@ function createQueue(session: RelaySession) {
     if (current.length) waits.set(channelId, current);
     else waits.delete(channelId);
     return (
-      holds.has(channelId) ||
       current.length > 0 ||
       (session.typing?.snapshot() ?? []).some(
         (entry) =>
@@ -530,7 +529,9 @@ function createQueue(session: RelaySession) {
       if (!entries.includes(entry)) return;
       if (
         !requested.has(entry.id) &&
-        (entry.restored || blockers(entry.channelId))
+        (entry.restored ||
+          holds.has(entry.channelId) ||
+          blockers(entry.channelId))
       )
         return;
       if (storage && entry.message && !storage.has(entry.id)) return;
@@ -701,7 +702,7 @@ function createQueue(session: RelaySession) {
         for (const entry of manual) void release(entry);
         continue;
       }
-      if (blockers(channelId)) continue;
+      if (holds.has(channelId) || blockers(channelId)) continue;
       const first = entries.find((entry) => entry.channelId === channelId);
       if (first && !first.error && !first.restored && first.ready?.() !== false)
         void release(first);
@@ -1082,7 +1083,8 @@ function createQueue(session: RelaySession) {
       };
     },
     /** Keeps a chat's queued messages from sending on their own until the
-     * returned release, for a page that has yet to confirm the chat. */
+     * returned release, for a page that has yet to confirm the chat. Explicit
+     * Send still releases one, and a send with nothing queued goes out. */
     hold(channelId: string) {
       holds.set(channelId, (holds.get(channelId) ?? 0) + 1);
       let held = true;

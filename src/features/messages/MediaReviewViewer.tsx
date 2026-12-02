@@ -50,7 +50,6 @@ import { VideoReviewReactions } from "./VideoReviewReactions";
 import styles from "./Messages.module.css";
 import { MediaReviewFrame } from "./MediaReviewFrame";
 import { ComposerScopeProvider } from "./composer-overlay";
-import { OwnDraft } from "./reply-hold";
 import { avatarMedia } from "../../shared/avatar-source";
 import { LinkThreadTabContext } from "../conversation/LinkLabelContext";
 
@@ -529,27 +528,25 @@ function ReviewShell({
                     if (attachment.kind === "video") video.current?.pause();
                   }}
                 >
-                  <OwnDraft>
-                    <MessageComposer
-                      evidenceOwner={hostComposerProvenance}
-                      shown={commentsOpen}
-                      extensions={extensions}
-                      session={session}
-                      scope={scope}
-                      channelId={channelId}
-                      channelName={channelName}
-                      threadRootId={rootId}
-                      editMessages={editMessages}
-                      {...(attachment.kind === "video" && includeTime
-                        ? {
-                            mediaTimeSeconds: currentTime,
-                            replyParentId: attachmentOwner?.id ?? rootId,
-                            mediaTargetUrl: attachment.url,
-                          }
-                        : {})}
-                      hideMediaTimeIndicator
-                    />
-                  </OwnDraft>
+                  <MessageComposer
+                    evidenceOwner={hostComposerProvenance}
+                    shown={commentsOpen}
+                    extensions={extensions}
+                    session={session}
+                    scope={scope}
+                    channelId={channelId}
+                    channelName={channelName}
+                    threadRootId={rootId}
+                    editMessages={editMessages}
+                    {...(attachment.kind === "video" && includeTime
+                      ? {
+                          mediaTimeSeconds: currentTime,
+                          replyParentId: attachmentOwner?.id ?? rootId,
+                          mediaTargetUrl: attachment.url,
+                        }
+                      : {})}
+                    hideMediaTimeIndicator
+                  />
                 </div>
               </MessageEditScope>
             ) : !error ? (

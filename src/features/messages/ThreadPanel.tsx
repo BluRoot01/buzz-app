@@ -54,6 +54,7 @@ import type {
 import type { ChannelMessage } from "../relay/contracts";
 import { compareMessages } from "../relay/message-order";
 import type { RelaySession } from "../relay/session";
+import { ClaimMainDraft, MainComposer } from "./reply-hold";
 import {
   threadFailure,
   type ThreadRetarget,
@@ -212,49 +213,51 @@ export function ThreadPanel(props: ThreadPanelProps) {
     props.retainThread ? undefined : props.messageId,
   );
   return (
-    <aside
-      className={
-        close ? styles.thread : `${styles.thread} ${styles.embeddedThread}`
-      }
-      data-attachment-drop-zone=""
-      data-reading-surface=""
-      aria-label="Thread"
-      onKeyDown={(event) => {
-        // Portalled viewers bubble here through React but own their Escape.
-        if (
-          event.key === "Escape" &&
-          !event.shiftKey &&
-          !event.defaultPrevented &&
-          !tabbed &&
-          close &&
-          event.currentTarget.contains(event.target as Node)
-        ) {
-          event.stopPropagation();
-          close();
+    <ClaimMainDraft>
+      <aside
+        className={
+          close ? styles.thread : `${styles.thread} ${styles.embeddedThread}`
         }
-      }}
-    >
-      {!tabbed && close && (
-        <ThreadHeader
-          key={`header:${viewKey}`}
-          close={close}
-          actions={props.headerActions}
-        />
-      )}
-      {props.parent && (
-        <p className={styles.threadParent}>
-          In{" "}
-          <Button variant="link" size="inline" onClick={props.parent.open}>
-            {props.parent.label}
-          </Button>
-        </p>
-      )}
-      {props.retainThread && !props.subthreadId ? (
-        <RetainedThreadPanel key={viewKey} {...props} />
-      ) : (
-        <OwnedThreadPanel key={viewKey} {...props} />
-      )}
-    </aside>
+        data-attachment-drop-zone=""
+        data-reading-surface=""
+        aria-label="Thread"
+        onKeyDown={(event) => {
+          // Portalled viewers bubble here through React but own their Escape.
+          if (
+            event.key === "Escape" &&
+            !event.shiftKey &&
+            !event.defaultPrevented &&
+            !tabbed &&
+            close &&
+            event.currentTarget.contains(event.target as Node)
+          ) {
+            event.stopPropagation();
+            close();
+          }
+        }}
+      >
+        {!tabbed && close && (
+          <ThreadHeader
+            key={`header:${viewKey}`}
+            close={close}
+            actions={props.headerActions}
+          />
+        )}
+        {props.parent && (
+          <p className={styles.threadParent}>
+            In{" "}
+            <Button variant="link" size="inline" onClick={props.parent.open}>
+              {props.parent.label}
+            </Button>
+          </p>
+        )}
+        {props.retainThread && !props.subthreadId ? (
+          <RetainedThreadPanel key={viewKey} {...props} />
+        ) : (
+          <OwnedThreadPanel key={viewKey} {...props} />
+        )}
+      </aside>
+    </ClaimMainDraft>
   );
 }
 function ThreadHeader({
@@ -2978,92 +2981,94 @@ function ThreadMessages({
         />
       )}
       {composerRoot && (
-        <MessageComposer
-          evidenceOwner={hostComposerProvenance}
-          onFocusedRemoval={focusArchivedHistory}
-          key={`${scope}:${channelId}:${composerRoot.id}`}
-          extensions={extensions}
-          session={session}
-          scope={scope}
-          channelId={channelId}
-          channelName={channelName}
-          placeholder={replyPlaceholder(composerRoot)}
-          threadRootId={composerRoot.id}
-          sourceRootId={sourceRootId}
-          shown={composerShown}
-          threadSeed={threadSeed}
-          replyParentId={
-            replyParent ?? (sourceRootId ? composerRoot.id : undefined)
-          }
-          disabled={
-            disabled ||
-            (requireReadyRoot &&
-              (snapshot.status !== "ready" || !!snapshot.error)) ||
-            (!!replyParent && !selectedParent)
-          }
-          replyContext={
-            targetMissing ? (
-              <div className={styles.replyContext}>
-                <span>Reply target is no longer available.</span>
-                <Button size="sm" onClick={focusReply}>
-                  Cancel reply target
-                </Button>
-              </div>
-            ) : (
-              selectedParent && (
+        <MainComposer>
+          <MessageComposer
+            evidenceOwner={hostComposerProvenance}
+            onFocusedRemoval={focusArchivedHistory}
+            key={`${scope}:${channelId}:${composerRoot.id}`}
+            extensions={extensions}
+            session={session}
+            scope={scope}
+            channelId={channelId}
+            channelName={channelName}
+            placeholder={replyPlaceholder(composerRoot)}
+            threadRootId={composerRoot.id}
+            sourceRootId={sourceRootId}
+            shown={composerShown}
+            threadSeed={threadSeed}
+            replyParentId={
+              replyParent ?? (sourceRootId ? composerRoot.id : undefined)
+            }
+            disabled={
+              disabled ||
+              (requireReadyRoot &&
+                (snapshot.status !== "ready" || !!snapshot.error)) ||
+              (!!replyParent && !selectedParent)
+            }
+            replyContext={
+              targetMissing ? (
                 <div className={styles.replyContext}>
-                  <Avatar
-                    src={avatarMedia(
-                      profiles.get(selectedParent.authorId)?.picture,
-                      session.media,
-                    )}
-                    alt=""
-                    fallback={senderName(selectedParent)}
-                    size="default"
-                  />
-                  <div>
-                    <span>Replying to {senderName(selectedParent)}</span>
-                    {selectedParentText && <p>{selectedParentText}</p>}
-                  </div>
-                  <IconButton
-                    size="sm"
-                    aria-label="Cancel reply target"
-                    onClick={focusReply}
-                    icon={<XIcon size={16} aria-hidden="true" />}
-                  />
+                  <span>Reply target is no longer available.</span>
+                  <Button size="sm" onClick={focusReply}>
+                    Cancel reply target
+                  </Button>
                 </div>
+              ) : (
+                selectedParent && (
+                  <div className={styles.replyContext}>
+                    <Avatar
+                      src={avatarMedia(
+                        profiles.get(selectedParent.authorId)?.picture,
+                        session.media,
+                      )}
+                      alt=""
+                      fallback={senderName(selectedParent)}
+                      size="default"
+                    />
+                    <div>
+                      <span>Replying to {senderName(selectedParent)}</span>
+                      {selectedParentText && <p>{selectedParentText}</p>}
+                    </div>
+                    <IconButton
+                      size="sm"
+                      aria-label="Cancel reply target"
+                      onClick={focusReply}
+                      icon={<XIcon size={16} aria-hidden="true" />}
+                    />
+                  </div>
+                )
               )
-            )
-          }
-          editMessages={rows}
-          focusRequest={pendingReplyFocus ?? 0}
-          autoFocus={autoFocus ?? false}
-          onOpenLink={onOpenLink}
-          canOpenLink={canOpenLink}
-          onDraftSaved={onDraftSaved}
-          onSend={(id) => {
-            onSend?.(id);
-            restSheet();
-            targetAnchor.current = undefined;
-            positioned.current = true;
-            follow.current = !selectedParent;
-            // Never count this composer's own send as a new arrival.
-            previousReplies.current.ids.add(id);
-            if (selectedParent)
-              setExpanded(
-                (current) =>
-                  new Set([
-                    ...current,
-                    selectedParent.id,
-                    ...tree.ancestors(selectedParent.id),
-                  ]),
-              );
-            // A background send may publish after the user picked a new target.
-            if (targetKey)
-              retireReplyTarget(session, scope, targetKey, replyParent);
-            setSent(id);
-          }}
-        />
+            }
+            editMessages={rows}
+            focusRequest={pendingReplyFocus ?? 0}
+            autoFocus={autoFocus ?? false}
+            onOpenLink={onOpenLink}
+            canOpenLink={canOpenLink}
+            onDraftSaved={onDraftSaved}
+            onSend={(id) => {
+              onSend?.(id);
+              restSheet();
+              targetAnchor.current = undefined;
+              positioned.current = true;
+              follow.current = !selectedParent;
+              // Never count this composer's own send as a new arrival.
+              previousReplies.current.ids.add(id);
+              if (selectedParent)
+                setExpanded(
+                  (current) =>
+                    new Set([
+                      ...current,
+                      selectedParent.id,
+                      ...tree.ancestors(selectedParent.id),
+                    ]),
+                );
+              // A background send may publish after the user picked a new target.
+              if (targetKey)
+                retireReplyTarget(session, scope, targetKey, replyParent);
+              setSent(id);
+            }}
+          />
+        </MainComposer>
       )}
     </MessageEditScope>
   );

@@ -86,7 +86,13 @@ import { AgentsContext } from "../agents/react";
 import type { Agents, Models } from "../agents/service";
 import { MessageComposer, type MessageComposerProps } from "./MessageComposer";
 import { ThreadPanel } from "./ThreadPanel";
-import { HeldReplies, ReplyHold } from "./reply-hold";
+import {
+  ClaimMainDraft,
+  HeldReplies,
+  MainComposer,
+  ReplyHold,
+  StillHeld,
+} from "./reply-hold";
 import { publishOutgoing, type OutgoingMessage } from "./outgoing-message";
 import { MessageMarkdown } from "./MessageMarkdown";
 import { InlineChip } from "../../shared/design-system/ui/InlineChip";
@@ -516,8 +522,14 @@ function mount(
         id="page-task"
         held={held}
         target={`${props.channelId}:${props.threadRootId ?? ""}`}
+        session={props.session}
+        channelId={props.channelId}
       >
-        <HeldReplies>{node}</HeldReplies>
+        <HeldReplies>
+          <ClaimMainDraft>
+            <MainComposer>{node}</MainComposer>
+          </ClaimMainDraft>
+        </HeldReplies>
       </ReplyHold>
     );
   const tree = () => (
@@ -2101,31 +2113,35 @@ async function mountUploadComposer(
   if (options.destination === "other") await otherMembership(true);
   let destination = options.destination ?? "channel";
   const scope = `https://relay.example.test:${viewer.pubkey}`;
+  // A workspace hold around a composer that keeps its own draft.
+  let held = false;
   const composer = (presented = true, shown = true) => (
     <AgentsContext.Provider value={options.agents}>
       <ConversationPresentation value={presented}>
-        <MessageComposer
-          shown={shown}
-          session={owner.session}
-          scope={scope}
-          channelId={destination}
-          channelName={destination === "channel" ? "General" : "Random"}
-          {...(options.mediaTimeSeconds !== undefined
-            ? { mediaTimeSeconds: options.mediaTimeSeconds }
-            : {})}
-          mediaTargetUrl={options.mediaTargetUrl}
-          defaultMention={options.defaultMention}
-          requireMention={options.requireMention}
-          {...(options.extensions ? { extensions: options.extensions } : {})}
-          {...(options.threadRootId
-            ? { threadRootId: options.threadRootId }
-            : {})}
-          sourceRootId={options.sourceRootId}
-          {...(options.replyParentId
-            ? { replyParentId: options.replyParentId }
-            : {})}
-          {...(options.onSend ? { onSend: options.onSend } : {})}
-        />
+        <StillHeld active={held}>
+          <MessageComposer
+            shown={shown}
+            session={owner.session}
+            scope={scope}
+            channelId={destination}
+            channelName={destination === "channel" ? "General" : "Random"}
+            {...(options.mediaTimeSeconds !== undefined
+              ? { mediaTimeSeconds: options.mediaTimeSeconds }
+              : {})}
+            mediaTargetUrl={options.mediaTargetUrl}
+            defaultMention={options.defaultMention}
+            requireMention={options.requireMention}
+            {...(options.extensions ? { extensions: options.extensions } : {})}
+            {...(options.threadRootId
+              ? { threadRootId: options.threadRootId }
+              : {})}
+            sourceRootId={options.sourceRootId}
+            {...(options.replyParentId
+              ? { replyParentId: options.replyParentId }
+              : {})}
+            {...(options.onSend ? { onSend: options.onSend } : {})}
+          />
+        </StillHeld>
       </ConversationPresentation>
     </AgentsContext.Provider>
   );
@@ -2157,6 +2173,10 @@ async function mountUploadComposer(
     },
     present: (presented: boolean, shown = true) =>
       view.rerender(composer(presented, shown)),
+    hold: (next: boolean) => {
+      held = next;
+      view.rerender(composer());
+    },
   };
 }
 
@@ -2604,6 +2624,19 @@ it("does not focus after a picker upload fails or is later retried", async () =>
   await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
   await act(() => h.uploadCalls[1]?.result.resolve(uploadDescriptor()));
   expect(trigger).toHaveFocus();
+});
+
+it("retries no upload while its workspace is held", async () => {
+  const h = await mountUploadComposer();
+  pickAttachments(h.container, [attachmentFile()]);
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(1));
+  await act(() => h.uploadCalls[0]?.result.reject(new Error("offline")));
+  h.hold(true);
+  fireEvent.click(screen.getByRole("button", { name: "Retry notes.txt" }));
+  h.hold(false);
+  expect(h.uploadCalls).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Retry notes.txt" }));
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
 });
 
 it.each(["inactive", "hidden"])(

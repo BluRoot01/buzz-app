@@ -73,6 +73,8 @@ export function ConversationWorkspace(
       id={props.id}
       held={!!props.replyHold}
       target={JSON.stringify(props.target)}
+      session={props.session}
+      channelId={props.target.channelId}
     >
       <PageTabs {...props} workspace={props}>
         {() => null}

@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { StillHeld } from "../../features/messages/reply-hold";
 import type { RelayData } from "../../features/relay/service";
 import type { PullChecklist } from "./pull";
 import { ResolvePull } from "./ResolvePull";
@@ -93,18 +94,24 @@ function harness({
       ],
     },
   } as unknown as PullChecklist;
-  const view = render(
-    <ResolvePull
-      relay={relay}
-      channelId="chat"
-      rootId={rootId}
-      url={url}
-      pull={pull}
-      action={action}
-    />,
+  const node = (held: boolean) => (
+    <StillHeld active={held}>
+      <ResolvePull
+        relay={relay}
+        channelId="chat"
+        rootId={rootId}
+        url={url}
+        pull={pull}
+        action={action}
+      />
+    </StillHeld>
   );
+  const view = render(node(false));
   return {
     ...view,
+    hold(held: boolean) {
+      view.rerender(node(held));
+    },
     send,
     reply,
     refreshMembership,
@@ -200,6 +207,29 @@ it("does not send after membership changes during preparation", async () => {
   );
   expect(h.refreshMembership).toHaveBeenCalledOnce();
   expect(h.send).not.toHaveBeenCalled();
+});
+it("sends nothing while its workspace is held", async () => {
+  const h = harness();
+  let refreshed!: (channel: typeof h.channel) => void;
+  h.refreshMembership.mockReturnValueOnce(
+    new Promise((resolve) => {
+      refreshed = resolve;
+    }),
+  );
+  await userEvent.click(
+    screen.getByRole("button", { name: "Resolve failures" }),
+  );
+  h.hold(true);
+  await act(async () => refreshed(h.channel));
+  expect(h.send).not.toHaveBeenCalled();
+  expect(
+    screen.getByRole("button", { name: "Resolve failures" }),
+  ).toBeDisabled();
+  h.hold(false);
+  await userEvent.click(
+    screen.getByRole("button", { name: "Resolve failures" }),
+  );
+  await waitFor(() => expect(h.send).toHaveBeenCalledOnce());
 });
 it("drops an in-flight request when its panel unmounts", async () => {
   const h = harness();

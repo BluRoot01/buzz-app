@@ -758,11 +758,6 @@ function Composer({
   const startsThread =
     !threadRootId && !solo && channelType !== "dm" && channelType !== "solo";
   const host = fullSession(session);
-  // Follow-ups queued before the hold wait with it.
-  const queueHeld = replyHeld && !submission && !threadRootId && !!host;
-  useLayoutEffect(() => {
-    if (queueHeld && host) return followUpQueue(host).hold(channelId);
-  }, [queueHeld, host, channelId]);
   const agentChoices = inviteAgents || solo;
   const recoveryKey = `${scope}:${draftKey}`;
   const sendPending = useBackgroundSendPending(session, recoveryKey);
@@ -4504,14 +4499,20 @@ function Composer({
                     setError(undefined);
                   input.current?.focus();
                 }}
-                retry={(id) => {
-                  const item = attachments.items.find(
-                    (candidate) => candidate.id === id,
-                  );
-                  attachments.store.retry(id);
-                  if (item?.status === "error" && item.error === error)
-                    setError(undefined);
-                }}
+                // An upload waits for the release, as a new file does.
+                retry={
+                  replyHeld
+                    ? undefined
+                    : (id) => {
+                        if (sendHeld.current) return;
+                        const item = attachments.items.find(
+                          (candidate) => candidate.id === id,
+                        );
+                        attachments.store.retry(id);
+                        if (item?.status === "error" && item.error === error)
+                          setError(undefined);
+                      }
+                }
               />
             )}
             <div className={styles.composerInput}>

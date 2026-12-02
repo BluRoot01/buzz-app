@@ -15,7 +15,11 @@ import type { RelayEvent } from "../../features/relay/events";
 import { createOutbox, type OutgoingEvent } from "../../features/relay/outbox";
 import { keypair, signed } from "../../features/relay/testing";
 import { ConversationTab } from "./ConversationTab";
-import { HeldReplies, ReplyHold } from "../../features/messages/reply-hold";
+import {
+  HeldReplies,
+  ReplyHold,
+  useReplyHold,
+} from "../../features/messages/reply-hold";
 import type { ConversationTab as Tab } from "./useChannelTabState";
 
 // Exercise the real tab recovery owner and durable outbox without mounting the
@@ -64,11 +68,13 @@ vi.mock("./ChannelBody", () => ({
   ChannelBody: ({
     holding,
     inlineTarget,
+    intro,
     marksRead,
     onOpenThread,
     trailing,
   }: {
     holding?: boolean;
+    intro?: import("react").ReactNode;
     inlineTarget?: { messageId: string };
     marksRead?: boolean;
     onOpenThread(id: string, root: string, intent?: "reply"): void;
@@ -81,6 +87,7 @@ vi.mock("./ChannelBody", () => ({
         data-target={inlineTarget?.messageId}
         data-marks-read={marksRead}
       >
+        {intro}
         Conversation content
         {trailing?.content({ expanded: false, toggle() {} })}
       </div>
@@ -98,15 +105,20 @@ vi.mock("../../features/messages/MessageComposer", async () => {
     }: {
       focusRequest?: number;
       shown?: boolean;
-    }) => (
-      <div
-        data-focus-request={focusRequest}
-        data-shown={shown}
-        data-release={useReplyHold().release}
-      >
-        Composer content
-      </div>
-    ),
+    }) => {
+      const hold = useReplyHold();
+      return (
+        <div
+          data-focus-request={focusRequest}
+          data-shown={shown}
+          data-held={hold.held}
+          data-draft={hold.draftKey}
+          data-release={hold.release}
+        >
+          Composer content
+        </div>
+      );
+    },
   };
 });
 const unreadEvidence = {
@@ -611,7 +623,7 @@ it("a conversation tab opens at its message once the reader finds it", () => {
   expect(body).toHaveAttribute("data-marks-read", "true");
 });
 
-it("released text waits until the reader shows the channel composer is the target's", () => {
+it("a released composer stays held until the reader shows it is the target's", () => {
   const c = openingAt([{ id: "post" }]);
   const tab = {
     id: "conversation:beta",
@@ -620,19 +632,42 @@ it("released text waits until the reader shows the channel composer is the targe
     messageId: "post",
     revealRequest: 1,
   };
+  // Page content beside the reader, such as a plugin's own composer.
+  function Intro() {
+    const hold = useReplyHold();
+    return (
+      <p data-held={hold.held} data-draft={hold.draftKey}>
+        Intro
+      </p>
+    );
+  }
   const view = (held: boolean) => (
-    <ReplyHold id="sought-target" target="beta" held={held}>
+    <ReplyHold
+      id="sought-target"
+      target="beta"
+      held={held}
+      session={c.props.session}
+      channelId="beta"
+    >
       <HeldReplies>
-        <ConversationTab {...c.props} tab={tab} />
+        <ConversationTab {...c.props} tab={tab} intro={<Intro />} />
       </HeldReplies>
     </ReplyHold>
   );
   const mounted = render(view(true));
+  const composer = screen.getByText("Composer content");
+  const intro = screen.getByText("Intro");
+  expect(composer).toHaveAttribute("data-draft", "reply-hold:sought-target");
+  expect(intro).toHaveAttribute("data-held", "true");
+  expect(intro).not.toHaveAttribute("data-draft");
   mounted.rerender(view(false));
   // A reply would open its thread instead, whose composer takes the text.
-  const composer = screen.getByText("Composer content");
+  expect(composer).toHaveAttribute("data-held", "true");
+  expect(composer).toHaveAttribute("data-draft", "reply-hold:sought-target");
   expect(composer).not.toHaveAttribute("data-release");
+  expect(intro).toHaveAttribute("data-held", "false");
   c.settle();
+  expect(composer).toHaveAttribute("data-held", "false");
   expect(composer).toHaveAttribute("data-release");
 });
 

@@ -210,7 +210,13 @@ async function setupReview({
     );
   }
   const harness = held ? (
-    <ReplyHold id="review-task" target="one" held>
+    <ReplyHold
+      id="review-task"
+      target="one"
+      held
+      session={owner.session}
+      channelId="one"
+    >
       <HeldReplies>
         <Harness />
       </HeldReplies>
