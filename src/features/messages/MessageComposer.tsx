@@ -3500,16 +3500,21 @@ function Composer({
       sendAttempt.current
     )
       return;
-    const current = viewRevision(scope, draftKey);
-    if (current === undefined || (submission && unsavedDraft.current)) {
-      setStorageFailed(true);
-      return;
-    }
-    diagnose("send-start", revision.current, current);
-    if (flushed === "changed" || current !== revision.current) {
-      diagnose("send-start-conflict", revision.current, current);
-      reportConflict();
-      return;
+    if (!submission?.recoveredDraft) {
+      const current = viewRevision(scope, draftKey);
+      if (
+        (current === undefined && purge.current === undefined) ||
+        (submission && unsavedDraft.current)
+      ) {
+        setStorageFailed(true);
+        return;
+      }
+      diagnose("send-start", revision.current, current);
+      if (flushed === "changed" || current !== revision.current) {
+        diagnose("send-start-conflict", revision.current, current);
+        reportConflict();
+        return;
+      }
     }
     const choicesNow = resolvedPicks.current;
     const picksNow = choicesNow?.source ?? committedPicks.current;
