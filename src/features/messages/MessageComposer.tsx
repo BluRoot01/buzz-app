@@ -1914,6 +1914,7 @@ function Composer({
   useLayoutEffect(() => {
     if (replyHeld) uploadHold.current = attachments.store.hold();
   }, [replyHeld, attachments.store]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each hold the layout effect takes ends here.
   useEffect(() => {
     const release = uploadHold.current;
     uploadHold.current = undefined;

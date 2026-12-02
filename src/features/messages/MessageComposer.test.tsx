@@ -2136,7 +2136,7 @@ async function mountUploadComposer(
   // Another view's composer for the same draft, and whether its workspace holds.
   let twin: boolean | undefined;
   // Work that runs in the commit that holds the composer.
-  let onHeld: (() => void | (() => void)) | undefined;
+  let onHeld: (() => (() => void) | undefined) | undefined;
   const one = (active: boolean, shown: boolean, probe = false) => (
     <StillHeld active={active}>
       <MessageComposer
@@ -2200,7 +2200,7 @@ async function mountUploadComposer(
     },
     present: (presented: boolean, shown = true) =>
       view.rerender(composer(presented, shown)),
-    hold: (next: boolean, during?: () => void | (() => void)) => {
+    hold: (next: boolean, during?: () => (() => void) | undefined) => {
       held = next;
       onHeld = during;
       view.rerender(composer());
@@ -2244,7 +2244,7 @@ const firstMentionTool = {
 function InHeldCommit({
   run,
 }: {
-  run: (() => void | (() => void)) | undefined;
+  run: (() => (() => void) | undefined) | undefined;
 }) {
   const { held } = useReplyHold();
   useLayoutEffect(() => {
