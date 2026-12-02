@@ -282,6 +282,7 @@ fn main() {
             "request_notification_access",
             "dock_permission",
             "unread_indicator_set",
+            "dock_diagnostics_save",
             "keep_awake_set",
             "deep_link_take",
             "deep_link_watch",

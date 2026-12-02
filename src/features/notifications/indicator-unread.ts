@@ -1,6 +1,7 @@
 import type { Communities } from "../communities/service";
 import type { RelaySession } from "../relay/session";
 import { communityDestination } from "../communities/destination";
+import type { DockUnreadReport } from "./dock-diagnostics";
 import { observeCommunityUnread, type UnreadGates } from "./community-unread";
 
 /** Notification gates: only conversations they allow light the indicator. */
@@ -12,6 +13,7 @@ export function bindUnreadIndicator(
   communities: Communities,
   project: (unread: boolean) => void,
   gates?: IndicatorGates,
+  report?: (value: DockUnreadReport) => void,
 ) {
   let closed = false;
   let session: RelaySession | undefined;
@@ -41,6 +43,11 @@ export function bindUnreadIndicator(
     session = owned;
     identity = next;
     publish(false);
+    report?.({
+      status: owned ? "loading" : "inactive",
+      total: 0,
+      contributors: [],
+    });
     if (!owned) return;
     stopObserving = observeCommunityUnread(
       owned,
@@ -48,6 +55,8 @@ export function bindUnreadIndicator(
       communityDestination(client.selected as string).url,
       (state) => publish(!!state?.unread),
       gates,
+      false,
+      report,
     );
   };
   const stop = communities.subscribe(update);
@@ -61,5 +70,6 @@ export function bindUnreadIndicator(
     stopObserving();
     session = undefined;
     publish(false);
+    report?.({ status: "inactive", total: 0, contributors: [] });
   };
 }

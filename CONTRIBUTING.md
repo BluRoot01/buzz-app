@@ -101,3 +101,13 @@ should include a screenshot, and bigger behavioral changes a video!
 - [Browser testing](docs/browser-testing.md)
 - [Plugins](docs/plugins.md)
 - [Desktop releases](docs/releases.md)
+
+## Diagnose a persistent Dock badge
+
+On macOS, Buzz writes its current unread contributors to
+`~/Library/Logs/<bundle-identifier>/dock-unread.json`. Match `process` to the
+running Buzz process before using the file. A ready report lists eligible
+conversation IDs with the same counts and unread marks the Dock uses. It shows
+up to 64 entries, with `total` giving the full number. An inactive or loading
+report has no contributors. The file is local to the current macOS account and
+contains no names or message text.

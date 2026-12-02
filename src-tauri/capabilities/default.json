@@ -209,6 +209,7 @@
     "allow-request-notification-access",
     "allow-dock-permission",
     "allow-unread-indicator-set",
+    "allow-dock-diagnostics-save",
     "allow-keep-awake-set",
     "allow-deep-link-take",
     "allow-deep-link-watch",

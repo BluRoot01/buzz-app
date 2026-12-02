@@ -88,8 +88,9 @@ function setup(
     relay: { snapshot: () => relayState, subscribe },
   } as unknown as Communities;
   const project = vi.fn();
+  const report = vi.fn();
   const bind = (gates?: IndicatorGates) => {
-    const stop = bindUnreadIndicator(communities, project, gates);
+    const stop = bindUnreadIndicator(communities, project, gates, report);
     cleanups.push(stop);
     return stop;
   };
@@ -101,6 +102,7 @@ function setup(
     client,
     relayState,
     project,
+    report,
     query,
     bind,
     notify() {
@@ -130,6 +132,36 @@ it("starts clear for unknown evidence; projects arrivals and explicit read clear
   await h.session.unread.markThrough(target, row.id);
   expect(h.project.mock.calls).toEqual([[false], [true], [false]]);
   expect(h.query).not.toHaveBeenCalled();
+});
+it("reports changes in the badge's contributors while the dot stays on", async () => {
+  const h = setup();
+  h.grant();
+  h.grant("second");
+  h.bind();
+  const first = message(h.peer, "room", "arrival", 11);
+  h.emit([first, message(h.peer, "second", "another arrival", 12)]);
+  expect(h.report).toHaveBeenLastCalledWith({
+    status: "ready",
+    total: 2,
+    contributors: [
+      expect.objectContaining({ channelId: "room", unread: 1 }),
+      expect.objectContaining({ channelId: "second", unread: 1 }),
+    ],
+  });
+  await h.session.unread.markThrough(target, first.id);
+  expect(h.project.mock.calls).toEqual([[false], [true]]);
+  expect(h.report).toHaveBeenLastCalledWith({
+    status: "ready",
+    total: 1,
+    contributors: [expect.objectContaining({ channelId: "second", unread: 1 })],
+  });
+  h.client.selected = null;
+  h.notify();
+  expect(h.report).toHaveBeenLastCalledWith({
+    status: "inactive",
+    total: 0,
+    contributors: [],
+  });
 });
 it("restores existing unread at binding startup, including thread-only activity and manual unread", async () => {
   const h = setup();

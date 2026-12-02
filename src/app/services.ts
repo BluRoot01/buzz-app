@@ -18,6 +18,7 @@ import {
 } from "../features/federated-identity/service";
 import { HostService } from "../features/host/service";
 import { bindUnreadIndicator } from "../features/notifications/indicator-unread";
+import { createDockDiagnosticsPublisher } from "../features/notifications/dock-diagnostics";
 import {
   createCommunityUnreads,
   type UnreadGates,
@@ -441,6 +442,7 @@ export function createServices() {
         communities,
         notifications.indicator.setUnread,
         unreadGates,
+        createDockDiagnosticsPublisher(),
       ),
     );
   const communityUnreads = createCommunityUnreads(communities, unreadGates);

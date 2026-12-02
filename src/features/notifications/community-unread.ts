@@ -4,6 +4,7 @@ import type { RelayData } from "../relay/service";
 import type { RelaySession } from "../relay/session";
 import { viewerMember } from "../relay/membership";
 import { rowUnread } from "../relay/unread";
+import type { DockUnreadReport } from "./dock-diagnostics";
 import type { OpenTarget } from "../navigation/targets";
 
 /** Notification gates: only conversations they allow count as unread. */
@@ -32,6 +33,7 @@ export function observeCommunityUnread(
   publish: (state: CommunityUnread | undefined, sampled?: boolean) => void,
   gates?: UnreadGates,
   known = false,
+  report?: (value: DockUnreadReport) => void,
 ) {
   let closed = false;
   const channels = new Map<string, () => void>();
@@ -40,8 +42,13 @@ export function observeCommunityUnread(
   const changed = () => {
     if (closed) return;
     const preferences = session.sidebarPreferences.snapshot();
-    if (preferences.status !== "ready" && preferences.status !== "unsupported")
+    if (
+      preferences.status !== "ready" &&
+      preferences.status !== "unsupported"
+    ) {
+      report?.({ status: "loading", total: 0, contributors: [] });
       return publish(undefined);
+    }
     if (known && session.live.snapshot().status !== "connected")
       return publish(undefined);
     const muted = new Set(preferences.data?.muted ?? []);
@@ -49,6 +56,8 @@ export function observeCommunityUnread(
     let attention = 0;
     let observed = 0;
     let sampled = true;
+    const contributors: DockUnreadReport["contributors"][number][] = [];
+    let total = 0;
     for (const channelId of channels.keys()) {
       const snapshot = session.unread.snapshot({ kind: "channel", channelId });
       if (known) {
@@ -58,12 +67,30 @@ export function observeCommunityUnread(
         if (!snapshot.sampled) sampled = false;
       }
       // Count what the channel's sidebar row shows.
-      if (rowUnread(snapshot, dms.has(channelId), muted.has(channelId)))
+      const isMuted = muted.has(channelId);
+      if (rowUnread(snapshot, dms.has(channelId), isMuted)) {
         unread = true;
+        if (report) {
+          total++;
+          if (contributors.length < 64) {
+            const row = snapshot.row ?? snapshot;
+            contributors.push({
+              channelId,
+              muted: isMuted,
+              unread: row.observedCount,
+              attention: row.attentionCount,
+              threadCount: snapshot.row?.threadCount ?? 0,
+              markedCount: snapshot.row?.markedCount ?? 0,
+              manual: snapshot.manual,
+            });
+          }
+        }
+      }
       attention += (snapshot.row ?? snapshot).attentionCount ?? 0;
     }
     if (known && !observed) return publish(undefined);
     publish({ unread, attention }, known && sampled);
+    report?.({ status: "ready", total, contributors });
   };
   const roster = () => {
     if (closed) return;

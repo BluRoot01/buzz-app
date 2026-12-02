@@ -29,6 +29,7 @@ mod build_identity;
 mod decisions;
 mod deep_links;
 mod dock;
+mod dock_diagnostics;
 mod draft_diagnostics;
 mod huddle_window;
 use huddle_window::{
@@ -966,6 +967,7 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         deep_link_watch,
         dock_permission,
         unread_indicator_set,
+        dock_diagnostics::dock_diagnostics_save,
         keep_awake::keep_awake_set,
         terminal_create_owner,
         terminal_spawn,
