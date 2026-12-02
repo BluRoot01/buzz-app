@@ -15,6 +15,12 @@ const empty: readonly Person[] = [];
 const CACHE_LIMIT = 100;
 // An exact key is an author lookup, which name-prefix evidence cannot refute.
 const exactKey = (query: string) => typedPublicKey(query) !== undefined;
+// The relay matches verified names only once the last word has 3 characters,
+// so a shorter one's page leaves out people found by verified name alone.
+const VERIFIED_SEARCH_MIN_CHARS = 3;
+const searchesVerified = (query: string) =>
+  [...(query.trim().split(/\s+/).at(-1) ?? "")].length >=
+  VERIFIED_SEARCH_MIN_CHARS;
 
 // Successful non-empty first pages, per session (community/viewer) and query.
 // Session lifetime bounds staleness; errors are not cached, so Retry reads
@@ -40,8 +46,9 @@ function remember(session: ComposerSession, query: string, page: Page) {
  * matches names by prefix, so a page for `mira` that reported no more pages
  * already holds every match for `mira e`, `mira exam` and `mira example`;
  * `derive` filters it to the longer query. A truncated page may have left a
- * match out, and an exact key is an author lookup that no name prefix
- * answers, so neither derives. Nor does the listing read for an empty query:
+ * match out, as may a page whose last word is too short to search verified
+ * names, and an exact key is an author lookup that no name prefix
+ * answers, so none of these derives. Nor does the listing read for an empty query:
  * it is a plain profile read, not a name search, and once complete (a
  * community with fewer than 15 profiles) it is a prefix of every query, so it
  * would answer each name search for the session and hide a member who joins
@@ -53,7 +60,7 @@ function prefixPage(session: ComposerSession, query: string) {
   let best: [string, Page] | undefined;
   for (const [key, page] of queries)
     if (
-      key.trim().length > 0 &&
+      searchesVerified(key) &&
       !page.more &&
       key.length < query.length &&
       query.startsWith(key) &&
@@ -121,7 +128,12 @@ export async function fetchMentionDirectoryPage(
   if (signal.aborted) return page;
   if (people.length) remember(session, query, page);
   // The relay ignores non-word text, so it only refutes word prefixes.
-  else if (!hasMore && !exactKey(query) && /[\p{L}\p{N}]/u.test(query))
+  else if (
+    !hasMore &&
+    !exactKey(query) &&
+    /[\p{L}\p{N}]/u.test(query) &&
+    searchesVerified(query)
+  )
     exhausted.set(session, query);
   return page;
 }
