@@ -5307,6 +5307,35 @@ it("the resolver returns a DM outsider to prose rather than promise a notificati
     h.dispose();
   }
 });
+it("the resolver keeps an outside agent's chip in a DM that adds agents, but not in Bestie's", async () => {
+  const h = spaceFixture("Member", {}, { dm: true, query: "outside agent" });
+  // The viewer is in a DM on a relay that adds agents to it in place.
+  Object.assign(h.session, {
+    viewer: h.member,
+    directMessages: {
+      ...h.session.directMessages,
+      available: true,
+      agentsInPlace: true,
+      add: vi.fn(),
+    },
+  });
+  const typed = (fixed?: string) =>
+    resolveSpaceMention(
+      h.session,
+      { channelId: "parent", selected: [], fixed },
+      "outside agent",
+      new AbortController().signal,
+    );
+  try {
+    // Nobody outside answers the directory, so only local rows name it.
+    h.people.mockImplementation(async () => ({ people: [], hasMore: false }));
+    expect(outcomeOf(await typed())).toMatchObject({ name: "Outside agent" });
+    // Bestie's chat adds no one when tagged, so the name stays prose.
+    expect(await typed("parent")).toBeNull();
+  } finally {
+    h.dispose();
+  }
+});
 it("the resolver returns a Solo chat outsider to prose but still selects the viewer's agent", async () => {
   const h = spaceFixture("Member", {}, { solo: true });
   const solo = (name: string) =>

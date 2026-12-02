@@ -1,5 +1,6 @@
 import { AgentsContext, useAgentsSnapshot } from "../../features/agents/react";
 import { visibleTeams } from "../../features/agents/visible-teams";
+import { FixedDirectMessage } from "../../features/messages/mention-admission";
 import { splitPartition } from "../../features/relay/partition";
 import {
   useContext,
@@ -62,6 +63,7 @@ export function useTeamMentions(
 ) {
   const roster = model.roster;
   const owner = useContext(AgentsContext);
+  const fixed = useContext(FixedDirectMessage);
   const snapshot = useAgentsSnapshot(owner);
   const origin =
     session.scope && splitPartition(session.scope)?.communityOrigin;
@@ -206,6 +208,7 @@ export function useTeamMentions(
           ? []
           : session.agentChoices.snapshot().identities,
         owner?.joinable(),
+        fixed,
       );
     // Only shown team rows read eligibility; a closed chooser builds none.
     const current = open && rows?.length ? candidates() : [];
@@ -301,5 +304,6 @@ export function useTeamMentions(
     hasTeams,
     readSaved,
     owner,
+    fixed,
   ]);
 }

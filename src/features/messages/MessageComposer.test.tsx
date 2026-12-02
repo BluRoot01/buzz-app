@@ -11207,6 +11207,23 @@ function mountGrowableDm(
   return { ...h, memberAdd };
 }
 
+it("points two agents a DM's tags cannot add to its Access", async () => {
+  const scout = { pubkey: "c".repeat(64), name: "Scout" };
+  const h = mountGrowableDm(["d".repeat(64), second.pubkey], {}, false);
+  h.setProfiles(
+    new Map([
+      [first.pubkey, { name: "Honey", isAgent: true }],
+      [scout.pubkey, { name: "Scout", isAgent: true }],
+    ]),
+  );
+  act(() => h.commands().insertMention(first));
+  act(() => h.commands().insertMention(scout));
+  fireEvent.submit(screen.getByRole("form"));
+  expect(await screen.findByRole("dialog")).toHaveTextContent(
+    "Honey, Scout are not in this DM. Tagging can't add them here. Add them from the DM's Access, or send without inviting them.",
+  );
+});
+
 it("never invites into a DM on a relay that does not add agents in place", async () => {
   const add = vi.fn(async () => "channel");
   const h = mountGrowableDm(["d".repeat(64), second.pubkey], { add }, false);
@@ -11215,7 +11232,7 @@ it("never invites into a DM on a relay that does not add agents in place", async
   fireEvent.submit(screen.getByRole("form"));
   const dialog = await screen.findByRole("dialog");
   expect(dialog).toHaveTextContent(
-    "You cannot add people to this DM. You can still send without inviting them.",
+    "Honey is not in this DM. Tagging can't add it here. Add it from the DM's Access, or send without inviting it.",
   );
   expect(
     screen.queryByRole("button", { name: "Invite" }),
@@ -11333,6 +11350,8 @@ it("keeps the draft when the relay finds a tagged agent is a person", async () =
     "Only agents can be added to a DM by mentioning them.",
   );
   expect(screen.getByRole("alert")).toHaveTextContent("Your draft is kept.");
+  // A DM's add changes everyone or no one.
+  expect(screen.getByRole("alert")).not.toHaveTextContent("already");
   expect(h.messages.send).not.toHaveBeenCalled();
 });
 
@@ -11425,8 +11444,11 @@ it.each([
     h.setProfiles(new Map([[first.pubkey, { name: "Honey", isAgent: true }]]));
     act(() => h.commands().insertMention(first));
     fireEvent.submit(screen.getByRole("form"));
+    // Bestie's Access still adds; the relay's moderation DM adds no one.
     expect(await screen.findByRole("dialog")).toHaveTextContent(
-      "Honey is not in this DM. You cannot add people to this DM. You can still send without inviting them.",
+      kind === "moderation"
+        ? "Honey is not in this DM. You cannot add people to this DM. You can still send without inviting them."
+        : "Honey is not in this DM. Tagging can't add it here. Add it from the DM's Access, or send without inviting it.",
     );
     expect(screen.queryByRole("button", { name: "Invite" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Send anyway" }));

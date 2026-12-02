@@ -1,6 +1,9 @@
 import { useContext, useRef, useState } from "react";
 import type { ComposerSession } from "./composer-session";
-import { canAddMembers } from "../channel-members/members";
+import {
+  canAddMembers,
+  canAddToDirectMessage,
+} from "../channel-members/members";
 import {
   addAgentsToDirectMessage,
   directMessageAddsAgents,
@@ -40,6 +43,17 @@ export function useNonmemberMentions(
     ? directMessageAddsAgents(session, channel, fixed)
     : !!channel && canAddMembers(session, channel);
   const place = dm ? "DM" : "channel";
+  // A DM whose tags add no one may still add from its Access dialog.
+  const access =
+    dm &&
+    canAddToDirectMessage(
+      {
+        viewer: session.viewer,
+        relayAuthor: session.relayAuthor,
+        directMessages: { available: !!session.directMessages.available },
+      },
+      channel,
+    );
   async function add() {
     if (!pending || adding.current || !canAdd) return;
     adding.current = true;
@@ -108,7 +122,7 @@ export function useNonmemberMentions(
           if (!open) pending?.finish(null);
         }}
         title={`Mention ${dm ? "agents" : "people"} outside this ${place}?`}
-        description={pending && describe(pending.people, canAdd, place)}
+        description={pending && describe(pending.people, canAdd, place, access)}
         preventClose={!!pending?.busy}
         initialFocus={canAdd ? inviteAction : undefined}
         finalFocus={() => {
@@ -142,8 +156,9 @@ export function useNonmemberMentions(
       >
         {pending?.error ? (
           <p role="alert">
-            {pending.error} Your draft is kept. Some people may already have
-            been added.
+            {pending.error} Your draft is kept.
+            {/* A DM's add changes everyone or no one. */}
+            {dm ? null : " Some people may already have been added."}
           </p>
         ) : null}
       </Dialog>
@@ -156,6 +171,7 @@ function describe(
   people: readonly MentionRecipient[],
   canAdd: boolean,
   place: string,
+  access: boolean,
 ) {
   const names = people.map((person) => person.name).join(", ");
   const verb = people.length === 1 ? "is" : "are";
@@ -166,6 +182,10 @@ function describe(
           ? "Invite it to the DM, where it can read earlier messages, or send without inviting it."
           : "Invite them to the DM, where they can read earlier messages, or send without inviting them."
         : `Invite them to the ${place}, or send without inviting them.`
-      : `You cannot add people to this ${place}. You can still send without inviting them.`
+      : access
+        ? people.length === 1
+          ? "Tagging can't add it here. Add it from the DM's Access, or send without inviting it."
+          : "Tagging can't add them here. Add them from the DM's Access, or send without inviting them."
+        : `You cannot add people to this ${place}. You can still send without inviting them.`
   }`;
 }

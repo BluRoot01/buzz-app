@@ -279,6 +279,35 @@ it("offers the owner's agents from other communities in a DM that adds agents", 
   expect(far).toMatchObject({ elsewhere: "other.example", agent: true });
 });
 
+it("offers no other community's agent in Bestie's DM, where a tag adds no one", () => {
+  const session = fresh();
+  // Stable snapshots, so the rows cache can answer a second read.
+  const list = {
+    status: "ready",
+    channels: [{ id: "c", name: "C", channelType: "dm", members }],
+  };
+  const choices = { identities: agents };
+  Object.assign(session, {
+    channels: { list: () => list },
+    agentChoices: { snapshot: () => choices },
+    directMessages: { available: true, agentsInPlace: true, add: vi.fn() },
+  });
+  const offered = (fixed?: string) =>
+    mentionCandidates(
+      session,
+      "c",
+      false,
+      undefined,
+      undefined,
+      elsewhere,
+      fixed,
+    ).map((row) => row.recipient.pubkey);
+  // The same session answers both, so the page's fixed DM keys its rows.
+  expect(offered()).toContain(key(7));
+  expect(offered("c")).not.toContain(key(7));
+  expect(offered()).toContain(key(7));
+});
+
 it("says an agent outside a DM that adds agents is not in it, and a person is not notified", () => {
   const dm = { channelType: "dm" } as const;
   expect(outsideMentionDetail(dm, undefined, true)).toBe("Not in DM");

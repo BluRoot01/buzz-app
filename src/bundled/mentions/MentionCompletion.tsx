@@ -100,11 +100,8 @@ export function MentionCompletion({
   const memberKey = members.join(":");
   const parentAdmission = !!channel && channel.channelType !== "solo";
   // A DM adds the agents tagged in it; its people stay references.
-  const addsAgents = directMessageAddsAgents(
-    session,
-    channel,
-    useContext(FixedDirectMessage),
-  );
+  const fixed = useContext(FixedDirectMessage);
+  const addsAgents = directMessageAddsAgents(session, channel, fixed);
   // The shared budget is append-only for this query, including late teams and
   // directory people. Neither source may displace an already displayed choice.
   const shown = useRef<{
@@ -376,6 +373,7 @@ export function MentionCompletion({
                     selected,
                     elsewhere: community?.joinable(),
                     teamNames: teams.readNames,
+                    fixed,
                   },
                   query.query,
                   signal,
@@ -459,6 +457,7 @@ export function MentionCompletion({
     addsAgents,
     selected,
     community,
+    fixed,
   ]);
   return null;
 }

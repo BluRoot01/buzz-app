@@ -117,6 +117,8 @@ export function mentionCandidates(
   directory: readonly DirectoryPerson[] = none,
   /** The owner's agents in their other communities (`agents.joinable()`). */
   elsewhere: readonly ElsewhereAgent[] = none,
+  /** The page's `FixedDirectMessage`, where a tag adds no one. */
+  fixed?: string,
 ): readonly MentionCandidate[] {
   // Every session store that buildCandidates and its admission rules read; a
   // test fails when they read one more. The viewer is fixed per session.
@@ -132,7 +134,7 @@ export function mentionCandidates(
       elsewhere.map(({ pubkey, name, relay }) => [pubkey, name, relay]),
     ),
   ];
-  const key = JSON.stringify([channelId, inviteAgents]);
+  const key = JSON.stringify([channelId, inviteAgents, fixed]);
   const channels: Map<
     string,
     Map<readonly DirectoryPerson[], Built>
@@ -155,6 +157,7 @@ export function mentionCandidates(
     roster,
     directory,
     elsewhere,
+    fixed,
   );
   recent(cache, directory, { sources, rows }, 3);
   return rows;
@@ -190,6 +193,7 @@ function buildCandidates(
   roster: readonly MentionRecipient[] | undefined,
   directory: readonly DirectoryPerson[],
   elsewhere: readonly ElsewhereAgent[],
+  fixed: string | undefined,
 ) {
   const channel = mentionChannel(session, channelId);
   const members = roster?.map((p) => p.pubkey) ?? channel?.members ?? [];
@@ -229,7 +233,7 @@ function buildCandidates(
       elsewhere,
       session.outbox?.supports(9000),
       // Reads only this channel and what is fixed per session.
-      directMessageAddsAgents(session, channel),
+      directMessageAddsAgents(session, channel, fixed),
     )) {
       const host = communityHost(agent.relay);
       // Its row here, archived when it was removed, is the one it takes.

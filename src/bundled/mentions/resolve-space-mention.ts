@@ -37,6 +37,8 @@ export type SpaceMentionScope = {
   teamNames?: (() => readonly string[]) | undefined;
   /** The owner's agents in their other communities, as the chooser offers them. */
   elsewhere?: readonly Pick<Agent, "pubkey" | "name" | "relay">[] | undefined;
+  /** The page's `FixedDirectMessage`, where a tag adds no one. */
+  fixed?: string | undefined;
 };
 
 /**
@@ -99,6 +101,7 @@ async function resolve(
     selected,
     elsewhere,
     teamNames,
+    fixed,
   }: SpaceMentionScope,
   name: string,
   signal: AbortSignal,
@@ -155,6 +158,7 @@ async function resolve(
       roster,
       undefined,
       elsewhere,
+      fixed,
     ).map((c) => c.recipient.pubkey),
   );
   const profiles = session.profiles.snapshot();
@@ -179,6 +183,7 @@ async function resolve(
       selected,
       people,
       elsewhere,
+      fixed,
     );
     const pubkey = spaceMention(choices, local, query, {
       pending: false,
@@ -192,7 +197,7 @@ async function resolve(
       // chip must not promise a notification.
       if (
         !members.includes(choice.recipient.pubkey) &&
-        !(choice.agent && directMessageAddsAgents(session, channel)) &&
+        !(choice.agent && directMessageAddsAgents(session, channel, fixed)) &&
         outsideMentionReferences(
           channel,
           session.agentChoices.snapshot().identities,
