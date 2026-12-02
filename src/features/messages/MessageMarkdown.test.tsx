@@ -487,9 +487,7 @@ second
       `${"> ".repeat(98)}www\\.example.com`,
       `${"> ".repeat(98)}a&commat;example.com`,
       `${"> ".repeat(98)}x`,
-      // The link takes the backtick, so the code span's text becomes
-      // emphasis: two levels more than CommonMark.
-      `${"> ".repeat(97)}www.example.com/\`a *b **c** d* \``,
+      `${"> ".repeat(150)}www.example.com`,
     ]) {
       const body = `${content}\n\n**marker**`;
       expect(fitsMessageBudget(body)).toBe(
@@ -497,6 +495,17 @@ second
       );
     }
     expect(fitsMessageBudget("plain words")).toBe(true);
+  });
+
+  it("leaves previews a level for a literal autolink that CommonMark cannot see", () => {
+    const body = (levels: number, text: string) =>
+      `${"> ".repeat(levels)}${text}\n\n**marker**`;
+    // GFM makes no link here, so the conversation renders it, but a preview
+    // that cannot tell shows it as text.
+    expect(render(body(98, "a & b"))).toContain("<strong>marker</strong>");
+    expect(fitsMessageBudget(body(98, "a & b"))).toBe(false);
+    expect(fitsMessageBudget(body(97, "a & b"))).toBe(true);
+    expect(fitsMessageBudget(body(98, "a b"))).toBe(true);
   });
 
   it("bounds the depth of the text that protection binds, not only the signed text", () => {

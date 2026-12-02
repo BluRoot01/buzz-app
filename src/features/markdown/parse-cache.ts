@@ -27,6 +27,9 @@ export type MarkdownNode = {
 
 export type CommonMarkScan = Readonly<{
   tree: MarkdownNode;
+  /** The depth of the deepest node, with the root at 0. Past
+   * `MAX_MARKDOWN_DEPTH`, it is `MAX_MARKDOWN_DEPTH + 1`. */
+  depth: number;
   tooDeep: boolean;
   definitions: Map<string, string>;
   images: MarkdownNode[];
@@ -133,6 +136,7 @@ export function parseCommonMark(content: string): CommonMarkScan {
   if (parseTooCostly(content, false))
     return Object.freeze({
       tree: { type: "root", children: [] },
+      depth: MAX_MARKDOWN_DEPTH + 1,
       tooDeep: true,
       definitions: new Map(),
       images: [],
@@ -144,12 +148,14 @@ export function parseCommonMark(content: string): CommonMarkScan {
   const links: MarkdownNode[] = [];
   const pending = [{ node: tree, depth: 0 }];
   let tooDeep = false;
+  let deepest = 0;
   let nodes = 0;
   while (pending.length) {
     const current = pending.pop();
     if (!current) continue;
     nodes++;
     const { node, depth } = current;
+    deepest = Math.max(deepest, depth);
     if (depth > MAX_MARKDOWN_DEPTH) {
       tooDeep = true;
       continue;
@@ -171,6 +177,7 @@ export function parseCommonMark(content: string): CommonMarkScan {
   }
   const scan: CommonMarkScan = Object.freeze({
     tree,
+    depth: deepest,
     tooDeep,
     definitions,
     images,
