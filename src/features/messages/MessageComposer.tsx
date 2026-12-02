@@ -3508,6 +3508,7 @@ function Composer({
       return;
     }
     const beforeFlush = valueRef.current;
+    const handoffAtSend = stagedTextHandoff.current;
     const capturedAttachments = attachments.store.snapshot();
     const attempt = new AbortController();
     sendAttempt.current = attempt;
@@ -4061,7 +4062,9 @@ function Composer({
       // A failed draft save can leave the outgoing text only in the reload
       // handoff. Retire it once publication takes ownership.
       const retireSentHandoff = () => {
-        if (stagedTextHandoff.current?.draft === captured) retireTextHandoff();
+        const staged = stagedTextHandoff.current;
+        if (staged && (staged === handoffAtSend || staged.draft === captured))
+          retireTextHandoff();
       };
       let id: string | undefined;
       if (capturedAttachments.length && !fullSession(session)) {

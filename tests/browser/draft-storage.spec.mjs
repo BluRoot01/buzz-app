@@ -133,39 +133,57 @@ test.describe("Conversation draft recovery", () => {
     );
   });
 
-  test("sending a draft after an interrupted save retires its reload copy", async ({
-    page,
-    app,
-  }) => {
-    await open(page, app);
-    await page.evaluate(() => {
-      const put = IDBObjectStore.prototype.put;
-      IDBObjectStore.prototype.put = function (record, ...args) {
-        const request = put.call(this, record, ...args);
-        if (record.revision?.includes("Send staged text")) {
-          IDBObjectStore.prototype.put = put;
-          window.dispatchEvent(new PageTransitionEvent("pagehide"));
-          this.transaction.abort();
-        }
-        return request;
-      };
+  for (const superseded of [false, true])
+    test(`sending after an interrupted save retires the ${superseded ? "superseded" : "sent"} reload copy`, async ({
+      page,
+      app,
+    }) => {
+      await open(page, app);
+      await page.evaluate((superseded) => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (record, ...args) {
+          const request = put.call(this, record, ...args);
+          if (record.revision?.includes("Send staged text")) {
+            IDBObjectStore.prototype.put = put;
+            if (!superseded)
+              window.dispatchEvent(new PageTransitionEvent("pagehide"));
+            this.transaction.abort();
+            window.interruptedSendSave = true;
+          } else if (
+            superseded &&
+            record.revision?.includes("Older staged text")
+          ) {
+            window.dispatchEvent(new PageTransitionEvent("pagehide"));
+            this.transaction.abort();
+          }
+          return request;
+        };
+      }, superseded);
+      const composer = alphaComposer(page);
+      if (superseded) {
+        await composer.fill("Older staged text");
+        await expect(
+          page.getByRole("button", { name: "Retry draft save" }),
+        ).toBeVisible();
+      }
+      await composer.fill("Send staged text");
+      await expect
+        .poll(() => page.evaluate(() => window.interruptedSendSave))
+        .toBe(true);
+      await expect(
+        page.getByRole("button", { name: "Retry draft save" }),
+      ).toBeVisible();
+      await composer.press("Enter");
+      await expect(
+        page.getByText("Send staged text", { exact: true }),
+      ).toBeVisible();
+      await expect(composer).toHaveJSProperty("value", "");
+      await open(page, app);
+      await expect(composer).toHaveJSProperty("value", "");
+      await expect(
+        page.getByRole("button", { name: "Load saved draft" }),
+      ).toHaveCount(0);
     });
-    const composer = alphaComposer(page);
-    await composer.fill("Send staged text");
-    await expect(
-      page.getByRole("button", { name: "Retry draft save" }),
-    ).toBeVisible();
-    await composer.press("Enter");
-    await expect(
-      page.getByText("Send staged text", { exact: true }),
-    ).toBeVisible();
-    await expect(composer).toHaveJSProperty("value", "");
-    await open(page, app);
-    await expect(composer).toHaveJSProperty("value", "");
-    await expect(
-      page.getByRole("button", { name: "Load saved draft" }),
-    ).toHaveCount(0);
-  });
 });
 
 test("a successful retry retires older text staged before an interrupted save", async ({
