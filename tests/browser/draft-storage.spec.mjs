@@ -216,6 +216,61 @@ test("a successful retry retires older text staged before an interrupted save", 
   ).toHaveCount(0);
 });
 
+test("a conflicted draft remains accessible when there is no room to copy it", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  const composer = alphaComposer(page);
+  await composer.fill("Shared draft");
+  const peer = await page.context().newPage();
+  await open(peer, app);
+  await expect(alphaComposer(peer)).toHaveJSProperty("value", "Shared draft");
+  await peer.close();
+  const scope = `https://primary.example:${app.viewer}`;
+  await page.evaluate((scope) => {
+    const stage = (channel, text) => {
+      const key = `buzz-draft-conflict.v1:${JSON.stringify([scope, `draft:${channel}`])}.pending`;
+      const revision = JSON.stringify({ text, recipients: [] });
+      sessionStorage.setItem(key, JSON.stringify([null, 0, null, revision]));
+    };
+    stage("alpha", "Recover the conflicted text");
+    stage("beta", "Recover the next draft");
+  }, scope);
+  await page.addInitScript(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (
+        this === sessionStorage &&
+        key.startsWith("buzz-draft-conflict.v1:") &&
+        !key.endsWith(".pending")
+      )
+        throw new DOMException("Session storage is full", "QuotaExceededError");
+      set.call(this, key, value);
+    };
+  });
+  await open(page, app);
+  await expect(composer).toHaveJSProperty(
+    "value",
+    "Recover the conflicted text",
+  );
+  await page.getByRole("button", { name: "Beta", exact: true }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Message #Beta" }),
+  ).toHaveJSProperty("value", "Recover the next draft");
+  await page.getByRole("button", { name: "Alpha", exact: true }).click();
+  await expect(composer).toHaveJSProperty(
+    "value",
+    "Recover the conflicted text",
+  );
+  const load = page.getByRole("button", { name: "Load saved draft" });
+  await load.click();
+  await expect(composer).toHaveJSProperty("value", "Shared draft");
+  await open(page, app);
+  await expect(composer).toHaveJSProperty("value", "Shared draft");
+  await expect(load).toHaveCount(0);
+});
+
 test("the draft conflict choices wait for a pending Keep my draft save", async ({
   page,
   app,

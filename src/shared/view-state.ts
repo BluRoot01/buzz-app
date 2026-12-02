@@ -590,6 +590,30 @@ export function conflictDraftKey(scope: string, key: string) {
 }
 
 const draftHandoffSuffix = ".pending";
+const unpromotedDraftConflicts = new Map<
+  string,
+  { pending: string; raw: string }
+>();
+
+/** Reload checked the revision, but the existing handoff still holds the only copy. */
+export function readUnpromotedDraftConflict(conflictKey: string) {
+  const entry = unpromotedDraftConflicts.get(conflictKey);
+  if (!entry) return;
+  const backupKey = conflictKey + draftHandoffSuffix;
+  if (sessionStorage.getItem(backupKey) !== entry.pending) {
+    unpromotedDraftConflicts.delete(conflictKey);
+    return;
+  }
+  return {
+    raw: entry.raw,
+    retire() {
+      if (sessionStorage.getItem(backupKey) === entry.pending)
+        sessionStorage.removeItem(backupKey);
+      if (unpromotedDraftConflicts.get(conflictKey) === entry)
+        unpromotedDraftConflicts.delete(conflictKey);
+    },
+  };
+}
 
 export function stageDraftHandoff(
   scope: string,
@@ -737,12 +761,20 @@ async function restoreDraftHandoffs() {
           !attachmentEdit &&
           viewScopePurgeToken(scope) === purge &&
           !draftWasRetired(scope, key, revision, cursor ?? undefined)
-        )
-          sessionStorage.setItem(
-            conflictKey,
-            `${JSON.stringify([purge, cursor])}
-${revision}`,
-          );
+        ) {
+          const conflict = `${JSON.stringify([purge, cursor])}\n${revision}`;
+          try {
+            sessionStorage.setItem(conflictKey, conflict);
+          } catch {
+            // Full storage can hold the existing handoff even when it cannot
+            // duplicate it. Let the editor use that copy and replay other keys.
+            unpromotedDraftConflicts.set(conflictKey, {
+              pending: raw,
+              raw: conflict,
+            });
+            continue;
+          }
+        }
       }
       sessionStorage.removeItem(backupKey);
     }
@@ -847,6 +879,9 @@ export function clearViewScope(scope: string) {
   const purgeKey = viewScopePurgeKey(scope);
   const token = crypto.randomUUID();
   if (draftStorage) {
+    for (const key of unpromotedDraftConflicts.keys())
+      if (key.startsWith(`${conflictDraftPrefix}${keyPrefix}`))
+        unpromotedDraftConflicts.delete(key);
     const cleanups = [
       draftStorage.purge(scope, token),
       Promise.resolve().then(() => {

@@ -141,6 +141,7 @@ import {
 import type { RelaySession } from "../relay/session";
 import {
   conflictDraftKey,
+  readUnpromotedDraftConflict,
   initializeDraftStorage,
   draftRetirementCursor,
   draftWasRetired,
@@ -731,10 +732,12 @@ function Composer({
     if (submission?.recoveredDraft || accepted || purge.current === undefined)
       return;
     try {
-      const raw = sessionStorage.getItem(conflictKey);
+      const backup = readUnpromotedDraftConflict(conflictKey);
+      const raw = backup?.raw ?? sessionStorage.getItem(conflictKey);
       if (!raw) return;
+      const retire = backup?.retire;
       const split = raw.indexOf("\n");
-      if (split < 0) return { stale: raw };
+      if (split < 0) return { stale: raw, retire };
       const savedRevision = raw.slice(split + 1);
       const [savedPurgeToken, savedCursor] = JSON.parse(raw.slice(0, split));
       const cursor = typeof savedCursor === "number" ? savedCursor : undefined;
@@ -743,13 +746,14 @@ function Composer({
         savedPurgeToken !== purge.current ||
         draftWasRetired(scope, draftKey, savedRevision, cursor)
       )
-        return { stale: raw };
+        return { stale: raw, retire };
       const saved = parseDraftView(savedRevision);
       if (saved && saved !== "oversized")
         return {
           draft: mentionDraft(saved.value),
           revision: savedRevision,
           cursor,
+          retire,
         };
     } catch {
       // The canonical draft remains available if session storage is blocked.
@@ -757,15 +761,17 @@ function Composer({
   });
   const reopenedConflict = conflictOnOpen?.draft;
   const staleConflict = conflictOnOpen?.stale;
+  const retireUnpromotedConflict = conflictOnOpen?.retire;
   useLayoutEffect(() => {
     if (!staleConflict) return;
     try {
+      retireUnpromotedConflict?.();
       if (sessionStorage.getItem(conflictKey) === staleConflict)
         sessionStorage.removeItem(conflictKey);
     } catch {
       // The discarded backup cannot be recovered.
     }
-  }, [conflictKey, staleConflict]);
+  }, [conflictKey, retireUnpromotedConflict, staleConflict]);
   const conflictDraft = useRef<
     | {
         draft: MentionDraft;
@@ -812,15 +818,23 @@ function Composer({
         `${JSON.stringify([purge.current, cursor])}\n${raw}`,
       );
       pending.saved = { draft: pending.draft, revision: raw, cursor };
+      retireUnpromotedConflict?.();
       retireTextHandoff();
     } catch {
       // Keep the edit available in the mounted editor if storage fails.
     }
-  }, [conflictKey, draftKey, scope, retireTextHandoff]);
+  }, [
+    conflictKey,
+    draftKey,
+    scope,
+    retireTextHandoff,
+    retireUnpromotedConflict,
+  ]);
   function forgetConflict() {
     if (!conflictDraft.current) return;
     conflictDraft.current = undefined;
     try {
+      retireUnpromotedConflict?.();
       sessionStorage.removeItem(conflictKey);
     } catch {
       // A successful canonical save also supersedes an identical backup.
