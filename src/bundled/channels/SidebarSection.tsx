@@ -190,6 +190,28 @@ export function SidebarSection({
       setRemoving(false);
     }
   };
+  // The card's heading label, shared with its expanded sheet so both read as
+  // the same container.
+  const headingLabel = (
+    <>
+      <span className={styles.sectionLabel}>
+        {sectionKey === "starred" ? (
+          <SidebarStarIcon />
+        ) : typeof icon === "string" && session ? (
+          <SidebarGroupIcon icon={icon} session={session} />
+        ) : (
+          icon
+        )}
+        <FadingLabel className={styles.sectionTitle}>{title}</FadingLabel>
+      </span>
+      <span
+        className={`${styles.sidebarIcon} ${styles.sectionChevron}`}
+        data-navigation-reveal=""
+      >
+        <CaretDownIcon strokeWidth={2.5} size={15} />
+      </span>
+    </>
+  );
   return (
     <>
       <div
@@ -436,24 +458,7 @@ export function SidebarSection({
                   })
                 }
               >
-                <span className={styles.sectionLabel}>
-                  {sectionKey === "starred" ? (
-                    <SidebarStarIcon />
-                  ) : typeof icon === "string" && session ? (
-                    <SidebarGroupIcon icon={icon} session={session} />
-                  ) : (
-                    icon
-                  )}
-                  <FadingLabel className={styles.sectionTitle}>
-                    {title}
-                  </FadingLabel>
-                </span>
-                <span
-                  className={`${styles.sidebarIcon} ${styles.sectionChevron}`}
-                  data-navigation-reveal=""
-                >
-                  <CaretDownIcon strokeWidth={2.5} size={15} />
-                </span>
+                {headingLabel}
               </summary>
             </details>
           )}
@@ -491,7 +496,11 @@ export function SidebarSection({
           )}
         </div>
         {heightScope && (
-          <SidebarSectionSheet card={sectionKey} title={title}>
+          <SidebarSectionSheet
+            card={sectionKey}
+            title={title}
+            heading={headingLabel}
+          >
             {children}
           </SidebarSectionSheet>
         )}

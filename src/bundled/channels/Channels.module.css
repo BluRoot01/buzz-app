@@ -1239,10 +1239,12 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
 .sheetHost:empty {
   display: none;
 }
+/* The sheet stacks on the cards: inset from the sidebar's edges so the cards
+   behind still show around it, and raised the way the cards float on the
+   sheet. It rises from the sidebar's foot, like PR #3551's rail sheet. */
 .sectionSheet {
   position: absolute;
-  inset-block: var(--sidebar-padding);
-  inset-inline: 0 var(--sidebar-padding-end);
+  inset: var(--space-6) var(--space-2) var(--space-2);
   z-index: 4;
   display: grid;
   min-width: 0;
@@ -1253,9 +1255,14 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
     transform var(--duration-panel-enter) var(--easing-enter),
     opacity var(--duration-panel-enter) var(--easing-enter);
   @starting-style {
-    transform: translateY(var(--space-6));
+    transform: translateY(100%);
     opacity: 0;
   }
+}
+.sectionSheet[data-leaving] {
+  transform: translateY(100%);
+  opacity: 0;
+  transition-duration: var(--duration-fast);
 }
 html[data-keyboard-input] .sectionSheet {
   transition: none;
@@ -1266,12 +1273,14 @@ html[data-keyboard-input] .sectionSheet {
     transform: none;
   }
 }
-.sectionSheetBody {
+/* The card's own surface (the sidebar card rule in components.css paints it)
+   and its padding, from `.channelSection[data-sidebar-card]`; only the
+   elevation is the sheet's, to read as stacked on top. */
+.sectionSheetCard {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  padding: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  box-shadow: var(--shadow-card);
 }
 .sectionSheetRows {
   flex: 1;

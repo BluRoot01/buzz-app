@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -9,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { Panel } from "../../shared/design-system/ui/Panel";
+import { AnimatePresence, usePresence } from "motion/react";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { NavigationSectionHeading } from "../../shared/design-system/ui/NavigationSection";
 import { XIcon } from "../../shared/design-system/icons";
@@ -58,10 +59,14 @@ export function SidebarSheetScope({
     nav.inert = !!card;
     const opener = restore.current;
     restore.current = null;
+    // The leaving sheet still holds focus while it sinks away.
+    const active = document.activeElement;
     if (
       !card &&
       opener?.isConnected &&
-      (!document.activeElement || document.activeElement === document.body)
+      (!active ||
+        active === document.body ||
+        active.closest("[data-sidebar-sheet]"))
     )
       opener.focus({ preventScroll: true });
     return () => {
@@ -97,48 +102,85 @@ const conversation =
   "button[data-channel-id], button[data-solo-channel-id], a[href]";
 
 /**
- * Every conversation of one card, in the card's own rows, over the sidebar.
- * The close button takes focus. Escape or the close button closes it and
- * sends focus back to "See all"; opening a conversation closes it too.
+ * Every conversation of one card, in the card's own rows, over the sidebar:
+ * the card itself, expanded, under the same heading with a close button.
+ * It rises from the sidebar's foot and sinks back on close. The close button
+ * takes focus. Escape, the close button or the heading closes it and sends
+ * focus back to "See all"; opening a conversation closes it too.
  */
 export function SidebarSectionSheet({
   card,
   title,
+  heading,
   children,
 }: {
   card: string;
   title: string;
+  /** The card's own heading label, so the sheet reads as the same card. */
+  heading: ReactNode;
   children: ReactNode;
 }) {
   const sheet = useSidebarSheet();
-  if (!sheet?.host || sheet.card !== card) return null;
+  if (!sheet?.host) return null;
   return createPortal(
-    <OpenSheet title={title} close={sheet.close}>
-      {children}
-    </OpenSheet>,
+    <AnimatePresence>
+      {sheet.card === card && (
+        <OpenSheet
+          key={card}
+          title={title}
+          heading={heading}
+          close={sheet.close}
+        >
+          {children}
+        </OpenSheet>
+      )}
+    </AnimatePresence>,
     sheet.host,
   );
 }
 
 function OpenSheet({
   title,
+  heading,
   close,
   children,
 }: {
   title: string;
+  heading: ReactNode;
   close(focus?: boolean): void;
   children: ReactNode;
 }) {
+  const frame = useRef<HTMLDivElement>(null);
   const dismiss = useRef<HTMLButtonElement>(null);
+  const rows = useId();
+  const [present, remove] = usePresence();
   useLayoutEffect(() => {
     dismiss.current?.focus({ preventScroll: true });
   }, []);
+  useLayoutEffect(() => {
+    if (present) return;
+    // CSS owns the interruptible transition; presence only keeps the sheet
+    // mounted until its exit finishes.
+    const animations = frame.current?.getAnimations() ?? [];
+    let current = true;
+    void Promise.all(
+      animations.map((animation) => animation.finished.catch(() => {})),
+    ).then(() => {
+      if (current) remove?.();
+    });
+    return () => {
+      current = false;
+    };
+  }, [present, remove]);
   return (
     <div
+      ref={frame}
       className={styles.sectionSheet}
       role="dialog"
       aria-label={title}
       data-sidebar-sheet=""
+      data-leaving={!present || undefined}
+      inert={!present}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
         event.preventDefault();
@@ -150,24 +192,34 @@ function OpenSheet({
         if (target.closest(conversation)) close(false);
       }}
     >
-      <Panel as="div">
-        <div className={styles.sectionSheetBody}>
-          <NavigationSectionHeading
-            actions={
-              <IconButton
-                ref={dismiss}
-                size="compact"
-                aria-label={`Close ${title}`}
-                icon={<XIcon size={15} aria-hidden="true" />}
-                onClick={() => close()}
-              />
-            }
+      {/* The card's own surface and heading, expanded. */}
+      <div className={styles.sectionSheetCard} data-sidebar-card="">
+        <NavigationSectionHeading
+          disclosure
+          actions={
+            <IconButton
+              ref={dismiss}
+              size="compact"
+              aria-label={`Close ${title}`}
+              icon={<XIcon size={15} aria-hidden="true" />}
+              onClick={() => close()}
+            />
+          }
+        >
+          <button
+            type="button"
+            aria-label={title}
+            aria-expanded="true"
+            aria-controls={rows}
+            onClick={() => close()}
           >
-            <h2 className="navigation-section-label">{title}</h2>
-          </NavigationSectionHeading>
-          <div className={styles.sectionSheetRows}>{children}</div>
+            {heading}
+          </button>
+        </NavigationSectionHeading>
+        <div id={rows} className={styles.sectionSheetRows}>
+          {children}
         </div>
-      </Panel>
+      </div>
     </div>
   );
 }
