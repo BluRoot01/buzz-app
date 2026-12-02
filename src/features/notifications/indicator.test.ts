@@ -139,8 +139,8 @@ it("a re-read starts behind a check already in flight, so that check's earlier a
   await reread;
   expect(h.permission.mock.calls).toEqual([[false], [false], [false]]);
   expect(h.dock.snapshot().permission).toBe("enabled");
-  await vi.waitFor(() => expect(h.set).toHaveBeenLastCalledWith(true));
-  expect(h.set.mock.calls).toEqual([[false], [true]]);
+  await vi.waitFor(() => expect(h.set).toHaveBeenLastCalledWith("•"));
+  expect(h.set.mock.calls).toEqual([[null], ["•"]]);
 });
 it("keeps an explicit request when a focus check was already pending", async () => {
   const h = setup("default");

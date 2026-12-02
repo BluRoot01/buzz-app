@@ -252,7 +252,7 @@ it("Allow lights the Dock dot even when a Dock read sent during the prompt answe
     [{ request: false }],
   ]);
   expect(service.indicator.snapshot().permission).toBe("enabled");
-  expect(sdk.indicator).toHaveBeenLastCalledWith({ unread: true });
+  expect(sdk.indicator).toHaveBeenLastCalledWith({ unread: true, label: null });
 });
 
 it("observable SDK failures surface once without retry or a browser fallback", async () => {
