@@ -47,6 +47,10 @@ import {
 import {
   NEW_MESSAGE_DRAFT,
   NEW_MESSAGE_DRAFT_FOR,
+  NEW_MESSAGE_RECIPIENTS,
+  NEW_MESSAGE_ADDRESSED_AT,
+  writeDraftView,
+  writeDraftAddress,
   clearView,
   moveDraftViews,
   newMessageDraftKeyFor,
@@ -95,13 +99,13 @@ const keyFor = (people: readonly Recipient[]) =>
     .join(":");
 function savedRecipients(scope: string, viewer?: string) {
   return validRecipients(
-    readView<unknown>(scope, "direct-message:recipients", []),
+    readView<unknown>(scope, NEW_MESSAGE_RECIPIENTS, []),
     viewer,
   );
 }
 /** Whether `intent` is a choice newer than the last one this draft took. */
 function untaken(scope: string, intent: MessageIntent | undefined) {
-  const taken = readView<unknown>(scope, "direct-message:addressed-at", 0);
+  const taken = readView<unknown>(scope, NEW_MESSAGE_ADDRESSED_AT, 0);
   return !!intent && !(typeof taken === "number" && intent.at <= taken);
 }
 function validRecipients(saved: unknown, viewer?: string) {
@@ -390,7 +394,7 @@ export function NewMessage({
             session.directMessages.delivery(saved.id) === "failed";
           const people = editable
             ? validRecipients(
-                readView(scope, "direct-message:recipients", saved.people),
+                readView(scope, NEW_MESSAGE_RECIPIENTS, saved.people),
                 session.viewer,
               )
             : saved.people;
@@ -453,34 +457,48 @@ export function NewMessage({
   // emptied to do that, the draft stays where it is. A draft to nobody yet,
   // which only earlier builds kept, goes to whoever is chosen first unless
   // they have their own, and otherwise returns with a new message.
-  async function change(people: Recipient[], chosen = false) {
+  async function change(people: Recipient[], addressedAt?: number) {
+    const chosen = addressedAt !== undefined;
     if (locked || moving.current || attempt.current) return;
     const next = people.length || chosen ? people : draftFor;
     const to = draftKeyFor(next);
-    if (to !== draftKey) {
-      try {
-        const flushed = flushPendingDraft(scope, draftKey);
-        const move = (saved: boolean) => {
-          if (!saved) throw new Error("The current edit could not be kept.");
-          if ((!chosen || !draftFor.length) && !written(keeping, to))
-            return moveDraft(keeping, draftKey, to);
-        };
-        const moved =
-          flushed instanceof Promise ? flushed.then(move) : move(flushed);
-        if (moved) {
-          moving.current = true;
-          setMovingDraft(true);
-          await moved;
+    const address = {
+      recipients: people.map(recipientView),
+      owner: next.map(recipientView),
+      ...(addressedAt === undefined ? {} : { at: addressedAt }),
+    };
+    try {
+      const persist = (saved: boolean) => {
+        if (!saved) throw new Error("The current edit could not be kept.");
+        if (
+          to !== draftKey &&
+          (!chosen || !draftFor.length) &&
+          !written(keeping, to)
+        ) {
+          const moved = moveDraft(keeping, draftKey, to, address);
+          if (moved) return moved.then(() => true);
         }
-      } catch {
-        setError("Your draft couldn’t be kept for its recipients. Try again.");
-        return;
-      } finally {
-        if (moving.current) {
-          moving.current = false;
-          setMovingDraft(false);
-        }
+        return writeDraftAddress(scope, address);
+      };
+      const flushed = to === draftKey || flushPendingDraft(scope, draftKey);
+      const saved =
+        flushed instanceof Promise ? flushed.then(persist) : persist(flushed);
+      if (saved instanceof Promise) {
+        moving.current = true;
+        setMovingDraft(true);
       }
+      if (!(saved instanceof Promise ? await saved : saved))
+        throw new Error("The recipients could not be saved.");
+    } catch {
+      setError("Your draft couldn’t be kept for its recipients. Try again.");
+      return;
+    } finally {
+      if (moving.current) {
+        moving.current = false;
+        setMovingDraft(false);
+      }
+    }
+    if (to !== draftKey) {
       draftEdited(undefined);
       setRestoredDraft(undefined);
       // The composer shows the draft anew; only a later request focuses it,
@@ -489,8 +507,6 @@ export function NewMessage({
     }
     setDraftFor(next);
     setRecipients(people);
-    writeView(scope, "direct-message:recipients", people.map(recipientView));
-    writeView(scope, NEW_MESSAGE_DRAFT_FOR, next.map(recipientView));
     setError("");
     setUploadFailed(false);
     if (chosen && people.length) focusComposer();
@@ -503,14 +519,25 @@ export function NewMessage({
   // retry never reaches someone new. A choice made while a send is under way
   // waits for it, so the send keeps its recipients and the choice is not lost.
   // With To already filled, the caret starts in the message.
+  const attemptedIntent = useRef<number>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each choice addresses the draft once, after its restore and any send under way.
   useEffect(() => {
-    if (!ready || !intent || busy || movingDraft || !untaken(scope, intent))
+    if (
+      !ready ||
+      !intent ||
+      busy ||
+      movingDraft ||
+      attemptedIntent.current === intent.at ||
+      !untaken(scope, intent)
+    )
       return;
-    writeView(scope, "direct-message:addressed-at", intent.at);
+    attemptedIntent.current = intent.at;
     const to = intent.to.filter((key) => key !== session.viewer);
     // A new message is a choice of nobody yet; only yourself is no choice.
-    if (pending || (intent.to.length && !to.length)) return;
+    if (pending || (intent.to.length && !to.length)) {
+      void writeDraftView(scope, NEW_MESSAGE_ADDRESSED_AT, intent.at);
+      return;
+    }
     const profiles = session.profiles.snapshot();
     void session.profiles.ensure(to).catch(() => {});
     void change(
@@ -522,7 +549,7 @@ export function NewMessage({
           ...(profile?.isAgent ? { isAgent: true } : {}),
         };
       }),
-      true,
+      intent.at,
     );
   }, [ready, busy, movingDraft, intent?.to.join(), intent?.at]);
   async function send(
@@ -656,7 +683,7 @@ export function NewMessage({
         draftKey,
         `${draftKey}:files`,
         "direct-message:pending",
-        "direct-message:recipients",
+        NEW_MESSAGE_RECIPIENTS,
         NEW_MESSAGE_DRAFT_FOR,
       );
       await outbox?.acknowledge(current.id);
@@ -884,14 +911,19 @@ function written(keeping: Keeping, key: string) {
   );
 }
 /** Moves the draft at `from` to `to`, which holds none, or leaves both. */
-function moveDraft(keeping: Keeping, from: string, to: string) {
+function moveDraft(
+  keeping: Keeping,
+  from: string,
+  to: string,
+  address?: Parameters<typeof writeDraftAddress>[1],
+) {
   const { scope } = keeping;
   if (from === to || !written(keeping, from)) return;
   if (written(keeping, to)) throw new Error("Another draft is kept there.");
   const source = keptFiles(keeping, from);
   const target = keptFiles(keeping, to);
   const empty = mentionDraft("");
-  const stored = moveDraftViews(scope, from, to, empty);
+  const stored = moveDraftViews(scope, from, to, empty, address);
   if (stored)
     return stored.then((saved) => {
       if (!saved) throw new Error("The saved draft changed.");

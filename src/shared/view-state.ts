@@ -4,6 +4,10 @@ import { traceDraft } from "./draft-diagnostics";
 import {
   createDraftStorage,
   isStoredDraft,
+  isDraftAddress,
+  NEW_MESSAGE_RECIPIENTS,
+  NEW_MESSAGE_ADDRESSED_AT,
+  NEW_MESSAGE_DRAFT_FOR,
   NEW_MESSAGE_DRAFT,
   newMessageDraftRecipients,
   type DraftRecord,
@@ -26,11 +30,13 @@ export function draftCoordinates(key: string) {
       }
     : undefined;
 }
-export { NEW_MESSAGE_DRAFT, newMessageDraftRecipients };
-/** Whom the New message page's shown draft is for, which names where it is
- * kept: its To, or while To is emptied to replace someone, the recipients
- * it last had. */
-export const NEW_MESSAGE_DRAFT_FOR = "direct-message:draft-for";
+export {
+  NEW_MESSAGE_DRAFT,
+  NEW_MESSAGE_RECIPIENTS,
+  NEW_MESSAGE_DRAFT_FOR,
+  NEW_MESSAGE_ADDRESSED_AT,
+  newMessageDraftRecipients,
+};
 /** Where a new direct message's draft is kept: under its recipients, since
  * it has no channel until its first send. */
 export const newMessageDraftKeyFor = (
@@ -100,11 +106,52 @@ export function writeDraftView(
   }
 }
 
+type DraftAddress = { recipients: unknown; owner: unknown; at?: number };
+
+function addressRecords(
+  scope: string,
+  { recipients, owner, at }: DraftAddress,
+) {
+  return [
+    {
+      scope,
+      key: NEW_MESSAGE_RECIPIENTS,
+      revision: JSON.stringify(recipients),
+    },
+    { scope, key: NEW_MESSAGE_DRAFT_FOR, revision: JSON.stringify(owner) },
+    ...(at === undefined
+      ? []
+      : [
+          {
+            scope,
+            key: NEW_MESSAGE_ADDRESSED_AT,
+            revision: JSON.stringify(at),
+          },
+        ]),
+  ];
+}
+
+export function writeDraftAddress(scope: string, address: DraftAddress) {
+  if (draftStorage)
+    return draftStorage.writeAddresses(
+      scope,
+      viewScopePurgeToken(scope),
+      addressRecords(scope, address),
+    );
+  return (
+    writeView(scope, NEW_MESSAGE_RECIPIENTS, address.recipients) &&
+    writeView(scope, NEW_MESSAGE_DRAFT_FOR, address.owner) &&
+    (address.at === undefined ||
+      writeView(scope, NEW_MESSAGE_ADDRESSED_AT, address.at))
+  );
+}
+
 export function moveDraftViews(
   scope: string,
   from: string,
   to: string,
   empty: unknown,
+  address?: DraftAddress,
 ) {
   if (
     from === to ||
@@ -123,6 +170,7 @@ export function moveDraftViews(
       record.revision === null
         ? record
         : { ...rememberRetirement(record, record.revision), revision: null },
+    address ? addressRecords(scope, address) : [],
   );
 }
 
@@ -300,10 +348,13 @@ export function readView<T>(scope: string, key: string, fallback: T): T {
 }
 /** Exact serialized revision; undefined means storage could not be read. */
 export function viewRevision(scope: string, key: string) {
-  if (draftStorage && isStoredDraft(key))
-    return draftsLoaded
-      ? (draftStorage.record(scope, key)?.revision ?? null)
-      : undefined;
+  if (draftStorage && isStoredDraft(key)) {
+    if (!draftsLoaded) return undefined;
+    const record = draftStorage.record(scope, key);
+    // A database created before addresses migrated can still have a legacy
+    // address. A stored tombstone prevents that fallback after a send.
+    if (record || !isDraftAddress(key)) return record?.revision ?? null;
+  }
   try {
     return localStorage.getItem(`buzz-view.v1:${JSON.stringify([scope, key])}`);
   } catch {

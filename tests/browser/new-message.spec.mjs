@@ -795,6 +795,40 @@ test("empty compose, keyboard selection, pagination, removal effects, retry, the
   expect(app.errors.unexplained()).toEqual([]);
 });
 
+test("a moved DM draft reopens with its recipients when localStorage writes fail", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  await page.getByRole("option", { name: "Avery Chen", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "Message Avery Chen", exact: true })
+    .fill("Keep this DM");
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (
+        this === localStorage &&
+        /direct-message:(recipients|draft-for)/.test(key)
+      )
+        throw new DOMException("Storage is full", "QuotaExceededError");
+      return set.call(this, key, value);
+    };
+  });
+  await page
+    .getByRole("button", { name: "Remove Avery Chen", exact: true })
+    .click();
+  await page.getByRole("option", { name: "Person 03", exact: true }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Message Person 03", exact: true }),
+  ).toHaveText("Keep this DM");
+  await page.reload();
+  await startNewMessage(page);
+  await expect(
+    page.getByRole("textbox", { name: "Message Person 03", exact: true }),
+  ).toHaveText("Keep this DM");
+});
+
 test("profile Message drafts a new DM and restores a hidden one", async ({
   page,
   app,

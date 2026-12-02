@@ -16,12 +16,20 @@ const newMessageDraftKey =
   /^direct-message:draft:([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,7})$/;
 
 export const NEW_MESSAGE_DRAFT = "direct-message:new-draft";
+export const NEW_MESSAGE_RECIPIENTS = "direct-message:recipients";
+export const NEW_MESSAGE_DRAFT_FOR = "direct-message:draft-for";
+export const NEW_MESSAGE_ADDRESSED_AT = "direct-message:addressed-at";
+export const isDraftAddress = (key: string) =>
+  key === NEW_MESSAGE_RECIPIENTS ||
+  key === NEW_MESSAGE_DRAFT_FOR ||
+  key === NEW_MESSAGE_ADDRESSED_AT;
 
 export function newMessageDraftRecipients(key: string) {
   return newMessageDraftKey.exec(key)?.[1]?.split(".");
 }
 
 export function isStoredDraft(key: string) {
+  if (isDraftAddress(key)) return true;
   if (key.endsWith(":files")) key = key.slice(0, -":files".length);
   return (
     /^draft:[^:]+(?::thread:[^:]+(?::subthread:[^:]+)?)?$/.test(key) ||
@@ -234,6 +242,14 @@ export function createDraftStorage(
         void refresh(data[0], data[1]).catch(() => {});
     };
 
+  function publish(records: readonly DraftRecord[]) {
+    for (const record of records) apply(record);
+    for (const { scope, key } of records) {
+      notify(scope, key);
+      channel?.postMessage([scope, key]);
+    }
+  }
+
   return {
     get ready() {
       ready ??= transaction<DraftRecord[]>("readonly", (drafts, done) => {
@@ -255,6 +271,22 @@ export function createDraftStorage(
     purgeToken: (scope: string) =>
       scopes.get(scope)?.get(purgeKey)?.revision ?? null,
     refresh,
+    async writeAddresses(
+      scope: string,
+      purge: string | null | undefined,
+      records: readonly DraftRecord[],
+    ) {
+      const saved = await transaction<boolean>("readwrite", (drafts, done) => {
+        const token = drafts.get([scope, purgeKey]);
+        token.onsuccess = () => {
+          if (purge !== (token.result?.revision ?? null)) return done(false);
+          for (const record of records) drafts.put(record);
+          done(true);
+        };
+      });
+      if (saved) publish(records);
+      return saved;
+    },
     async move(
       scope: string,
       from: string,
@@ -262,6 +294,7 @@ export function createDraftStorage(
       purge: string | null | undefined,
       empty: string,
       retire: (record: DraftRecord) => DraftRecord,
+      addresses: readonly DraftRecord[],
     ) {
       const keys = [from, `${from}:files`, to, `${to}:files`];
       const expected = keys.map(
@@ -292,6 +325,7 @@ export function createDraftStorage(
               retire(sourceFiles),
               { ...target, revision: source.revision ?? empty },
               { ...targetFiles, revision: sourceFiles.revision },
+              ...addresses,
             ];
             for (const record of updates) drafts.put(record);
             done(updates);
@@ -299,11 +333,7 @@ export function createDraftStorage(
         },
       );
       if (!moved) return false;
-      for (const record of moved) apply(record);
-      for (const key of keys) {
-        notify(scope, key);
-        channel?.postMessage([scope, key]);
-      }
+      publish(moved);
       return true;
     },
     async update<T>(
@@ -371,7 +401,9 @@ export function createDraftStorage(
             request.onsuccess = () => {
               const record: DraftRecord | undefined = request.result;
               if (!record || record.revision === null) {
-                records.push(record ?? { scope, key, revision: null });
+                const empty = record ?? { scope, key, revision: null };
+                if (!record && isDraftAddress(key)) drafts.put(empty);
+                records.push(empty);
                 return;
               }
               const retired = remove(record);
