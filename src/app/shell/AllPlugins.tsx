@@ -243,7 +243,7 @@ export function AllPlugins({
         openOnHover="preview"
         render={
           <NavigationItem
-            label="All plugins"
+            label="See more"
             variant="row"
             icon={
               <span className="shell-page-icon">
@@ -278,7 +278,7 @@ export function AllPlugins({
             <PopoverTitle size="sm">Your plugins</PopoverTitle>
             <Select
               variant="compact"
-              size="xs"
+              size="sm"
               align="end"
               leading={<ArrowsDownUpIcon size={16} />}
               label="Sort pinned plugins"

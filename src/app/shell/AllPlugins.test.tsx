@@ -40,7 +40,7 @@ function setup(plugins: AllPluginsEntry[]) {
 
 async function openPopover() {
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "All plugins" }));
+  await user.click(screen.getByRole("button", { name: "See more" }));
   return { user, popup: await screen.findByRole("dialog") };
 }
 
