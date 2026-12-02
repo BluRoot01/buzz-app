@@ -766,6 +766,70 @@ test("a New chat draft survives reload during its IndexedDB save", async ({
 });
 
 storageTest(
+  "clearing a saved draft keeps a file added while the clear completes",
+  async ({ page, context, sourceOrigin }) => {
+    const url = `${sourceOrigin}/clear-draft-storage-test`;
+    await context.route(url, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+    );
+    await page.goto(url);
+    const result = await page.evaluate(async () => {
+      const { clearDraft } = await import(
+        "/src/features/drafts-sent/drafts.ts"
+      );
+      const { attachmentDraft } = await import(
+        "/src/features/messages/attachment-draft.ts"
+      );
+      const { initializeDraftStorage, readView, writeDraftView } = await import(
+        "/src/shared/view-state.ts"
+      );
+      await initializeDraftStorage();
+      const scope = "example:viewer";
+      const key = "draft:room";
+      const partition = `${scope}:${key}`;
+      const session = {
+        scope,
+        attachments: { upload: () => new Promise(() => {}) },
+      };
+      const openFiles = () =>
+        attachmentDraft(session, partition, "room", false, [
+          scope,
+          `${key}:files`,
+        ]);
+      const files = openFiles();
+      await writeDraftView(scope, key, { text: "Clear this draft" });
+      files.add([new File(["original"], "original.txt")]);
+
+      const { promise: held, resolve: hold } = Promise.withResolvers();
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (record, ...args) {
+        const request = put.call(this, record, ...args);
+        if (record.key === key && record.revision === null) {
+          IDBObjectStore.prototype.put = put;
+          const { transaction } = this;
+          const complete = transaction.oncomplete;
+          transaction.oncomplete = (event) =>
+            hold(() => complete.call(transaction, event));
+        }
+        return request;
+      };
+      const clearing = clearDraft(session, key);
+      const finish = await held;
+      files.add([new File(["later"], "keep-after-clear.txt")]);
+      finish();
+      await clearing;
+      return {
+        draft: readView(scope, key, null),
+        files: openFiles()
+          .snapshot()
+          .map(({ file }) => file.name),
+      };
+    });
+    expect(result).toEqual({ draft: null, files: ["keep-after-clear.txt"] });
+  },
+);
+
+storageTest(
   "two open attachment drafts preserve both uploaded references",
   async ({ page, context, sourceOrigin }) => {
     const url = `${sourceOrigin}/attachment-storage-test`;

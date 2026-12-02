@@ -40,6 +40,7 @@ export type AttachmentDraft = {
   snapshot(): readonly DraftAttachment[];
   storageFailed(): boolean;
   waitForSave(): boolean | Promise<boolean>;
+  captureClear(): () => void;
   retrySave(): void;
   subscribe(listener: () => void): () => void;
   /** Admits the files that fit, in order. A lone file that does not fit throws
@@ -488,11 +489,29 @@ export function attachmentDraft(
       });
     return work;
   }
+  function removeFiles(ids: ReadonlySet<string>) {
+    const removed = items.filter(({ id }) => ids.has(id));
+    if (!removed.length) return;
+    for (const { id, uploaded } of removed) {
+      if (uploaded) session.attachments?.release?.(uploaded);
+      active.get(id)?.controller.abort();
+      active.delete(id);
+      pending.delete(id);
+    }
+    items = items.filter(({ id }) => !ids.has(id));
+    emit();
+    pump();
+    releaseIdleOwner();
+  }
   const store: AttachmentDraft = {
     snapshot: () => items,
     storageFailed: () => storageFailed,
     waitForSave() {
       return saving ? saving.then(() => store.waitForSave()) : !storageFailed;
+    },
+    captureClear() {
+      const ids = new Set(items.map(({ id }) => id));
+      return () => removeFiles(ids);
     },
     retrySave() {
       if (!saved || purgeToken !== undefined) {
@@ -637,15 +656,7 @@ export function attachmentDraft(
       return uploaded;
     },
     remove(id: string) {
-      const uploaded = items.find((item) => item.id === id)?.uploaded;
-      if (uploaded) session.attachments?.release?.(uploaded);
-      active.get(id)?.controller.abort();
-
-      active.delete(id);
-      pending.delete(id);
-      items = items.filter((item) => item.id !== id);
-      emit();
-      pump();
+      removeFiles(new Set([id]));
     },
     retry(id: string) {
       if (!items.some((item) => item.id === id && item.status === "error"))
@@ -729,6 +740,14 @@ export function clearAttachmentDraft(session: ComposerSession, key: string) {
   if (!store) return;
   store.clear(); // abort uploads before disposing the scoped entry
   if (owners?.get(key) === store) owners.delete(key);
+}
+
+/** Discard only the files selected when an asynchronous clear starts. */
+export function captureAttachmentDraftClear(
+  session: ComposerSession,
+  key: string,
+) {
+  return drafts.get(session)?.get(key)?.captureClear();
 }
 
 export function useAttachmentDraft(
