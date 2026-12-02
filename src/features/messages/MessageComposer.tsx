@@ -781,9 +781,12 @@ function Composer({
       ? { draft: conflictOnOpen.draft, saved: conflictOnOpen }
       : undefined,
   );
-  const stagedTextHandoff = useRef<() => void>(undefined);
+  const stagedTextHandoff = useRef<{
+    draft: MentionDraft;
+    retire(): void;
+  }>(undefined);
   const retireTextHandoff = useCallback(() => {
-    stagedTextHandoff.current?.();
+    stagedTextHandoff.current?.retire();
     stagedTextHandoff.current = undefined;
   }, []);
   const flushConflict = useCallback(() => {
@@ -1352,7 +1355,8 @@ function Composer({
     const active = activeDraftRevision.current;
     if (active !== undefined) writes.push(active);
     const baseline = revision.current;
-    const next = JSON.stringify(valueRef.current);
+    const snapshot = valueRef.current;
+    const next = JSON.stringify(snapshot);
     const retireHandoff =
       !accepted &&
       !editing.target &&
@@ -1369,13 +1373,14 @@ function Composer({
             savedCursor.current,
           )
         : undefined;
-    if (retireHandoff) stagedTextHandoff.current = retireHandoff;
+    if (retireHandoff)
+      stagedTextHandoff.current = { draft: snapshot, retire: retireHandoff };
     const saved = flushDraft();
     if (saved instanceof Promise && retireHandoff)
       void saved.then((result) => {
         if (result === "saved" && viewRevision(scope, draftKey) === next) {
           retireHandoff();
-          if (stagedTextHandoff.current === retireHandoff)
+          if (stagedTextHandoff.current?.retire === retireHandoff)
             stagedTextHandoff.current = undefined;
         }
       });
@@ -4053,6 +4058,11 @@ function Composer({
           validated,
         );
       };
+      // A failed draft save can leave the outgoing text only in the reload
+      // handoff. Retire it once publication takes ownership.
+      const retireSentHandoff = () => {
+        if (stagedTextHandoff.current?.draft === captured) retireTextHandoff();
+      };
       let id: string | undefined;
       if (capturedAttachments.length && !fullSession(session)) {
         setSending(true);
@@ -4068,6 +4078,7 @@ function Composer({
           return;
         }
         id = await publish(uploaded);
+        retireSentHandoff();
       } else if (capturedAttachments.length) {
         // The revision acceptance saves; remembered agents are not a draft.
         const followup = JSON.stringify(mentionDraft(""));
@@ -4090,6 +4101,7 @@ function Composer({
             // Report a synchronous publication before the new row can render.
             const result = publish(uploaded);
             const sent = typeof result === "string" ? result : await result;
+            retireSentHandoff();
             if (sent) answered();
             if (sent && live.current) onSend?.(sent);
           },
@@ -4189,6 +4201,7 @@ function Composer({
         const result = publish([], true);
         if (typeof result !== "string") setSending(true);
         id = typeof result === "string" ? result : await result;
+        retireSentHandoff();
       }
       // Nothing is saved for the remembered agents: this composer shows them
       // in memory, and any composer here, on any device, seeds them from the

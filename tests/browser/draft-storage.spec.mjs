@@ -90,7 +90,7 @@ test("a conversation draft survives an interrupted save after switching chats", 
   );
 });
 
-test.describe("Message edit recovery", () => {
+test.describe("Conversation draft recovery", () => {
   test.use({ productionBroker: true });
   test("editing a sent message preserves an interrupted conversation draft", async ({
     page,
@@ -131,6 +131,40 @@ test.describe("Message edit recovery", () => {
       "value",
       "Keep the suspended draft",
     );
+  });
+
+  test("sending a draft after an interrupted save retires its reload copy", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (record, ...args) {
+        const request = put.call(this, record, ...args);
+        if (record.revision?.includes("Send staged text")) {
+          IDBObjectStore.prototype.put = put;
+          window.dispatchEvent(new PageTransitionEvent("pagehide"));
+          this.transaction.abort();
+        }
+        return request;
+      };
+    });
+    const composer = alphaComposer(page);
+    await composer.fill("Send staged text");
+    await expect(
+      page.getByRole("button", { name: "Retry draft save" }),
+    ).toBeVisible();
+    await composer.press("Enter");
+    await expect(
+      page.getByText("Send staged text", { exact: true }),
+    ).toBeVisible();
+    await expect(composer).toHaveJSProperty("value", "");
+    await open(page, app);
+    await expect(composer).toHaveJSProperty("value", "");
+    await expect(
+      page.getByRole("button", { name: "Load saved draft" }),
+    ).toHaveCount(0);
   });
 });
 
