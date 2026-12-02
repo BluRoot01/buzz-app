@@ -482,11 +482,29 @@ it("draws a plugin's own card body in the host frame, with host rows", async () 
     pageId: "chart",
   };
   let fail = true;
-  const entry: RegisteredSidebarCard = {
-    id: "chart",
-    title: "Chart",
+  const refresh = {
+    id: "refresh",
+    label: "Refresh",
+    icon: <span aria-hidden="true">↻</span>,
+    count: 0,
+    onSelect() {
+      this.count += 1;
+    },
+  };
+  const card = (
+    id: string,
+    component: RegisteredSidebarCard["component"],
+  ): RegisteredSidebarCard => ({
+    id,
+    title: id,
     icon: "C",
-    component: ({ Row, open }) => {
+    component,
+    key: `fixture/${id}`,
+    pluginId: "fixture",
+    revision: "one",
+  });
+  const chart: RegisteredSidebarCard = {
+    ...card("Chart", ({ Row, open }) => {
       if (fail) throw new Error("fixture body failed");
       return (
         <>
@@ -497,14 +515,15 @@ it("draws a plugin's own card body in the host frame, with host rows", async () 
           <Row label="Today" trailing="3" destination={target} />
         </>
       );
-    },
-    key: "fixture/chart",
-    pluginId: "fixture",
-    revision: "one",
+    }),
+    actions: [refresh],
   };
+  const pending = card("Pending", () => {
+    throw new Promise(() => {});
+  });
   const registry: SidebarSections = {
     version: 1,
-    snapshot: () => [entry],
+    snapshot: () => [pending, chart],
     subscribe: () => () => {},
     register: () => {},
   };
@@ -516,20 +535,25 @@ it("draws a plugin's own card body in the host frame, with host rows", async () 
       onReorder={() => {}}
       overlay={() => null}
     >
-      <SidebarCard
-        entry={entry}
-        registry={registry}
-        navigator={navigatorAt(target, open)}
-        target={target}
-        open
-        onToggle={() => {}}
-        groupIndex={0}
-        reorderable={false}
-        move={{}}
-      />
+      {[pending, chart].map((entry, index) => (
+        <SidebarCard
+          key={entry.key}
+          entry={entry}
+          registry={registry}
+          navigator={navigatorAt(target, open)}
+          target={target}
+          open
+          onToggle={() => {}}
+          groupIndex={index}
+          reorderable={false}
+          move={{}}
+        />
+      ))}
     </ChannelSidebarDnd>,
   );
 
+  // A body that never resolves leaves its frame and its siblings in place.
+  expect(screen.getByText("Pending")).toBeVisible();
   expect(screen.getByText(/Chart is unavailable/)).toBeVisible();
   fail = false;
   const user = userEvent.setup();
@@ -539,7 +563,16 @@ it("draws a plugin's own card body in the host frame, with host rows", async () 
   expect(today).toHaveAttribute("aria-current", "page");
   await user.click(today);
   expect(open).toHaveBeenLastCalledWith(target);
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(refresh.count).toBe(1);
+  expect(
+    screen.queryByText("This sidebar action couldn’t finish."),
+  ).not.toBeInTheDocument();
+  open.mockResolvedValueOnce({ status: "failed", reason: "not-found" });
   await user.click(screen.getByRole("button", { name: "Open chart" }));
   expect(open).toHaveBeenLastCalledWith(page);
+  expect(
+    await screen.findByText("This sidebar action couldn’t finish."),
+  ).toBeInTheDocument();
   consoleError.mockRestore();
 });

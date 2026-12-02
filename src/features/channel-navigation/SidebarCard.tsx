@@ -1,5 +1,6 @@
 import {
   createContext,
+  Suspense,
   useCallback,
   useContext,
   useLayoutEffect,
@@ -144,7 +145,7 @@ export function SidebarCard({
 type CardState = {
   current: OpenTarget;
   open: (destination: OpenTarget) => void;
-  onRowsCommitted: (() => void) | undefined;
+  rowCommitted: () => void;
 };
 const Card = createContext<CardState | undefined>(undefined);
 
@@ -187,12 +188,28 @@ function CardContents({
     [active],
   );
   const openDestination = useCallback(
-    (destination: OpenTarget) => run(() => navigator.open(destination)),
+    (destination: OpenTarget) =>
+      run(async () => {
+        const result = await navigator.open(destination);
+        // A page that shows its own failure in place needs no second notice.
+        if (result.status === "failed" && !result.presented)
+          throw new Error(`Couldn't open: ${result.reason}`);
+      }),
     [navigator, run],
   );
+  // Rows commit together: retry a pending reveal once per commit, not per row.
+  const revealScheduled = useRef(false);
+  const rowCommitted = useCallback(() => {
+    if (revealScheduled.current || !onRowsCommitted) return;
+    revealScheduled.current = true;
+    queueMicrotask(() => {
+      revealScheduled.current = false;
+      onRowsCommitted();
+    });
+  }, [onRowsCommitted]);
   const state = useMemo(
-    () => ({ current, open: openDestination, onRowsCommitted }),
-    [current, openDestination, onRowsCommitted],
+    () => ({ current, open: openDestination, rowCommitted }),
+    [current, openDestination, rowCommitted],
   );
   const actions = (entry.actions ?? []).map((action) => (
     <IconButton
@@ -201,7 +218,7 @@ function CardContents({
       aria-label={action.label}
       title={action.label}
       icon={action.icon}
-      onClick={() => run(action.onSelect)}
+      onClick={() => run(() => action.onSelect())}
     />
   ));
   const Body = entry.component;
@@ -219,12 +236,15 @@ function CardContents({
       }
     >
       <Card value={state}>
-        <Body
-          target={current}
-          open={openDestination}
-          active={active}
-          Row={SidebarCardRow}
-        />
+        {/* A body that suspends waits in its own card, not the sidebar's. */}
+        <Suspense fallback={null}>
+          <Body
+            target={current}
+            open={openDestination}
+            active={active}
+            Row={SidebarCardRow}
+          />
+        </Suspense>
       </Card>
     </DroppableSidebarSection>
   );
@@ -241,9 +261,9 @@ function SidebarCardRow({
   if (!card) throw new Error("A sidebar card row renders inside its card");
   const selected = isSelectedDestination(destination, card.current);
   // A body's own store updates rerender it, not the sidebar that reveals the
-  // open destination: let each committed row retry a pending reveal.
+  // open destination: committed rows retry a pending reveal.
   useLayoutEffect(() => {
-    card.onRowsCommitted?.();
+    card.rowCommitted();
   });
   return (
     <div className={styles.contributionNavigationItem}>
