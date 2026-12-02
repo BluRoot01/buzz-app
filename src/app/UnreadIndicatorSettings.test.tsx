@@ -42,7 +42,9 @@ it("requests permission only through the explicit Settings button and updates st
   const h = setup("default");
   await act(() => h.dock.refresh());
   expect(h.permission.mock.calls).toEqual([[false]]);
-  expect(screen.getByText(/doesn’t show a message count/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/plugin can replace it with its own attention count/),
+  ).toBeInTheDocument();
   let resolve!: (permission: IndicatorPermission) => void;
   h.permission.mockImplementationOnce(
     () =>
