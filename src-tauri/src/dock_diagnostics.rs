@@ -66,7 +66,7 @@ pub(crate) async fn dock_diagnostics_save<R: tauri::Runtime>(
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn save_diagnostics(
     directory: &std::path::Path,
     version: &str,
@@ -109,54 +109,74 @@ fn save_diagnostics(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod diagnostics_tests {
-    use super::*;
+    use tauri::{
+        Manager, WebviewWindowBuilder,
+        ipc::{CallbackFn, InvokeBody},
+        test::{INVOKE_KEY, get_ipc_response, mock_builder},
+        webview::InvokeRequest,
+    };
 
     #[test]
-    fn saves_current_contributors_and_replaces_them_when_inactive() {
+    fn writes_current_contributors_through_desktop_ipc() {
         let directory = tempfile::tempdir().unwrap();
+        let mut context = crate::app_context();
+        // Redirect the real platform log path without changing process-wide HOME.
+        context.config_mut().identifier = directory.path().to_string_lossy().into_owned();
+        let app = mock_builder()
+            .invoke_handler(crate::commands())
+            .build(context)
+            .unwrap();
+        assert_eq!(app.path().app_log_dir().unwrap(), directory.path());
+        let view = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
         let path = directory.path().join("dock-unread.json");
-        let report = serde_json::from_value(serde_json::json!({
-            "status": "ready",
-            "total": 1,
-            "contributors": [{
-                "channelId": "example-id",
-                "muted": true,
-                "unread": 2,
-                "attention": 1,
-                "threadCount": 1,
-                "markedCount": 0,
-                "manual": "none"
-            }]
-        }))
-        .unwrap();
-        save_diagnostics(directory.path(), "1.0.0", report).unwrap();
-        let expand =
-            || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(
-            expand()["report"]["contributors"][0]["channelId"],
-            "example-id"
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
+
+        for ids in [&["first", "second"][..], &["second"], &[]] {
+            let contributors: Vec<_> = ids
+                .iter()
+                .map(|id| {
+                    serde_json::json!({
+                        "channelId": id,
+                        "muted": true,
+                        "unread": 2,
+                        "attention": 1,
+                        "threadCount": 1,
+                        "markedCount": 0,
+                        "manual": "none"
+                    })
+                })
+                .collect();
+            let status = if ids.is_empty() { "inactive" } else { "ready" };
+            let report = serde_json::json!({
+                "status": status,
+                "total": ids.len(),
+                "contributors": contributors,
+            });
+            get_ipc_response(
+                &view,
+                InvokeRequest {
+                    cmd: "dock_diagnostics_save".into(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: view.url().unwrap(),
+                    body: InvokeBody::Json(serde_json::json!({ "report": report })),
+                    headers: Default::default(),
+                    invoke_key: INVOKE_KEY.into(),
+                },
+            )
+            .unwrap();
+            let file: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(file["report"], report);
+            assert_eq!(file["process"], std::process::id());
         }
-        save_diagnostics(
-            directory.path(),
-            "1.0.0",
-            UnreadReport {
-                status: ReportStatus::Inactive,
-                total: 0,
-                contributors: vec![],
-            },
-        )
-        .unwrap();
-        assert_eq!(expand()["report"]["contributors"], serde_json::json!([]));
-        assert_eq!(expand()["process"], std::process::id());
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 }
