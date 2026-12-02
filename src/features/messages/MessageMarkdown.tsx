@@ -1048,9 +1048,10 @@ const messageBudgets = recentResults<boolean>(
  * the tree must leave a level for the link, and a body at the limit can show
  * as text here and as Markdown in the conversation. This does not find text
  * that GFM nests more than one level deeper: a `www.` or `http(s)://`
- * autolink can take a backtick or a backslash, and then the text of a code
- * span can become emphasis, or an escaped `*` or `~` can open emphasis or
- * strikethrough. */
+ * autolink takes the text up to the next space, also characters that would
+ * start other inline syntax, such as a backtick, a backslash or a `[`. Then
+ * the text after them can nest differently: the text of a code span or a link
+ * title, or an escaped `*` or `~`, can become emphasis or strikethrough. */
 export const fitsMessageBudget = (content: string) =>
   isPlainProse(content) ||
   messageBudgets(content, () => {
