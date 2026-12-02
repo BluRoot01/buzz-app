@@ -1239,49 +1239,66 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
 .sheetHost:empty {
   display: none;
 }
-/* A drawer over the cards: full width and flush to the sidebar's foot, with
-   room above so the cards behind show, and it rises from the foot like PR
-   #3551's rail sheet. Its top shadow lifts it; everything else it covers. */
+/* While the sheet is open, the list behind blurs under a scrim, so its
+   cards and unread cues stop competing with the sheet. */
+.sheetLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+}
+.sheetScrim {
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(var(--blur-sm));
+  opacity: 1;
+  transition: opacity var(--duration-glide) var(--easing-enter);
+  @starting-style {
+    opacity: 0;
+  }
+}
+.sheetLayer[data-leaving] .sheetScrim {
+  opacity: 0;
+  transition: opacity var(--duration-settle) var(--easing-settle);
+}
+/* A drawer over the cards, full width, with room above so the cards behind
+   show. Its foot meets the conversation's, with the card's rounded corners,
+   and it rises from there like PR #3551's rail sheet and sinks back on
+   close. Its top shadow lifts it. */
 .sectionSheet {
   position: absolute;
-  inset: var(--space-16) 0 0;
-  z-index: 4;
+  inset: var(--space-16) 0 var(--sidebar-scroll-overhang-end, 0px);
   display: grid;
   min-width: 0;
   min-height: 0;
   transform: translateY(0);
-  opacity: 1;
-  transition:
-    transform var(--duration-panel-enter) var(--easing-enter),
-    opacity var(--duration-panel-enter) var(--easing-enter);
+  transition: transform var(--duration-glide) var(--easing-enter);
   @starting-style {
     transform: translateY(100%);
-    opacity: 0;
   }
 }
-.sectionSheet[data-leaving] {
+.sheetLayer[data-leaving] .sectionSheet {
   transform: translateY(100%);
-  opacity: 0;
-  transition-duration: var(--duration-fast);
+  transition: transform var(--duration-settle) var(--easing-settle);
 }
-html[data-keyboard-input] .sectionSheet {
+html[data-keyboard-input] :is(.sheetScrim, .sectionSheet) {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .sectionSheet {
+  .sheetScrim,
+  .sheetLayer[data-leaving] .sheetScrim,
+  .sectionSheet,
+  .sheetLayer[data-leaving] .sectionSheet {
     transition: none;
     transform: none;
   }
 }
-/* The card's own surface (the sidebar card rule in components.css paints it)
-   and its padding, from `.channelSection[data-sidebar-card]`; only the
-   elevation, above its top edge, is the sheet's. */
+/* The card's own surface, corners and padding (the sidebar card rule in
+   components.css paints them), from `.channelSection[data-sidebar-card]`;
+   only the elevation, above its top edge, is the sheet's. */
 .sectionSheetCard {
   display: flex;
   flex-direction: column;
   padding: var(--space-1) var(--space-2);
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
   box-shadow: var(--shadow-sheet);
 }
 .sheetHeadingButtons {

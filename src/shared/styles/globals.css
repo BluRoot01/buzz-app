@@ -343,9 +343,11 @@
   .shell-background:has(> .shell-backdrop) .shell-workspace {
     @apply glass-primary;
   }
-  /* Sidebar cards scroll up through the sheet's top gap to its real edge. */
+  /* Sidebar cards scroll through the sheet's top and bottom gaps to its real
+     edges, so a cut card fades out at the edge, not short of it. */
   .shell-workspace [data-sidebar-cards] {
     --sidebar-scroll-overhang: var(--space-panel-gap);
+    --sidebar-scroll-overhang-end: var(--space-panel-gap);
     margin-block-start: calc(-1 * var(--space-panel-gap));
   }
   /* Sidebar cards on the sheet repaint `--surface-panel`, so their own fills,

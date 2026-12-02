@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, usePresence } from "motion/react";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { NavigationSectionHeading } from "../../shared/design-system/ui/NavigationSection";
+import { useScrollEdges } from "../../shared/design-system/ui/useScrollEdges";
 import { XIcon } from "../../shared/design-system/icons";
 import styles from "./Channels.module.css";
 
@@ -167,6 +168,7 @@ function OpenSheet({
   const trigger = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const rows = useId();
+  const edges = useScrollEdges("block");
   const [present, remove] = usePresence();
   useLayoutEffect(() => {
     dismiss.current?.focus({ preventScroll: true });
@@ -175,7 +177,7 @@ function OpenSheet({
     if (present) return;
     // CSS owns the interruptible transition; presence only keeps the sheet
     // mounted until its exit finishes.
-    const animations = frame.current?.getAnimations() ?? [];
+    const animations = frame.current?.getAnimations({ subtree: true }) ?? [];
     let current = true;
     void Promise.all(
       animations.map((animation) => animation.finished.catch(() => {})),
@@ -189,59 +191,75 @@ function OpenSheet({
   return (
     <div
       ref={frame}
-      className={styles.sectionSheet}
-      role="dialog"
-      aria-label={title}
-      data-sidebar-sheet=""
+      className={styles.sheetLayer}
       data-leaving={!present || undefined}
-      inert={!present}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-      }}
-      onClick={(event) => {
-        const target = event.target as Element;
-        if (target.closest(conversation)) close(false);
-      }}
     >
-      {/* The card's own surface and heading, expanded. */}
-      <div className={styles.sectionSheetCard} data-sidebar-card="">
-        <NavigationSectionHeading
-          disclosure
-          actions={
-            <>
-              {/* The card's buttons show on hover, as on the card; the close
+      {/* Blurs the list behind, so the sheet reads as the one thing open.
+          Clicking it closes the sheet, as clicking outside a popover does. */}
+      <div
+        className={styles.sheetScrim}
+        aria-hidden="true"
+        onClick={() => close()}
+      />
+      <div
+        className={styles.sectionSheet}
+        role="dialog"
+        aria-label={title}
+        data-sidebar-sheet=""
+        inert={!present}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }}
+        onClick={(event) => {
+          const target = event.target as Element;
+          if (target.closest(conversation)) close(false);
+        }}
+      >
+        {/* The card's own surface and heading, expanded. */}
+        <div className={styles.sectionSheetCard} data-sidebar-card="">
+          <NavigationSectionHeading
+            disclosure
+            actions={
+              <>
+                {/* The card's buttons show on hover, as on the card; the close
                   button always shows. */}
-              <span
-                className={styles.sheetHeadingButtons}
-                data-navigation-reveal=""
-              >
-                {buttons({ open: menuOpen, setOpen: setMenuOpen, trigger })}
-              </span>
-              <IconButton
-                ref={dismiss}
-                size="compact"
-                aria-label={`Close ${title}`}
-                icon={<XIcon size={15} aria-hidden="true" />}
-                onClick={() => close()}
-              />
-            </>
-          }
-        >
-          <button
-            type="button"
-            aria-label={title}
-            aria-expanded="true"
-            aria-controls={rows}
-            onClick={() => close()}
+                <span
+                  className={styles.sheetHeadingButtons}
+                  data-navigation-reveal=""
+                >
+                  {buttons({ open: menuOpen, setOpen: setMenuOpen, trigger })}
+                </span>
+                <IconButton
+                  ref={dismiss}
+                  size="compact"
+                  aria-label={`Close ${title}`}
+                  icon={<XIcon size={15} aria-hidden="true" />}
+                  onClick={() => close()}
+                />
+              </>
+            }
           >
-            {heading}
-          </button>
-        </NavigationSectionHeading>
-        <div id={rows} className={styles.sectionSheetRows}>
-          {children}
+            <button
+              type="button"
+              aria-label={title}
+              aria-expanded="true"
+              aria-controls={rows}
+              onClick={() => close()}
+            >
+              {heading}
+            </button>
+          </NavigationSectionHeading>
+          <div
+            ref={edges}
+            id={rows}
+            className={styles.sectionSheetRows}
+            data-scroll-fade="scrolled"
+          >
+            {children}
+          </div>
         </div>
       </div>
     </div>

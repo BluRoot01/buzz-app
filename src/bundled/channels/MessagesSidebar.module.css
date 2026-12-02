@@ -18,7 +18,11 @@
 .sidebarCreation {
   @apply interaction-floating;
   position: absolute;
-  inset-block-end: var(--space-2);
+  /* Above a sheet's bottom overhang, so it keeps its place. */
+  inset-block-end: calc(
+    var(--space-2) +
+    var(--sidebar-scroll-overhang-end, 0px)
+  );
   inset-inline-start: var(--sidebar-padding-inline);
   z-index: 2;
   display: flex;

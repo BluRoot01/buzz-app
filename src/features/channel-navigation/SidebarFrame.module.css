@@ -235,7 +235,12 @@
    `.panel` in components.css) on the window's tint, and the controls around
    them use the tint's quiet fills, as the header's do. */
 .cards {
-  height: 100%;
+  /* A sheet's overhangs (see `--sidebar-scroll-overhang`) add to its height. */
+  height: calc(
+    100% +
+    var(--sidebar-scroll-overhang, 0px) +
+    var(--sidebar-scroll-overhang-end, 0px)
+  );
   min-height: 0;
   --affordance-panel-hover: var(--affordance-backdrop-hover);
   /* Every card, Favorites included, sits this gap from the next, tighter than
@@ -284,7 +289,14 @@
 /* Cards scroll without a visible scrollbar. Once scrolled, the list's shared
    scroll fade lets cards fade out into the panel's top edge. */
 .cards .sidebar .channelList {
-  padding-block-start: var(--sidebar-scroll-overhang);
+  /* Outside a sheet there is no bottom overhang. */
+  --sidebar-list-overhang-end: var(--sidebar-scroll-overhang-end, 0px);
+  padding-block: var(--sidebar-scroll-overhang)
+    calc(
+      var(--sidebar-padding) +
+      var(--sidebar-hold-end) +
+      var(--sidebar-list-overhang-end)
+    );
   scrollbar-gutter: auto;
   scrollbar-width: none;
 }
