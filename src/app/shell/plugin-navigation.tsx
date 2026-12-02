@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { RegisteredPage } from "../../features/pages/service";
 import type { PluginManager } from "../../plugins/manager";
 import { AllPlugins } from "./AllPlugins";
@@ -6,6 +6,7 @@ import type { AllPluginsEntry } from "./all-plugins";
 import { PageIcon } from "./PageIcon";
 import {
   type PluginPinSort,
+  pinPluginsTurnedOn,
   savePluginPinSort,
   savePluginPins,
   useSavedPluginPinSort,
@@ -64,6 +65,20 @@ export function usePluginNavigation({
       ? sortPinsByLabel(resolved, sidebarPages)
       : resolved;
   }, [catalog, saved, sort, sidebarPages]);
+
+  // Turning a plugin on pins it, wherever it was turned on. Waits for the
+  // pages, so pins shown by default are known before any are saved.
+  const ready = pages.length > 0;
+  useEffect(() => {
+    if (!catalog || !pins || !ready) return;
+    pinPluginsTurnedOn(
+      catalog
+        .filter((plugin) => plugin.enabled)
+        .map((plugin) => plugin.manifest.id)
+        .sort(),
+      pins,
+    );
+  }, [catalog, pins, ready]);
 
   const entries = useMemo((): readonly AllPluginsEntry[] => {
     const pinned = new Map((pins ?? []).map((id, index) => [id, index]));

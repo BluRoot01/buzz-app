@@ -71,3 +71,26 @@ export function useSavedPluginPinSort() {
     savedPluginPinSort,
   );
 }
+
+/** Plugins this device last saw turned on, so one turned on since, from
+ * Settings, an install or an agent's request, is pinned once it appears. */
+const ON_KEY = "plugin-pins-on";
+
+/** Pins every plugin in `on` that wasn't on last time, after `pins`, the pins
+ * shown now. The first call only records what is on. */
+export function pinPluginsTurnedOn(
+  on: readonly string[],
+  pins: readonly string[],
+) {
+  let value: unknown = null;
+  try {
+    value = JSON.parse(viewRevision(SCOPE, ON_KEY) ?? "null");
+  } catch {}
+  const seen = parse(value);
+  if (seen) {
+    const before = new Set(seen);
+    const added = on.filter((id) => !before.has(id) && !pins.includes(id));
+    if (added.length) savePluginPins([...pins, ...added]);
+  }
+  if (seen?.join() !== on.join()) writeView(SCOPE, ON_KEY, on);
+}

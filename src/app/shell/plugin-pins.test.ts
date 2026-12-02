@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import { writeView } from "../../shared/view-state";
-import { savedPluginPins, savePluginPins } from "./plugin-pins";
+import {
+  pinPluginsTurnedOn,
+  savedPluginPins,
+  savePluginPins,
+} from "./plugin-pins";
 
 afterEach(() => localStorage.clear());
 
@@ -22,4 +26,21 @@ test("malformed records read as no choice or drop bad entries", () => {
   expect(savedPluginPins()).toBeUndefined();
   writeView("shell", "plugin-pins", ["buzz.inbox", 7, ""]);
   expect(savedPluginPins()).toEqual(["buzz.inbox"]);
+});
+
+test("turning a plugin on pins it after the pins shown, once", () => {
+  const shown = ["buzz.inbox"];
+  pinPluginsTurnedOn(["buzz.inbox", "fixture.notes"], shown);
+  expect(savedPluginPins()).toBeUndefined();
+
+  pinPluginsTurnedOn(["buzz.inbox", "fixture.clock", "fixture.notes"], shown);
+  expect(savedPluginPins()).toEqual(["buzz.inbox", "fixture.clock"]);
+
+  // Unpinning sticks while it stays on; turning it off and on pins it again.
+  savePluginPins(["buzz.inbox"]);
+  pinPluginsTurnedOn(["buzz.inbox", "fixture.clock"], ["buzz.inbox"]);
+  expect(savedPluginPins()).toEqual(["buzz.inbox"]);
+  pinPluginsTurnedOn(["buzz.inbox"], ["buzz.inbox"]);
+  pinPluginsTurnedOn(["buzz.inbox", "fixture.clock"], ["buzz.inbox"]);
+  expect(savedPluginPins()).toEqual(["buzz.inbox", "fixture.clock"]);
 });
