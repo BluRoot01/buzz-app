@@ -162,7 +162,7 @@ export function UpdateSettings({
               disabled={channel.channels.length > 0 && !channel.selected}
               onClick={() =>
                 void (status.state === "ready"
-                  ? updates.installAndRelaunch()
+                  ? updates.installAndRelaunch(status)
                   : updates.checkForUpdate())
               }
             >

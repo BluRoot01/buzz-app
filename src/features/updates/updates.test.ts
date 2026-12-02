@@ -77,10 +77,10 @@ async function check(index: number) {
   return pending;
 }
 
-it("downloads a background update, offers restart, then installs and relaunches", async () => {
+it("shows a replacement for a ready update and installs only after a fresh click", async () => {
   const updates = start();
   expect(state()).toBe("idle");
-  const { update, download, install } = handle();
+  const { update, download } = handle();
   (await check(0)).resolve(update);
   await vi.waitFor(() => expect(state()).toBe("downloading"));
   // The native download carries its own deadline; the check's does not apply.
@@ -90,14 +90,65 @@ it("downloads a background update, offers restart, then installs and relaunches"
   download.resolve();
   await vi.waitFor(() => expect(state()).toBe("ready"));
 
-  const installing = updates.installAndRelaunch();
+  // A newer release shipped while the ready one waited for a restart.
+  const shown = updates.snapshot();
+  const installing = updates.installAndRelaunch(shown);
   expect(state()).toBe("installing");
-  void updates.installAndRelaunch();
-  expect(update.install).toHaveBeenCalledOnce();
-  install.resolve();
+  await updates.installAndRelaunch(shown);
+  const newer = handle("1.2.4");
+  (await check(1)).resolve(newer.update);
+  newer.download.resolve();
+  newer.install.resolve();
   await installing;
+  expect(update.close).toHaveBeenCalledOnce();
+  expect(update.install).not.toHaveBeenCalled();
+  expect(updates.snapshot()).toEqual({
+    state: "ready",
+    version: "1.2.4",
+    isOlder: false,
+  });
+  await updates.installAndRelaunch(shown);
+  expect(newer.update.install).not.toHaveBeenCalled();
+  expect(platform.relaunch).not.toHaveBeenCalled();
+
+  const same = handle("1.2.4");
+  platform.check.mockResolvedValueOnce(same.update);
+  await updates.installAndRelaunch(updates.snapshot());
+  expect(same.update.download).not.toHaveBeenCalled();
+  expect(same.update.close).toHaveBeenCalledOnce();
+  expect(newer.update.install).toHaveBeenCalledOnce();
   expect(platform.relaunch).toHaveBeenCalledOnce();
 });
+
+it.each(["check failed", "stale feed", "download failed"])(
+  "installs the displayed release when refresh has %s",
+  async (result) => {
+    const updates = start();
+    const { update, download, install } = handle();
+    (await check(0)).resolve(update);
+    download.resolve();
+    await vi.waitFor(() => expect(state()).toBe("ready"));
+    const replacement = handle(
+      result === "stale feed" ? "1.2.3-beta.4" : "1.2.4",
+    );
+    if (result === "check failed") {
+      platform.check.mockRejectedValueOnce(new Error("network down"));
+    } else {
+      platform.check.mockResolvedValueOnce(replacement.update);
+      replacement.update.download.mockRejectedValueOnce(
+        new Error("download interrupted"),
+      );
+    }
+    install.resolve();
+    await updates.installAndRelaunch(updates.snapshot());
+    if (result !== "download failed")
+      expect(replacement.update.download).not.toHaveBeenCalled();
+    if (result !== "check failed")
+      expect(replacement.update.close).toHaveBeenCalledOnce();
+    expect(update.install).toHaveBeenCalledOnce();
+    expect(platform.relaunch).toHaveBeenCalledOnce();
+  },
+);
 
 it("reports a refused restart and stays running", async () => {
   platform.relaunch.mockRejectedValueOnce(
@@ -108,8 +159,9 @@ it("reports a refused restart and stays running", async () => {
   (await check(0)).resolve(update);
   download.resolve();
   await vi.waitFor(() => expect(state()).toBe("ready"));
+  platform.check.mockResolvedValueOnce(null);
   install.resolve();
-  await updates.installAndRelaunch();
+  await updates.installAndRelaunch(updates.snapshot());
   expect(updates.snapshot()).toEqual({
     state: "error",
     message:
@@ -235,7 +287,8 @@ it("reports download and install failures and retires a retry when the channel c
   second.download.resolve();
   await vi.waitFor(() => expect(state()).toBe("ready"));
 
-  const installing = updater.installAndRelaunch();
+  platform.check.mockResolvedValueOnce(null);
+  const installing = updater.installAndRelaunch(updater.snapshot());
   second.install.reject(new Error("signature mismatch"));
   await installing;
   expect(updater.snapshot()).toEqual({
@@ -246,7 +299,7 @@ it("reports download and install failures and retires a retry when the channel c
 
   // A failed install keeps the handle; errors do not block the next background check.
   await vi.advanceTimersByTimeAsync(BACKGROUND_UPDATE_CHECK_INTERVAL_MS);
-  expect(platform.check).toHaveBeenCalledTimes(3);
+  expect(platform.check).toHaveBeenCalledTimes(4);
   expect(second.update.close).toHaveBeenCalledOnce();
 });
 
@@ -293,7 +346,7 @@ it("saves the channel, discards a ready update, and restores the choice on resta
   updates.selectChannel("beta");
   expect(state()).toBe("idle");
   expect(first.update.close).toHaveBeenCalledOnce();
-  await updates.installAndRelaunch();
+  await updates.installAndRelaunch(updates.snapshot());
   expect(first.update.install).not.toHaveBeenCalled();
   expect(platform.relaunch).not.toHaveBeenCalled();
   expect(platform.check).toHaveBeenCalledOnce();
@@ -302,7 +355,7 @@ it("saves the channel, discards a ready update, and restores the choice on resta
   (await check(1)).resolve({ blocked: true, version: "0.9.0" });
   await manual;
   expect(updates.snapshot()).toEqual({ state: "blocked", version: "0.9.0" });
-  await updates.installAndRelaunch();
+  await updates.installAndRelaunch(updates.snapshot());
   expect(first.update.install).not.toHaveBeenCalled();
   expect(platform.relaunch).not.toHaveBeenCalled();
 
@@ -334,7 +387,7 @@ it.each(["found", "failed", "blocked"])(
     const { update, download } = handle("1.0.0", true);
     current.resolve(update);
     await vi.waitFor(() => expect(state()).toBe("downloading"));
-    await updates.installAndRelaunch();
+    await updates.installAndRelaunch(updates.snapshot());
     download.resolve();
     await vi.waitFor(() =>
       expect(updates?.snapshot()).toEqual({
@@ -373,10 +426,11 @@ it("keeps the channel fixed while downloading or installing", async () => {
     expect(storage.setItem).not.toHaveBeenCalled();
     pending.download.resolve();
     await vi.waitFor(() => expect(state()).toBe("ready"));
-    const install = updates.installAndRelaunch();
+    const install = updates.installAndRelaunch(updates.snapshot());
     updates.selectChannel("beta");
     expect(updates.channelSnapshot().selected).toBe("stable");
     expect(storage.setItem).not.toHaveBeenCalled();
+    (await check(1)).resolve(null);
     pending.install.resolve();
     await install;
   } finally {

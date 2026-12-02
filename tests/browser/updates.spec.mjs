@@ -276,6 +276,11 @@ test("a manual check on Stable waits for a compatible older release before offer
   });
   await action.click();
   await expect.poll(() => commands(page)).toContain("update_restart");
+  expect(
+    (await commands(page)).filter(
+      (command) => command === "update_channel_check",
+    ),
+  ).toHaveLength(3);
 });
 
 test("update checks recover from failure, download, and restart from the top bar", async ({
@@ -387,6 +392,11 @@ test("update checks recover from failure, download, and restart from the top bar
   await expect(button(page, READY)).toHaveText("Update to 1.2.3");
   await expect(notices.getByRole("dialog")).toHaveCount(0);
   await button(page, READY).click();
+  // Installing first checks for a newer release; none is found.
+  await expect
+    .poll(() => page.evaluate(() => typeof window.finishCheck))
+    .toBe("function");
+  await page.evaluate(() => window.finishCheck());
   await expect
     .poll(() => commands(page))
     .toEqual([
@@ -395,6 +405,7 @@ test("update checks recover from failure, download, and restart from the top bar
       "plugin:updater|check",
       "plugin:updater|check",
       "plugin:updater|download",
+      "plugin:updater|check",
       "plugin:updater|install",
       "update_restart",
     ]);
@@ -409,7 +420,7 @@ test("retry after a failed install releases native update resources before check
   app,
 }) => {
   await nativeUpdater(page, {
-    checkResults: [true, true],
+    checkResults: [true, null, true],
     installErrors: ["read-only location"],
     restartErrors: ["shutdown refused"],
   });
@@ -426,7 +437,7 @@ test("retry after a failed install releases native update resources before check
   await notices.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(notices.getByText("Downloading update...")).toBeVisible();
   const calls = await page.evaluate(() => window.updaterCalls);
-  expect(calls.slice(3).map(({ command, args }) => [command, args])).toEqual([
+  expect(calls.slice(4).map(({ command, args }) => [command, args])).toEqual([
     ["plugin:resources|close", { rid: 102 }],
     ["plugin:resources|close", { rid: 101 }],
     [
@@ -450,11 +461,11 @@ test("retry after a failed install releases native update resources before check
   ).toBeVisible();
 });
 
-test("the top-bar update action fits narrow windows and restarts from the keyboard", async ({
+test("the top-bar update action fits narrow windows and confirms a replacement from the keyboard", async ({
   page,
   app,
 }, info) => {
-  await nativeUpdater(page, { checkResults: [true] });
+  await nativeUpdater(page, { checkResults: [true, { version: "1.2.4" }] });
   const status = await openUpdates(page, app);
   await page.evaluate(() => window.finishDownload());
   await expect(status).toHaveText(
@@ -478,10 +489,29 @@ test("the top-bar update action fits narrow windows and restarts from the keyboa
   await page.keyboard.press("Enter");
   await expect(button(page, "Updating Buzz")).toBeFocused();
   await expect
+    .poll(
+      async () =>
+        (await commands(page)).filter(
+          (command) => command === "plugin:updater|download",
+        ).length,
+    )
+    .toBe(2);
+  await page.evaluate(() => window.finishDownload());
+  const replacement = button(page, "Update to 1.2.4. Buzz will restart.");
+  await expect(replacement).toBeFocused();
+  await expect(replacement).toHaveText("Update to 1.2.4");
+  expect(await commands(page)).not.toContain("plugin:updater|install");
+  await page.keyboard.press("Enter");
+  await expect
     .poll(() => commands(page))
     .toEqual([
       "plugin:updater|check",
       "plugin:updater|download",
+      "plugin:updater|check",
+      "plugin:updater|download",
+      "plugin:resources|close",
+      "plugin:resources|close",
+      "plugin:updater|check",
       "plugin:updater|install",
       "update_restart",
     ]);

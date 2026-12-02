@@ -83,6 +83,35 @@ const tauriPlatform: UpdatePlatform = {
   relaunch: () => invoke("update_restart"),
 };
 
+/** SemVer precedence, ignoring build metadata; positive when `a` is newer. */
+function compareVersions(a: string, b: string) {
+  const parse = (version: string) => {
+    const [core = "", pre] = (version.split("+")[0] ?? "").split(/-(.*)/);
+    return [core.split("."), pre ? pre.split(".") : []] as const;
+  };
+  const [coreA, preA] = parse(a);
+  const [coreB, preB] = parse(b);
+  for (let i = 0; i < 3; i++) {
+    const difference = Number(coreA[i] ?? 0) - Number(coreB[i] ?? 0);
+    if (difference) return difference;
+  }
+  // A release outranks its prereleases.
+  if (!preA.length || !preB.length) return preB.length - preA.length;
+  for (let i = 0; i < Math.max(preA.length, preB.length); i++) {
+    const x = preA[i];
+    const y = preB[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const numericX = /^\d+$/.test(x);
+    const numericY = /^\d+$/.test(y);
+    if (numericX && numericY) return Number(x) - Number(y);
+    if (numericX !== numericY) return numericX ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
 const toErrorMessage = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
@@ -121,6 +150,13 @@ export function createUpdates(
     if (next.state === "ready") noticeRecovery = false;
     notify();
   };
+  const setReady = (current: UpdateHandle) => {
+    setStatus({
+      state: "ready",
+      version: current.version,
+      isOlder: current.isOlder === true,
+    });
+  };
 
   const closeUpdate = async () => {
     if (downloadInFlight || installInFlight || !update) return;
@@ -138,11 +174,7 @@ export function createUpdates(
       await current.download(undefined, {
         timeout: UPDATE_DOWNLOAD_TIMEOUT_MS,
       });
-      setStatus({
-        state: "ready",
-        version: current.version,
-        isOlder: current.isOlder === true,
-      });
+      setReady(current);
     } catch (err) {
       setStatus({ state: "error", message: toErrorMessage(err) });
     } finally {
@@ -151,12 +183,48 @@ export function createUpdates(
     }
   };
 
-  const installAndRelaunch = async () => {
+  const installAndRelaunch = async (shown: UpdateStatus) => {
     const current = update;
-    if (installInFlight || !current || status.state !== "ready") return;
+    if (
+      disposed ||
+      installInFlight ||
+      !current ||
+      shown !== status ||
+      shown.state !== "ready"
+    )
+      return;
     installInFlight = true;
     try {
-      setStatus({ ...status, state: "installing" });
+      setStatus({ ...shown, state: "installing" });
+      // Background checks pause while an update is ready. A replacement needs
+      // its own install action so the version on the button stays accurate.
+      if (!shown.isOlder) {
+        const channel = channelState.selected;
+        const latest = await (channel
+          ? platform.check(channel, false)
+          : platform.check(undefined)
+        ).catch(() => null);
+        if (latest && !("blocked" in latest)) {
+          const downloaded =
+            !disposed &&
+            !latest.isOlder &&
+            compareVersions(latest.version, current.version) > 0 &&
+            (await latest
+              .download(undefined, { timeout: UPDATE_DOWNLOAD_TIMEOUT_MS })
+              .then(
+                () => true,
+                () => false,
+              ));
+          if (downloaded && !disposed) {
+            update = latest;
+            await current.close();
+            if (!disposed) setReady(latest);
+            return;
+          }
+          await latest.close();
+        }
+      }
+      if (disposed) return;
       await current.install();
       update = null;
       await platform.relaunch();
@@ -165,6 +233,7 @@ export function createUpdates(
       setStatus({ state: "error", message: toErrorMessage(err) });
     } finally {
       installInFlight = false;
+      if (disposed) await closeUpdate();
     }
   };
 

@@ -25,7 +25,7 @@ export function UpdateAction({ updates }: { updates: Updates }) {
       aria-label={label}
       title={label}
       loading={state === "installing"}
-      onClick={() => void updates.installAndRelaunch()}
+      onClick={() => void updates.installAndRelaunch(status)}
     >
       <DownloadIcon size={16} />
       {action}
