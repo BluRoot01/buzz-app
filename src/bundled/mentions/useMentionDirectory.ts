@@ -3,7 +3,11 @@ import type { ComposerSession } from "../../features/messages/composer-session";
 import type { ChannelSummary } from "../../features/relay/contracts";
 import { matchPerson } from "../../features/search/person-match";
 import { searchedNames } from "../../features/profiles/useVerifiedNames";
-import { searchDebounce, searchable } from "../../shared/search-debounce";
+import {
+  prefixSearchable,
+  searchDebounce,
+  searchable,
+} from "../../shared/search-debounce";
 import { typedPublicKey } from "../../shared/identity/public-key";
 
 type Person = Awaited<
@@ -15,12 +19,9 @@ const empty: readonly Person[] = [];
 const CACHE_LIMIT = 100;
 // An exact key is an author lookup, which name-prefix evidence cannot refute.
 const exactKey = (query: string) => typedPublicKey(query) !== undefined;
-// The relay matches verified names only once the last word has 3 characters,
-// so a shorter one's page leaves out people found by verified name alone.
-const VERIFIED_SEARCH_MIN_CHARS = 3;
-const searchesVerified = (query: string) =>
-  [...(query.trim().split(/\s+/).at(-1) ?? "")].length >=
-  VERIFIED_SEARCH_MIN_CHARS;
+// Below this the relay skips verified names, so a page leaves out people
+// found by verified name alone.
+const searchesVerified = prefixSearchable;
 
 // Successful non-empty first pages, per session (community/viewer) and query.
 // Session lifetime bounds staleness; errors are not cached, so Retry reads
