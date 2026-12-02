@@ -2507,10 +2507,17 @@ function useRowActions(
   select: (action: RowAction) => boolean,
 ) {
   const shown = useRef<readonly RowAction[]>(none);
+  // React reads the snapshot during render and again after commit. Reads of
+  // one registry snapshot by this render's closure share one matcher pass;
+  // the next render matches again with its own row and session.
+  let matched: readonly RowAction[] | undefined;
   const read = () => {
+    const all = registry && session ? registry.snapshot() : none;
+    if (all === matched) return shown.current;
+    matched = all;
     const next =
-      registry && session
-        ? registry.snapshot().filter((action) => {
+      all !== none && session
+        ? all.filter((action) => {
             if (!select(action)) return false;
             try {
               return action.matches(row, session);
