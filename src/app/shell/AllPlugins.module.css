@@ -47,10 +47,17 @@
 .list > li {
   break-inside: avoid;
 }
-/* Pinned plugins and the rest read as two groups without headings. */
+/* Pinned plugins and the rest read as two groups without headings. The divider
+   takes one row's height, line centered, so every column ends level. */
 .divider {
-  margin-block: var(--space-1);
+  display: flex;
+  height: var(--size-row);
+  align-items: center;
+}
+.divider::before {
+  flex: 1;
   border-top: 1px solid var(--border-standard);
+  content: "";
 }
 .row {
   position: relative;
