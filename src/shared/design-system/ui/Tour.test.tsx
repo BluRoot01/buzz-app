@@ -55,6 +55,18 @@ test("tour leaves focus alone, survives outside clicks and closes on demand", as
   await user.click(outside);
   expect(dismiss).not.toHaveBeenCalled();
   expect(screen.getByText("First idea")).toBeInTheDocument();
+  // Escape meant for something else stays with it.
+  const heard = vi.fn();
+  window.addEventListener("keydown", heard);
+  outside.focus();
+  await user.keyboard("{Escape}");
+  window.removeEventListener("keydown", heard);
+  expect(dismiss).not.toHaveBeenCalled();
+  expect(heard).toHaveBeenCalled();
+  screen.getByRole("button", { name: "Next" }).focus();
+  await user.keyboard("{Escape}");
+  expect(dismiss).toHaveBeenCalledWith("dismissed");
+  dismiss.mockClear();
   await user.click(screen.getByRole("button", { name: "Close" }));
   expect(dismiss).toHaveBeenCalledWith("dismissed");
 });

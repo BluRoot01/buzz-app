@@ -96,7 +96,6 @@
     align-items: center;
     gap: var(--space-1);
   }
-  /* Education hint: a one-time tip, its dismiss on the same line. */
   @media (prefers-reduced-motion: reduce) {
     .buzz-tour-dot {
       transition: none;

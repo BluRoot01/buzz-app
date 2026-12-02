@@ -48,7 +48,8 @@ type TourProps = {
 /**
  * A short paged introduction that floats beside the feature it explains. It
  * never takes focus on its own or closes on an outside click, so work can
- * continue around it; Escape and the close button dismiss it. It opens at its
+ * continue around it; the close button, or Escape from inside it, dismisses
+ * it. It opens at its
  * anchor, and the person can drag it by any spot that is not a control.
  */
 export function Tour({
@@ -121,6 +122,16 @@ export function Tour({
       details.cancel();
       return;
     }
+    // Work goes on around the tour, so Escape closes it only from inside;
+    // elsewhere the key stays with what it was meant for.
+    if (
+      details.reason === "escape-key" &&
+      !tour.current?.contains(document.activeElement)
+    ) {
+      details.cancel();
+      details.allowPropagation();
+      return;
+    }
     onDismiss("dismissed");
   };
   return (
@@ -167,7 +178,7 @@ export function Tour({
                 muted
                 playsInline
                 disablePictureInPicture
-                preload="auto"
+                preload={reducedMotion ? "none" : "auto"}
                 tabIndex={-1}
               />
             )}

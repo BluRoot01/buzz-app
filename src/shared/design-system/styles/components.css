@@ -468,12 +468,6 @@
   ) {
     color: var(--text-subtle);
   }
-  /* A text-size icon action sits in a line of copy, so it hugs its glyph
-     rather than taking a control's square. */
-  .buzz-button[data-icon-variant][data-size="text"] {
-    width: auto;
-    height: auto;
-  }
   .buzz-button[data-icon-variant][data-size="sm"] {
     width: var(--size-control-sm);
     height: var(--size-control-sm);

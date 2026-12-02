@@ -8,6 +8,7 @@ import {
   SchematicScene,
 } from "../../shared/design-system/ui/Schematic";
 import { Tour, type TourPage } from "../../shared/design-system/ui/Tour";
+import { useUnseen } from "../../shared/design-system/ui/EducationHint";
 import { useTourTurn } from "../../features/tours/react";
 import {
   fromEarlierSidebarKey,
@@ -150,7 +151,9 @@ export function SidebarTour({
 }) {
   const seen = useSeen();
   const tours = useTours();
-  const shown = useOnScreen(listRef, ready);
+  // Only watch for the sidebar showing while the tour is still due.
+  const due = useUnseen(seen, sidebarTourKey);
+  const shown = useOnScreen(listRef, ready && due);
   const turn = useTourTurn(tours, sidebarTourKey, ready && shown);
   const [anchor, setAnchor] = useState<Element | null>(null);
   // Whether to ask about tidying, decided once as the tour opens: only when
@@ -184,8 +187,9 @@ export function SidebarTour({
           seen?.mark(fromEarlierSidebarKey);
           tours?.end(sidebarTourKey);
         };
-        // Without the question there's nothing to decide: the tour just ends.
-        if (!asks) return answer();
+        // Without the question the tour just ends, keeping full any card that
+        // turned trimmable since, so nothing trims without being asked.
+        if (!asks) return tidyShow.pending() ? keepMessy(answer) : answer();
         // "Tidy it up" trims; "Stay messy", or closing early, keeps what shows.
         if (reason === "finished") void runTidyShow(answer);
         else keepMessy(answer);

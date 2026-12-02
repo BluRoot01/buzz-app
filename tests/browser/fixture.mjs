@@ -1,4 +1,8 @@
 import { fixtureRelayUrl, fixtureAliases } from "../relay-config.ts";
+import {
+  gripTipKey,
+  sidebarTourKey,
+} from "../../src/bundled/channels/seen-keys.ts";
 import { test as base, expect, stopRoutes } from "./playwright-test.mjs";
 import { preview } from "./vite-server.mjs";
 import {
@@ -2822,13 +2826,13 @@ export const test = base.extend({
       // test viewers see the new sidebar as a new account does. Only the
       // fixture's page: journeys that open their own check untouched storage.
       if (!sidebarTour)
-        await page.addInitScript((viewer) => {
-          for (const key of [
-            "buzz.channels/sidebar-tour-workspaces-1",
-            "buzz.channels/sidebar-grip-tip",
-          ])
-            localStorage.setItem(`buzz.seen.v1:${viewer}:${key}`, "1");
-        }, viewer);
+        await page.addInitScript(
+          ({ viewer, keys }) => {
+            for (const key of keys)
+              localStorage.setItem(`buzz.seen.v1:${viewer}:${key}`, "1");
+          },
+          { viewer, keys: [sidebarTourKey, gripTipKey] },
+        );
       await page.addInitScript(
         ({
           viewer,

@@ -13,7 +13,12 @@ import { EducationHint } from "../../shared/design-system/ui/EducationHint";
 import { Button } from "../../shared/design-system/ui/Button";
 import { needsYou } from "./conversation-rows";
 import styles from "./Channels.module.css";
-import { fromEarlierSidebarKey, sidebarTourKey, useSeen } from "./seen-context";
+import {
+  fromEarlierSidebarKey,
+  gripTipKey,
+  sidebarTourKey,
+  useSeen,
+} from "./seen-context";
 import { tidyShow } from "./tidy-show";
 
 const never = () => () => {};
@@ -31,7 +36,6 @@ const ALL = Number.MAX_SAFE_INTEGER;
  * or "answered" (the tour was answered here). */
 const tourStartKey = "sidebar:tour-start";
 /** The grip's tip shows until the person resizes a card with it. */
-const gripTipKey = "buzz.channels/sidebar-grip-tip";
 
 function savedSizes(scope: string): Record<string, number> {
   const saved = readView<unknown>(scope, sizesKey, {});

@@ -154,13 +154,14 @@ test("Stay messy keeps what shows", async () => {
 test("decides on the question as the tour opens", async () => {
   const user = userEvent.setup();
   mount();
-  // A card crossing the default mid-tour doesn't add the question.
+  // A card crossing the default mid-tour doesn't add the question, and stays
+  // full, since it was never asked about.
   act(untidyCard);
   for (let page = 0; page < sidebarTourPages.length - 2; page++)
     await user.click(screen.getByRole("button", { name: "Next" }));
   expect(screen.getByRole("button", { name: "Got it" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Close" }));
-  expect(keep).not.toHaveBeenCalled();
+  expect(keep).toHaveBeenCalled();
 });
 
 test("waits while the sidebar is hidden, so it doesn't take the day's turn", () => {
