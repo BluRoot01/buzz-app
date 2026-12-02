@@ -42,7 +42,12 @@ import {
   newMessageTarget,
   soloDraftTarget,
 } from "../../features/channel-navigation/routes";
-import { readView, writeDraftView } from "../../shared/view-state";
+import {
+  readView,
+  saveDraftRevision,
+  viewRevision,
+  viewScopePurgeToken,
+} from "../../shared/view-state";
 import {
   hasDraftContent,
   mentionDraft,
@@ -663,20 +668,35 @@ function CommunitySearch({
           // the question is written before New chat opens, never after.
           const scopeKey = relay.scope;
           const tag = `@${agent.name}`;
-          const ask = async () => {
-            const saved = await writeDraftView(scopeKey, NEW_CHAT_DRAFT, {
-              text: `${tag} Search Buzz to answer: ${question}`,
-              recipients: [
-                {
-                  pubkey: agent.pubkey,
-                  name: agent.name,
-                  start: 0,
-                  end: tag.length,
-                },
-              ],
-            });
-            if (!inScope()) return;
-            if (!saved) {
+          const questionDraft = JSON.stringify({
+            text: `${tag} Search Buzz to answer: ${question}`,
+            recipients: [
+              {
+                pubkey: agent.pubkey,
+                name: agent.name,
+                start: 0,
+                end: tag.length,
+              },
+            ],
+          });
+          const purge = viewScopePurgeToken(scopeKey);
+          const stillHere = () =>
+            inScope() &&
+            services.communities.relay.snapshot().scope === scopeKey;
+          const ask = async (expected: string | null | undefined) => {
+            const saved = await saveDraftRevision(
+              scopeKey,
+              NEW_CHAT_DRAFT,
+              expected,
+              questionDraft,
+              purge,
+            );
+            if (!stillHere()) return;
+            if (saved === "changed") {
+              offerReplacement(viewRevision(scopeKey, NEW_CHAT_DRAFT));
+              return;
+            }
+            if (saved === "failed") {
               notify("Could not save the question in New chat", "error");
               return;
             }
@@ -684,6 +704,14 @@ function CommunitySearch({
               soloDraftTarget(scopeKey, { agent: agent.pubkey }),
             );
           };
+          const offerReplacement = (expected: string | null | undefined) =>
+            notify("New chat already has an unsent draft", "info", {
+              label: "Replace it",
+              onClick: () => {
+                if (stillHere()) void ask(expected);
+              },
+            });
+          const observed = viewRevision(scopeKey, NEW_CHAT_DRAFT);
           const kept = hasDraftContent(
             mentionDraft(readView<unknown>(scopeKey, NEW_CHAT_DRAFT, "")),
             attachmentDraftCount(
@@ -692,20 +720,8 @@ function CommunitySearch({
             ),
           );
           close();
-          if (!kept) void ask();
-          else
-            notify("New chat already has an unsent draft", "info", {
-              label: "Replace it",
-              // The notice outlives search: after a community or session
-              // switch it does nothing rather than overwrite the old draft.
-              onClick: () => {
-                if (
-                  inScope() &&
-                  services.communities.relay.snapshot().scope === scopeKey
-                )
-                  void ask();
-              },
-            });
+          if (kept) offerReplacement(observed);
+          else void ask(observed);
         }}
         openAgentSession={(pubkey) => {
           const current = services.communities.snapshot();

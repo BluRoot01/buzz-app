@@ -1397,11 +1397,12 @@ it("keeps an unsent New chat draft when asking, and opens New chat with the ques
   const committed = new Promise<void>((resolve) => {
     release = resolve;
   });
+  const saveDraft = viewState.saveDraftRevision;
   const save = vi
-    .spyOn(viewState, "writeDraftView")
-    .mockImplementation(async (scope, key, draft) => {
+    .spyOn(viewState, "saveDraftRevision")
+    .mockImplementation(async (...args) => {
       await committed;
-      return writeView(scope, key, draft);
+      return saveDraft(...args);
     });
   // New chat's composer reads its draft as it opens, so it must open only
   // once the question is written.
@@ -1429,6 +1430,34 @@ it("keeps an unsent New chat draft when asking, and opens New chat with the ques
     expect(f.draft()).toEqual(question);
   } finally {
     release();
+    save.mockRestore();
+    await f.dispose();
+  }
+});
+
+it("asks before replacing a New chat draft saved while Search Ask is pending", async () => {
+  const f = await askSearch();
+  const newer = { text: "Newer note from another window", recipients: [] };
+  const saveDraft = viewState.saveDraftRevision;
+  const save = vi
+    .spyOn(viewState, "saveDraftRevision")
+    .mockImplementationOnce(async (...args) => {
+      writeView(f.scope, "solo:new-draft", newer);
+      return saveDraft(...args);
+    });
+  try {
+    await f.user.keyboard("{Enter}");
+    const notice = await screen.findByRole("dialog", {
+      name: "New chat already has an unsent draft",
+    });
+    expect(f.draft()).toEqual(newer);
+    expect(f.open).not.toHaveBeenCalled();
+    fireEvent.click(within(notice).getByRole("button", { name: "Replace it" }));
+    await vi.waitFor(() => expect(f.open).toHaveBeenCalledOnce());
+    expect(f.draft()).toMatchObject({
+      text: "@Aria Search Buzz to answer: summarize the release",
+    });
+  } finally {
     save.mockRestore();
     await f.dispose();
   }
