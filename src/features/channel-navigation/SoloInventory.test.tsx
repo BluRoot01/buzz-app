@@ -17,6 +17,7 @@ import { conversationTarget, soloDraftTarget } from "./routes";
 import type { Contribution } from "../../plugins/contributions";
 import type { ChatIcon, ChatMenu } from "../conversation/service";
 import { Context } from "@deepseek-ai/cordis";
+import type { Agents } from "../agents/service";
 import {
   SidebarRowsService,
   type SidebarRowContribution,
@@ -505,6 +506,57 @@ it("keeps unread state while owned thread typing and observer working signals st
   cleanup();
   expect(f.listeners.size).toBe(0);
 });
+it("shows an owned agent working while its session runs on after its request settles", () => {
+  // Background subagents and shells, and the turns they start, have no request.
+  const listeners = new Set<() => void>();
+  let active = false;
+  let scope: "channel" | "community" = "channel";
+  const owned = { key: "owned", pubkey: agent, name: "Owned Agent", type: "t" };
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const types = [
+    { key: "t", sessionControls: { scope: () => scope, subscribe } },
+  ];
+  const agents = {
+    subscribe: () => () => {},
+    snapshot: () => ({ agents: [owned] }),
+    types: () => types,
+    sessionState: (key: string, place: { channelId: string }) =>
+      active && key === owned.key && place.channelId === id ? "active" : "idle",
+  } as unknown as Agents;
+  const change = (next: () => void) =>
+    act(() => {
+      next();
+      for (const listener of listeners) listener();
+    });
+  fixture(false, false, agents);
+  const row = screen.getByRole("button", { name: /^Planning/ });
+  expect(within(row).queryByRole("img", { name: /working/ })).toBeNull();
+  change(() => {
+    active = true;
+  });
+  expect(
+    within(row).getByRole("img", { name: "Owned Agent working in Planning" }),
+  ).toBeInTheDocument();
+  expect(
+    within(screen.getByRole("button", { name: /^Other/ })).queryByRole("img", {
+      name: /working/,
+    }),
+  ).toBeNull();
+  // One session for the whole community is no one chat's.
+  change(() => {
+    scope = "community";
+  });
+  expect(within(row).queryByRole("img", { name: /working/ })).toBeNull();
+  change(() => {
+    scope = "channel";
+    active = false;
+  });
+  expect(within(row).queryByRole("img", { name: /working/ })).toBeNull();
+});
+
 it("offers unread thread navigation and mark-read through the shared activity popover", async () => {
   const f = fixture();
   const user = userEvent.setup();

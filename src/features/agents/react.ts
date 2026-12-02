@@ -71,23 +71,7 @@ export function useSessionState(
   pubkeys: readonly string[],
   place: SessionPlace,
 ): SessionState {
-  const types = useSyncExternalStore(
-    agents?.subscribe ?? noSubscribe,
-    agents?.types ?? noTypes,
-    noTypes,
-  );
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      const stops = [
-        agents?.subscribe(listener),
-        ...types.map((type) => type.sessionControls?.subscribe(listener)),
-      ];
-      return () => {
-        for (const stop of stops) stop?.();
-      };
-    },
-    [agents, types],
-  );
+  const subscribe = useSessionSubscription(agents);
   return useSyncExternalStore(
     subscribe,
     () => {
@@ -103,6 +87,57 @@ export function useSessionState(
         : "unavailable";
     },
     () => "unavailable",
+  );
+}
+
+/** The selected community's agents whose harness session for this
+ * channel's top level is active, sorted. A session outlives the turn a
+ * request started: background tasks, such as subagents and shells, and the
+ * turns they start keep it active with no request of their own. A
+ * community-wide session is no one channel's. */
+export function useActiveSessionAgents(
+  agents: Agents | undefined,
+  channelId: string,
+): readonly string[] {
+  const subscribe = useSessionSubscription(agents);
+  const active = useSyncExternalStore(
+    subscribe,
+    () =>
+      (agents?.snapshot().agents ?? [])
+        .filter(
+          (agent) =>
+            agents
+              ?.types()
+              .find((type) => type.key === agent.type)
+              ?.sessionControls?.scope(agent) !== "community" &&
+            agents?.sessionState(agent.key, { channelId }) === "active",
+        )
+        .map((agent) => agent.pubkey)
+        .sort()
+        .join(","),
+    () => "",
+  );
+  return useMemo(() => (active ? active.split(",") : []), [active]);
+}
+
+/** Calls `listener` when agents, or any type's sessions, change. */
+function useSessionSubscription(agents: Agents | undefined) {
+  const types = useSyncExternalStore(
+    agents?.subscribe ?? noSubscribe,
+    agents?.types ?? noTypes,
+    noTypes,
+  );
+  return useCallback(
+    (listener: () => void) => {
+      const stops = [
+        agents?.subscribe(listener),
+        ...types.map((type) => type.sessionControls?.subscribe(listener)),
+      ];
+      return () => {
+        for (const stop of stops) stop?.();
+      };
+    },
+    [agents, types],
   );
 }
 

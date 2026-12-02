@@ -21,6 +21,7 @@ import {
 import type { OpenTarget } from "../../features/navigation/targets";
 import { NewMenu } from "./NewMenu";
 import type { Agents } from "../../features/agents/service";
+import { AgentsContext } from "../../features/agents/react";
 import { PrimarySidebar } from "./sidebar-section-testing";
 import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { SoloInventory } from "../../bundled/channels/SoloInventory";
@@ -266,47 +267,49 @@ export function fixture(
   };
   const tree = () => (
     <ToastProvider>
-      <ChannelNavigationProvider relay={relay}>
-        <HandoffProbe />
-        {combined ? (
-          <SidebarCreationHost
-            relay={relay}
-            navigator={navigator}
-            agents={agents}
-          >
-            {(creationAction) =>
-              sidebarVisible && (
-                <PrimarySidebar
-                  creationAction={creationAction}
-                  relay={relay}
-                  navigator={navigator}
-                  target={sidebarTarget(target)}
-                  chatIcons={chatIcons}
-                  chatMenus={chatMenus}
-                  sidebarRows={host.sidebarRows}
-                  sidebarSections={host.sidebarSections}
-                  sidebarScope={host.sidebarScope}
-                  {...(host.federatedIdentity
-                    ? { federatedIdentity: host.federatedIdentity }
-                    : {})}
-                >
-                  <button type="button">Inbox</button>
-                </PrimarySidebar>
-              )
-            }
-          </SidebarCreationHost>
-        ) : (
-          <SoloInventory
-            session={snapshot.session}
-            scope={scope}
-            navigator={navigator}
-            target={target}
-            chatIcons={chatIcons}
-            chatMenus={chatMenus}
-            sidebarRows={host.sidebarRows}
-          />
-        )}
-      </ChannelNavigationProvider>
+      <AgentsContext.Provider value={agents}>
+        <ChannelNavigationProvider relay={relay}>
+          <HandoffProbe />
+          {combined ? (
+            <SidebarCreationHost
+              relay={relay}
+              navigator={navigator}
+              agents={agents}
+            >
+              {(creationAction) =>
+                sidebarVisible && (
+                  <PrimarySidebar
+                    creationAction={creationAction}
+                    relay={relay}
+                    navigator={navigator}
+                    target={sidebarTarget(target)}
+                    chatIcons={chatIcons}
+                    chatMenus={chatMenus}
+                    sidebarRows={host.sidebarRows}
+                    sidebarSections={host.sidebarSections}
+                    sidebarScope={host.sidebarScope}
+                    {...(host.federatedIdentity
+                      ? { federatedIdentity: host.federatedIdentity }
+                      : {})}
+                  >
+                    <button type="button">Inbox</button>
+                  </PrimarySidebar>
+                )
+              }
+            </SidebarCreationHost>
+          ) : (
+            <SoloInventory
+              session={snapshot.session}
+              scope={scope}
+              navigator={navigator}
+              target={target}
+              chatIcons={chatIcons}
+              chatMenus={chatMenus}
+              sidebarRows={host.sidebarRows}
+            />
+          )}
+        </ChannelNavigationProvider>
+      </AgentsContext.Provider>
     </ToastProvider>
   );
   const rendered = render(tree());
