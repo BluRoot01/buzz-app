@@ -33,6 +33,11 @@ export type {
   QuickViewProps,
 } from "../features/pages/service";
 export type { Seen } from "../features/seen/service";
+export type {
+  TourKind,
+  TourDeclaration,
+  Tours,
+} from "../features/tours/service";
 export type { Backdrop, Backdrops } from "../features/backdrops/service";
 export type { Notices } from "../features/notices/service";
 export type { SubjectLift } from "../features/messages/subject-lift";
