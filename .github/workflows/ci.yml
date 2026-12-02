@@ -33,6 +33,8 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Lint and types
         run: ./bin/pnpm check
+      - name: Verify browser plugin artifact
+        run: ./bin/node scripts/sync-scheduled-messages.mjs --check
       # check already ran TypeScript; do not repeat pnpm build's typecheck.
       - name: Frontend build
         run: ./bin/pnpm exec vite build

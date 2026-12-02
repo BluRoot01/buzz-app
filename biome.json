@@ -9,6 +9,7 @@
     "ignoreUnknown": false,
     "includes": [
       "**",
+      "!src/bundled/scheduled-messages/plugin.js",
       "!!**/node_modules",
       "!!.hermit",
       "!!dist",

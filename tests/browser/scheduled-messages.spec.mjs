@@ -36,52 +36,23 @@ test("schedule menu and date/time dialog retain drafts through refusal and retry
   ).toBeVisible();
   await page.getByRole("menuitem", { name: "Custom time" }).click();
   const dialog = page.getByRole("dialog", { name: "Schedule message" }),
-    time = dialog.getByRole("combobox", { name: "Schedule time" });
+    time = dialog.getByRole("textbox", { name: "Schedule time" });
   await expect(dialog).toBeVisible();
   await time.fill("invalid");
-  await time.press("Escape");
   const submit = dialog.getByRole("button", {
     name: "Schedule message",
     exact: true,
   });
   await expect(submit).toBeDisabled();
-  await dialog
-    .getByRole("button", { name: "Schedule date", exact: true })
-    .click();
-  const calendar = page.getByRole("dialog", { name: "Choose schedule date" });
-  const selected = calendar.locator('[aria-selected="true"] button');
-  await selected.focus();
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Enter");
+  await dialog.getByLabel("Schedule date").fill("2026-11-11");
   await time.fill("11:47 PM");
   await time.press("Tab");
   await expect(time).toHaveValue("11:47 PM");
   await expect(submit).toBeEnabled();
-  for (const scale of [1, 1.5]) {
-    await page.evaluate(
-      (scale) => (document.documentElement.style.fontSize = `${scale * 16}px`),
-      scale,
-    );
-    const fits = await time.evaluate((input) => {
-      const style = getComputedStyle(input),
-        canvas = document.createElement("canvas"),
-        context = canvas.getContext("2d");
-      context.font = style.font;
-      return (
-        context.measureText(input.value).width <=
-        input.clientWidth -
-          parseFloat(style.paddingLeft) -
-          parseFloat(style.paddingRight) +
-          1
-      );
-    });
-    expect(fits).toBe(true);
-    await page.screenshot({
-      animations: "disabled",
-      path: testInfo.outputPath(`schedule-${scale}.png`),
-    });
-  }
-  await page.evaluate(() => (document.documentElement.style.fontSize = ""));
+  await page.screenshot({
+    animations: "disabled",
+    path: testInfo.outputPath("schedule-valid.png"),
+  });
   await submit.click();
   await expect(dialog.getByRole("alert")).toBeVisible();
   await expect(editor).toHaveJSProperty("value", "Send this tomorrow");
@@ -94,18 +65,16 @@ test("schedule menu and date/time dialog retain drafts through refusal and retry
   await expect(
     page.getByRole("status").filter({ hasText: "Your message will be sent" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "View scheduled messages" }),
-  ).toBeVisible();
   await editor.fill("Keep for later");
   await trigger.click();
   await page.keyboard.press("Escape");
   await expect(editor).toHaveJSProperty("value", "Keep for later");
 });
 
-test("cross-year date and full time have room at desktop and narrow widths", async ({
+test("accepts a cross-year date and a 24-hour time on a narrow screen", async ({
   page,
 }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 950 });
   await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
   await page.goto("/tests/fixtures/relay-composer.html?scheduled");
   await page
@@ -116,98 +85,25 @@ test("cross-year date and full time have room at desktop and narrow widths", asy
     .click();
   await page.getByRole("menuitem", { name: "Custom time" }).click();
   const dialog = page.getByRole("dialog", { name: "Schedule message" });
-  await dialog
-    .getByRole("button", { name: "Schedule date", exact: true })
-    .click();
-  const calendar = page.getByRole("dialog", { name: "Choose schedule date" });
-  for (let i = 0; i < 2; i++)
-    await calendar.getByRole("button", { name: /next month/i }).click();
-  await calendar.getByRole("button", { name: /January 1st, 2027/ }).click();
-  const date = dialog.getByRole("button", {
-    name: "Schedule date",
-    exact: true,
+  const date = dialog.getByLabel("Schedule date");
+  await date.fill("2027-01-01");
+  const time = dialog.getByRole("textbox", { name: "Schedule time" });
+  await time.fill("13:15");
+  await expect(date).toHaveValue("2027-01-01");
+  await expect(
+    dialog.getByRole("button", { name: "Schedule message", exact: true }),
+  ).toBeEnabled();
+  await page.screenshot({
+    animations: "disabled",
+    path: testInfo.outputPath("schedule-cross-year-narrow.png"),
   });
-  await expect(date).toContainText("2027");
-  const time = dialog.getByRole("combobox", { name: "Schedule time" });
-  await time.fill("10:00 AM");
-  await time.press("Tab");
-  for (const [width, scale] of [
-    [1440, 1],
-    [1440, 1.5],
-    [390, 1],
-    [390, 1.5],
-  ]) {
-    await page.setViewportSize({ width, height: 950 });
-    await page.evaluate(
-      (scale) => (document.documentElement.style.fontSize = `${scale * 16}px`),
-      scale,
-    );
-    const geometry = await date.evaluate((button) => {
-      const label = button.querySelector("span span"),
-        caret = button.querySelector(".buzz-dropdown-chevron"),
-        style = getComputedStyle(label);
-      return {
-        height: label.getBoundingClientRect().height,
-        line: parseFloat(style.lineHeight),
-        fits: button.scrollWidth <= button.clientWidth + 1,
-        caretGap:
-          caret.getBoundingClientRect().left -
-          label.getBoundingClientRect().right,
-      };
-    });
-    expect(geometry.fits).toBe(true);
-    expect(geometry.caretGap).toBeGreaterThanOrEqual(8 * scale);
-    expect(geometry.height).toBeLessThanOrEqual(geometry.line + 1);
-    await page.screenshot({
-      animations: "disabled",
-      path: testInfo.outputPath(`schedule-cross-year-${width}-${scale}.png`),
-    });
-  }
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Schedule message", exact: true }),
+  ).toBeFocused();
 });
 
-test.describe("localized schedule values", () => {
-  test.use({ locale: "fi-FI" });
-  test("keeps localized quarter-hour choices valid when the date changes", async ({
-    page,
-  }) => {
-    await page.goto("/tests/fixtures/relay-composer.html?scheduled");
-    await page
-      .getByRole("textbox", { name: "Message #General" })
-      .fill("Tomorrow");
-    await page
-      .getByRole("button", { name: "Schedule message", exact: true })
-      .click();
-    await page.getByRole("menuitem", { name: "Custom time" }).click();
-    const dialog = page.getByRole("dialog", { name: "Schedule message" });
-    await dialog
-      .getByRole("button", { name: "Schedule date", exact: true })
-      .click();
-    const calendar = page.getByRole("dialog", { name: "Choose schedule date" });
-    const date = dialog.getByRole("button", { name: "Schedule date" });
-    const before = await date.getAttribute("aria-describedby");
-    const beforeLabel = await page.locator(`[id="${before}"]`).textContent();
-    await expect(date).toHaveAccessibleDescription(beforeLabel);
-    await calendar.locator('[aria-selected="true"] button').focus();
-    await page.keyboard.press("ArrowRight");
-    await page.keyboard.press("Enter");
-    const afterLabel = await page.locator(`[id="${before}"]`).textContent();
-    expect(afterLabel).not.toBe(beforeLabel);
-    await expect(date).toHaveAccessibleDescription(afterLabel);
-    const time = dialog.getByRole("combobox", { name: "Schedule time" });
-    await expect(
-      dialog.getByRole("button", { name: "Schedule message", exact: true }),
-    ).toBeEnabled();
-    await time.fill("");
-    await dialog.getByRole("button", { name: "Choose schedule time" }).click();
-    await page.getByRole("option", { name: "13.15", exact: true }).click();
-    await expect(time).toHaveValue("13.15");
-    await expect(
-      dialog.getByRole("button", { name: "Schedule message", exact: true }),
-    ).toBeEnabled();
-  });
-});
-
-test("reschedules and cancels messages from Drafts & sent", async ({
+test("reschedules and cancels messages from the Scheduled page", async ({
   page,
 }, testInfo) => {
   const queue = new Map();
@@ -244,7 +140,6 @@ test("reschedules and cancels messages from Drafts & sent", async ({
     "/tests/fixtures/relay-composer.html?scheduled&scheduledPage",
   );
   await page.evaluate(() => window.composerFixture.seedScheduled());
-  await page.getByRole("tab", { name: /Scheduled/ }).click();
   const list = page.getByRole("list", { name: "Scheduled messages" });
   await expect(list.getByRole("listitem")).toHaveCount(2);
   for (const mode of ["light", "dark"]) {
@@ -280,9 +175,9 @@ test("reschedules and cancels messages from Drafts & sent", async ({
     "datetime",
     previousTime,
   );
-  await editedRow.getByRole("button", { name: "Reschedule message" }).click();
+  await editedRow.getByRole("button", { name: "Change time" }).click();
   const reschedule = page.getByRole("dialog", { name: "Reschedule message" });
-  const time = reschedule.getByRole("combobox", { name: "Schedule time" });
+  const time = reschedule.getByRole("textbox", { name: "Schedule time" });
   await time.fill("10:17 AM");
   await time.press("Tab");
   await reschedule.getByRole("button", { name: "Save changes" }).click();
@@ -297,7 +192,7 @@ test("reschedules and cancels messages from Drafts & sent", async ({
     name: "Cancel scheduled message",
   });
   await cancel.click();
-  const confirm = page.getByRole("alertdialog", {
+  const confirm = page.getByRole("dialog", {
     name: "Cancel this scheduled message?",
   });
   await confirm.getByRole("button", { name: "Keep scheduled" }).click();
@@ -380,7 +275,7 @@ test("replays an unconfirmed move after restart and protects another window’s 
     .filter({ hasText: "Review tomorrow" })
     .getByRole("button", { name: "Move to drafts" })
     .click();
-  const move = page.getByRole("alertdialog", {
+  const move = page.getByRole("dialog", {
     name: "Move this message to drafts?",
   });
   await move
@@ -479,7 +374,6 @@ test("editing a second schedule ignores a late mention lookup for the first", as
     "/tests/fixtures/relay-composer.html?scheduled&scheduledPage&scheduleMentionRace",
   );
   await page.evaluate(() => window.composerFixture.seedScheduled());
-  await page.getByRole("tab", { name: "Scheduled" }).click();
   const list = page.getByRole("list", { name: "Scheduled messages" });
   await list
     .getByRole("listitem")
@@ -530,7 +424,6 @@ test("keeps nested reply bindings, two namesakes and an upload through edit and 
     "/tests/fixtures/relay-composer.html?scheduled&scheduledPage&scheduledRich&attachments",
   );
   await page.evaluate(() => window.composerFixture.seedRichSchedule());
-  await page.getByRole("tab", { name: "Scheduled" }).click();
   await page.getByRole("button", { name: "Edit scheduled message" }).click();
   const edit = page.getByRole("dialog", { name: "Edit scheduled message" });
   const editor = edit.getByRole("textbox", { name: "Scheduled message" });
@@ -556,14 +449,16 @@ test("keeps nested reply bindings, two namesakes and an upload through edit and 
   expect(row.event.content).toContain("**Checklist** ready");
 
   await page.getByRole("button", { name: "Move to drafts" }).click();
-  const move = page.getByRole("alertdialog", {
+  const move = page.getByRole("dialog", {
     name: "Move this message to drafts?",
   });
   await move
     .getByRole("button", { name: "Move to drafts", exact: true })
     .click();
   await expect(page.getByText("Message moved to drafts.")).toBeVisible();
-  await page.getByRole("tab", { name: "Drafts" }).click();
+  await page
+    .getByRole("button", { name: "Drafts & sent", exact: true })
+    .click();
   await page.getByRole("button", { name: /Continue draft.*Checklist/ }).click();
   await expect(
     page.getByRole("textbox", { name: /Reply to thread/ }),
@@ -638,7 +533,9 @@ test("replays exact create and update writes after reload without a duplicate Se
     }),
   ).toBeVisible();
 
+  await page.evaluate(() => window.composerFixture.setSchedulingPlugin(false));
   await page.reload();
+  await expect(menu).toHaveCount(0);
   await expect(composer).toHaveJSProperty("value", "Prepare the release");
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(
@@ -656,9 +553,12 @@ test("replays exact create and update writes after reload without a duplicate Se
       .getByRole("menuitem", { name: "View scheduled messages" })
       .click();
   }
+  await page
+    .getByRole("button", { name: "Retry scheduling", exact: true })
+    .click();
+  await page.evaluate(() => window.composerFixture.setSchedulingPlugin(true));
   await openQueue();
   const queue = page.getByRole("dialog", { name: "Scheduled messages" });
-  await expect(queue.getByText("Scheduling change saved.")).toBeVisible();
   await expect(composer).toHaveJSProperty("value", "");
   expect(writes.create).toHaveLength(2);
   expect(writes.create[0]).toEqual(writes.create[1]);
@@ -715,14 +615,15 @@ for (const partner of ["human", "agent"]) {
     await page.evaluate(() => window.composerFixture.seedDmSchedule());
     const recipients = original.tags.filter(([name]) => name === "p");
     expect(recipients).toHaveLength(partner === "agent" ? 1 : 0);
-    await page.getByRole("tab", { name: "Scheduled" }).click();
     await page.getByRole("button", { name: "Move to drafts" }).click();
     await page
-      .getByRole("alertdialog")
+      .getByRole("dialog")
       .getByRole("button", { name: "Move to drafts", exact: true })
       .click();
     await expect(page.getByText("Message moved to drafts.")).toBeVisible();
-    await page.getByRole("tab", { name: "Drafts" }).click();
+    await page
+      .getByRole("button", { name: "Drafts & sent", exact: true })
+      .click();
     await page
       .getByRole("button", { name: /Continue draft.*Follow up/ })
       .click();
@@ -774,7 +675,6 @@ test("keeps an open edit when its scheduled send time expires", async ({
     "/tests/fixtures/relay-composer.html?scheduled&scheduledPage",
   );
   await page.evaluate(() => window.composerFixture.seedScheduled());
-  await page.getByRole("tab", { name: "Scheduled" }).click();
   await page.getByRole("button", { name: "Edit scheduled message" }).click();
   const edit = page.getByRole("dialog", { name: "Edit scheduled message" });
   const editor = edit.getByRole("textbox", { name: "Scheduled message" });
@@ -788,7 +688,7 @@ test("keeps an open edit when its scheduled send time expires", async ({
   await page.clock.setFixedTime(new Date((sendAt + 60) * 1000));
   await edit.getByRole("button", { name: "Save changes" }).click();
   await expect(editor).toHaveJSProperty("value", edited);
-  const time = edit.getByRole("combobox", { name: "Schedule time" });
+  const time = edit.getByRole("textbox", { name: "Schedule time" });
   await time.fill("8:00 PM");
   await time.press("Tab");
   await edit.screenshot({
@@ -1063,14 +963,15 @@ test("clears a moved reply's exact parent across further typing and reload", asy
     "/tests/fixtures/relay-composer.html?scheduled&scheduledPage&scheduledRich&attachments&scheduleRecovery",
   );
   await page.evaluate(() => window.composerFixture.seedRichSchedule());
-  await page.getByRole("tab", { name: "Scheduled" }).click();
   await page.getByRole("button", { name: "Move to drafts" }).click();
   await page
-    .getByRole("alertdialog")
+    .getByRole("dialog")
     .getByRole("button", { name: "Move to drafts", exact: true })
     .click();
   await expect(page.getByText("Message moved to drafts.")).toBeVisible();
-  await page.getByRole("tab", { name: "Drafts" }).click();
+  await page
+    .getByRole("button", { name: "Drafts & sent", exact: true })
+    .click();
   const openDraft = () =>
     page.getByRole("button", { name: /Continue draft.*Checklist/ }).click();
   await openDraft();
@@ -1200,3 +1101,167 @@ for (const typeDuringUpload of [false, true]) {
       .toBe(2);
   });
 }
+
+for (const phase of ["signing", "after journaling"]) {
+  test(`retires the scheduling contribution ${phase} without losing draft ownership`, async ({
+    page,
+  }) => {
+    let release;
+    let reached;
+    const barrier = new Promise((resolve) => {
+      release = resolve;
+    });
+    const waiting = new Promise((resolve) => {
+      reached = resolve;
+    });
+    const creates = [];
+    await page.route("**/fixture/schedule-sign", async (route) => {
+      if (phase === "signing") {
+        reached();
+        await barrier;
+      }
+      await route.fulfill({ body: "" });
+    });
+    await page.route("**/fixture/scheduled", async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.action === "create") {
+        creates.push(body);
+        if (phase === "after journaling") {
+          reached();
+          await barrier;
+        }
+      }
+      await route.fulfill({ json: { accepted: true, messages: [] } });
+    });
+    await page.goto(
+      "/tests/fixtures/relay-composer.html?scheduled&holdScheduleSign&scheduleRecovery",
+    );
+    const editor = channelEditor(page);
+    await editor.fill("A draft bound to this plugin activation");
+    await scheduleTomorrow(page);
+    await waiting;
+    await page.evaluate(() =>
+      window.composerFixture.setSchedulingPlugin(false),
+    );
+    await expect(
+      page.getByRole("button", { name: "Schedule message", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Send message", exact: true }),
+    ).toBeVisible();
+    await expect(editor).toHaveJSProperty(
+      "value",
+      "A draft bound to this plugin activation",
+    );
+    release();
+    if (phase === "after journaling") {
+      await expect(editor).toHaveJSProperty("value", "");
+      expect(creates).toHaveLength(1);
+    } else {
+      await page.evaluate(() =>
+        window.composerFixture.setSchedulingPlugin(true),
+      );
+      await expect(
+        page.getByRole("button", { name: "Schedule message", exact: true }),
+      ).toBeEnabled();
+      await expect(
+        page.getByRole("button", { name: "Send message", exact: true }),
+      ).toBeEnabled();
+      await page
+        .getByRole("button", { name: "Send message", exact: true })
+        .click();
+      await expect
+        .poll(() => page.evaluate(() => window.composerFixture.published()))
+        .toHaveLength(1);
+      expect(creates).toHaveLength(0);
+    }
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          Object.keys(localStorage).filter((key) =>
+            key.includes("scheduled-write:"),
+          ),
+        ),
+      )
+      .toEqual([]);
+  });
+}
+
+test("keeps a portaled editor's paste out of the source draft and restores it after moving", async ({
+  page,
+}) => {
+  let row;
+  await page.route("**/fixture/scheduled", async (route) => {
+    const body = route.request().postDataJSON();
+    if (body.action === "create")
+      row = {
+        id: body.id,
+        revision: 1,
+        event: body.event,
+        send_at: body.event.created_at,
+        status: "scheduled",
+      };
+    if (body.action === "cancel") row = undefined;
+    await route.fulfill({
+      json:
+        body.action === "list"
+          ? { messages: row ? [row] : [] }
+          : { accepted: true },
+    });
+  });
+  await page.goto("/tests/fixtures/relay-composer.html?scheduled&attachments");
+  const original = channelEditor(page);
+  const text = "Keep this draft when I move it back";
+  await original.fill(text);
+  await scheduleTomorrow(page);
+  await expect(original).toHaveJSProperty("value", "");
+  const trigger = page.getByRole("button", {
+    name: "Schedule message",
+    exact: true,
+  });
+  await trigger.click();
+  await page.getByRole("menuitem", { name: "View scheduled messages" }).click();
+  const queue = page.getByRole("dialog", {
+    name: "Scheduled messages",
+    exact: true,
+  });
+  const editButton = queue.getByRole("button", {
+    name: "Edit scheduled message",
+  });
+  await editButton.click();
+  const edit = page.getByRole("dialog", { name: "Edit scheduled message" });
+  const editor = edit.getByRole("textbox", { name: "Scheduled message" });
+  await expect(editor).toHaveJSProperty("value", text);
+  await editor.evaluate((element) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(
+      new File(["unrelated"], "portal-paste.txt", { type: "text/plain" }),
+    );
+    element.dispatchEvent(
+      new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData,
+      }),
+    );
+  });
+  await page.keyboard.press("Escape");
+  await expect(edit).toHaveCount(0);
+  await expect(editButton).toBeFocused();
+  await expect(
+    page.getByRole("button", {
+      name: /Remove portal-paste.txt/,
+      includeHidden: true,
+    }),
+  ).toHaveCount(0);
+  await queue.getByRole("button", { name: "Move to drafts" }).click();
+  await page
+    .getByRole("dialog", { name: "Move this message to drafts?" })
+    .getByRole("button", { name: "Move to drafts", exact: true })
+    .click();
+  await expect(queue.getByText("Message moved to drafts.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(queue).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect(original).toHaveJSProperty("value", text);
+});

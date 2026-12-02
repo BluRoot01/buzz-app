@@ -17041,6 +17041,47 @@ it("guards automatic recipient changes using the current draft prose", () => {
   act(() => expect(replace?.([second])).toBe(true));
 });
 
+function scheduleExtensions(
+  observe?: (
+    command: import("../conversation/contracts").ComposerSendMenuProps["schedule"],
+  ) => void,
+) {
+  const empty: [] = [];
+  const none = { snapshot: () => empty, subscribe: () => () => {} };
+  const queue = {} as import("./scheduling-contract").SchedulingQueue;
+  const entry: Contribution<
+    import("../conversation/contracts").ComposerSendMenuEntry
+  > = {
+    id: "schedule",
+    key: "fixture/schedule",
+    pluginId: "fixture",
+    revision: "one",
+    queue: () => queue,
+    component: ({ schedule, canSchedule }) => {
+      useLayoutEffect(() => observe?.(schedule), [schedule]);
+      return (
+        <button
+          type="button"
+          disabled={!canSchedule}
+          onClick={() => void schedule?.(Date.now() + 60_000)}
+        >
+          Schedule draft
+        </button>
+      );
+    },
+  };
+  const entries = [entry];
+  return {
+    tools: none,
+    inline: none,
+    sendMenus: { ...none, snapshot: () => entries },
+  };
+}
+
+function submitSchedule() {
+  fireEvent.click(screen.getByRole("button", { name: "Schedule draft" }));
+}
+
 function folderChips() {
   const publishes: ComposerCompletionProps["publish"][] = [];
   function Completion({ publish }: ComposerCompletionProps) {
@@ -17078,8 +17119,6 @@ function folderChips() {
 it("inserts a bundled provider's chip as one atom and signs it into the sent message", async () => {
   const chips = folderChips();
   const { folder } = chips;
-  const empty: [] = [];
-  const none = { snapshot: () => empty, subscribe: () => () => {} };
   const h = mount();
   const create = vi.fn(async () => {});
   h.retarget({
@@ -17089,7 +17128,7 @@ it("inserts a bundled provider's chip as one atom and signs it into the sent mes
         RelaySession["scheduledMessages"]
       >,
     },
-    extensions: { tools: none, inline: none, completions: chips.completions },
+    extensions: { ...scheduleExtensions(), completions: chips.completions },
   });
   chips.type(h, "Use @no");
   // The chip's text is the folder's path; the chip shows its label.
@@ -17098,30 +17137,15 @@ it("inserts a bundled provider's chip as one atom and signs it into the sent mes
     within(h.input()).getByRole("img", { name: "Folder @notes" }),
   ).toHaveTextContent(/^@notes$/);
   const editor = h.input();
-  fireEvent.click(screen.getByRole("button", { name: "Schedule message" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  if (screen.queryByRole("menuitem", { name: "Custom time" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Schedule message",
-  });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Schedule message" }),
-  );
+  submitSchedule();
   await waitFor(() =>
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    expect(screen.getByRole("alert")).toHaveTextContent(
       "Messages with chips cannot be scheduled yet",
     ),
   );
   expect(create).not.toHaveBeenCalled();
   expect(h.messages.send).not.toHaveBeenCalled();
   expect(editor).toHaveValue("Use /notes ");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("dialog", { name: "Schedule message" }),
-    ).toBeNull(),
-  );
   await waitFor(() => expect(h.input()).toHaveValue("Use /notes "));
   expect(
     within(h.input()).getByRole("img", { name: "Folder @notes" }),
@@ -19768,6 +19792,7 @@ it("schedules from the main composer and clears only after relay acceptance", as
       }),
   );
   h.retarget({
+    extensions: scheduleExtensions(),
     session: {
       ...h.session,
       scheduledMessages: { create } as unknown as NonNullable<
@@ -19777,16 +19802,7 @@ it("schedules from the main composer and clears only after relay acceptance", as
   });
   h.fill("Send tomorrow morning");
   const editor = h.input();
-  fireEvent.click(screen.getByRole("button", { name: "Schedule message" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  if (screen.queryByRole("menuitem", { name: "Custom time" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Schedule message",
-  });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Schedule message" }),
-  );
+  submitSchedule();
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
   expect(create.mock.calls[0]?.[0]).toMatchObject({
     content: "Send tomorrow morning",
@@ -19805,6 +19821,7 @@ it("keeps a scheduled draft when the relay refuses it", async () => {
     throw new Error("Queue unavailable");
   });
   h.retarget({
+    extensions: scheduleExtensions(),
     session: {
       ...h.session,
       scheduledMessages: { create } as unknown as NonNullable<
@@ -19814,20 +19831,9 @@ it("keeps a scheduled draft when the relay refuses it", async () => {
   });
   h.fill("Keep this draft");
   const editor = h.input();
-  fireEvent.click(screen.getByRole("button", { name: "Schedule message" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  if (screen.queryByRole("menuitem", { name: "Custom time" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Schedule message",
-  });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Schedule message" }),
-  );
+  submitSchedule();
   await waitFor(() =>
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
-      "Queue unavailable",
-    ),
+    expect(screen.getByRole("alert")).toHaveTextContent("Queue unavailable"),
   );
   expect(editor).toHaveValue("Keep this draft");
   expect(h.messages.send).not.toHaveBeenCalled();
@@ -19843,6 +19849,7 @@ it("keeps a newer draft when an older scheduled save completes", async () => {
       }),
   );
   h.retarget({
+    extensions: scheduleExtensions(),
     session: {
       ...h.session,
       scheduledMessages: { create } as unknown as NonNullable<
@@ -19852,16 +19859,7 @@ it("keeps a newer draft when an older scheduled save completes", async () => {
   });
   h.fill("Original draft");
   const editor = h.input();
-  fireEvent.click(screen.getByRole("button", { name: "Schedule message" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  if (screen.queryByRole("menuitem", { name: "Custom time" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Schedule message",
-  });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Schedule message" }),
-  );
+  submitSchedule();
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
   act(() => {
     editor.value = "Newer work";
@@ -19876,6 +19874,7 @@ it("refuses scheduling a slash command without executing it or clearing its draf
     create = vi.fn(async () => {});
   const h = mount({ onCommand });
   h.retarget({
+    extensions: scheduleExtensions(),
     session: {
       ...h.session,
       scheduledMessages: { create } as unknown as NonNullable<
@@ -19885,18 +19884,9 @@ it("refuses scheduling a slash command without executing it or clearing its draf
   });
   h.fill("/leave");
   const editor = h.input();
-  fireEvent.click(screen.getByRole("button", { name: "Schedule message" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  if (screen.queryByRole("menuitem", { name: "Custom time" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Schedule message",
-  });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Schedule message" }),
-  );
+  submitSchedule();
   await waitFor(() =>
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    expect(screen.getByRole("alert")).toHaveTextContent(
       "Commands cannot be scheduled",
     ),
   );
@@ -19917,6 +19907,7 @@ it("keeps an attachment added while an older scheduled save is pending", async (
   );
   const upload = vi.fn(() => new Promise<never>(() => {}));
   h.retarget({
+    extensions: scheduleExtensions(),
     session: {
       ...h.session,
       attachments: { upload },
@@ -19926,16 +19917,7 @@ it("keeps an attachment added while an older scheduled save is pending", async (
     },
   });
   h.fill("Original text");
-  fireEvent.click(screen.getByRole("button", { name: "Schedule message" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  if (screen.queryByRole("menuitem", { name: "Custom time" }))
-    fireEvent.click(screen.getByRole("menuitem", { name: "Custom time" }));
-  const dialog = await screen.findByRole("dialog", {
-    name: "Schedule message",
-  });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Schedule message" }),
-  );
+  submitSchedule();
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
   h.retarget({ channelId: "other" });
   h.retarget({ channelId: "channel" });
@@ -19950,13 +19932,38 @@ it("keeps an attachment added while an older scheduled save is pending", async (
   await act(async () => accept());
   await waitFor(() =>
     expect(
-      screen.queryByRole("dialog", { name: "Schedule message" }),
-    ).toBeNull(),
-  );
-  await waitFor(() =>
-    expect(
       screen.getByRole("button", { name: "Remove newer.txt" }),
     ).toBeVisible(),
   );
   expect(h.input()).toHaveValue(newerText);
+});
+
+it("withdraws a captured scheduling command when the reply parent changes", async () => {
+  let command: import("../conversation/contracts").ComposerSendMenuProps["schedule"];
+  const extensions = scheduleExtensions((current) => {
+    command = current;
+  });
+  const h = mount({
+    extensions,
+    threadRootId: "a".repeat(64),
+    replyParentId: "b".repeat(64),
+  });
+  const create = vi.fn(async () => {});
+  h.retarget({
+    session: {
+      ...h.session,
+      scheduledMessages: { create } as unknown as NonNullable<
+        RelaySession["scheduledMessages"]
+      >,
+    },
+  });
+  h.fill("A nested reply");
+  const before = command;
+  expect(before).toBeDefined();
+  h.retarget({ replyParentId: "c".repeat(64) });
+  await expect(before?.(Date.now() + 60_000)).resolves.toEqual({
+    status: "inactive",
+  });
+  expect(create).not.toHaveBeenCalled();
+  expect(h.input()).toHaveValue("A nested reply");
 });

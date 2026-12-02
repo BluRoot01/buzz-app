@@ -1,0 +1,10 @@
+{
+  "id": "buzz.scheduled-messages",
+  "name": "Scheduled messages",
+  "apiVersion": 1,
+  "description": "Schedule a conversation message and manage its delivery from Scheduled.",
+  "discovery": {
+    "category": "productivity",
+    "tags": ["messaging"]
+  }
+}

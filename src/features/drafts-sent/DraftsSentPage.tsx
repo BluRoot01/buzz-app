@@ -1,6 +1,3 @@
-import { parseBuzzLink } from "../navigation/buzz-links";
-import { useScheduledMessages } from "../messages/useScheduledMessages";
-import { ScheduledMessagesPanel } from "../messages/ScheduledMessagesList";
 import { draftsSentRoute, type DraftsSentTab } from "./route";
 import { DraftPreview } from "./DraftPreview";
 import type { ConversationHostServices } from "../conversation/ConversationHost";
@@ -253,25 +250,12 @@ function ScopedPage({
     const saved =
       requestedTab ??
       readView<unknown>(session.scope, "drafts-sent-tab", "drafts");
-    return saved === "sent"
-      ? "sent"
-      : saved === "scheduled" && session.scheduledMessages
-        ? "scheduled"
-        : "drafts";
+    return saved === "sent" ? "sent" : "drafts";
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new navigation visit reapplies the requested tab even when its value is unchanged.
   useEffect(() => {
-    if (requestedTab)
-      setView(
-        requestedTab === "scheduled" && !session.scheduledMessages
-          ? "drafts"
-          : requestedTab,
-      );
-  }, [requestKey, requestedTab, session]);
-  const scheduled = useScheduledMessages(
-    session.scheduledMessages,
-    view === "scheduled",
-  );
+    if (requestedTab) setView(requestedTab);
+  }, [requestKey, requestedTab]);
   const [notice, setNotice] = useState<string>();
   const searchInput = useRef<HTMLInputElement>(null);
   const { sent, refresh: refreshSent } = useSent(session, viewer);
@@ -714,10 +698,6 @@ function ScopedPage({
     else groups.push({ label, rows: [item] });
   }
   const refresh = () => {
-    if (view === "scheduled") {
-      scheduled.refresh();
-      return;
-    }
     session.channels.refreshList?.();
     refreshSent.current();
     context.refresh.current();
@@ -767,11 +747,7 @@ function ScopedPage({
             icon={<ArrowsClockwiseIcon size={16} />}
             aria-label="Refresh"
             title="Refresh"
-            disabled={
-              view === "scheduled"
-                ? scheduled.loading
-                : sent.status === "loading"
-            }
+            disabled={sent.status === "loading"}
             onClick={refresh}
           />
         }
@@ -794,15 +770,6 @@ function ScopedPage({
                   </span>
                 ) : undefined,
               },
-              ...(session.scheduledMessages
-                ? [
-                    {
-                      value: "scheduled" as const,
-                      label: "Scheduled",
-                      panelId: "scheduled-view",
-                    },
-                  ]
-                : []),
               { value: "sent", label: "Sent", panelId: "sent-view" },
             ]}
             onValueChange={(next) => {
@@ -823,48 +790,6 @@ function ScopedPage({
         {announcement}
       </p>
       <div className={styles.sections}>
-        {session.scheduledMessages && (
-          <section
-            role="tabpanel"
-            id="scheduled-view"
-            aria-labelledby="scheduled-view-tab"
-            hidden={view !== "scheduled"}
-            className={styles.scheduledSection}
-          >
-            {view === "scheduled" && (
-              <ScheduledMessagesPanel
-                session={session}
-                extensions={extensions}
-                requestKey={requestKey}
-                onOpenLink={(link) => {
-                  const target = parseBuzzLink(link);
-                  if (target?.format !== "legacy") return false;
-                  void navigator
-                    .open({
-                      version: 1,
-                      kind: "conversation",
-                      scope: { viewer, communityOrigin: origin },
-                      channelId: target.channelId,
-                      ...(target.messageId
-                        ? { messageId: target.messageId }
-                        : {}),
-                      ...(target.threadRootId
-                        ? { threadRootId: target.threadRootId }
-                        : {}),
-                    })
-                    .then(
-                      (result) => {
-                        if (result.status === "failed")
-                          setNotice("This conversation could not be opened.");
-                      },
-                      () => setNotice("This conversation could not be opened."),
-                    );
-                  return true;
-                }}
-              />
-            )}
-          </section>
-        )}
         <section
           role="tabpanel"
           id="drafts-view"

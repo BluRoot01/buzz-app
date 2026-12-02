@@ -41,8 +41,6 @@ import { TabSlot, useTabNodes } from "./TabHosts";
 import { createPortal, flushSync } from "react-dom";
 import type { PageNavigation } from "../../features/navigation/service";
 import type { Navigation } from "../../features/navigation/controller";
-import type { PagesReader } from "../../features/pages/service";
-import { scheduledMessagesLink } from "../../features/drafts-sent/route";
 import { useChannelPanels } from "./useChannelPanels";
 import { focusDock } from "./useCoveredByDock";
 import {
@@ -102,7 +100,6 @@ export function useConversationTabs({
   onClosePanel,
   onCloseTabs,
   openInView,
-  pages,
 }: {
   state: ReturnType<typeof useChannelTabState>;
   relay: RelayData;
@@ -128,7 +125,6 @@ export function useConversationTabs({
   isLive(): boolean;
   /** `pane` is the pane of the tab the link was chosen in. */
   openLink(url: string, pane?: TabPane): boolean;
-  pages?: PagesReader | undefined;
   /** Opens a panel as a dialog on the view its link was in, when its
    * placement says so; false when it opens as a tab instead. */
   openInView?:
@@ -189,21 +185,6 @@ export function useConversationTabs({
   const canOpenLink = useCallback(
     (target: string) => !!panels.resolve(target),
     [panels, available],
-  );
-  const canOpenConversationLink = useCallback(
-    (target: string) =>
-      target === scheduledMessagesLink
-        ? !!navigation &&
-          (pages
-            ?.snapshot()
-            .some(
-              (page) =>
-                page.pluginId === "buzz.drafts-and-sent" &&
-                page.id === "drafts-sent",
-            ) ??
-            false)
-        : canOpenLink(target),
-    [canOpenLink, navigation, pages],
   );
   const splitTrigger = useRef<HTMLButtonElement>(null);
   const focusSplit = useRef(false);
@@ -723,8 +704,6 @@ export function useConversationTabs({
       connection.session !== queries
     )
       return false;
-    if (url === scheduledMessagesLink)
-      return canOpenConversationLink(url) && openLink(url, pane);
     const parsed = parseBuzzLink(url);
     if (
       parsed?.format === "legacy" &&
@@ -919,7 +898,7 @@ export function useConversationTabs({
                 openLink={(url, origin) =>
                   openConversationLink(channel.id, url, origin, tabPane(tab))
                 }
-                canOpenLink={canOpenConversationLink}
+                canOpenLink={canOpenLink}
                 openThread={(id, root, intent) =>
                   openConversationThread(channel.id, id, root, intent)
                 }
@@ -1103,7 +1082,7 @@ export function useConversationTabs({
       !!tabChannel({ kind: "thread", channelId }),
     announcement,
     drag,
-    canOpenConversationLink,
+    canOpenLink,
     mainItems: [...mainTabs.map(tabItem), ...mainPanelTabs.map(panelItem)],
     selectedMain:
       mainTabIds().find((id) => id === tabState.mainSelected) ?? "conversation",
@@ -1166,7 +1145,7 @@ export function useConversationTabs({
               openLink={(url, origin) =>
                 openConversationLink(target.id, url, origin, tabPane(tab))
               }
-              canOpenLink={canOpenConversationLink}
+              canOpenLink={canOpenLink}
               openThread={(id, root, intent) =>
                 openConversationThread(target.id, id, root, intent)
               }

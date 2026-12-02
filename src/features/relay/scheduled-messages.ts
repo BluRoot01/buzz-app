@@ -1,3 +1,4 @@
+import { scheduledTimeError } from "./scheduled-time";
 import { SCHEDULE_EVENT_BYTES, scheduledResponseText } from "./scheduled-wire";
 import {
   attachmentViewWasRetired,
@@ -100,6 +101,9 @@ export function createScheduledMessages(
     name(channelId: string): string;
   },
 ) {
+  let readsStarted = 0;
+  let readsApplied = 0;
+  let verifiedRows: readonly ScheduledMessage[] = [];
   const events = new Map<
     string,
     { event: RelayEvent; revision: string; sent: boolean }
@@ -163,18 +167,21 @@ export function createScheduledMessages(
       left.files === right.files
     );
   }
+  function matchesSource(
+    source: ScheduledDraftRevision | undefined,
+    draft: ScheduledDraftRevision,
+  ) {
+    return (
+      sameDraft(source, draft) ||
+      (!!scope &&
+        source?.key === draft.key &&
+        source.revision === draft.revision &&
+        draft.files === null &&
+        attachmentViewWasRetired(scope, `${draft.key}:files`, source.files))
+    );
+  }
   function pendingDraft(draft: ScheduledDraftRevision) {
-    return writes().find((write) => {
-      const source = write.draft;
-      return (
-        sameDraft(source, draft) ||
-        (!!scope &&
-          source?.key === draft.key &&
-          source.revision === draft.revision &&
-          draft.files === null &&
-          attachmentViewWasRetired(scope, `${draft.key}:files`, source.files))
-      );
-    });
+    return writes().find((write) => matchesSource(write.draft, draft));
   }
   function currentDraft(draft: ScheduledDraftRevision) {
     return (
@@ -255,7 +262,10 @@ export function createScheduledMessages(
           changed();
         }
       });
-    })().finally(() => inFlight.delete(key));
+    })().finally(() => {
+      inFlight.delete(key);
+      changed();
+    });
     inFlight.set(key, attempt);
     return attempt;
   }
@@ -281,8 +291,8 @@ export function createScheduledMessages(
     live.throwIfAborted();
     return JSON.parse(text) as unknown;
   }
-  async function mutation(body: unknown) {
-    const ack = await request(body);
+  async function mutation(body: unknown, signal?: AbortSignal) {
+    const ack = await request(body, signal);
     if (
       !ack ||
       typeof ack !== "object" ||
@@ -295,13 +305,8 @@ export function createScheduledMessages(
     input: ScheduledInput,
     template = options.prepare(input),
   ) {
-    const now = Date.now();
-    if (
-      !Number.isFinite(input.sendAt) ||
-      Math.floor(input.sendAt / 1000) <= Math.floor(now / 1000) ||
-      input.sendAt > now + 120 * 86_400_000
-    )
-      throw new Error("Choose a future time within 120 days.");
+    const error = scheduledTimeError(input.sendAt);
+    if (error) throw new Error(error);
     return signApproved({
       ...template,
       created_at: Math.floor(input.sendAt / 1000),
@@ -361,6 +366,7 @@ export function createScheduledMessages(
       return structuredClone(current(id, revision));
     },
     async list(extra: AbortSignal): Promise<readonly ScheduledMessage[]> {
+      const read = ++readsStarted;
       const raw = (await request({ action: "list" }, extra)) as {
         messages?: unknown;
       };
@@ -401,24 +407,28 @@ export function createScheduledMessages(
           revision: String(row.revision),
           sent: row.status === "sent",
         });
-        return {
+        return Object.freeze({
           id: row.id,
           revision: String(row.revision),
-          destination: {
+          destination: Object.freeze({
             channelId,
             name: options.name(channelId),
             ...(root ? { threadRootId: root } : {}),
-          },
+          }),
           content: event.content,
           eventId: event.id,
           sendAt: row.send_at * 1000,
           status: row.status,
           ...(typeof row.error === "string" ? { error: row.error } : {}),
-        };
+        });
       });
-      events.clear();
-      for (const [id, row] of next) events.set(id, row);
-      return rows;
+      if (read > readsApplied) {
+        readsApplied = read;
+        verifiedRows = Object.freeze(rows);
+        events.clear();
+        for (const [id, row] of next) events.set(id, row);
+      }
+      return verifiedRows;
     },
     pendingWrites: () =>
       writes().filter((write) => !inFlight.has(writeKey(write))),
@@ -457,9 +467,7 @@ export function createScheduledMessages(
             "This draft changed before sending. Review it and try again.",
           );
         if (pendingDraft(draft))
-          throw new Error(
-            "Check or retry this message in Scheduled before sending the same draft.",
-          );
+          throw new Error("Retry scheduling before sending the same draft.");
         // Hold the lock until the existing send path records admission and
         // retires the draft or hands its files to the background upload owner.
         return send();
@@ -480,7 +488,7 @@ export function createScheduledMessages(
           (write) =>
             write.action === "create" &&
             (write.draft && input.draft
-              ? sameDraft(write.draft, input.draft)
+              ? matchesSource(write.draft, input.draft)
               : !write.draft &&
                 !input.draft &&
                 matches(write, template, input.sendAt)),
@@ -499,7 +507,10 @@ export function createScheduledMessages(
           const pending = writes();
           const saved = findPrepared(pending);
           if (saved) {
-            if (matches(saved, template, input.sendAt))
+            if (
+              (!input.draft || sameDraft(saved.draft, input.draft)) &&
+              matches(saved, template, input.sendAt)
+            )
               return { write: saved, existing: true };
             throw new Error(
               "Check the pending send time in Scheduled before scheduling this draft again.",
@@ -605,7 +616,10 @@ export function createScheduledMessages(
     async cancel(id: string, revision: string, signal?: AbortSignal) {
       signal?.throwIfAborted();
       current(id, revision);
-      await mutation({ action: "cancel", id, revision: Number(revision) });
+      await mutation(
+        { action: "cancel", id, revision: Number(revision) },
+        signal,
+      );
       changed();
     },
     async replayCancel(id: string, revision: string, event: RelayEvent) {

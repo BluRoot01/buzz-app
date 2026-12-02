@@ -2053,6 +2053,40 @@ mod tests {
     }
 
     #[test]
+    fn installs_the_browser_scheduling_package_as_an_external_plugin() {
+        let home = tempfile::tempdir().unwrap();
+        let manager = Manager::open(Some(home.path().into()), "test", false).unwrap();
+        let id = "buzz.scheduled-messages";
+        assert!(manager
+            .catalog()
+            .unwrap()
+            .plugins
+            .iter()
+            .all(|p| p.manifest.id != id));
+        let folder = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../src/bundled/scheduled-messages"
+        ));
+        let imported = crate::imports::prepare_folder(folder).unwrap();
+        let candidate = &imported.preview.candidates[0];
+        assert_eq!(candidate.manifest.id, id);
+        let installed = imported
+            .install(&manager, &imported.preview.token, &candidate.path)
+            .unwrap();
+        let plugin = installed
+            .plugins
+            .into_iter()
+            .find(|p| p.manifest.id == id)
+            .unwrap();
+        assert_eq!(plugin.source, "external");
+        manager.change("enable", id).unwrap();
+        assert_eq!(
+            manager.module(id, &plugin.revision).unwrap(),
+            include_str!("../../../src/bundled/scheduled-messages/plugin.js")
+        );
+    }
+
+    #[test]
     fn native_catalog_matches_desktop_bundles() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/bundled");
         let index = fs::read_to_string(format!("{root}/index.ts")).unwrap();

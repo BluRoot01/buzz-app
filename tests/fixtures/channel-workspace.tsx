@@ -5,6 +5,7 @@ import { PrimarySidebar } from "../../src/app/shell/sidebar-section-testing";
 import { ChannelsPage } from "../../src/bundled/channels/ChannelsPage";
 import type { RelayData } from "../../src/features/relay/service";
 import type { Panels } from "../../src/features/panels/service";
+import type { ConversationExtensions } from "../../src/features/conversation/contracts";
 import type { PagesReader } from "../../src/features/pages/service";
 import type {
   PageNavigation,
@@ -16,11 +17,13 @@ export function ChannelWorkspaceFixture({
   panels,
   pages,
   host,
+  extensions,
 }: {
   relay: RelayData;
   panels: Panels;
   pages: PagesReader;
   host: ReturnType<typeof provideNavigation>;
+  extensions?: ConversationExtensions;
 }) {
   const state = useSyncExternalStore(
     host.navigation.subscribe,
@@ -52,6 +55,7 @@ export function ChannelWorkspaceFixture({
         </PrimarySidebar>
         <div style={{ flex: 1, minWidth: 0 }}>
           <ChannelsPage
+            extensions={extensions}
             relay={relay}
             panels={panels}
             pages={pages}

@@ -213,6 +213,23 @@ Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`
   while the panel is mounted. Keep the actions array stable across renders.
 - For `ctx.agents.ui.Transcript`, set `endedAt` on a finished turn, or supply `outcome` if its end time is unknown. Use `at: 0` for an unknown item timestamp. Omit `completedAt` when a tool's start time is unknown.
 
+## Composer Send menus
+
+Feature-detect `ctx.conversation.registerSendMenu` to add an owned control
+beside the primary Send button. When the relay supports scheduling, the
+control receives a `SchedulingQueue` and a `schedule(sendAt)` command bound
+to this composer. Use `canSchedule` for the schedule choices while keeping
+queue access available when the draft is empty. Treat `accepted` with
+`recovery-needed` as a saved schedule with pending draft cleanup.
+
+From a plugin page, use `ctx.conversation.scheduling?.(session)` for the
+currently ready relay session. This returns the same queue as the Send menu.
+Pass an abort signal tied to the view or action into reads and writes. A
+write that has been saved locally will settle under the relay session.
+Pass listed IDs and revisions to queue actions, use its `Editor` with one
+mount per row revision, and send its verified conversation targets through
+`ctx.navigation.open`. Recovery handles belong to that queue activation.
+
 ## Common mistakes
 
 - Any runtime import, including `react` or `react/jsx-runtime`.

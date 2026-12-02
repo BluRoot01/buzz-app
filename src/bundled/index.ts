@@ -1,3 +1,5 @@
+import { desktop } from "../plugins/storage";
+import { browserPlugins } from "./browser";
 import meshManifest from "./mesh-compute/manifest.json";
 import * as mesh from "./mesh-compute";
 import voiceNotesManifest from "./voice-notes/manifest.json";
@@ -279,6 +281,7 @@ export const bundledPlugins: readonly BundledPlugin[] = [
     module: performanceDiagnostics,
     enabledByDefault: false,
   },
+  ...(desktop ? [] : browserPlugins),
   // An organization's own build may bundle plugins here (org.ts).
   ...orgPlugins,
 ];

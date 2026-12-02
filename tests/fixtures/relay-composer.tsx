@@ -1,6 +1,7 @@
 // Local-only browser fixture. Every event is signed with ephemeral test keys; no network relay.
 import { DraftsSentPage } from "../../src/features/drafts-sent/DraftsSentPage";
 import { useKeyboardFocusVisibility } from "../../src/shared/design-system/useKeyboardFocusVisibility";
+import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { ToastProvider } from "../../src/shared/design-system/ui/Toast";
 import { Context } from "@deepseek-ai/cordis";
@@ -8,6 +9,11 @@ import { ChannelWorkspaceFixture } from "./channel-workspace";
 import { provideNavigation } from "../../src/features/navigation/service";
 import { PanelsService } from "../../src/features/panels/service";
 import { PagesService } from "../../src/features/pages/service";
+import { ConversationService } from "../../src/features/conversation/service";
+import { PluginRuntime } from "../../src/plugins/runtime";
+import { pluginUi } from "../../src/features/plugin-ui/service";
+import scheduleManifest from "../../src/bundled/scheduled-messages/manifest.json";
+import * as scheduledPlugin from "../../src/bundled/scheduled-messages/plugin.js";
 import { createRelaySession } from "../../src/features/relay/session";
 import {
   keypair,
@@ -65,10 +71,28 @@ const general = params.has("scheduled")
   ? "11111111-1111-4111-8111-111111111111"
   : "general";
 const root = new Context();
-root.provide("pluginStatus", {
-  isActive: () => true,
-  subscribe: () => () => {},
-});
+const runtime = new PluginRuntime(root, async () => scheduledPlugin);
+root.provide("react", React);
+root.provide("ui", pluginUi);
+const extensions = new ConversationService(root);
+const panels = new PanelsService(root);
+const pages = new PagesService(root);
+// This embedded workspace has no page outlet. It exposes the same API to
+// plugins, but indexing a page here would claim a destination it cannot open.
+if (!params.has("scheduledPage")) pages.register = () => {};
+const scheduleInfo = {
+  manifest: { ...scheduleManifest, apiVersion: 1 as const },
+  enabled: true,
+  source: "bundled" as const,
+  revision: "bundled",
+  previous: null,
+  reloadable: false,
+  error: null,
+};
+function setSchedulingPlugin(enabled: boolean) {
+  sessionStorage.setItem("fixture.scheduling-disabled", enabled ? "0" : "1");
+  runtime.reconcile(params.has("scheduled") && enabled ? [scheduleInfo] : []);
+}
 const owner = createRelaySession(
   {
     viewer: viewer.pubkey,
@@ -248,6 +272,30 @@ const owner = createRelaySession(
         },
   },
 );
+async function ensureFixtureRoster() {
+  const { channels } = owner.session;
+  channels.ensureList();
+  const ready = () =>
+    channels
+      .list()
+      .channels.some(
+        (channel) =>
+          channel.id === general && channel.members?.includes(viewer.pubkey),
+      );
+  if (ready()) return;
+  await new Promise<void>((resolve, reject) => {
+    const stop = channels.subscribeList(() => {
+      if (ready()) {
+        stop();
+        resolve();
+      } else if (channels.list().status === "error") {
+        stop();
+        reject(new Error("Could not load the fixture channel roster"));
+      }
+    });
+  });
+}
+
 // Observable delivery barrier for keyboard workflows; the fixture never uses real keys.
 Object.assign(window, {
   composerFixture: {
@@ -256,6 +304,7 @@ Object.assign(window, {
     profileRead: () => profileRead,
     releaseProfile: () => releaseProfile(),
     async seedScheduled() {
+      await ensureFixtureRoster();
       for (const [offset, content] of [
         [1, "Review tomorrow’s launch notes"],
         [2, "Share the weekly update"],
@@ -268,7 +317,7 @@ Object.assign(window, {
         });
     },
     async seedDmSchedule() {
-      await owner.session.channels.ensureList();
+      await ensureFixtureRoster();
       await owner.session.profiles.ensure([alex.pubkey]);
       await owner.session.scheduledMessages?.create({
         destination: { channelId: general, name: "Direct message" },
@@ -277,6 +326,7 @@ Object.assign(window, {
       });
     },
     async seedRichSchedule() {
+      await ensureFixtureRoster();
       const root = signed(viewer, {
         kind: 9,
         content: "Thread root for the launch",
@@ -327,6 +377,7 @@ Object.assign(window, {
         content: item.event.content,
         delivery: item.delivery,
       })),
+    setSchedulingPlugin,
     published: () =>
       confirmed.map((event) => ({
         content: event.content,
@@ -337,6 +388,7 @@ Object.assign(window, {
 const navigationHost = provideNavigation(root);
 const snapshot = Object.freeze({
   scope: `${attachmentOrigin}:${viewer.pubkey}`,
+  origin: attachmentOrigin,
   status: "ready" as const,
   generation: 0,
   session: owner.session,
@@ -349,25 +401,59 @@ const data = {
   disconnect() {},
   clearCache: owner.clearCache,
 };
+root.provide("relay", data);
+setSchedulingPlugin(
+  sessionStorage.getItem("fixture.scheduling-disabled") !== "1",
+);
 const container = document.getElementById("root");
 if (!container) throw new Error("Missing fixture root");
 function Fixture() {
   useKeyboardFocusVisibility();
+  const configured = React.useSyncExternalStore(
+    pages.subscribe,
+    pages.snapshot,
+  );
+  const [drafts, setDrafts] = React.useState(
+    () => sessionStorage.getItem("fixture.drafts-page") === "1",
+  );
+  const Scheduled = configured.find(
+    (page) => page.pluginId === scheduleManifest.id,
+  )?.component;
   return (
     <ToastProvider>
       <div style={{ height: "100vh" }}>
         {params.has("scheduledPage") ? (
-          <DraftsSentPage
-            relay={data}
-            navigator={navigationHost.navigation}
-            panels={new PanelsService(root)}
-          />
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                sessionStorage.setItem(
+                  "fixture.drafts-page",
+                  drafts ? "0" : "1",
+                );
+                setDrafts(!drafts);
+              }}
+            >
+              {drafts ? "Scheduled" : "Drafts & sent"}
+            </button>
+            {drafts ? (
+              <DraftsSentPage
+                relay={data}
+                navigator={navigationHost.navigation}
+                panels={panels}
+                extensions={extensions}
+              />
+            ) : Scheduled ? (
+              <Scheduled />
+            ) : null}
+          </>
         ) : (
           <ChannelWorkspaceFixture
             host={navigationHost}
             relay={data}
-            panels={new PanelsService(root)}
-            pages={new PagesService(root)}
+            panels={panels}
+            pages={pages}
+            extensions={extensions}
           />
         )}
       </div>

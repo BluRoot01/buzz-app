@@ -29,7 +29,9 @@ export function createSchedulingQueue(
 ): SchedulingQueue {
   const scope = splitPartition(session.scope);
   let rows = new Map<string, ScheduledMessage>();
-  let generation = 0;
+  let readsStarted = 0;
+  let readsApplied = 0;
+  const recoveryListeners = new Set<() => void>();
   const current = ({ id, revision }: ScheduledQueueRef) => {
     signal.throwIfAborted();
     const item = rows.get(id);
@@ -52,9 +54,19 @@ export function createSchedulingQueue(
       ...(messageId ? { messageId } : {}),
     });
   }
-  function watch(start: () => () => void) {
+  function watch(
+    listener: () => void,
+    start: (notify: () => void) => () => void,
+  ) {
     if (signal.aborted) return () => {};
-    const stop = start();
+    const stop = start(() => {
+      try {
+        listener();
+      } catch (cause) {
+        // Plugin presentation cannot interrupt a verified delivery or its cleanup.
+        console.error("Scheduled message subscriber failed", cause);
+      }
+    });
     const dispose = () => {
       signal.removeEventListener("abort", dispose);
       stop();
@@ -64,7 +76,7 @@ export function createSchedulingQueue(
   }
   const active = (operation: AbortSignal) =>
     AbortSignal.any([signal, operation]);
-  const editorHost = { session, extensions, signal, current };
+  const editorHost = { session, service, extensions, signal, current };
   const retryMove = (move: Move) =>
     recoverScheduledMove(session, move, () =>
       flushPendingDraft(session.scope, move.draftKey),
@@ -121,7 +133,11 @@ export function createSchedulingQueue(
       ...service.pendingWrites().map((write): Record => {
         const coordinates = write.draft && draftCoordinates(write.draft.key);
         const target = coordinates
-          ? openTarget(coordinates.channelId, coordinates.threadRootId)
+          ? openTarget(
+              coordinates.channelId,
+              coordinates.threadRootId,
+              coordinates.subthreadId ?? coordinates.threadRootId,
+            )
           : undefined;
         return {
           kind: "write",
@@ -153,12 +169,15 @@ export function createSchedulingQueue(
     async list(operation) {
       const lifetime = active(operation);
       lifetime.throwIfAborted();
-      const read = ++generation;
+      const read = ++readsStarted;
       const result = await service.list(lifetime);
       lifetime.throwIfAborted();
-      if (read === generation)
+      if (read > readsApplied) {
+        readsApplied = read;
         rows = new Map(result.map((row) => [row.id, row]));
-      return result.map((row) => {
+        for (const notify of recoveryListeners) notify();
+      }
+      return [...rows.values()].map((row) => {
         const destination = row.destination;
         const target =
           row.status === "sent" && row.eventId
@@ -182,7 +201,7 @@ export function createSchedulingQueue(
       });
     },
     subscribe(listener) {
-      return watch(() => service.subscribe(listener));
+      return watch(listener, (notify) => service.subscribe(notify));
     },
     async reschedule(ref, sendAt, operation) {
       const item = current(ref);
@@ -222,21 +241,23 @@ export function createSchedulingQueue(
       return previous;
     },
     subscribeRecovery(listener) {
-      const stopService = watch(() => service.subscribe(listener));
-      const stopView = watch(() =>
-        subscribeView(
+      return watch(listener, (notify) => {
+        recoveryListeners.add(notify);
+        const stopService = service.subscribe(notify);
+        const stopView = subscribeView(
           session.scope,
-          listener,
+          notify,
           (key) =>
             key.startsWith("scheduled-move:") ||
             key.startsWith("scheduled-write:") ||
             key.startsWith("draft:"),
-        ),
-      );
-      return () => {
-        stopService();
-        stopView();
-      };
+        );
+        return () => {
+          recoveryListeners.delete(notify);
+          stopService();
+          stopView();
+        };
+      });
     },
     async retryRecovery(handle, operation) {
       const lifetime = active(operation);

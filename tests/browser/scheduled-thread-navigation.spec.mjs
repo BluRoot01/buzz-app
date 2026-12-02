@@ -17,7 +17,10 @@ const reply = (scope) =>
 for (const enabled of [true, false]) {
   test.describe(`Drafts & sent ${enabled ? "enabled" : "disabled"}`, () => {
     test.use({
-      enabledPlugins: enabled ? ["buzz.drafts-and-sent"] : [],
+      enabledPlugins: [
+        "buzz.scheduled-messages",
+        ...(enabled ? ["buzz.drafts-and-sent"] : []),
+      ],
     });
 
     test("a side-pane thread composer opens Scheduled", async ({
@@ -50,20 +53,26 @@ for (const enabled of [true, false]) {
         .getByRole("menuitem", { name: "View scheduled messages", exact: true })
         .click();
 
-      const dialog = page.getByRole("dialog", { name: "Scheduled messages" });
+      await expect(
+        page.getByRole("heading", { name: "Scheduled", exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText("No scheduled messages")).toBeVisible();
+      await expect(
+        page.getByRole("dialog", { name: "Scheduled messages" }),
+      ).toHaveCount(0);
       if (enabled) {
-        const drafts = page.getByRole("region", { name: "Drafts & sent" });
-        await expect(
-          drafts.getByRole("tab", { name: "Scheduled" }),
-        ).toHaveAttribute("aria-selected", "true");
-        await expect(drafts.getByText("No scheduled messages")).toBeVisible();
-        await expect(dialog).toHaveCount(0);
-      } else {
-        await expect(dialog.getByText("No scheduled messages")).toBeVisible();
-        await dialog
-          .getByRole("button", { name: "Close", exact: true })
+        await page
+          .getByRole("button", { name: "Drafts & sent", exact: true })
           .click();
-        await expect(reply(side(page))).toBeVisible();
+        await expect(
+          page.getByRole("tab", { name: "Drafts", exact: true }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("tab", { name: "Sent", exact: true }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("tab", { name: "Scheduled", exact: true }),
+        ).toHaveCount(0);
       }
     });
   });

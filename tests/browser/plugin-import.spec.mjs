@@ -16,7 +16,7 @@ import { readFile } from "node:fs/promises";
 import { test, expect } from "./fixture.mjs";
 import { animationsSettled } from "./animations.mjs";
 
-test.use({ historyCounts: { alpha: 0, beta: 0 } });
+test.use({ historyCounts: { alpha: 0, beta: 0 }, video: "retain-on-failure" });
 // Every case owns its app, browser storage and IPC state. Let workers and
 // shards schedule them independently instead of keeping this long file serial.
 test.describe.configure({ mode: "parallel" });
@@ -3841,4 +3841,148 @@ test("document table paste observes the combined cell budget", async ({
   await expect(rich.getByRole("table")).toHaveCount(0);
   await markdown.click();
   await expect(source).toHaveValue(`${table}\n\n${table}`);
+});
+
+test.describe("Scheduled messages package", () => {
+  test.use({ sendChannels: ["alpha"], historyCounts: { alpha: 1, beta: 0 } });
+
+  async function relayScheduling(page) {
+    const reads = { requested: 0, completed: 0 };
+    page.on("response", (response) => {
+      if (response.url().endsWith("/scheduled-messages") && response.ok())
+        reads.completed++;
+    });
+    await page.route("**/api/relay/*/session", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), scheduledMessages: true },
+      });
+    });
+    await page.route("**/api/relay/*/scheduled-messages", async (route) => {
+      const body = route.request().postDataJSON();
+      expect(body).toEqual({ action: "list" });
+      reads.requested++;
+      await route.fulfill({ json: { messages: [] } });
+    });
+    return reads;
+  }
+
+  test("installs the native package and runs its blob across disable and reload", async ({
+    page,
+    app,
+  }, info) => {
+    const artifact = new URL(
+      "../../src/bundled/scheduled-messages/",
+      import.meta.url,
+    );
+    const manifest = JSON.parse(
+      await readFile(new URL("manifest.json", artifact), "utf8"),
+    );
+    const code = await readFile(new URL("plugin.js", artifact), "utf8");
+    await nativeImports(
+      page,
+      [{ path: "scheduled-messages", manifest, code, revision: "package-one" }],
+      {},
+      [],
+      false,
+      true,
+    );
+    const reads = await relayScheduling(page);
+    await openPlugins(page, app.origin);
+    await expect(pluginAction(page, manifest.name)).toHaveCount(0);
+    await button(page, "Add").click();
+    await button(page, "Browse plugin folder").click();
+    await button(page, "Install plugin").click();
+    const action = pluginAction(page, manifest.name);
+    await expect(action).toHaveAccessibleName("Disable Scheduled messages");
+    await closeSettings(page);
+
+    await openPage(page, "Messages");
+    const schedule = button(page, "Schedule message");
+    const send = button(page, "Send message");
+    await expect(schedule).toHaveCount(1);
+    await expect(send).toBeVisible();
+    await schedule.click();
+    await page
+      .getByRole("menuitem", { name: "View scheduled messages" })
+      .click();
+    await expect(page.getByText("No scheduled messages")).toBeVisible();
+    expect(reads.completed).toBe(1);
+    await openSettings(page);
+    await selectSettingsSection(page, "Manage plugins");
+    await action.click();
+    await expect(action).toHaveAccessibleName("Enable Scheduled messages");
+    await settingsDialog(page).screenshot({
+      path: info.outputPath("scheduled-plugin-disabled.png"),
+      animations: "disabled",
+    });
+    const stoppedAt = reads.requested;
+    await closeSettings(page);
+    await openPage(page, "Messages");
+    await expect(schedule).toHaveCount(0);
+    await expect(send).toBeVisible();
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    const navigation = await pageChoices(page, "Scheduled");
+    await expect(pageChoice(navigation, "Scheduled")).toHaveCount(0);
+    expect(reads.requested).toBe(stoppedAt);
+    await page.keyboard.press("Escape");
+
+    await openSettings(page);
+    await selectSettingsSection(page, "Manage plugins");
+    await action.click();
+    await expect(action).toHaveAccessibleName("Disable Scheduled messages");
+    await settingsDialog(page).screenshot({
+      path: info.outputPath("scheduled-plugin-enabled.png"),
+      animations: "disabled",
+    });
+    await closeSettings(page);
+    await page.reload();
+    await openPage(page, "Messages");
+    await expect(schedule).toHaveCount(1);
+    await expect(send).toBeVisible();
+    await openPage(page, "Scheduled");
+    await expect(page.getByText("No scheduled messages")).toBeVisible();
+    expect(reads.completed).toBe(2);
+    await page.screenshot({
+      path: info.outputPath("scheduled-plugin-page.png"),
+      animations: "disabled",
+    });
+    const moduleCalls = await page.evaluate(
+      (id) =>
+        window.importCalls.filter(
+          (call) => call.command === "plugin_module" && call.args.id === id,
+        ),
+      manifest.id,
+    );
+    expect(moduleCalls).toHaveLength(1);
+  });
+
+  test("keeps the browser catalog choice across reload with an unsupported relay", async ({
+    page,
+    app,
+  }) => {
+    let requests = 0;
+    await page.route("**/api/relay/*/scheduled-messages", async (route) => {
+      requests++;
+      await route.fulfill({ json: { messages: [] } });
+    });
+    await openPlugins(page, app.origin);
+    const action = pluginAction(page, "Scheduled messages");
+    await expect(action).toHaveAccessibleName("Enable Scheduled messages");
+    await action.click();
+    await expect(action).toHaveAccessibleName("Disable Scheduled messages");
+    await closeSettings(page);
+    await page.reload();
+    await openPage(page, "Scheduled");
+    await expect(
+      page.getByText("This community does not support scheduled messages."),
+    ).toBeVisible();
+    await openPage(page, "Messages");
+    await expect(button(page, "Schedule message")).toHaveCount(0);
+    await expect(button(page, "Send message")).toBeVisible();
+    expect(requests).toBe(0);
+  });
 });

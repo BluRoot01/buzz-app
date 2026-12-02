@@ -354,7 +354,12 @@ export async function recoverScheduledMove(
   const key = draftMoveKey(move.draftKey);
   return withDestinationLock(session, move.draftKey, async () => {
     const saved = readMove(session, key);
-    if (!saved || saved.id !== move.id || saved.revision !== move.revision)
+    if (
+      !saved ||
+      saved.id !== move.id ||
+      saved.revision !== move.revision ||
+      saved.event.id !== move.event.id
+    )
       throw new Error("This move has already been resolved.");
     session.lifetimeSignal?.throwIfAborted();
     if (!saved.confirmed) {
@@ -394,13 +399,17 @@ export async function recoverScheduledMove(
     const draft = readView<unknown>(session.scope, saved.draftKey, null);
     if (
       mentionDraft(draft).scheduledTransfer?.id !== saved.id &&
-      stageDraftMove(
-        session.scope,
-        saved.draftKey,
-        expected,
-        { ...saved, confirmed: true },
-        JSON.stringify(saved.draft),
-      ) !== "saved"
+      // The stage is conditional on the physical caption. First materialize
+      // a vacant caption still represented by a prior schedule's receipt.
+      (!materializeScheduledCaption(session.scope, saved.draftKey, expected) ||
+        eligibleDestination(session, saved) !== expected ||
+        stageDraftMove(
+          session.scope,
+          saved.draftKey,
+          expected,
+          { ...saved, confirmed: true },
+          JSON.stringify(saved.draft),
+        ) !== "saved")
     )
       throw new Error(
         "Cancellation was confirmed. Retry saving the draft on this device.",
@@ -423,6 +432,7 @@ export async function discardStaleMove(
 ) {
   await withDestinationLock(session, move.draftKey, async () => {
     signal?.throwIfAborted();
+    session.scheduledMessages?.event(current.id, current.revision);
     const key = draftMoveKey(move.draftKey);
     const saved = readMove(session, key);
     if (
@@ -436,18 +446,4 @@ export async function discardStaleMove(
     )
       clearView(session.scope, key);
   });
-}
-
-export function scheduledDestinationLink(
-  destination: ScheduledMessage["destination"],
-  messageId?: string,
-) {
-  const { channelId, threadRootId } = destination;
-  return messageId || threadRootId
-    ? `buzz://message?${new URLSearchParams({
-        channel: channelId,
-        id: messageId ?? threadRootId ?? "",
-        ...(threadRootId ? { thread: threadRootId } : {}),
-      })}`
-    : `buzz://channel/${encodeURIComponent(channelId)}`;
 }

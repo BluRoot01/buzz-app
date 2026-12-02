@@ -1554,7 +1554,6 @@ function ChannelWorkspace({
     relay,
     session: queries,
     panels,
-    pages,
     current,
     scope,
     // Sidebar visibility is not access: a tab shows an archived or hidden

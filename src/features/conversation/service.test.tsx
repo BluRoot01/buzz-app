@@ -8,6 +8,10 @@ import { ChannelGeneralAccess } from "../../bundled/channels/ChannelGeneralAcces
 import { DocumentEditor } from "../messages/DocumentEditor";
 import { inlineMatches } from "./InlineText";
 import type { PluginModule } from "../../plugins/api";
+import type { Conversation } from "./service";
+import type { RelayData, RelaySnapshot } from "../relay/service";
+import { createRelaySession } from "../relay/session";
+import { keypair, signed } from "../relay/testing";
 import type { ChannelMessage } from "../relay/contracts";
 import type { InlineRenderer } from "./contracts";
 import type { Contribution } from "../../plugins/contributions";
@@ -43,7 +47,7 @@ function harness(module: PluginModule) {
     reloadable: true,
     error: null,
   };
-  return { service, runtime, plugin };
+  return { root, service, runtime, plugin };
 }
 it("registers both surfaces under the injecting plugin scope, removes and replaces exact instances", async () => {
   const h = harness({
@@ -701,4 +705,132 @@ it("reports which plugin Settings cards a link preview setup card can open", asy
   expect(service.settings.has("tracker/gated")).toBe(false);
   stop();
   await root.fiber.dispose();
+});
+
+it("shares a queue with the Send menu and retires held reads and writes on session or activation changes", async () => {
+  const identity = keypair();
+  let finishRead!: (response: Response) => void;
+  const requests = vi.fn(async (body: unknown, signal: AbortSignal) => {
+    if ((body as { action: string }).action !== "list")
+      return Response.json({ accepted: true });
+    return new Promise<Response>((resolve) => {
+      finishRead = resolve;
+      signal.addEventListener(
+        "abort",
+        () => resolve(Response.json({ messages: [] })),
+        { once: true },
+      );
+    });
+  });
+  const connect = () =>
+    createRelaySession({
+      viewer: identity.pubkey,
+      relayAuthor: keypair().pubkey,
+      scope: "https://example.org",
+      query: async () => [],
+      media: () => undefined,
+      scheduledMessages: {
+        request: requests,
+        sign: async (event) => signed(identity, event),
+      },
+    });
+  const first = connect(),
+    second = connect();
+  cleanups.push(async () => {
+    first.dispose();
+    second.dispose();
+  });
+  let conversation: Conversation | undefined;
+  const { root, service, runtime, plugin } = harness({
+    inject: ["conversation"],
+    apply(ctx) {
+      conversation = ctx.conversation;
+      conversation.registerSendMenu?.({ id: "delivery", component: Component });
+    },
+  });
+  const listeners = new Set<() => void>();
+  let snapshot: RelaySnapshot = {
+    status: "ready",
+    generation: 1,
+    session: first.session,
+    viewer: identity.pubkey,
+  };
+  const relay: RelayData = {
+    snapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    retry() {},
+    tryAgain() {},
+    disconnect() {},
+    async clearCache() {},
+  };
+  root.provide("relay", relay);
+  runtime.reconcile([plugin]);
+  await vi.waitFor(() => expect(service.sendMenus.snapshot()).toHaveLength(1));
+  const firstQueue = conversation?.scheduling?.(first.session);
+  expect(firstQueue).toBeDefined();
+  if (!firstQueue) throw new Error("Missing the active scheduling queue");
+  expect(service.sendMenus.snapshot()[0]?.queue(first.session)).toBe(
+    firstQueue,
+  );
+  expect(conversation?.scheduling?.(second.session)).toBeUndefined();
+  const operation = new AbortController().signal;
+  const pending = expect(firstQueue.list(operation)).rejects.toThrow();
+  snapshot = { ...snapshot, generation: 2, session: second.session };
+  for (const listener of listeners) listener();
+  await pending;
+  await expect(
+    firstQueue.cancel({ id: "message", revision: "1" }, operation),
+  ).rejects.toThrow();
+  expect(requests).toHaveBeenCalledTimes(1);
+
+  const secondQueue = conversation?.scheduling?.(second.session);
+  expect(secondQueue).toBeDefined();
+  if (!secondQueue) throw new Error("Missing the replacement scheduling queue");
+  const channelId = "11111111-1111-4111-8111-111111111111";
+  const threadRootId = "b".repeat(64);
+  const parent = "c".repeat(64);
+  const event = signed(identity, {
+    kind: 9,
+    created_at: Math.floor(Date.now() / 1000),
+    content: "Delivered reply",
+    tags: [
+      ["h", channelId],
+      ["e", threadRootId, "", "root"],
+      ["e", parent, "", "reply"],
+    ],
+  });
+  const presented = secondQueue.list(operation);
+  finishRead(
+    Response.json({
+      messages: [
+        {
+          id: "22222222-2222-4222-8222-222222222222",
+          revision: 1,
+          send_at: event.created_at,
+          status: "sent",
+          event,
+        },
+      ],
+    }),
+  );
+  expect((await presented)[0]?.openTarget).toMatchObject({
+    kind: "conversation",
+    scope: { communityOrigin: "https://example.org", viewer: identity.pubkey },
+    channelId,
+    messageId: event.id,
+    threadRootId,
+  });
+
+  runtime.reconcile([]);
+  expect(conversation?.scheduling?.(second.session)).toBeUndefined();
+  runtime.reconcile([plugin]);
+  await vi.waitFor(() => expect(service.sendMenus.snapshot()).toHaveLength(1));
+  expect(conversation?.scheduling?.(second.session)).not.toBe(secondQueue);
+  await expect(secondQueue.list(operation)).rejects.toThrow();
+  expect(requests).toHaveBeenCalledTimes(2);
 });

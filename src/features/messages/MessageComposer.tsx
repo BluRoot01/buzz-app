@@ -1,3 +1,4 @@
+import { scheduledTimeError } from "../relay/scheduled-time";
 import { ComposerSendMenus } from "../conversation/ComposerSendMenus";
 import type { ScheduledSubmitResult } from "./scheduling-contract";
 import type { ScheduledDraftRevision } from "../relay/scheduled-messages";
@@ -12,13 +13,6 @@ import { ForwardDisclosure } from "./ForwardDisclosure";
 import { pastedForward } from "./forward-clipboard";
 import { ComposerForward, useComposerForward } from "./ComposerForward";
 import { draftEditorId, traceDraft } from "../../shared/draft-diagnostics";
-import { ScheduleMessageDialog } from "./ScheduleMessageDialog";
-import { ScheduleMessageMenu } from "./ScheduleMessageMenu";
-import { scheduledMessagesLink } from "../drafts-sent/route";
-import { scheduledLabel } from "./schedule-time";
-import { Dialog } from "../../shared/design-system/ui/Dialog";
-import { ScheduledMessagesPanel } from "./ScheduledMessagesList";
-import scheduledStyles from "./ScheduledMessages.module.css";
 import {
   soloModelPicksKey,
   parseSoloModelPicks,
@@ -112,7 +106,6 @@ import {
 } from "../solo/people";
 import {
   ArrowUpIcon,
-  ClockIcon,
   ChatCircleIcon,
   LockIcon,
   PaperclipIcon,
@@ -1794,17 +1787,6 @@ function Composer({
       );
   }, []);
   const notify = useToastNotification();
-  const [scheduleOpen, setScheduleOpen] = useState(false);
-  const [scheduledQueueOpen, setScheduledQueueOpen] = useState(false);
-  function openScheduledMessages() {
-    if (
-      canOpenLink?.(scheduledMessagesLink) &&
-      onOpenLink?.(scheduledMessagesLink)
-    )
-      return;
-    setScheduledQueueOpen(true);
-  }
-  const [scheduledNotice, setScheduledNotice] = useState<number>();
   const handOffFocus = useEffectEvent(() => {
     if (!form.current?.contains(document.activeElement)) return;
     const text = input.current?.value ?? "";
@@ -1892,9 +1874,11 @@ function Composer({
     }
     if (!canAttach) {
       refuseAttachment(
-        submission
-          ? "Create this conversation before attaching files."
-          : "Uploads are unavailable on this connection.",
+        submission?.scheduledEdit
+          ? "Scheduled messages keep their original attachments when edited."
+          : submission
+            ? "Create this conversation before attaching files."
+            : "Uploads are unavailable on this connection.",
       );
       return;
     }
@@ -3447,9 +3431,7 @@ function Composer({
       schedulableDraft &&
       session.scheduledMessages?.hasPendingDraft?.(schedulableDraft)
     ) {
-      reportSendError(
-        "Check or retry this message in Scheduled before sending the same draft.",
-      );
+      reportSendError("Retry scheduling before sending the same draft.");
       return;
     }
     const retirementCursor = draftRetirementCursor(scope, draftKey);
@@ -4173,8 +4155,6 @@ function Composer({
         return Promise.resolve(result).then(complete);
       }
       function complete(id: string | undefined) {
-        if (!scheduling && scheduledAt !== undefined && live.current)
-          setScheduledNotice(scheduledAt);
         if (scheduling) scheduling.draft = "recovery-needed";
         // A journaled write belongs to its relay session. A stopped placement
         // can still retire the exact source, without refocusing or navigating.
@@ -4198,8 +4178,6 @@ function Composer({
             if (live.current) retireMountedSchedule(submittedSchedule);
             session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
           }
-          if (!scheduling && live.current)
-            notify("Message scheduled. Your newer draft was kept.", "success");
           return true;
         }
         if (submittedSchedule) {
@@ -4222,11 +4200,6 @@ function Composer({
             if (scheduling) scheduling.draft = "newer-kept";
             if (live.current) retireMountedSchedule(submittedSchedule);
             session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
-            if (!scheduling && live.current)
-              notify(
-                "Message scheduled. Your newer draft was kept.",
-                "success",
-              );
             return true;
           }
           const caption = retireScheduledCaption(
@@ -4243,11 +4216,6 @@ function Composer({
             if (scheduling) scheduling.draft = "newer-kept";
             if (live.current) retireMountedSchedule(submittedSchedule);
             session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
-            if (!scheduling && live.current)
-              notify(
-                "Message scheduled. Your newer draft was kept.",
-                "success",
-              );
             return true;
           }
           if (scheduling) scheduling.draft = "retired";
@@ -4330,8 +4298,6 @@ function Composer({
           viewRevision(scope, draftKey) !== savedRevision
         )
           session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
-        if (!scheduling && scheduledAt !== undefined)
-          notify("Message scheduled", "success");
         return true;
       }
       if (
@@ -4429,12 +4395,8 @@ function Composer({
             const scheduling: NonNullable<Parameters<typeof send>[2]> = {
               active,
             };
-            if (
-              !Number.isFinite(sendAt) ||
-              Math.floor(sendAt / 1000) <= Math.floor(Date.now() / 1000) ||
-              sendAt > Date.now() + 120 * 86_400_000
-            ) {
-              const reason = "Choose a future time within 120 days.";
+            const reason = scheduledTimeError(sendAt);
+            if (reason) {
               setError(reason);
               return { status: "blocked", reason };
             }
@@ -4522,16 +4484,20 @@ function Composer({
       return;
     const pending = scheduler.pendingDraftWrite(source);
     if (!pending || pending.event.id !== pendingScheduleId) return;
+    const currentPlacement = () =>
+      live.current &&
+      permitted.current &&
+      sendMenuCommand.current?.position === sendMenuPosition;
     retryingScheduleRef.current = true;
     setRetryingSchedule(true);
     try {
       await scheduler.retryWrite(pending);
-      if (live.current && permitted.current) {
+      if (currentPlacement()) {
         setError(undefined);
         notify("Scheduling change saved.", "success");
       }
     } catch (cause) {
-      if (live.current && permitted.current)
+      if (currentPlacement())
         setError(
           cause instanceof Error
             ? cause.message
@@ -4736,41 +4702,6 @@ function Composer({
   return (
     <SelectedMentionContext.Provider value={selectedRecipients}>
       {context}
-      {scheduledNotice !== undefined && (
-        <div className={scheduledStyles.confirmation} role="status">
-          <ClockIcon size={16} aria-hidden="true" />
-          <span>
-            Your message will be sent {scheduledLabel(scheduledNotice)}.
-          </span>
-          <button
-            type="button"
-            className={scheduledStyles.link}
-            onClick={openScheduledMessages}
-          >
-            View scheduled messages
-          </button>
-        </div>
-      )}
-      {scheduledQueueOpen && host?.scheduledMessages && (
-        <Dialog
-          open
-          size="wide"
-          title="Scheduled messages"
-          onOpenChange={setScheduledQueueOpen}
-        >
-          <ScheduledMessagesPanel
-            session={host}
-            extensions={extensions}
-            onOpenLink={(link) => {
-              if (onOpenLink?.(link)) {
-                setScheduledQueueOpen(false);
-                return true;
-              }
-              return false;
-            }}
-          />
-        </Dialog>
-      )}
       {active && bringing.dialog}
       {active && nonmembers.dialog}
       {active && oldAgents.dialog}
@@ -4828,6 +4759,13 @@ function Composer({
             }
           }}
           onPasteCapture={(event) => {
+            // A contribution can portal a dialog outside this form while
+            // its React events still bubble through the originating composer.
+            if (
+              !(event.target instanceof Node) ||
+              !event.currentTarget.contains(event.target)
+            )
+              return;
             const files = pastedFiles(event.clipboardData);
             if (!files.length) return;
             event.preventDefault();
@@ -4842,6 +4780,7 @@ function Composer({
                 : `Send a message to ${channelName}`
           }
           onSubmit={(event) => {
+            if (event.target !== event.currentTarget) return;
             event.preventDefault();
             send();
           }}
@@ -5305,49 +5244,13 @@ function Composer({
                     place={sessionPlace}
                   />
                 )}
-              {session.scheduledMessages &&
-              !editing.target &&
-              !submission &&
-              !value.forward ? (
-                <ScheduleMessageMenu
-                  disabled={
-                    disabled ||
-                    sending ||
-                    admitting ||
-                    sendPending ||
-                    !!accepted ||
-                    conflict ||
-                    attachments.blocked ||
-                    untagged ||
-                    compacting ||
-                    (stickyPicks && (pickReadPending || pickReadFailed)) ||
-                    (!draft.trim() &&
-                      !attachments.items.length &&
-                      !gifs?.length &&
-                      !chatCards?.length)
-                  }
-                  custom={() => setScheduleOpen(true)}
-                  viewScheduled={openScheduledMessages}
-                  schedule={(time) => send(true, time)}
-                >
-                  {sendButton}
-                </ScheduleMessageMenu>
-              ) : (
-                sendButton
-              )}
+              {sendButton}
               {host && sendMenuPlacement && extensions?.sendMenus && (
                 <ComposerSendMenus
                   registry={extensions.sendMenus}
                   session={host}
                   canSchedule={!sendDisabled}
                   schedule={scheduleFromMenu}
-                />
-              )}
-              {scheduleOpen && (
-                <ScheduleMessageDialog
-                  close={() => setScheduleOpen(false)}
-                  schedule={(time) => send(true, time)}
-                  error={error}
                 />
               )}
             </div>

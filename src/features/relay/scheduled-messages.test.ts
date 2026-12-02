@@ -1,4 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import {
+  retireAttachmentView,
+  viewRevision,
+  writeView,
+} from "../../shared/view-state";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { keypair, signed } from "./testing";
 import {
   createScheduledMessages,
@@ -7,7 +12,13 @@ import {
 
 const channel = "11111111-1111-4111-8111-111111111111";
 const id = "22222222-2222-4222-8222-222222222222";
-function fixture(mentioned = true) {
+function fixture(
+  mentioned = true,
+  options: Pick<
+    Parameters<typeof createScheduledMessages>[1],
+    "scope" | "retireDraft"
+  > = {},
+) {
   const key = keypair(),
     lifetime = new AbortController();
   const input: ScheduledInput = {
@@ -35,6 +46,7 @@ function fixture(mentioned = true) {
   const service = createScheduledMessages(
     { request, sign },
     {
+      ...options,
       viewer: key.pubkey,
       signal: lifetime.signal,
       prepare: (draft) => ({
@@ -71,6 +83,127 @@ function fixture(mentioned = true) {
 }
 
 describe("relay-backed scheduled messages", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("preserves the exact create after a restart during draft retirement", async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return storage.size;
+      },
+      key: (index: number) => [...storage.keys()][index] ?? null,
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    });
+    vi.stubGlobal("navigator", {
+      locks: {
+        request: (
+          _name: string,
+          _options: unknown,
+          run: () => Promise<unknown>,
+        ) => run(),
+      },
+    });
+    const scope = "fixture";
+    const draftKey = `draft:${channel}`;
+    const filesKey = `${draftKey}:files`;
+    writeView(scope, draftKey, { text: "Ready tomorrow" });
+    writeView(scope, filesKey, [{ name: "Archive.zip" }]);
+    const caption = viewRevision(scope, draftKey) ?? null;
+    const files = viewRevision(scope, filesKey) ?? null;
+    const retireDraft = () => {
+      writeView(scope, draftKey, { text: "" });
+    };
+    const h = fixture(false, { scope, retireDraft });
+    const source = { key: draftKey, revision: caption, files };
+    await h.service.create({ ...h.input, draft: source });
+    expect(retireAttachmentView(scope, filesKey, files)).toBe("saved");
+    expect(viewRevision(scope, filesKey)).toBeNull();
+    const composerDraft = { ...source, files: null };
+    await expect(
+      h.service.withImmediateDraft(
+        composerDraft,
+        () => true,
+        () => {},
+      ),
+    ).rejects.toThrow("Retry scheduling");
+    await expect(
+      h.service.create({
+        ...h.input,
+        sendAt: h.input.sendAt + 60000,
+        draft: composerDraft,
+      }),
+    ).rejects.toThrow("pending send time");
+    expect(h.request).toHaveBeenCalledTimes(1);
+    writeView(scope, draftKey, { text: "A newer draft" });
+    const newer = {
+      ...composerDraft,
+      revision: viewRevision(scope, draftKey) ?? null,
+    };
+    await expect(
+      h.service.withImmediateDraft(
+        newer,
+        () => true,
+        () => "sent",
+      ),
+    ).resolves.toBe("sent");
+    writeView(scope, draftKey, { text: "Ready tomorrow" });
+    const packet = h.service.pendingDraftWrite(composerDraft);
+    expect(packet).toBeDefined();
+    if (!packet) throw new Error("Missing the reserved schedule");
+    await h.service.retryWrite(packet);
+    expect(JSON.stringify(h.request.mock.calls[0]?.[0])).toBe(
+      JSON.stringify(h.request.mock.calls[1]?.[0]),
+    );
+    expect(h.sign).toHaveBeenCalledTimes(1);
+    expect(h.service.pendingDraftWrite(composerDraft)).toBeUndefined();
+  });
+
+  it("keeps the newest verified revision when an earlier list completes late", async () => {
+    const h = fixture();
+    let finish!: (response: Response) => void;
+    h.request.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const signal = new AbortController().signal;
+    const slow = h.service.list(signal);
+    const response = (revision: number) =>
+      Response.json({
+        messages: [
+          {
+            id,
+            revision,
+            event: h.event,
+            send_at: h.event.created_at,
+            status: "scheduled",
+          },
+        ],
+      });
+    h.request.mockResolvedValueOnce(response(2));
+    expect((await h.service.list(signal))[0]?.revision).toBe("2");
+    finish(response(1));
+    expect((await slow)[0]?.revision).toBe("2");
+    expect(h.service.event(id, "2").id).toBe(h.event.id);
+  });
+
+  it("notifies a live recovery reader when a failed retry releases its record", async () => {
+    const h = fixture();
+    h.request.mockRejectedValueOnce(new Error("Response lost"));
+    await expect(h.service.create(h.input)).rejects.toThrow("Response lost");
+    const write = h.service.pendingWrites()[0];
+    expect(write).toBeDefined();
+    if (!write) throw new Error("Missing the prepared schedule");
+    let visible: string[] = [];
+    const stop = h.service.subscribe(() => {
+      visible = h.service.pendingWrites().map(({ id }) => id);
+    });
+    h.request.mockRejectedValueOnce(new Error("Still offline"));
+    await expect(h.service.retryWrite(write)).rejects.toThrow("Still offline");
+    expect(visible).toEqual([write.id]);
+    stop();
+  });
   it.each([
     [400, "Check the message and send time"],
     [403, "permission to schedule messages"],
