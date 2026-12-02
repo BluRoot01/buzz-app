@@ -15,6 +15,7 @@ import type { Contribution } from "../../plugins/contributions";
 import type { CodeBlockRenderer } from "../conversation/contracts";
 import { DOCUMENT_PROFILE, DOCUMENT_RENDER_CELLS } from "./document-profile";
 import { guardDocument, parseForGuard } from "./guard";
+import { isMarkdownTooDeep } from "./parse-cache";
 import { MAX_STRIKETHROUGH_WORK, strikethroughWork } from "./parse-cost";
 import type { MarkdownProfile } from "./profiles";
 import { MarkdownDocument, sharedComponents } from "./MarkdownDocument";
@@ -354,5 +355,37 @@ it("applies the strikethrough limit to GFM with options or with other syntax", (
       guardDocument(content, profile, { chars: 1_000_000 });
     expect(fits(costly)).toBe(false);
     expect(fits("a ~~b~~ c")).toBe(true);
+  }
+});
+
+it("applies the depth limit to GFM with options or with other syntax", () => {
+  // CommonMark reads this as one paragraph of text; GFM nests each `~~`.
+  const nested = (levels: number) =>
+    `${"~~a ".repeat(levels)}x${" b~~".repeat(levels)}`;
+  for (const syntax of [
+    [[remarkGfm, { singleTilde: false }]],
+    [remarkGfm, () => undefined],
+  ]) {
+    const profile = { ...DOCUMENT_PROFILE, syntax } as MarkdownProfile;
+    for (const limits of [
+      { chars: 1_000_000 },
+      { chars: 1_000_000, cells: DOCUMENT_RENDER_CELLS },
+    ]) {
+      const fits = (content: string) => guardDocument(content, profile, limits);
+      expect(fits(nested(98))).toBe(true);
+      expect(fits(nested(99))).toBe(false);
+      // GFM's transforms make a link of a literal autolink after a quote
+      // mark, which adds a level after the parse.
+      expect(fits(`${"> ".repeat(97)}"www.example.com"`)).toBe(true);
+      expect(fits(`${"> ".repeat(98)}"www.example.com"`)).toBe(false);
+    }
+    // The parse stops before GFM's recursive transforms overflow the stack.
+    let caught: unknown;
+    try {
+      parseForGuard(`${"> ".repeat(10_000)}www.example.com`, profile);
+    } catch (error) {
+      caught = error;
+    }
+    expect(isMarkdownTooDeep(caught)).toBe(true);
   }
 });

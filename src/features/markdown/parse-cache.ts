@@ -59,7 +59,7 @@ export function isOverCellBudget(error: unknown): boolean {
 
 /** Abort before recursive GFM transforms (such as `mdast-util-gfm-autolink-literal`'s
  * `findAndReplace` / `visitParents`) can overflow the stack on deeply nested input. */
-function abortIfTooDeep(tree: Root): Root {
+export function abortIfTooDeep(tree: Root): Root {
   const pending: { node: MarkdownNode; depth: number }[] = [
     { node: tree as unknown as MarkdownNode, depth: 0 },
   ];
@@ -193,7 +193,7 @@ const TOO_DEEP_GFM: GfmParse = Object.freeze({
 /** Walk a GFM tree iteratively: its node count and the cells its tables
  * render once every row is padded to its header's width, or `undefined` past
  * `MAX_MARKDOWN_DEPTH`. Tables anywhere count, including in footnotes. */
-function measureTree(
+export function measureTree(
   tree: Root,
 ): Readonly<{ nodes: number; tableCells: number }> | undefined {
   let tableCells = 0;
