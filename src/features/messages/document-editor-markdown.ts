@@ -3,6 +3,8 @@ import { gfmStrikethrough } from "micromark-extension-gfm-strikethrough";
 import { gfmStrikethroughFromMarkdown } from "mdast-util-gfm-strikethrough";
 import { gfmTable } from "micromark-extension-gfm-table";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfmTaskListItem } from "micromark-extension-gfm-task-list-item";
+import { gfmTaskListItemFromMarkdown } from "mdast-util-gfm-task-list-item";
 import type { Mark, Node as EditorNode } from "prosemirror-model";
 import type { RootContent } from "mdast";
 import { TextSelection, type Transaction } from "prosemirror-state";
@@ -30,8 +32,12 @@ export function documentEditorDraft(markdown: string, renderImages = false) {
   const { tooDeep } = scan;
   if (tooDeep) return mentionDraft(markdown);
   const tree = fromMarkdown(markdown, {
-    extensions: [gfmStrikethrough(), gfmTable()],
-    mdastExtensions: [gfmStrikethroughFromMarkdown(), gfmTableFromMarkdown()],
+    extensions: [gfmStrikethrough(), gfmTable(), gfmTaskListItem()],
+    mdastExtensions: [
+      gfmStrikethroughFromMarkdown(),
+      gfmTableFromMarkdown(),
+      gfmTaskListItemFromMarkdown(),
+    ],
   });
   const raw = (node: RootContent) =>
     markdown.slice(
@@ -138,12 +144,10 @@ export function documentEditorDraft(markdown: string, renderImages = false) {
     (node.type === "list" &&
       node.children.every(
         (item) =>
-          item.checked == null &&
           (item.children.length === 0 ||
             item.children[0]?.type === "paragraph") &&
           item.children.every(supportedBlock),
-      ) &&
-      !/^\s*[-*+]\s+\[[ xX]\]/m.test(raw(node)));
+      ));
   const block = (node: RootContent): EditorNode => {
     if (node.type === "heading")
       return schema.nodes.heading.create(
@@ -175,7 +179,7 @@ export function documentEditorDraft(markdown: string, renderImages = false) {
         },
         node.children.map((item) =>
           schema.nodes.list_item.create(
-            { spread: item.spread },
+            { spread: item.spread, checked: item.checked ?? null },
             item.children.length
               ? item.children.map(block)
               : schema.nodes.paragraph.create(),

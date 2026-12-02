@@ -98,6 +98,7 @@ import {
   documentEditorMarkdown,
   limitDocumentImageAtoms,
 } from "./document-editor-markdown";
+import { documentTaskItem } from "./document-task-item";
 import {
   DOCUMENT_PROFILE,
   fitsDocumentRenderBudget,
@@ -2347,6 +2348,9 @@ export function EditableInput({
           selected();
         },
         nodeViews: {
+          ...(current.current.markdownMode === "document"
+            ? { list_item: documentTaskItem }
+            : {}),
           markdown_table(node) {
             const dom = document.createElement("div");
             dom.className = styles.markdownTable ?? "";

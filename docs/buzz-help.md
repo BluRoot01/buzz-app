@@ -388,6 +388,8 @@ Doc references open beside the conversation, with normal Back/Forward and tab
 close behavior. Choose **Open in Docs** from the tab’s context menu or Doc
 actions to see the same doc in the main Docs view. Tables display as grids in
 Viewing and formatted Editing. HTTPS Markdown images display inline in Viewing.
+Markdown task lists show their checkbox state in both modes. Click a checkbox
+in formatted Editing to update the task.
 Formatted Editing previews inline image syntax and keeps reference-style images
 as editable Markdown. Images that fail to load show their alt text or “Image
 unavailable”. Docs displays up to 50 previews per document.

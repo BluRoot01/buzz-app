@@ -745,23 +745,33 @@ it.each(
   },
 );
 
-it.each(
-  [
-    {
-      name: "task list",
-      source: "- [x] a\n- [ ] b\n- [ ] c",
-      selection: "a\n- [ ] b",
-    },
-    {
-      name: "table body rows",
-      source:
-        "| Column | Value |\n| --- | --- |\n| A | B |\n| C | D |\n| E | F |",
-      selection: "| A | B |\n| C | D |",
-    },
-  ].flatMap((sample) => [true, false].map((rich) => ({ ...sample, rich }))),
-)(
-  "preserves a partial $name selection through the document clipboard (rich=$rich)",
-  ({ source, selection, rich }) => {
+it.each([true, false])(
+  "preserves selected tasks and their states through the document clipboard (rich=%s)",
+  (rich) => {
+    const selected = "- [x] First\n- [ ] Second";
+    const source = `${selected}\n- [ ] Third`;
+    const h = mount({}, { initialValue: source });
+    const copied = copySelection(richInput(), 0, "First\nSecond".length);
+    expect(copied.text).toBe(selected);
+    const destination = replaceMarkdown(
+      h,
+      "- [ ] Other\n- [x] Second\n- [ ] Third",
+    );
+    selectText(destination, 0, "Other\nSecond".length);
+    pasteDocument(destination, copied.text, rich ? copied.html : "");
+    h.rerender({ source: true });
+    expect(screen.getByRole("textbox", { name: "Markdown" })).toHaveValue(
+      source,
+    );
+  },
+);
+
+it.each([true, false])(
+  "preserves selected table rows through the document clipboard (rich=%s)",
+  (rich) => {
+    const source =
+      "| Column | Value |\n| --- | --- |\n| A | B |\n| C | D |\n| E | F |";
+    const selection = "| A | B |\n| C | D |";
     const h = mount({}, { initialValue: source });
     const start = source.indexOf(selection);
     const end = start + selection.length;

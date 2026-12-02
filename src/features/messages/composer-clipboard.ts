@@ -170,12 +170,27 @@ export function composerClipboard(
               { start: node.attrs.order, ...spread(node) },
               0,
             ],
-            list_item: (node) => ["li", spread(node), 0],
+            list_item: (node) => [
+              "li",
+              {
+                ...spread(node),
+                "data-buzz-checked": node.attrs.checked,
+              },
+              0,
+            ],
           },
           serializer.marks,
         )
       : serializer;
   const fragment = writer.serializeFragment(doc.content, { document });
+  for (const item of fragment.querySelectorAll("li[data-buzz-checked]")) {
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.disabled = true;
+    checkbox.defaultChecked = item.getAttribute("data-buzz-checked") === "true";
+    item.removeAttribute("data-buzz-checked");
+    item.firstElementChild?.prepend(checkbox, " ");
+  }
   // Spoilers have no HTML of their own: their delimiters stay visible inside
   // the mark's span, marked so this app's paste reads the mark alone.
   for (const spoiler of fragment.querySelectorAll("[data-spoiler]"))

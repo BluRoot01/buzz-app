@@ -35,6 +35,8 @@ test("continues editing through creation and a background save", async ({
   await expect(created.getByRole("status")).toHaveText(/^Saved /);
   await expect(title).toBeFocused();
   await expect(title).toHaveValue("Draft plan");
+  const tasks = "- [ ] Ship ~~v1~~ v2\n- [x] Test ~~old **version**~~";
+  const source = `Draft written with a save in flight.\n\n${tasks}`;
   await page.evaluate(() => window.docsFixture.holdSaveReceipt());
   try {
     await title.fill("Updated plan");
@@ -46,7 +48,7 @@ test("continues editing through creation and a background save", async ({
     await pageAction(page, created, "Markdown source");
     await created
       .getByRole("textbox", { name: "Markdown", exact: true })
-      .fill("Draft written with a save in flight.");
+      .fill(source);
   } finally {
     await page.evaluate(() => window.docsFixture.releaseSaveReceipt());
   }
@@ -54,7 +56,30 @@ test("continues editing through creation and a background save", async ({
   await expect(updated.getByRole("status")).toHaveText(/^Saved /);
   await expect(
     updated.getByRole("textbox", { name: "Markdown", exact: true }),
-  ).toHaveValue("Draft written with a save in flight.");
+  ).toHaveValue(source);
+  await pageAction(page, updated, "Formatted text");
+  const ship = updated.getByRole("checkbox", { name: "Ship v1 v2" });
+  const done = updated.getByRole("checkbox", { name: "Test old version" });
+  await expect(ship).not.toBeChecked();
+  await expect(done).toBeChecked();
+  await expect(ship.locator("..").locator("s")).toHaveText("v1");
+  await expect(done.locator("..").locator("strong")).toHaveText("version");
+  await ship.click();
+  await expect(ship).toBeChecked();
+  await done.press("Space");
+  await expect(done).not.toBeChecked();
+  await pageAction(page, updated, "Markdown source");
+  await expect(
+    updated.getByRole("textbox", { name: "Markdown", exact: true }),
+  ).toHaveValue(
+    "Draft written with a save in flight.\n\n- [x] Ship ~~v1~~ v2\n- [ ] Test ~~old~~ **~~version~~**",
+  );
+  await expect(updated.getByRole("status")).toHaveText(/^Saved /);
+  await page.getByRole("button", { name: "Back to docs", exact: true }).click();
+  await page.getByRole("link", { name: "Updated plan", exact: true }).click();
+  await pageAction(page, updated, "Formatted text");
+  await expect(ship).toBeChecked();
+  await expect(done).not.toBeChecked();
 });
 
 test("opens a Trash-only list, searches by retained title, and exits from the search bar", async ({

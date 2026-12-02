@@ -280,8 +280,13 @@ function blocksMarkdown(
               ? "* "
               : "- ";
         const lines = blocksMarkdown(item, mode, exits).split("\n");
+        const task =
+          mode === "document" && item.attrs.checked !== null
+            ? `[${item.attrs.checked ? "x" : " "}] `
+            : "";
         items.push(
           prefix +
+            task +
             lines
               .map((line, index) =>
                 index ? " ".repeat(prefix.length) + line : line,
