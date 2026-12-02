@@ -1022,6 +1022,78 @@ test("a moved DM draft reopens with its recipients when localStorage writes fail
   ).toHaveText("Keep this DM");
 });
 
+test.describe("Moving uploaded DM drafts", () => {
+  test.use({ channelCreation: true });
+  test("changing a DM draft's recipients waits for its uploaded attachment to save", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    await page.getByRole("option", { name: "Avery Chen", exact: true }).click();
+    await page
+      .getByRole("textbox", { name: "Message Avery Chen", exact: true })
+      .fill("Keep this DM");
+    const buffer = Buffer.from("Keep this uploaded file");
+    const sha256 = "a".repeat(64);
+    await page.route(/\/api\/relay(?:\/[^/]+)?\/upload$/, (route) =>
+      route.fulfill({
+        json: {
+          url: `/media/${sha256}.txt`,
+          type: "text/plain",
+          size: buffer.length,
+          sha256,
+        },
+      }),
+    );
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (record, ...args) {
+        const request = put.call(this, record, ...args);
+        if (
+          record.key?.endsWith(":files") &&
+          record.revision?.includes("keep.txt")
+        ) {
+          IDBObjectStore.prototype.put = put;
+          const { transaction } = this;
+          const complete = transaction.oncomplete;
+          transaction.oncomplete = (event) => {
+            window.releaseAttachmentSave = () =>
+              complete.call(transaction, event);
+          };
+        }
+        return request;
+      };
+    });
+    await page.getByLabel("Choose attachments").setInputFiles({
+      name: "keep.txt",
+      mimeType: "text/plain",
+      buffer,
+    });
+    await expect(page.getByText(/Ready$/)).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => !!window.releaseAttachmentSave))
+      .toBe(true);
+    await page.getByRole("button", { name: "Remove Avery Chen" }).click();
+    await page.getByRole("option", { name: "Person 03", exact: true }).click();
+    await page.evaluate(() => window.releaseAttachmentSave());
+    const composer = page.getByRole("textbox", {
+      name: "Message Person 03",
+      exact: true,
+    });
+    await expect(composer).toBeEditable();
+    await expect(composer).toHaveText("Keep this DM");
+    await expect(
+      page.getByRole("button", { name: "Preview keep.txt" }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(composer).toBeEditable();
+    await expect(composer).toHaveText("Keep this DM");
+    await expect(
+      page.getByRole("button", { name: "Preview keep.txt" }),
+    ).toBeVisible();
+  });
+});
+
 test("profile Message drafts a new DM and restores a hidden one", async ({
   page,
   app,

@@ -479,6 +479,7 @@ export function NewMessage({
       ...(addressedAt === undefined ? {} : { at: addressedAt }),
     };
     try {
+      const saveAddress = () => writeDraftAddress(scope, address, signal);
       const persist = (saved: boolean) => {
         if (signal.aborted) return false;
         if (!saved) throw new Error("The current edit could not be kept.");
@@ -487,10 +488,19 @@ export function NewMessage({
           (!chosen || !draftFor.length) &&
           !written(keeping, to)
         ) {
-          const moved = moveDraft(keeping, draftKey, to, address, signal);
-          if (moved) return moved.then(() => true);
+          const afterFiles = (saved: boolean) => {
+            if (signal.aborted) return false;
+            if (!saved) throw new Error("The attachments could not be kept.");
+            if (written(keeping, to)) return saveAddress();
+            const moved = moveDraft(keeping, draftKey, to, address, signal);
+            return moved ? moved.then(() => true) : saveAddress();
+          };
+          const files = keptFiles(keeping, draftKey).waitForSave();
+          return files instanceof Promise
+            ? files.then(afterFiles)
+            : afterFiles(files);
         }
-        return writeDraftAddress(scope, address, signal);
+        return saveAddress();
       };
       const flushed = to === draftKey || flushPendingDraft(scope, draftKey);
       const saved =

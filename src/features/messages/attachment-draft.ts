@@ -39,6 +39,7 @@ export type DraftAttachment = Readonly<{
 export type AttachmentDraft = {
   snapshot(): readonly DraftAttachment[];
   storageFailed(): boolean;
+  waitForSave(): boolean | Promise<boolean>;
   retrySave(): void;
   subscribe(listener: () => void): () => void;
   /** Admits the files that fit, in order. A lone file that does not fit throws
@@ -487,9 +488,12 @@ export function attachmentDraft(
       });
     return work;
   }
-  const store = {
+  const store: AttachmentDraft = {
     snapshot: () => items,
     storageFailed: () => storageFailed,
+    waitForSave() {
+      return saving ? saving.then(() => store.waitForSave()) : !storageFailed;
+    },
     retrySave() {
       if (!saved || purgeToken !== undefined) {
         save();
