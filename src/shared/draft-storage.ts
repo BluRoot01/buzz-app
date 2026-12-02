@@ -16,6 +16,18 @@ export const revisionDigest = (revision: string) =>
 const viewPrefix = "buzz-view.v1:";
 const retirementPrefix = "buzz-ret.v1:";
 const purgePrefix = "buzz-view-purge.v1:";
+export const viewScopePurgeKey = (scope: string) =>
+  `${purgePrefix}${JSON.stringify(scope)}`;
+
+function legacyPurgeScope(key: string | null) {
+  if (!key?.startsWith(purgePrefix)) return;
+  try {
+    const scope: unknown = JSON.parse(key.slice(purgePrefix.length));
+    if (typeof scope === "string") return scope;
+  } catch {
+    // Ignore malformed storage keys.
+  }
+}
 
 // The empty key holds the scope's purge token.
 const purgeKey = "";
@@ -74,7 +86,9 @@ function legacyDrafts() {
       continue;
     }
     if (prefix === purgePrefix && typeof coordinate === "string") {
+      // Older windows still use this marker to fence their drafts.
       get(coordinate, purgeKey).revision = raw;
+      continue;
     } else if (
       Array.isArray(coordinate) &&
       coordinate.length === 2 &&
@@ -312,17 +326,78 @@ export function createDraftStorage(
     }
   }
 
+  async function purge(scope: string, token: string, fromLegacy = false) {
+    const marker = { scope, key: purgeKey, revision: token };
+    const erased = await transaction<boolean>("readwrite", (drafts, done) => {
+      const current = drafts.get([scope, purgeKey]);
+      current.onsuccess = () => {
+        if (
+          current.result?.revision === token ||
+          (fromLegacy &&
+            localStorage.getItem(viewScopePurgeKey(scope)) !== token)
+        ) {
+          done(false);
+          return;
+        }
+        const request = drafts.index("scope").getAllKeys(scope);
+        request.onsuccess = () => {
+          for (const key of request.result) drafts.delete(key);
+          drafts.put(marker);
+          done(true);
+        };
+      };
+    });
+    if (!erased) {
+      if (scopes.get(scope)?.get(purgeKey)?.revision !== token)
+        await refresh(scope);
+      return;
+    }
+    scopes.delete(scope);
+    apply(marker);
+    notify(scope);
+    signalChange(scope);
+  }
+
+  window.addEventListener("storage", (event) => {
+    const scope = legacyPurgeScope(event.key);
+    if (scope === undefined || event.newValue === null || !ready) return;
+    if (event.storageArea === localStorage)
+      void purge(scope, event.newValue, true).catch(() => {});
+  });
+
+  async function restore(records: DraftRecord[]) {
+    scopes.clear();
+    for (const record of records) apply(record);
+    const fences = new Map<string, string>();
+    try {
+      for (const key of Object.keys(localStorage)) {
+        const scope = legacyPurgeScope(key);
+        if (scope === undefined) continue;
+        const token = localStorage.getItem(key);
+        if (
+          token !== null &&
+          token !== scopes.get(scope)?.get(purgeKey)?.revision
+        )
+          fences.set(scope, token);
+      }
+    } catch {
+      // IndexedDB is still readable when localStorage is unavailable.
+    }
+    // Reconcile purges that happened while this window was closed before
+    // view-state replays any window-local recovery copies.
+    await Promise.all(
+      [...fences].map(([scope, token]) => purge(scope, token, true)),
+    );
+  }
+
   return {
     get ready() {
-      ready ??= readAll().then(
-        (records) => {
-          for (const record of records) apply(record);
-        },
-        (error: unknown) => {
+      ready ??= readAll()
+        .then(restore)
+        .catch((error: unknown) => {
           ready = undefined;
           throw error;
-        },
-      );
+        });
       return ready;
     },
     record: (scope: string, key: string) => scopes.get(scope)?.get(key),
@@ -483,20 +558,6 @@ export function createDraftStorage(
         signalChange(scope, key);
       }
     },
-    async purge(scope: string, token: string) {
-      const marker = { scope, key: purgeKey, revision: token };
-      await transaction<void>("readwrite", (drafts, done) => {
-        const request = drafts.index("scope").getAllKeys(scope);
-        request.onsuccess = () => {
-          for (const key of request.result) drafts.delete(key);
-          drafts.put(marker);
-          done();
-        };
-      });
-      scopes.delete(scope);
-      apply(marker);
-      notify(scope);
-      signalChange(scope);
-    },
+    purge,
   };
 }

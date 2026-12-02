@@ -9,6 +9,7 @@ import {
   NEW_MESSAGE_DRAFT,
   newMessageDraftRecipients,
   revisionDigest,
+  viewScopePurgeKey,
   type DraftRecord,
   type RetirementHistory,
 } from "./draft-storage";
@@ -620,8 +621,6 @@ const draftRetirementPrefix = "buzz-ret.v1:";
 const draftRetirementKey = (scope: string, key: string) =>
   `${draftRetirementPrefix}${JSON.stringify([scope, key])}`;
 const maxRetiredRevisions = 32;
-const viewScopePurgeKey = (scope: string) =>
-  `buzz-view-purge.v1:${JSON.stringify(scope)}`;
 
 /** A leave invalidates window-local recovery even when its editor is closed. */
 export function viewScopePurgeToken(scope: string) {
@@ -1045,24 +1044,33 @@ function clearScopedStorage(storage: Storage, prefix: string) {
   for (const key of stale) storage.removeItem(key);
 }
 
+function clearLegacyViewScope(scope: string, keyPrefix: string, token: string) {
+  const purgeKey = viewScopePurgeKey(scope);
+  let retry = false;
+  try {
+    localStorage.setItem(purgeKey, token);
+  } catch {
+    // Removing the old scope can free enough quota to record the purge.
+    retry = true;
+  }
+  clearScopedStorage(localStorage, `buzz-view.v1:${keyPrefix}`);
+  clearScopedStorage(localStorage, `${draftRetirementPrefix}${keyPrefix}`);
+  if (retry) localStorage.setItem(purgeKey, token);
+}
+
 /** Forgets every key saved under one scope, for a community the viewer has left. */
 export function clearViewScope(scope: string) {
   const keyPrefix = `${JSON.stringify([scope]).slice(0, -1)},`;
-  const purgeKey = viewScopePurgeKey(scope);
   const token = crypto.randomUUID();
   if (draftStorage) {
     for (const key of unpromotedDraftConflicts.keys())
       if (key.startsWith(`${conflictDraftPrefix}${keyPrefix}`))
         unpromotedDraftConflicts.delete(key);
     const cleanups = [
+      Promise.resolve().then(() =>
+        clearLegacyViewScope(scope, keyPrefix, token),
+      ),
       draftStorage.purge(scope, token),
-      Promise.resolve().then(() => {
-        clearScopedStorage(localStorage, `buzz-view.v1:${keyPrefix}`);
-        clearScopedStorage(
-          localStorage,
-          `${draftRetirementPrefix}${keyPrefix}`,
-        );
-      }),
       Promise.resolve().then(() => {
         if (typeof sessionStorage !== "undefined")
           clearScopedStorage(
@@ -1076,17 +1084,8 @@ export function clearViewScope(scope: string) {
       if (failure) throw failure.reason;
     });
   }
-  let retry = false;
   try {
-    localStorage.setItem(purgeKey, token);
-  } catch {
-    // Removing the old scope can free enough quota to record the purge.
-    retry = true;
-  }
-  clearScopedStorage(localStorage, `buzz-view.v1:${keyPrefix}`);
-  clearScopedStorage(localStorage, `${draftRetirementPrefix}${keyPrefix}`);
-  try {
-    if (retry) localStorage.setItem(purgeKey, token);
+    clearLegacyViewScope(scope, keyPrefix, token);
   } finally {
     changed(scope);
     if (typeof sessionStorage !== "undefined")

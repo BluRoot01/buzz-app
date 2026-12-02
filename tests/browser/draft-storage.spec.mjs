@@ -1081,6 +1081,7 @@ storageTest(
     await page.goto(url);
     const initial = JSON.stringify({ text: "Legacy draft", recipients: [] });
     await page.evaluate((initial) => {
+      localStorage.setItem('buzz-view-purge.v1:"example:viewer"', "old-purge");
       for (const key of [
         "draft:room",
         `direct-message:draft:${"a".repeat(64)}`,
@@ -1110,6 +1111,7 @@ storageTest(
         `buzz-view.v1:${JSON.stringify(["example:viewer", key])}`,
       );
       return {
+        purge: localStorage.getItem('buzz-view-purge.v1:"example:viewer"'),
         stored,
         listed: listDraftViews("example:viewer", () => true).entries.find(
           (draft) => draft.key === key,
@@ -1117,6 +1119,7 @@ storageTest(
       };
     });
     expect(recipientDraft).toEqual({
+      purge: "old-purge",
       stored: null,
       listed: JSON.parse(initial),
     });
@@ -1275,6 +1278,85 @@ storageTest(
       retiredConflict: null,
     });
     await peer.close();
+  },
+);
+
+storageTest(
+  "older and upgraded windows share the community purge fence",
+  async ({ page, context, sourceOrigin }) => {
+    const url = `${sourceOrigin}/mixed-version-purge-test`;
+    await context.route(url, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+    );
+    const legacy = await context.newPage();
+    await Promise.all([page.goto(url), legacy.goto(url)]);
+    const save = (text) =>
+      page.evaluate(async (text) => {
+        const { initializeDraftStorage, writeDraftView } = await import(
+          "/src/shared/view-state.ts"
+        );
+        await initializeDraftStorage();
+        return writeDraftView("example:viewer", "draft:room", text);
+      }, text);
+    const read = () =>
+      page.evaluate(async () => {
+        const { initializeDraftStorage, readView } = await import(
+          "/src/shared/view-state.ts"
+        );
+        await initializeDraftStorage();
+        return readView("example:viewer", "draft:room", null);
+      });
+    const updateLegacyFence = (token) =>
+      legacy.evaluate((token) => {
+        localStorage.setItem('buzz-view-purge.v1:"example:viewer"', token);
+      }, token);
+
+    expect(await save("Remove the draft from an older tab")).toBe(true);
+    await updateLegacyFence("legacy-purge");
+    await expect.poll(read).toBeNull();
+
+    expect(await save("Remove the draft from an upgraded tab")).toBe(true);
+    const token = await page.evaluate(async () => {
+      const { clearViewScope, viewScopePurgeToken } = await import(
+        "/src/shared/view-state.ts"
+      );
+      await clearViewScope("example:viewer");
+      return viewScopePurgeToken("example:viewer");
+    });
+    expect(token).not.toBe("legacy-purge");
+    expect(
+      await legacy.evaluate(() =>
+        localStorage.getItem('buzz-view-purge.v1:"example:viewer"'),
+      ),
+    ).toBe(token);
+
+    expect(
+      await save("Remove the draft while the upgraded tab is closed"),
+    ).toBe(true);
+    await page.evaluate(async () => {
+      const { stageDraftHandoff, viewScopePurgeToken } = await import(
+        "/src/shared/view-state.ts"
+      );
+      const scope = "example:viewer";
+      stageDraftHandoff(
+        scope,
+        "draft:other",
+        null,
+        JSON.stringify("Do not recover after the purge"),
+        viewScopePurgeToken(scope),
+        0,
+      );
+    });
+    await page.goto("about:blank");
+    await updateLegacyFence("offline-legacy-purge");
+    await page.goto(url);
+    expect(await read()).toBeNull();
+    expect(
+      await page.evaluate(async () => {
+        const { viewRevision } = await import("/src/shared/view-state.ts");
+        return viewRevision("example:viewer", "draft:other");
+      }),
+    ).toBeNull();
   },
 );
 
