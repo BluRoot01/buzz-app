@@ -165,6 +165,8 @@ import TablerChatCircleIcon from "@tabler/icons-react/dist/esm/icons/IconMessage
 export const ChatCircleIcon = defineIcon("tabler", TablerChatCircleIcon);
 import TablerMessage2Icon from "@tabler/icons-react/dist/esm/icons/IconMessage2.mjs";
 export const ThreadIcon = defineIcon("tabler", TablerMessage2Icon);
+import TablerMessageBoltIcon from "@tabler/icons-react/dist/esm/icons/IconMessageBolt.mjs";
+export const WorkingThreadIcon = defineIcon("tabler", TablerMessageBoltIcon);
 import TablerChatsCircleIcon from "@tabler/icons-react/dist/esm/icons/IconMessages.mjs";
 export const ChatsCircleIcon = defineIcon("tabler", TablerChatsCircleIcon);
 import { ChatUnreadArtwork } from "./ChatUnread";

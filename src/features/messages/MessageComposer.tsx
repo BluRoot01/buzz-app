@@ -133,6 +133,8 @@ import {
 } from "react";
 import { fullSession, type ComposerSession } from "./composer-session";
 import { sendWithOwnerMentions } from "../relay/owner-mentions";
+import { startWorkingThread } from "../relay/working-thread";
+import { SendMenu, useSendMenu } from "./SendMenu";
 import {
   draftTokens,
   messageTokenTags,
@@ -384,7 +386,7 @@ export type MessageComposerProps = {
   inviteAgents?: boolean | undefined;
   /** Narrows a submission's agents to those its owner accepts. */
   agentFilter?: ((pubkey: string) => boolean) | undefined;
-  onSend?: (id: string) => void;
+  onSend?: (id: string, sent?: { workingThread?: boolean }) => void;
   /** A plain slash command with no recipients or attachments may be consumed by
    * its conversation owner. Return false to send it as an ordinary message. */
   onCommand?:
@@ -639,6 +641,9 @@ function Composer({
   const disabled = requestedDisabled || readOnly;
   const [sending, setSending] = useState(false);
   const sendAttempt = useRef<AbortController | null>(null);
+  const workingSend = useRef(false);
+  const sendMenu = useSendMenu();
+  const [sendAnchor, setSendAnchor] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => () => sendAttempt.current?.abort(), []);
   useLayoutEffect(() => {
     if (disabled || !active) sendAttempt.current?.abort();
@@ -1686,6 +1691,9 @@ function Composer({
     () => composerChips(readComposerSnapshot(value.document)),
     [value.document],
   );
+  // Prototype: only a channel's own composer starts working threads.
+  const sendMenuOffered =
+    !threadRootId && !submission && !editing.target && !solo;
   const editingDisabled =
     disabled ||
     admitting ||
@@ -3368,6 +3376,9 @@ function Composer({
       ownSoloConversation &&
       !threadRootId &&
       followUpBehaviorPreference() === "queue";
+    // Prototype: Send's long-press menu chose a working thread for this send.
+    const startsWorkingThread = workingSend.current && !threadRootId;
+    workingSend.current = false;
     try {
       const tokens = draftTokens(captured);
       messageTokenTags(tokens);
@@ -3611,13 +3622,15 @@ function Composer({
         if (compactingNow(recipients))
           throw new Error("Wait for compaction to finish, or interrupt it.");
         const publish = () =>
-          sendWithOwnerMentions(
-            sender,
-            explicitRecipientIds,
-            () => publishMessage(uploaded, sender),
-            sourceRootId && threadRootId
-              ? { anchorId: threadRootId, threadId: sourceRootId }
-              : undefined,
+          startWorkingThread(startsWorkingThread, () =>
+            sendWithOwnerMentions(
+              sender,
+              explicitRecipientIds,
+              () => publishMessage(uploaded, sender),
+              sourceRootId && threadRootId
+                ? { anchorId: threadRootId, threadId: sourceRootId }
+                : undefined,
+            ),
           );
         if (!tokens.length) return publish();
         // A detached window's relay connection would drop the chips.
@@ -3988,7 +4001,11 @@ function Composer({
       seedClosed.current = false;
       const latest = threadSeed ?? (seedsFromWindow ? windowSeed() : undefined);
       if (latest) seedApplied.current = seedKey(latest);
-      if (id) onSend?.(id);
+      if (id)
+        onSend?.(
+          id,
+          startsWorkingThread ? { workingThread: true } : undefined,
+        );
       finishDraft(pending);
     } catch (reason) {
       if (live.current && !attempt.signal.aborted)
@@ -4716,9 +4733,12 @@ function Composer({
                 }
                 size="toolbar"
                 type="submit"
+                ref={setSendAnchor}
+                {...(sendMenuOffered ? sendMenu.handlers : {})}
                 onClick={(event) => {
                   if (!event.nativeEvent.isTrusted) return;
                   event.preventDefault();
+                  if (sendMenu.consumeClick()) return;
                   void send(true);
                 }}
                 style={editing.target ? undefined : accentButtonStyle}
@@ -4768,6 +4788,18 @@ function Composer({
                 }
                 icon={<ArrowUpIcon size={16} />}
               />
+              {sendMenuOffered && (
+                <SendMenu
+                  anchor={sendAnchor}
+                  open={sendMenu.open}
+                  onOpenChange={sendMenu.setOpen}
+                  onWorkingThread={() => {
+                    sendMenu.setOpen(false);
+                    workingSend.current = true;
+                    void send(true);
+                  }}
+                />
+              )}
             </div>
           </div>
           {!editing.target && compacting && (
