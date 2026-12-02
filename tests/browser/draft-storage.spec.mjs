@@ -155,6 +155,43 @@ test("open windows receive draft updates without BroadcastChannel", async ({
 
 test.describe("Conversation draft recovery", () => {
   test.use({ productionBroker: true });
+  test("returning to a conversation during send cleanup restores the composer when it finishes", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const composer = alphaComposer(page);
+    await composer.fill("Send before switching conversations");
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (record, ...args) {
+        const request = put.call(this, record, ...args);
+        if (record.key === "draft:alpha" && record.history?.[0]) {
+          IDBObjectStore.prototype.put = put;
+          const { transaction } = this;
+          const complete = transaction.oncomplete;
+          transaction.oncomplete = (event) => {
+            window.finishSendCleanup = () => complete.call(transaction, event);
+          };
+        }
+        return request;
+      };
+    });
+    await composer.press("Enter");
+    await expect
+      .poll(() => page.evaluate(() => typeof window.finishSendCleanup))
+      .toBe("function");
+    await page.getByRole("button", { name: "Beta", exact: true }).click();
+    await expect(composer).toHaveCount(0);
+    await page.getByRole("button", { name: "Alpha", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Retry draft cleanup" }),
+    ).toBeVisible();
+    await page.evaluate(() => window.finishSendCleanup());
+    await expect(composer).toBeEditable();
+    await expect(composer).toHaveJSProperty("value", "");
+  });
+
   for (const peerEdit of [false, true])
     test(`an interrupted send cleanup ${peerEdit ? "preserves a peer draft" : "cannot reopen sent text"}`, async ({
       page,

@@ -285,7 +285,7 @@ type RecoveredSend = {
 };
 const recoveryListeners = new WeakMap<
   ComposerSession,
-  Map<string, Set<(recovered: RecoveredSend) => void>>
+  Map<string, Set<(recovered?: RecoveredSend) => void>>
 >();
 // A recovery that no mounted composer consumed replays on remount. Only the
 // unpersisted parts need it: the pick snapshot and a preparation failure. The
@@ -346,7 +346,7 @@ type PendingRefusal = { name: string; reason: keyof typeof pendingRefusals };
 function subscribeRecovery(
   session: ComposerSession,
   key: string,
-  listener: (recovered: RecoveredSend) => void,
+  listener: (recovered?: RecoveredSend) => void,
 ) {
   let byKey = recoveryListeners.get(session);
   if (!byKey) {
@@ -2286,7 +2286,11 @@ function Composer({
     }
     return stop;
   }, [scope, submission, editingDraft, session, recoveryKey, draftKey]);
-  const receiveRecovery = useEffectEvent((recovered: RecoveredSend) => {
+  const receiveRecovery = useEffectEvent((recovered?: RecoveredSend) => {
+    if (!recovered) {
+      reconcileDraft();
+      return;
+    }
     if (editing.target) deferredRecovery.current = recovered;
     reconcileDraft(recovered.draft, recovered.picks);
     if (!editing.target) {
@@ -2381,6 +2385,11 @@ function Composer({
       if (result === "changed" && peerRevision === undefined) return;
       recoveryFor(session).delete(recoveryKey);
       setAccepted(undefined);
+      // Other mounted composers saw the storage change while acceptance was
+      // still pending. Let them reconcile once it has been cleared.
+      for (const listener of recoveryListeners.get(session)?.get(recoveryKey) ??
+        [])
+        listener();
       // Another editor owns this revision. Acceptance cannot erase its work.
       if (peerRevision !== undefined) {
         loadSaved(peerRevision);
