@@ -13,8 +13,13 @@ import {
   SchematicScene,
 } from "../../shared/design-system/ui/Schematic";
 import { Tour, type TourPage } from "../../shared/design-system/ui/Tour";
-import { useUnseen } from "../../shared/design-system/ui/EducationHint";
-import { sidebarTourKey, stayMessyKey, useSeen } from "./seen-context";
+import { useTourTurn } from "../../features/tours/react";
+import {
+  sidebarTourKey,
+  stayMessyKey,
+  useSeen,
+  useTours,
+} from "./seen-context";
 import { runTidyShow, tidyShow } from "./tidy-show";
 
 export const sidebarTourPages: readonly TourPage[] = [
@@ -137,7 +142,8 @@ export const sidebarTourPages: readonly TourPage[] = [
 /** Without a card to trim, the tour ends on reordering with no question. */
 const untidyPages = sidebarTourPages.filter((page) => page.id !== "tidy");
 
-/** Introduces custom workspaces once per device, beside the sidebar. */
+/** Introduces custom workspaces once, beside the sidebar, to people who used
+ * the earlier sidebar, when the tours service gives it a turn. */
 export function SidebarTour({
   listRef,
   ready,
@@ -147,15 +153,16 @@ export function SidebarTour({
   ready: boolean;
 }) {
   const seen = useSeen();
-  const unseen = useUnseen(seen, sidebarTourKey);
+  const tours = useTours();
+  const turn = useTourTurn(tours, sidebarTourKey, ready);
   const [anchor, setAnchor] = useState<Element | null>(null);
   // Ask about tidying only when some card would trim.
   const trims = useSyncExternalStore(tidyShow.subscribe, tidyShow.pending);
   useLayoutEffect(() => {
-    if (!ready || !unseen) return;
+    if (!turn) return;
     setAnchor(listRef.current?.closest("aside") ?? null);
-  }, [listRef, ready, unseen]);
-  if (!unseen || !ready || !anchor) return null;
+  }, [listRef, turn]);
+  if (!turn || !anchor) return null;
   return (
     <Tour
       open
@@ -170,7 +177,7 @@ export function SidebarTour({
       align="center"
       {...(trims && { finishLabel: "Tidy it up", declineLabel: "Stay messy" })}
       onDismiss={(reason) => {
-        const answer = () => seen?.mark(sidebarTourKey);
+        const answer = () => tours?.end(sidebarTourKey);
         // Only a yes trims; closing early leaves the sidebar as it was.
         if (reason !== "finished") {
           seen?.mark(stayMessyKey);

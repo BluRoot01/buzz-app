@@ -1,7 +1,7 @@
 import type { SidebarContextProps } from "../../features/sidebar/contracts";
 import { useSyncExternalStore } from "react";
 import { MessagesSidebar } from "./MessagesSidebar";
-import { SeenContext } from "./seen-context";
+import { SeenContext, ToursContext, sidebarTourKey } from "./seen-context";
 import { soloSidebarSource } from "./SoloSidebarSource";
 import { teamSidebarSource } from "./TeamSidebarSource";
 import { StartLinkedChat, canStartLinkedChatFrom } from "./StartLinkedChat";
@@ -36,6 +36,8 @@ export const inject = [
   "adminAccess",
 ];
 export const apply: PluginModule["apply"] = (ctx) => {
+  // News for people who used the earlier sidebar; someone new starts tidy.
+  ctx.reflect.get("tours")?.declare({ key: sidebarTourKey, kind: "whats-new" });
   ctx.reflect.get("sidebarSections")?.registerContext?.({
     id: "messages",
     page: "buzz.channels/channels",
@@ -48,21 +50,23 @@ export const apply: PluginModule["apply"] = (ctx) => {
       );
       return (
         <SeenContext.Provider value={ctx.reflect.get("seen")}>
-          <MessagesSidebar
-            {...props}
-            relay={ctx.relay}
-            navigator={ctx.navigation}
-            agents={ctx.agents}
-            federatedIdentity={ctx.reflect.get("federatedIdentity")}
-            memberships={client.memberships}
-            chatIcons={ctx.conversation.chatIcons}
-            chatMenus={ctx.conversation.chatMenus}
-            sidebarSections={ctx.reflect.get("sidebarSections")}
-            sidebarScope={ctx.reflect.get("sidebarScope")}
-            sidebarRows={ctx.reflect.get("sidebarRows")}
-          >
-            {props.children}
-          </MessagesSidebar>
+          <ToursContext.Provider value={ctx.reflect.get("tours")}>
+            <MessagesSidebar
+              {...props}
+              relay={ctx.relay}
+              navigator={ctx.navigation}
+              agents={ctx.agents}
+              federatedIdentity={ctx.reflect.get("federatedIdentity")}
+              memberships={client.memberships}
+              chatIcons={ctx.conversation.chatIcons}
+              chatMenus={ctx.conversation.chatMenus}
+              sidebarSections={ctx.reflect.get("sidebarSections")}
+              sidebarScope={ctx.reflect.get("sidebarScope")}
+              sidebarRows={ctx.reflect.get("sidebarRows")}
+            >
+              {props.children}
+            </MessagesSidebar>
+          </ToursContext.Provider>
         </SeenContext.Provider>
       );
     },

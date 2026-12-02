@@ -5,7 +5,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import type { SeenStore } from "../../shared/design-system/ui/EducationHint";
-import { SeenContext } from "./seen-context";
+import type { Tours } from "../../features/tours/service";
+import { SeenContext, ToursContext } from "./seen-context";
 import { SidebarTour, sidebarTourPages } from "./SidebarTour";
 import { sidebarTourKey, stayMessyKey } from "./seen-context";
 import { tidyShow } from "./tidy-show";
@@ -14,16 +15,36 @@ const firstTitle = "Meet the new sidebar";
 
 let marks: Set<string>;
 const listeners = new Set<() => void>();
+const notify = () => {
+  for (const listener of listeners) listener();
+};
 const seen: SeenStore = {
   has: (key) => marks.has(key),
   mark: (key) => {
     marks.add(key);
-    for (const listener of listeners) listener();
+    notify();
   },
   subscribe: (listener) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
   },
+};
+
+/** Grants the turn to whoever asks while the tour is unseen. */
+const asking = new Set<string>();
+const tours: Tours = {
+  declare: () => () => {},
+  request: (key) => {
+    asking.add(key);
+    notify();
+    return () => {
+      asking.delete(key);
+      notify();
+    };
+  },
+  current: () => [...asking].find((key) => !marks.has(key)),
+  end: (key) => seen.mark(key),
+  subscribe: seen.subscribe,
 };
 
 let unregister: (() => void) | undefined;
@@ -54,7 +75,9 @@ function mount(ready = true) {
   listRef.current = list;
   return render(
     <SeenContext.Provider value={seen}>
-      <SidebarTour listRef={listRef} ready={ready} />
+      <ToursContext.Provider value={tours}>
+        <SidebarTour listRef={listRef} ready={ready} />
+      </ToursContext.Provider>
     </SeenContext.Provider>,
   );
 }
