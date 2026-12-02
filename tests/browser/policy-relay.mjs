@@ -19,6 +19,7 @@ export function policyRelay({
   acceptPublication,
   latencyMs = 0,
   holdOlder = true,
+  holdThreadPages = false,
   // Release each held older page after this delay instead of on demand.
   olderPageDelayMs = null,
 }) {
@@ -564,12 +565,12 @@ export function policyRelay({
         // sidebar preview that happens to contain that channel.
         const scope = filter.kinds?.includes(39002)
           ? "roster"
-          : filter.kinds?.includes(9)
-            ? filter.until === undefined
-              ? filter["#h"]?.length === 1 && filter.top_level === true
+          : filter.kinds?.includes(9) && filter.top_level === true
+            ? filter.until !== undefined
+              ? `older:${channel}`
+              : filter["#h"]?.length === 1
                 ? channel
                 : undefined
-              : `older:${channel}`
             : undefined;
         const quota = scope && `${community}/${scope}`;
         if (quotas.has(quota)) {
@@ -625,12 +626,9 @@ export function policyRelay({
         if (
           filter.search === undefined &&
           filter.until !== undefined &&
-          !(
-            filter.include_aux &&
-            !filter.include_summaries &&
-            !filter.thread_window
-          ) &&
-          holdOlder
+          (filter.thread_window
+            ? holdThreadPages || olderPageDelayMs !== null
+            : holdOlder && (!filter.include_aux || filter.include_summaries))
         )
           return new Promise((resolve, reject) => {
             const abort = () => {

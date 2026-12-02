@@ -12,7 +12,13 @@ import {
   roster,
   signed,
 } from "./testing";
-import { threadBinding, threadAuthority } from "./thread-window";
+import { ReadError } from "./errors";
+import { isRetryableRead } from "./read-retry";
+import {
+  threadBinding,
+  threadAuthority,
+  verifyThreadWindows,
+} from "./thread-window";
 import { createThreadView, type ThreadResume } from "./threads";
 
 const channel = "00000000-0000-0000-0000-000000000000";
@@ -32,6 +38,8 @@ function bounds(
   patch: Record<string, unknown> = {},
   key = relay,
 ) {
+  const channelId = filter["#h"]?.[0] ?? "";
+  const rootId = filter["#e"]?.[0] ?? "";
   const digest = createHash("sha256")
     .update(
       JSON.stringify([
@@ -40,8 +48,8 @@ function bounds(
         "older",
         "relay.example:8443",
         viewer.pubkey,
-        channel,
-        root.id,
+        channelId,
+        rootId,
         filter.limit,
         filter.depth_limit ?? 100,
         [...new Set(filter.kinds)].sort((a, b) => a - b),
@@ -54,8 +62,8 @@ function bounds(
     kind: 39007,
     tags: [
       ["d", `tw:1:${digest}`],
-      ["h", channel],
-      ["e", root.id],
+      ["h", channelId],
+      ["e", rootId],
     ],
     content: JSON.stringify({
       version: 1,
@@ -133,6 +141,49 @@ it("matches the Rust binding vector and normalized authority, including IPv6 and
     "relay.example.:8443",
   );
   expect(threadAuthority("http://[::1]:3000")).toBe("[::1]:3000");
+  expect(() => threadAuthority("https://.")).toThrow(ReadError);
+});
+it.each([
+  [
+    "multiple channels",
+    { "#h": [channel, "another-channel"], "#e": [root.id] },
+  ],
+  ["missing channel", { "#e": [root.id] }],
+  ["empty channel", { "#h": [""], "#e": [root.id] }],
+  ["multiple roots", { "#h": [channel], "#e": [root.id, "b".repeat(64)] }],
+  ["missing root", { "#h": [channel] }],
+  ["short root", { "#h": [channel], "#e": ["ab"] }],
+  ["uppercase root", { "#h": [channel], "#e": ["A".repeat(64)] }],
+] as const)("rejects a signed window for a filter with %s", async (_, tags) => {
+  const filter = { thread_window: true, kinds: [9], limit: 10, ...tags };
+  await expect(
+    verifyThreadWindows(
+      [filter],
+      [bounds(filter)],
+      origin,
+      viewer.pubkey,
+      relay.pubkey,
+    ),
+  ).rejects.toMatchObject({ kind: "invalid-response" });
+});
+it("classifies a malformed origin with signed bounds as a permanent read failure", async () => {
+  const windowFilter = {
+    thread_window: true,
+    "#h": [channel],
+    "#e": [root.id],
+    kinds: [9],
+    limit: 10,
+  };
+  const error = await verifyThreadWindows(
+    [windowFilter],
+    [bounds(windowFilter)],
+    "invalid origin",
+    viewer.pubkey,
+    relay.pubkey,
+  ).catch((error: unknown) => error);
+  assert.instanceOf(error, ReadError);
+  expect(error.kind).toBe("invalid-response");
+  expect(isRetryableRead(error)).toBe(false);
 });
 it("pages 303 tied replies newest-first, deduplicates live rows and repairs retained overlays", async () => {
   const rows = Array.from({ length: 303 }, (_, n) => reply(n));

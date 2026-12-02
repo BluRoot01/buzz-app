@@ -15,17 +15,24 @@ export const canonicalChannel = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
 /** Same authority normalization as buzz-core::tenant::normalize_host. Never use the local broker host. */
 export function threadAuthority(origin: string) {
-  const url = new URL(origin);
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    throw invalid();
+  }
   if (
     !["https:", "http:", "wss:", "ws:"].includes(url.protocol) ||
     url.username ||
     url.password
   )
     throw invalid();
-  return url.host
+  const authority = url.host
     .toLowerCase()
     .replace(/:(80|443)$/, "")
     .replace(/\.$/, "");
+  if (!authority) throw invalid();
+  return authority;
 }
 
 /** NIP-CW thread-mode v1, identical to buzz-core::thread_window::Request::binding. */
@@ -102,7 +109,14 @@ export async function verifyThreadWindows(
     !origin ||
     !hex.test(viewer) ||
     !hex.test(relayAuthor) ||
-    filters.some((filter) => !filter.thread_window)
+    filters.some(
+      (filter) =>
+        !filter.thread_window ||
+        filter["#h"]?.length !== 1 ||
+        !filter["#h"][0] ||
+        filter["#e"]?.length !== 1 ||
+        !hex.test(filter["#e"][0] ?? ""),
+    )
   )
     throw invalid();
   const bounds = events.filter((event) => event.kind === 39007);

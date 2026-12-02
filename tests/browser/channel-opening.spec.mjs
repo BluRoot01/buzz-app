@@ -258,6 +258,7 @@ test.describe("large thread opening", () => {
             const rect = panel?.getBoundingClientRect();
             const visible =
               rect &&
+              !panel.hasAttribute("data-positioning") &&
               [...rows].some((row) => {
                 const bounds = row.getBoundingClientRect();
                 return (
@@ -268,11 +269,7 @@ test.describe("large thread opening", () => {
               });
             if (visible && firstPaint === undefined)
               firstPaint = performance.now() - start;
-            if (
-              !visible ||
-              rows.length !== 301 ||
-              panel.textContent.includes("Loading thread…")
-            )
+            if (!visible || rows.length !== 301)
               return requestAnimationFrame(check);
             requestAnimationFrame(() => {
               clearTimeout(deadline);

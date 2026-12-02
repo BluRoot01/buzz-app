@@ -1,3 +1,4 @@
+import { threadWindowAux } from "./thread-window-aux";
 import { eventDto } from "../../src/features/relay/events";
 import { createNavigationController } from "../../src/features/navigation/controller";
 import { createMemoryHistory } from "../../src/features/navigation/history";
@@ -356,6 +357,7 @@ const owner = createRelaySession({
               const eligible = events
                 .filter(
                   (event) =>
+                    filter.kinds?.includes(event.kind) &&
                     threadReference(event)?.rootId === rootId &&
                     (filter.until === undefined ||
                       event.created_at < filter.until ||
@@ -382,7 +384,7 @@ const owner = createRelaySession({
                 filter.until === undefined
                   ? null
                   : [filter.until, filter.before_id],
-                true,
+                filter.include_aux ?? false,
               ]);
               const digest = [
                 ...new Uint8Array(
@@ -396,11 +398,14 @@ const owner = createRelaySession({
                 .join("");
               return [
                 ...page,
+                ...(filter.include_aux
+                  ? threadWindowAux(events, rootId, page)
+                  : []),
                 signed(relay, {
                   kind: 39007,
                   tags: [
                     ["d", `tw:1:${digest}`],
-                    ["h", channelOf(roots[0])],
+                    ["h", filter["#h"]?.[0] ?? channelOf(roots[0])],
                     ["e", rootId],
                   ],
                   content: JSON.stringify({

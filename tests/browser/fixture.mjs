@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { relayBrokerPlugin } from "../../browser-host/relay-broker.mjs";
 import { verifySignatureClaims } from "../../browser-host/verify-signatures.mjs";
+import { threadWindowAux } from "../fixtures/thread-window-aux.ts";
 import { policyRelay } from "./policy-relay.mjs";
 import { buildApp } from "./build.mjs";
 import { fixtureBody } from "./fixture-body.mjs";
@@ -123,6 +124,7 @@ export const test = base.extend({
   firstSeenHistory: [false, { option: true }],
   // Opt-in perf workload: let modeled HTTP pages arrive during wheel input.
   olderPageDelayMs: [null, { option: true }],
+  holdThreadPages: [false, { option: true }],
   membershipActivity: [false, { option: true }],
   // Joins newer than all alpha history, by distinct new members.
   membershipBurst: [0, { option: true }],
@@ -217,6 +219,7 @@ export const test = base.extend({
       shortMessages,
       firstSeenHistory,
       olderPageDelayMs,
+      holdThreadPages,
       membershipActivity,
       membershipBurst,
       launchAnimation,
@@ -1055,6 +1058,7 @@ export const test = base.extend({
         shortMessages,
         firstSeenHistory,
         olderPageDelayMs,
+        holdThreadPages,
         browserVersion: browser.version(),
         node: process.version,
         platform: platform(),
@@ -1785,22 +1789,30 @@ export const test = base.extend({
           rootId = filter["#e"][0];
         const candidates = [
           ...(histories.get(`${community}/${channelId}`) ?? []),
-          ...(community === "primary" ? (threadReplies.get(rootId) ?? []) : []),
+          ...(community === "primary"
+            ? [
+                ...(threadReplies.get(rootId) ?? []),
+                ...(displacedReplies.get(rootId) ?? []),
+              ]
+            : []),
         ];
         const rows = [
           ...new Map(candidates.map((event) => [event.id, event])).values(),
         ]
-          .filter(
-            (event) =>
+          .filter((event) => {
+            const refs = event.tags.filter(([key]) => key === "e");
+            const root =
+              refs.find((tag) => tag[3] === "root") ??
+              refs.find((tag) => tag[3] === "reply");
+            return (
               filter.kinds.includes(event.kind) &&
-              event.tags.some(
-                ([k, v]) => k === "e" && v.toLowerCase() === rootId,
-              ) &&
+              root?.[1]?.toLowerCase() === rootId &&
               (filter.until === undefined ||
                 event.created_at < filter.until ||
                 (event.created_at === filter.until &&
-                  event.id > filter.before_id)),
-          )
+                  event.id > filter.before_id))
+            );
+          })
           .toSorted(
             (a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id),
           );
@@ -1829,6 +1841,9 @@ export const test = base.extend({
           .digest("hex");
         return [
           ...page,
+          ...(filter.include_aux && community === "primary"
+            ? threadWindowAux(targetEvents, rootId, page)
+            : []),
           sign(
             39007,
             [
@@ -2298,6 +2313,7 @@ export const test = base.extend({
           report,
           pending,
           olderPageDelayMs,
+          holdThreadPages,
           // The production broker advertises read-state writes for every session,
           // not only tests opting into complete snapshot reads.
           acceptPublication: acceptReadPublication,
@@ -2620,11 +2636,9 @@ export const test = base.extend({
           filter.search === undefined &&
           filter.until !== undefined &&
           filter["#h"]?.length &&
-          !(
-            filter.include_aux &&
-            !filter.include_summaries &&
-            !filter.thread_window
-          )
+          (filter.thread_window
+            ? holdThreadPages || olderPageDelayMs !== null
+            : !filter.include_aux || filter.include_summaries)
         ) {
           const queuedAt = performance.now();
           const receipt = {
