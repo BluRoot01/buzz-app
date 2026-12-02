@@ -14,6 +14,7 @@ import {
   pagePresentation,
   pinnedPages,
   resolvePluginPins,
+  addPinsByLabel,
   sortPinsByLabel,
 } from "./presentation";
 
@@ -255,6 +256,25 @@ describe("plugin pins", () => {
       "fixture.notes",
     ]);
     expect(resolvePluginPins([], pages, builtIn)).toEqual([]);
+  });
+
+  test("new pins land A–Z among the pins, without moving dragged ones", () => {
+    // Untouched A–Z list: stays A–Z.
+    expect(
+      addPinsByLabel(
+        ["buzz.inbox", "buzz.reminders"],
+        ["fixture.notes"],
+        pages,
+      ),
+    ).toEqual(["buzz.inbox", "fixture.notes", "buzz.reminders"]);
+    // Pins without a page stay last; already pinned ones aren't added twice.
+    expect(
+      addPinsByLabel(
+        ["buzz.inbox", "gone.plugin"],
+        ["buzz.reminders", "buzz.inbox"],
+        pages,
+      ),
+    ).toEqual(["buzz.inbox", "buzz.reminders", "gone.plugin"]);
   });
 
   test("A–Z sorts pins by label and keeps pins without a page last", () => {

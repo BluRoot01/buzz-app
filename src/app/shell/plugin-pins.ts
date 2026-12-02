@@ -46,41 +46,20 @@ export function useSavedPluginPins() {
   return useSyncExternalStore(subscribe, savedPluginPins, savedPluginPins);
 }
 
-/** How pinned plugins are ordered: A–Z until the person moves one, then in
- * their own order until they choose A–Z again. */
-export type PluginPinSort = "alphabetical" | "custom";
-const SORT_KEY = "plugin-pin-sort";
-
-export function savedPluginPinSort(): PluginPinSort {
-  return viewRevision(SCOPE, SORT_KEY) === JSON.stringify("custom")
-    ? "custom"
-    : "alphabetical";
-}
-
-export function savePluginPinSort(sort: PluginPinSort) {
-  writeView(SCOPE, SORT_KEY, sort);
-}
-
-const subscribeSort = (listener: () => void) =>
-  subscribeView(SCOPE, listener, SORT_KEY);
-
-export function useSavedPluginPinSort() {
-  return useSyncExternalStore(
-    subscribeSort,
-    savedPluginPinSort,
-    savedPluginPinSort,
-  );
-}
-
 /** Plugins this device last saw turned on, so one turned on since, from
  * Settings, an install or an agent's request, is pinned once it appears. */
 const ON_KEY = "plugin-pins-on";
 
-/** Pins every plugin in `on` that wasn't on last time, after `pins`, the pins
- * shown now. The first call only records what is on. */
+/** Pins every plugin in `on` that wasn't on last time, adding them to `pins`,
+ * the pins shown now, with `add` (after them by default). The first call only
+ * records what is on. */
 export function pinPluginsTurnedOn(
   on: readonly string[],
   pins: readonly string[],
+  add: (
+    pins: readonly string[],
+    ids: readonly string[],
+  ) => readonly string[] = (pins, ids) => [...pins, ...ids],
 ) {
   let value: unknown = null;
   try {
@@ -90,7 +69,7 @@ export function pinPluginsTurnedOn(
   if (seen) {
     const before = new Set(seen);
     const added = on.filter((id) => !before.has(id) && !pins.includes(id));
-    if (added.length) savePluginPins([...pins, ...added]);
+    if (added.length) savePluginPins(add(pins, added));
   }
   if (seen?.join() !== on.join()) writeView(SCOPE, ON_KEY, on);
 }

@@ -31,8 +31,6 @@ function setup(plugins: AllPluginsEntry[]) {
     onOpen: vi.fn(),
     onPinnedChange: vi.fn(),
     onPinnedOrderChange: vi.fn(),
-    sort: "custom" as const,
-    onSortChange: vi.fn(),
   };
   render(<AllPlugins plugins={plugins} {...props} />);
   return props;
@@ -121,19 +119,6 @@ it("reorders pinned plugins with the arrow keys on the handle", async () => {
   within(popup).getByRole("button", { name: "Reorder Alpha" }).focus();
   await user.keyboard("{ArrowDown}");
   expect(props.onPinnedOrderChange).toHaveBeenCalledWith(["bravo", "alpha"]);
-});
-
-it("offers A–Z or custom order beside the pinned plugins", async () => {
-  const props = setup([entry("alpha", { pinned: true }), entry("bravo")]);
-  const { user, popup } = await openPopover();
-  expect(within(popup).getByText("Your plugins")).toBeInTheDocument();
-  await user.click(
-    within(popup).getByRole("button", {
-      name: "Sort pinned plugins: Custom",
-    }),
-  );
-  await user.click(await screen.findByRole("menuitemradio", { name: "A–Z" }));
-  expect(props.onSortChange).toHaveBeenCalledWith("alphabetical");
 });
 
 it("resolves drags between pinned and unpinned plugins", () => {

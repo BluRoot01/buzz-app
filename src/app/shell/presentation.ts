@@ -53,8 +53,8 @@ const bundledIcons = new Map<string, typeof BrowserIcon>([
   ["buzz.docs/docs", NoteIcon],
 ]);
 /** The plugins pinned to the sidebar's Plugins card, in the person's order.
- * Before they ever choose, the built-in plugins' pages are the pins, in
- * navigation order; undefined while it isn't known which plugins are built in. */
+ * Before they ever choose, the built-in plugins are the pins, A–Z; undefined
+ * while it isn't known which plugins are built in. */
 export function resolvePluginPins(
   saved: readonly string[] | undefined,
   pages: readonly RegisteredPage[],
@@ -62,14 +62,31 @@ export function resolvePluginPins(
 ): readonly string[] | undefined {
   if (saved) return saved;
   if (!builtIn) return undefined;
-  return [
-    ...new Set(
-      orderPages(pages)
-        .filter((page) => builtIn(page.pluginId))
-        .map((page) => page.pluginId),
-    ),
-  ];
+  return sortPinsByLabel(
+    [
+      ...new Set(
+        pages
+          .filter((page) => builtIn(page.pluginId))
+          .map((page) => page.pluginId),
+      ),
+    ],
+    pages,
+  );
 }
+
+function pinLabels(pages: readonly RegisteredPage[]) {
+  const labels = new Map<string, string>();
+  for (const page of pages)
+    if (!labels.has(page.pluginId))
+      labels.set(page.pluginId, pagePresentation(page).label);
+  return labels;
+}
+
+const byLabel =
+  (labels: ReadonlyMap<string, string>) => (a: string, b: string) =>
+    (labels.get(a) ?? "").localeCompare(labels.get(b) ?? "", "en", {
+      sensitivity: "base",
+    }) || a.localeCompare(b, "en");
 
 /** Pins A–Z by their page's label; pins without a page here (off or not
  * installed) keep their saved order after them. */
@@ -77,18 +94,32 @@ export function sortPinsByLabel(
   pins: readonly string[],
   pages: readonly RegisteredPage[],
 ): readonly string[] {
-  const labels = new Map<string, string>();
-  for (const page of pages)
-    if (!labels.has(page.pluginId))
-      labels.set(page.pluginId, pagePresentation(page).label);
-  const shown = pins.filter((id) => labels.has(id));
-  shown.sort(
-    (a, b) =>
-      (labels.get(a) ?? "").localeCompare(labels.get(b) ?? "", undefined, {
-        sensitivity: "base",
-      }) || a.localeCompare(b),
-  );
+  const labels = pinLabels(pages);
+  const shown = pins.filter((id) => labels.has(id)).sort(byLabel(labels));
   return [...shown, ...pins.filter((id) => !labels.has(id))];
+}
+
+/** Adds pins where they fall A–Z: before the first shown pin that sorts after
+ * each one, else after the last shown pin. Pins people have dragged keep
+ * their order; an untouched list stays A–Z. */
+export function addPinsByLabel(
+  pins: readonly string[],
+  ids: readonly string[],
+  pages: readonly RegisteredPage[],
+): readonly string[] {
+  const labels = pinLabels(pages);
+  const compare = byLabel(labels);
+  const next = [...pins];
+  for (const id of ids) {
+    if (next.includes(id)) continue;
+    const after = next.findIndex(
+      (pin) => labels.has(pin) && compare(pin, id) > 0,
+    );
+    let end = next.length;
+    while (end > 0 && !labels.has(next[end - 1] ?? "")) end -= 1;
+    next.splice(after === -1 ? end : after, 0, id);
+  }
+  return next;
 }
 
 /** The card's rows: pinned plugins' pages in pin order, then the open page
