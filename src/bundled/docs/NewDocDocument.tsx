@@ -14,6 +14,7 @@ import { DocEditor, type DocEditorHandle } from "./DocEditor";
 import type { CreatedDoc, DocFocus } from "./DocDocument";
 import { DocSaveAction } from "./DocSaveAction";
 import { DocTitle } from "./DocTitle";
+import { DocImageNotice, useDocImages } from "./doc-images";
 import readerStyles from "./DocsPage.module.css";
 import styles from "./WorkingDocs.module.css";
 
@@ -50,6 +51,12 @@ export function NewDocDocument({
     doc: Doc;
     editAtStart: number;
   }>();
+  const { images, notice } = useDocImages({
+    session: workspace.session,
+    markdown,
+    channel: accepted?.doc.channel,
+    active,
+  });
   const pending = useRef(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -283,10 +290,10 @@ export function NewDocDocument({
           <p role="alert">Auto-save is paused. Your draft is kept. {error}</p>
         )}
         <div ref={body} className={source ? styles.sourceBody : styles.stack}>
+          {notice && !source && <DocImageNotice {...notice} />}
           <DocEditor
             ref={editor}
-            session={workspace.session}
-            channel={accepted?.doc.channel}
+            images={images}
             value={markdown}
             editing
             disabled={false}
