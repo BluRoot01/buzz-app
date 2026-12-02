@@ -118,6 +118,9 @@ importers:
       mdast-util-gfm-table:
         specifier: 2.0.0
         version: 2.0.0
+      mdast-util-gfm-task-list-item:
+        specifier: 2.0.0
+        version: 2.0.0
       mdast-util-to-markdown:
         specifier: 2.1.2
         version: 2.1.2
@@ -133,6 +136,9 @@ importers:
       micromark-extension-gfm-table:
         specifier: 2.1.2
         version: 2.1.2
+      micromark-extension-gfm-task-list-item:
+        specifier: 2.1.0
+        version: 2.1.0
       motion:
         specifier: 12.40.0
         version: 12.40.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8)

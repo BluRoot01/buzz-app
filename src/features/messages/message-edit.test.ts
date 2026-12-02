@@ -75,6 +75,22 @@ describe("message edit round trips", () => {
     // CommonMark reads the label as text, so only GFM nests the quotes.
     ["GFM nested too deep", `[^1]\n\n[^1]: ${"> ".repeat(98)}x`, false],
     ["GFM nested to the limit", `[^1]\n\n[^1]: ${"> ".repeat(97)}x`, true],
+    // GFM reads `[x]` as a checkbox, not as a reference link.
+    [
+      "a task item under the limit",
+      `[^1]\n\n[^1]: ${"> ".repeat(94)}+ [x] hi\n\n[x]: u`,
+      true,
+    ],
+    [
+      "a task item at the limit",
+      `[^1]\n\n[^1]: ${"> ".repeat(95)}+ [x] hi\n\n[x]: u`,
+      true,
+    ],
+    [
+      "a task item past the limit",
+      `[^1]\n\n[^1]: ${"> ".repeat(96)}+ [x] hi\n\n[x]: u`,
+      false,
+    ],
   ])("links names only where chat shows chips: %s", (_, rest, links) => {
     const content = `Hello @Sam\n\n${rest}`;
     const tags = [

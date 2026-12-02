@@ -415,6 +415,8 @@ second
       `|x||x|${"h|".repeat(199)}\n|${"-|".repeat(200)}\n${"|x|\n".repeat(60)}`,
       `[^1]\n\n[^1]: ${"> ".repeat(97)}x`,
       `[^1]\n\n[^1]: ${"> ".repeat(98)}x`,
+      `[^1]\n\n[^1]: ${"> ".repeat(95)}+ [x] hi\n\n[x]: u`,
+      `[^1]\n\n[^1]: ${"> ".repeat(96)}+ [x] hi\n\n[x]: u`,
       `${"> ".repeat(101)}x`,
       "**bold** and ~~gone~~",
       "plain words",

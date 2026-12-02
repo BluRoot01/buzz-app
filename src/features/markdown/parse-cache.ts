@@ -4,10 +4,12 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfmFootnoteFromMarkdown } from "mdast-util-gfm-footnote";
 import { gfmStrikethroughFromMarkdown } from "mdast-util-gfm-strikethrough";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfmTaskListItemFromMarkdown } from "mdast-util-gfm-task-list-item";
 import { gfm } from "micromark-extension-gfm";
 import { gfmFootnote } from "micromark-extension-gfm-footnote";
 import { gfmStrikethrough } from "micromark-extension-gfm-strikethrough";
 import { gfmTable } from "micromark-extension-gfm-table";
+import { gfmTaskListItem } from "micromark-extension-gfm-task-list-item";
 import remarkGfm from "remark-gfm";
 import { ByteLru } from "../relay/budget.ts";
 import {
@@ -95,11 +97,17 @@ const GFM_TABLE_OPTIONS: Options = {
   mdastExtensions: [gfmTableFromMarkdown()],
 };
 const GFM_WITHOUT_AUTOLINK_OPTIONS: Options = {
-  extensions: [gfmFootnote(), gfmStrikethrough(), gfmTable()],
+  extensions: [
+    gfmFootnote(),
+    gfmStrikethrough(),
+    gfmTable(),
+    gfmTaskListItem(),
+  ],
   mdastExtensions: [
     gfmFootnoteFromMarkdown(),
     gfmStrikethroughFromMarkdown(),
     gfmTableFromMarkdown(),
+    gfmTaskListItemFromMarkdown(),
   ],
 };
 
@@ -271,13 +279,13 @@ export function parseGfm(content: string): GfmParse {
   return parsed;
 }
 
-/** Measure GFM without literal autolinks and task list items, for a check
- * that renders nothing: `measureTree` up to `maxDepth`, or `undefined` for
- * text whose parse would take quadratic time. GFM's literal autolink parse
- * can take time that grows with the square of the text, such as for
- * `www.a_` repeated. The tables are GFM's. GFM nests a literal autolink a
- * level deeper, or more when the link takes a backtick that would open a
- * code span, and a task list item removes its checkbox text. */
+/** Measure GFM without literal autolinks, for a check that renders nothing:
+ * `measureTree` up to `maxDepth`, or `undefined` for text whose parse would
+ * take quadratic time. GFM's literal autolink parse can take time that grows
+ * with the square of the text, such as for `www.a_` repeated. The tables are
+ * GFM's. Only literal autolinks change the tree: GFM nests one a level
+ * deeper, and one can take text that would start other syntax, which can
+ * then nest more or less deeply. */
 export function measureGfmWithoutAutolinks(content: string, maxDepth: number) {
   if (parseTooCostly(content, true)) return undefined;
   return measureTree(
