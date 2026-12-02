@@ -283,7 +283,7 @@ export function AllPlugins({
           {searchable && (
             <div className={styles.search}>
               <SearchField
-                variant="capsule"
+                variant="compact"
                 label="Search plugins"
                 placeholder="Search plugins"
                 value={query}

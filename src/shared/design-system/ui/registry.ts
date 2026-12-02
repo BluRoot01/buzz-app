@@ -813,7 +813,7 @@ export const COMPONENTS: readonly ComponentDefinition[] = [
     purpose: "A compact filter field with a search cue and clear action.",
     behavior:
       "Base UI Field and Input; trailing actions sit after Clear inside the shared frame.",
-    variants: ["default", "capsule", "palette"],
+    variants: ["default", "capsule", "compact", "palette"],
     status: "proposed",
     collection: "components",
     owner: "desktop-new Messages",
