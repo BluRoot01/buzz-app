@@ -323,9 +323,7 @@ import TablerPuzzleIcon from "@tabler/icons-react/dist/esm/icons/IconPuzzle.mjs"
 export const PuzzleIcon = defineIcon("tabler", TablerPuzzleIcon);
 import TablerGripVerticalIcon from "@tabler/icons-react/dist/esm/icons/IconGripVertical.mjs";
 export const GripVerticalIcon = defineIcon("tabler", TablerGripVerticalIcon);
-import TablerPinIcon from "@tabler/icons-react/dist/esm/icons/IconPin.mjs";
-export const PinIcon = defineIcon("tabler", TablerPinIcon);
-import TablerPinFilledIcon from "@tabler/icons-react/dist/esm/icons/IconPinFilled.mjs";
+import TablerPinFilledIcon from "@tabler/icons-react/dist/esm/icons/IconPinnedFilled.mjs";
 export const PinFilledIcon = defineIcon("tabler", TablerPinFilledIcon);
 import TablerPlusIcon from "@tabler/icons-react/dist/esm/icons/IconPlus.mjs";
 export const PlusIcon = defineIcon("tabler", TablerPlusIcon);
