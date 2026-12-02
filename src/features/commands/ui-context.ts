@@ -51,6 +51,8 @@ function readSnapshot(document: Document | undefined): UiContextSnapshot {
   });
 }
 
+const INACTIVE_SNAPSHOT = readSnapshot(undefined);
+
 function sameSnapshot(a: UiContextSnapshot, b: UiContextSnapshot) {
   return (
     a.modalOpen === b.modalOpen &&
@@ -153,6 +155,8 @@ export class UiContextService extends Service implements UiContext {
   }
 
   snapshot(): UiContextSnapshot {
+    // A handle kept by an inactive plugin reads nothing live.
+    if (!pluginCallerActive(this.ctx)) return INACTIVE_SNAPSHOT;
     const next = readSnapshot(this.host?.document);
     if (!sameSnapshot(this.state.current, next)) this.state.current = next;
     return this.state.current;

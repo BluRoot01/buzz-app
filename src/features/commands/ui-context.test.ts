@@ -129,6 +129,8 @@ describe("UiContextService", () => {
     await flushMutations();
     expect(current).toHaveBeenCalledTimes(1);
     expect(stale).not.toHaveBeenCalled();
+    expect(r2.uiContext.snapshot().modalOpen).toBe(true);
+    expect(kept.snapshot().modalOpen).toBe(false);
 
     await plugin.stop();
     expect(() => r2.uiContext.subscribe(stale)).toThrow();
