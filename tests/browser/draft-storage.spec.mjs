@@ -911,6 +911,81 @@ test.describe("New chat draft recovery", () => {
       .toEqual(["saved.txt", "new.txt"]);
   });
 });
+test("a New chat settings change cancels the send waiting on draft storage", async ({
+  page,
+  app,
+}) => {
+  const names = [];
+  await page.route("**/api/relay/primary/session", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      json: {
+        ...(await response.json()),
+        channelIdentity: true,
+        memberAdministration: true,
+      },
+    });
+  });
+  await page.route(
+    /\/api\/relay\/primary\/(?:member-administration-)?sign$/,
+    async (route) => {
+      const event = route.request().postDataJSON();
+      if (event.kind === 9007)
+        names.push(event.tags.find(([tag]) => tag === "name")?.[1]);
+      if (![9007, 9000, 9].includes(event.kind)) return route.continue();
+      await route.fulfill({ json: app.sign(event) });
+    },
+  );
+  await page.route(
+    /\/api\/relay\/primary\/(?:member-administration-)?publish$/,
+    async (route) => {
+      const event = route.request().postDataJSON();
+      if (![9007, 9000, 9].includes(event.kind)) return route.continue();
+      await route.fulfill({ json: { accepted: true, event_id: event.id } });
+    },
+  );
+  await page.route("**/api/relay/primary/query", (route) => {
+    const filters = route.request().postDataJSON();
+    return filters.every(
+      ({ kinds }) => kinds?.length === 1 && kinds[0] === 45010,
+    )
+      ? route.fulfill({ json: [] })
+      : route.continue();
+  });
+  await page.goto(app.origin);
+  await newChat(page);
+  const prompt = page.getByRole("textbox", { name: "Message your agents" });
+  await prompt.fill("Waiting for storage");
+  await page.evaluate(() => {
+    const get = IDBObjectStore.prototype.get;
+    IDBObjectStore.prototype.get = function (key) {
+      const request = get.call(this, key);
+      const { transaction } = this;
+      if (transaction.mode === "readonly" && key[1] === "solo:new-draft") {
+        IDBObjectStore.prototype.get = get;
+        const complete = transaction.oncomplete;
+        transaction.oncomplete = (event) => {
+          window.finishSoloPreflight = () => complete.call(transaction, event);
+        };
+      }
+      return request;
+    };
+  });
+  const send = page.getByRole("button", {
+    name: "Send message",
+    exact: true,
+  });
+  await send.click();
+  await expect
+    .poll(() => page.evaluate(() => typeof window.finishSoloPreflight))
+    .toBe("function");
+  await page.getByRole("button", { name: "Chat settings" }).click();
+  await page.getByRole("textbox", { name: "Chat name" }).fill("Updated name");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await page.evaluate(() => window.finishSoloPreflight());
+  await send.click();
+  await expect.poll(() => names).toEqual(["Updated name"]);
+});
 
 test.describe("New chat send cleanup", () => {
   test.use({

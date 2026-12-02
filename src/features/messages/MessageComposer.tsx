@@ -440,6 +440,8 @@ export type MessageComposerProps = {
     recoveredDraft?: MentionDraft | undefined;
     locked: boolean;
     disabled: boolean;
+    /** A settings change invalidates a send waiting for draft storage. */
+    setupVersion?: string;
     /** Files upload before the conversation exists; submit sends them. */
     attachments?: boolean;
     /** DMs can start with files alone; named Solo chats still require text. */
@@ -654,14 +656,15 @@ function Composer({
   const [sending, setSending] = useState(false);
   const sendAttempt = useRef<AbortController | null>(null);
   const submissionDisabled = submission?.disabled;
+  const submissionSetup = submission?.setupVersion;
   useLayoutEffect(() => () => sendAttempt.current?.abort(), []);
   useLayoutEffect(() => {
     if (disabled || !active || submissionDisabled) sendAttempt.current?.abort();
   }, [disabled, active, submissionDisabled]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Retargeting invalidates an in-flight send, not the root-keyed draft.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Retargeting or changing chat setup invalidates an in-flight send.
   useLayoutEffect(
     () => () => sendAttempt.current?.abort(),
-    [replyParentId, mediaTargetUrl],
+    [replyParentId, mediaTargetUrl, submissionSetup],
   );
   const inputId = useId();
   const forwardDisclosureId = useId();

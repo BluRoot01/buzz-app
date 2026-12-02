@@ -1077,6 +1077,12 @@ export function SoloDraft({
           locked: busy,
           disabled: busy || !available,
           attachments: true,
+          setupVersion: JSON.stringify([
+            selectedProject,
+            draftSettings.name,
+            draftCanvas,
+            draftLifetime(scope, draftSettings),
+          ]),
           unsaved: (held) => {
             unsaved.current = held;
           },
