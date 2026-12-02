@@ -10,11 +10,12 @@ and use only the options the app actually shows; don't invent a sequence.
 On desktop, open **Settings → Software updates** to check for a release.
 Some distributors offer **Update channel** there. Buzz saves that choice on
 this device and clears any update ready from the previous channel. Select
-**Check for updates** to find the selected channel's current release. If it is
-older than your installed version, Buzz shows its version and offers **Install
-older version**. Choose that action to install and restart. Automatic checks
-offer only newer releases. The channel picker is unavailable during download
-or installation. Builds with one fixed feed have no channel choice.
+**Check for updates** to find the selected channel's current release. Buzz
+offers **Install older version** when it can confirm that an older release will
+keep your Attention history. Otherwise, Buzz shows the version and offers
+**Check again**. Choose an install action to install and restart. Automatic
+checks offer only newer releases. The channel picker is unavailable during
+download or installation. Builds with one fixed feed have no channel choice.
 
 ## What Buzz is
 
