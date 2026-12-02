@@ -82,9 +82,9 @@ test("a details message that shows as text past a parse limit folds to its brief
   // past the table budget, so the chat shows the body as text.
   const table = `|${"h|".repeat(200)}\n|${"-|".repeat(200)}\n${"|x|\n".repeat(60)}`;
   const content = `Plain brief\n\n${table}Plain ending`;
-  const lines = (event) =>
+  const lines = (event, start = /^Plain brief/) =>
     row(page, event)
-      .getByText(/^Plain brief/)
+      .getByText(start)
       .evaluate((element) => {
         const line = Number.parseFloat(getComputedStyle(element).lineHeight);
         return {
@@ -125,10 +125,11 @@ test("a details message that shows as text past a parse limit folds to its brief
   await expect(more).toHaveAttribute("aria-expanded", "false");
   expect((await lines(other)).shown).toBeCloseTo(4, 0);
   // Past the depth limit: three lines of text, and the last one wraps.
+  const wrapped = `Plain brief [^1]\n\n[^1]: ${"- ".repeat(5_000)}x`;
   const deep = app.append(
     "primary",
     "alpha",
-    `Plain brief [^1]\n\n[^1]: ${"- ".repeat(5_000)}x`,
+    wrapped,
     true,
     false,
     undefined,
@@ -140,12 +141,63 @@ test("a details message that shows as text past a parse limit folds to its brief
     row(page, deep).getByRole("button", { name: "Show more", exact: true }),
   ).toHaveAttribute("aria-expanded", "false");
   expect((await lines(deep)).shown).toBeCloseTo(4, 0);
+  // Text that fills the brief's 4 lines, and an edit that adds a fifth line
+  // at the same height: Show more comes for it. The first line can wrap, so
+  // an edit first fills the lines that it leaves.
+  const first = `${">".repeat(101)} x`;
+  const edited = app.append(
+    "primary",
+    "alpha",
+    first,
+    true,
+    true,
+    undefined,
+    undefined,
+    [["audience", "details"]],
+    ++clock,
+  );
+  const text = row(page, edited).getByText(/^>+ x/);
+  await expect(text).toBeVisible();
+  const wraps = Math.round((await lines(edited, /^>+ x/)).whole);
+  expect(wraps).toBeLessThan(4);
+  const four = `${first}${"\nmore".repeat(4 - wraps)}`;
+  app.edit("primary", "alpha", edited, four);
+  await expect(text).toContainText("more");
+  const filled = await lines(edited, /^>+ x/);
+  expect(filled.shown).toBeCloseTo(4, 1);
+  expect(filled.whole).toBeCloseTo(4, 1);
+  await expect(
+    row(page, edited).getByRole("button", { name: /^Show (more|less)$/ }),
+  ).toHaveCount(0);
+  // An edit takes its time from its target, so this one is a second later.
+  app.edit(
+    "primary",
+    "alpha",
+    { ...edited, created_at: edited.created_at + 1 },
+    `${four}\nfifth`,
+  );
+  clock += 2;
+  await expect(
+    row(page, edited).getByRole("button", { name: "Show more", exact: true }),
+  ).toHaveAttribute("aria-expanded", "false");
+  const hidden = await lines(edited, /^>+ x/);
+  expect(hidden.shown).toBeCloseTo(4, 1);
+  expect(hidden.whole).toBeCloseTo(5, 0);
   // The latest from the viewer's agent opens whole, and offers Show less.
   const own = post(app, content);
   await expect(
     row(page, own).getByRole("button", { name: "Show less", exact: true }),
   ).toHaveAttribute("aria-expanded", "true");
   expect((await lines(own)).shown).toBeGreaterThan(60);
+  // So does one with few lines of text that wrap to many.
+  const ownWrapped = post(app, wrapped);
+  await expect(
+    row(page, ownWrapped).getByRole("button", {
+      name: "Show less",
+      exact: true,
+    }),
+  ).toHaveAttribute("aria-expanded", "true");
+  expect((await lines(ownWrapped)).shown).toBeGreaterThan(20);
 });
 
 test.describe("In a long channel", () => {

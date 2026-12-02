@@ -275,9 +275,28 @@ export const MAX_STRIKETHROUGH_WORK = 500_000;
 
 /** A `*` or `_` run, or a `]`. Each one that can close emphasis or a link
  * scans back through the events of its paragraph, heading or table cell for
- * an opener. A `_` between letters or digits can neither open nor close, so it
- * does not count. Runs that can only open count too, and so do runs in code. */
-const INLINE_CLOSER = /\*+|\]|(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu;
+ * an opener. Runs that can only open count too, and so do runs in code. With
+ * no lookaround, each run matches once, so the scan is linear. */
+const INLINE_RUN = /\*+|\]|_+/g;
+const ENDS_IN_WORD = /[\p{L}\p{N}]$/u;
+const STARTS_IN_WORD = /^[\p{L}\p{N}]/u;
+
+/** The runs of `block` that can close emphasis or a link. A `_` run between
+ * letters or digits can neither open nor close, so it does not count. */
+const inlineRuns = (block: string) => {
+  let runs = 0;
+  for (const { 0: run, index } of block.matchAll(INLINE_RUN))
+    if (
+      run[0] !== "_" ||
+      // Two code units hold any code point before or after the run.
+      !ENDS_IN_WORD.test(block.slice(Math.max(0, index - 2), index)) ||
+      !STARTS_IN_WORD.test(
+        block.slice(index + run.length, index + run.length + 2),
+      )
+    )
+      runs++;
+  return runs;
+};
 
 /** The emphasis and link work of an inline parse: these runs times the text,
  * in the blocks of `strikethroughWork`, so it never counts fewer than the
@@ -285,7 +304,7 @@ const INLINE_CLOSER = /\*+|\]|(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu;
 export const inlineWork = (content: string) => {
   let work = 0;
   for (const block of content.split(TEXT_BREAK))
-    work += (block.match(INLINE_CLOSER)?.length ?? 0) * block.length;
+    work += inlineRuns(block) * block.length;
   return work;
 };
 /** At this limit, the slowest repeated text measured (`*a_ ` in a table cell)

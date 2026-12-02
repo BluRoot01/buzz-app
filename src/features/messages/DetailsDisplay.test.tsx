@@ -209,3 +209,70 @@ it("folds text past a parse limit that is longer than the brief's lines", () => 
   render(row("other", true, content));
   expect(screen.getByRole("button", { name: "Show more" })).toBeInTheDocument();
 });
+
+it("measures a text body again when an edit adds a line that the clip hides", async () => {
+  // Past the depth limit: four lines of text, which the brief's lines hold.
+  const content = `${">".repeat(101)} x\nline2\nline3\nline4`;
+  const other = render(row("other", true, content));
+  expect(screen.getByText(/^>+ x/).className).toBe(styles.plainText);
+  expect(screen.queryByRole("button", { name: /Show/ })).toBeNull();
+  // The same message, edited: the clip keeps its height.
+  other.rerender(row("other", true, `${content}\nfifth`));
+  expect(
+    await screen.findByRole("button", { name: "Show more" }),
+  ).toHaveAttribute("aria-expanded", "false");
+  other.unmount();
+  // Open as the latest from the viewer's agent, it offers Show less.
+  const own = render(row("owner", true, content));
+  expect(screen.queryByRole("button", { name: /Show/ })).toBeNull();
+  own.rerender(row("owner", true, `${content}\nfifth`));
+  expect(
+    await screen.findByRole("button", { name: "Show less" }),
+  ).toHaveAttribute("aria-expanded", "true");
+});
+
+it("offers Show less on open text that wraps past the brief's lines", () => {
+  const sheet = document.createElement("style");
+  sheet.textContent = `.${styles.plainText} { line-height: 21px; }`;
+  document.head.append(sheet);
+  const height = (lines: number) => {
+    for (const box of ["scrollHeight", "clientHeight"] as const)
+      vi.spyOn(HTMLElement.prototype, box, "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this.className === styles.plainText ? lines * 21 : 0;
+      });
+  };
+  try {
+    // Past the depth limit: three lines of text, and the last one wraps.
+    const content = `Plain brief [^1]\n\n[^1]: ${"- ".repeat(5_000)}x`;
+    height(4);
+    render(row("owner", true, content));
+    expect(screen.getByText(/^Plain brief/).className).toBe(styles.plainText);
+    expect(screen.queryByRole("button", { name: /Show/ })).toBeNull();
+    cleanup();
+    height(43);
+    render(row("owner", true, content));
+    fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(screen.getByRole("button", { name: "Show more" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    cleanup();
+    // Expanded by the reader and scrolled away, it comes back expanded.
+    const kept = new Map([["root", { toggled: true, wasLatest: false }]]);
+    render(
+      <DetailsMessage
+        messageId="root"
+        kept={kept}
+        preview={<div className={styles.plainText}>{content}</div>}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  } finally {
+    sheet.remove();
+  }
+});

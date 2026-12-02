@@ -258,6 +258,14 @@ describe("inlineWork", () => {
     expect(inlineWork("a_b_")).toBe(1 * 4);
     expect(inlineWork("a_.")).toBe(1 * 3);
     expect(inlineWork("é_ü")).toBe(0);
+    // A letter outside the Basic Multilingual Plane takes two code units.
+    expect(inlineWork("\u{1D400}_\u{1D401}")).toBe(0);
+    expect(inlineWork("\u{1D400}_ ")).toBe(1 * 4);
+    // Each run matches once, so a long run between letters takes no time.
+    const start = performance.now();
+    expect(inlineWork(`a${"_".repeat(64_000)}b`)).toBe(0);
+    expect(inlineWork(`a ${"_".repeat(64_000)}b`)).toBe(64_003);
+    expect(performance.now() - start).toBeLessThan(50);
   });
 
   it("counts each paragraph and list item on its own", () => {

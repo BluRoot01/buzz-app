@@ -19,12 +19,18 @@ const briefLines = (clip: HTMLElement) =>
 function holdsBack(clip: HTMLElement) {
   const text = clip.firstElementChild;
   if (!text) return false;
-  if (text.classList.contains(styles.plainText ?? ""))
+  if (text.classList.contains(styles.plainText ?? "")) {
+    const lines = briefLines(clip);
+    // Expanded, nothing clips it, so compare its height with the brief's
+    // lines, which also counts the lines that it wraps. Half a line more
+    // allows for inline content that makes a line taller.
+    const lineHeight = Number.parseFloat(getComputedStyle(text).lineHeight);
     return (
       text.scrollHeight > text.clientHeight + 1 ||
-      // Expanded, nothing clips it, so count the lines that it breaks.
-      (text.textContent ?? "").trimEnd().split("\n").length > briefLines(clip)
+      text.scrollHeight > (lines + 0.5) * lineHeight ||
+      (text.textContent ?? "").trimEnd().split("\n").length > lines
     );
+  }
   const blocks = [...text.children];
   const shown = blocks[0] && HEADING.test(blocks[0].tagName) ? 2 : 1;
   return (
@@ -96,18 +102,29 @@ export function DetailsMessage({
   useLayoutEffect(() => {
     const element = clip.current;
     if (!element) return;
-    if (expanded) {
-      setClipped((was) => was || holdsBack(element));
-      return;
-    }
-    const measure = () => setClipped(holdsBack(element));
+    const measure = expanded
+      ? () => setClipped((was) => was || holdsBack(element))
+      : () => setClipped(holdsBack(element));
     measure();
-    const observer =
-      typeof ResizeObserver === "undefined"
+    const resized =
+      expanded || typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver(measure);
-    observer?.observe(element);
-    return () => observer?.disconnect();
+    resized?.observe(element);
+    // An edit can add text that the brief's lines clip at the same height.
+    const changed =
+      typeof MutationObserver === "undefined"
+        ? undefined
+        : new MutationObserver(measure);
+    changed?.observe(element, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return () => {
+      resized?.disconnect();
+      changed?.disconnect();
+    };
   }, [expanded]);
   return (
     <div className={styles.detailsPreview} data-clipped={clipped || undefined}>
