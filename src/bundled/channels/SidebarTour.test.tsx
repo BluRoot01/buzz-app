@@ -174,14 +174,19 @@ test("waits while the sidebar is hidden, so it doesn't take the day's turn", () 
   return screen.findByText(firstTitle);
 });
 
-test("hands focus to the answer when Next gives way to the question", async () => {
+test("hands focus to the question, not an answer, when Next gives way to it", async () => {
   const user = userEvent.setup();
   untidyCard();
   mount();
   screen.getByRole("button", { name: "Next" }).focus();
   for (let page = 0; page < sidebarTourPages.length - 1; page++)
     await user.keyboard("{Enter}");
-  expect(screen.getByRole("button", { name: "Tidy it up" })).toHaveFocus();
+  expect(
+    screen.getByText("Want a tidier sidebar?").closest("[tabindex]"),
+  ).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(keep).not.toHaveBeenCalled();
+  expect(screen.getByText("Want a tidier sidebar?")).toBeInTheDocument();
 });
 
 test("hands focus to Next when Back leaves the first page", async () => {

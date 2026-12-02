@@ -9,7 +9,13 @@ import {
 } from "../../shared/design-system/ui/Schematic";
 import { Tour, type TourPage } from "../../shared/design-system/ui/Tour";
 import { useTourTurn } from "../../features/tours/react";
-import { sidebarTourKey, useTours } from "./seen-context";
+import {
+  fromEarlierSidebarKey,
+  sidebarTourKey,
+  useSeen,
+  useTours,
+} from "./seen-context";
+import { answerShownCommunities } from "./SidebarCardResize";
 import { keepMessy, runTidyShow, tidyShow } from "./tidy-show";
 
 export const sidebarTourPages: readonly TourPage[] = [
@@ -142,6 +148,7 @@ export function SidebarTour({
   /** Wait for the sidebar's layout so the card does not jump as it settles. */
   ready: boolean;
 }) {
+  const seen = useSeen();
   const tours = useTours();
   const shown = useOnScreen(listRef, ready);
   const turn = useTourTurn(tours, sidebarTourKey, ready && shown);
@@ -170,7 +177,13 @@ export function SidebarTour({
       align="center"
       {...(asks && { finishLabel: "Tidy it up", declineLabel: "Stay messy" })}
       onDismiss={(reason) => {
-        const answer = () => tours?.end(sidebarTourKey);
+        // The answer holds in this community; the others keep showing
+        // everything, as the earlier sidebar did.
+        const answer = () => {
+          answerShownCommunities();
+          seen?.mark(fromEarlierSidebarKey);
+          tours?.end(sidebarTourKey);
+        };
         // Without the question there's nothing to decide: the tour just ends.
         if (!asks) return answer();
         // "Tidy it up" trims; "Stay messy", or closing early, keeps what shows.

@@ -240,6 +240,13 @@ const test = base.extend({
               selected: "primary",
             }),
           );
+        // An existing viewer: keep the sidebar tour and grip tip away, as the
+        // shared fixture does.
+        for (const seen of [
+          "buzz.channels/sidebar-tour-workspaces-1",
+          "buzz.channels/sidebar-grip-tip",
+        ])
+          localStorage.setItem(`buzz.seen.v1:${viewer}:${seen}`, "1");
         window.removalSounds = 0;
         HTMLMediaElement.prototype.play = async function () {
           if (this.src.includes("plop.m4a")) window.removalSounds++;

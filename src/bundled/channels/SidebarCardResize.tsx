@@ -13,7 +13,7 @@ import { EducationHint } from "../../shared/design-system/ui/EducationHint";
 import { Button } from "../../shared/design-system/ui/Button";
 import { needsYou } from "./conversation-rows";
 import styles from "./Channels.module.css";
-import { sidebarTourKey, useSeen } from "./seen-context";
+import { fromEarlierSidebarKey, sidebarTourKey, useSeen } from "./seen-context";
 import { tidyShow } from "./tidy-show";
 
 const never = () => () => {};
@@ -26,8 +26,9 @@ const sizesKey = "sidebar:card-sizes";
 const DEFAULT_SIZE = 7;
 /** The saved size of a card opened full. */
 const ALL = Number.MAX_SAFE_INTEGER;
-/** Whether a community's sidebar was already sized when the tour first came,
- * kept so resizing during the tour doesn't change the answer. */
+/** Where a community stood on the tour, kept once known: "earlier" (from the
+ * earlier sidebar, nothing sized yet), "sized" (already sized on the new one),
+ * or "answered" (the tour was answered here). */
 const tourStartKey = "sidebar:tour-start";
 /** The grip's tip shows until the person resizes a card with it. */
 const gripTipKey = "buzz.channels/sidebar-grip-tip";
@@ -44,14 +45,24 @@ function savedSizes(scope: string): Record<string, number> {
     : {};
 }
 
-/** Whether this community came to the tour from the earlier sidebar: nothing
- * in it was sized yet. Read once and kept, so sizing a card mid-tour doesn't
- * change it. A community already sized on the new sidebar keeps its sizes,
- * and its unsized cards stay at the default. */
-function fromEarlierSidebar(scope: string) {
+type TourStart = "earlier" | "sized" | "answered";
+
+function tourStart(scope: string): TourStart | undefined {
   const kept = readView<unknown>(scope, tourStartKey, undefined);
-  if (kept === "earlier" || kept === "sized") return kept === "earlier";
-  return Object.keys(savedSizes(scope)).length === 0;
+  return kept === "earlier" || kept === "sized" || kept === "answered"
+    ? kept
+    : undefined;
+}
+
+/** Communities with a card in the sidebar now, so the tour's answer lands in
+ * the one it was given in. */
+const shown = new Map<string, number>();
+
+/** The tour was answered in the community on screen: its unsized cards take
+ * the default from now on. Every other community stays as the earlier sidebar
+ * showed it. */
+export function answerShownCommunities() {
+  for (const scope of shown.keys()) writeView(scope, tourStartKey, "answered");
 }
 
 /**
@@ -60,9 +71,10 @@ function fromEarlierSidebar(scope: string) {
  * "Stay messy", which saves it full. Toggling opens a card full, and closes a
  * full card back to the default.
  *
- * A card never sized, in a community coming from the earlier sidebar, shows
- * everything, like that sidebar did, until the tour is answered. Solo was
- * already trimmed there, so it keeps the default.
+ * A card never sized shows everything, as the earlier sidebar did, in a
+ * community that comes from it: one with nothing sized, for someone who used
+ * that sidebar, where the tour hasn't been answered. Solo was already trimmed
+ * there, so it keeps the default.
  */
 export function useSidebarCardSize(scope: string, card: string) {
   const seen = useSeen();
@@ -70,27 +82,46 @@ export function useSidebarCardSize(scope: string, card: string) {
     (change) => subscribeView(scope, change),
     () => savedSizes(scope)[card],
   );
-  const unanswered = useSyncExternalStore(
+  // Someone who used the earlier sidebar: the tour is still due, or they
+  // answered it. A new account has neither.
+  const earlierPerson = useSyncExternalStore(
     seen?.subscribe ?? never,
-    () => seen?.has(sidebarTourKey) === false,
+    () =>
+      seen?.has(sidebarTourKey) === false ||
+      seen?.has(fromEarlierSidebarKey) === true,
   );
-  const earlier = useSyncExternalStore(
+  const start = useSyncExternalStore(
     (change) => subscribeView(scope, change),
-    () => fromEarlierSidebar(scope),
+    () =>
+      tourStart(scope) ??
+      (!earlierPerson
+        ? undefined
+        : Object.keys(savedSizes(scope)).length === 0
+          ? "earlier"
+          : "sized"),
   );
-  // Keep the first answer while the tour is unanswered.
+  // Keep where the community stood the first time it shows, so sizing a card
+  // later doesn't change it.
   useEffect(() => {
-    if (!unanswered) return;
-    if (readView<unknown>(scope, tourStartKey, undefined) !== undefined) return;
-    writeView(scope, tourStartKey, earlier ? "earlier" : "sized");
-  }, [scope, unanswered, earlier]);
+    if (start && tourStart(scope) === undefined)
+      writeView(scope, tourStartKey, start);
+  }, [scope, start]);
+  useEffect(() => {
+    shown.set(scope, (shown.get(scope) ?? 0) + 1);
+    return () => {
+      const left = (shown.get(scope) ?? 1) - 1;
+      if (left > 0) shown.set(scope, left);
+      else shown.delete(scope);
+    };
+  }, [scope]);
   const key = `${scope}/${card}`;
   const held = useSyncExternalStore(tidyShow.subscribe, () =>
     tidyShow.held(key),
   );
-  // Full only because the tour is unanswered (or its show hasn't come here).
+  // Full only as the earlier sidebar showed it (or until the tidy show comes
+  // here).
   const provisional =
-    saved === undefined && card !== "solo" && ((unanswered && earlier) || held);
+    saved === undefined && card !== "solo" && (start === "earlier" || held);
   const size = provisional ? ALL : saved;
   const resize = useCallback(
     (next: number | undefined) => {

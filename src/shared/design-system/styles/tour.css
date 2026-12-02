@@ -43,6 +43,12 @@
     padding-inline: var(--space-1);
     text-wrap: pretty;
   }
+  /* The question takes focus as Next gives way to it: ring it for keyboard
+     users, as a content header title is. */
+  html[data-keyboard-navigation] .buzz-tour-copy:focus-visible {
+    outline: 2px solid var(--border-focus);
+    outline-offset: 2px;
+  }
   .buzz-tour-copy .buzz-popover-description {
     margin-block-start: var(--space-1);
   }

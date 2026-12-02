@@ -10,8 +10,16 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SeenStore } from "../../shared/design-system/ui/EducationHint";
 import { readView, writeView } from "../../shared/view-state";
-import { SidebarCardResize, useSidebarCardSize } from "./SidebarCardResize";
-import { SeenContext, sidebarTourKey } from "./seen-context";
+import {
+  SidebarCardResize,
+  answerShownCommunities,
+  useSidebarCardSize,
+} from "./SidebarCardResize";
+import {
+  SeenContext,
+  fromEarlierSidebarKey,
+  sidebarTourKey,
+} from "./seen-context";
 import { keepMessy, runTidyShow, tidyShow } from "./tidy-show";
 
 /** How the sidebar's cards size around the tour: full until it's answered in
@@ -32,7 +40,14 @@ const seen: SeenStore = {
     return () => listeners.delete(listener);
   },
 };
+/** A new account: the tour is marked seen without ever being shown. */
 const answer = () => act(() => seen.mark(sidebarTourKey));
+/** What the tour does once answered in the community on screen. */
+const answered = () => {
+  answerShownCommunities();
+  seen.mark(fromEarlierSidebarKey);
+  seen.mark(sidebarTourKey);
+};
 /** Reports from the cards' size observers, as a re-wrap would send. */
 let resized: () => void = () => {};
 
@@ -62,8 +77,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function Card({ card, rows }: { card: string; rows: number }) {
-  const [size, resize, toggle, tidy] = useSidebarCardSize("scope", card);
+function Card({
+  card,
+  rows,
+  scope = "scope",
+}: {
+  card: string;
+  rows: number;
+  scope?: string;
+}) {
+  const [size, resize, toggle, tidy] = useSidebarCardSize(scope, card);
   return (
     <div data-testid={card} data-size={String(size)}>
       <SidebarCardResize
@@ -85,11 +108,11 @@ function Card({ card, rows }: { card: string; rows: number }) {
   );
 }
 
-function sidebar(cards: Record<string, number>) {
+function sidebar(cards: Record<string, number>, scope = "scope") {
   return render(
     <SeenContext.Provider value={seen}>
       {Object.entries(cards).map(([card, rows]) => (
-        <Card key={card} card={card} rows={rows} />
+        <Card key={card} card={card} rows={rows} scope={scope} />
       ))}
     </SeenContext.Provider>,
   );
@@ -148,14 +171,14 @@ it("keeps the first answer about the community while the tour is open", async ()
 
 it("trims unsized cards to the default once the tour is answered", async () => {
   sidebar({ "group:work": 12 });
-  await act(() => runTidyShow(() => seen.mark(sidebarTourKey)));
+  await act(() => runTidyShow(answered));
   expect(size("group:work")).toBe("undefined");
   expect(saved()).toEqual({});
 });
 
 it("keeps what shows on Stay messy, and later cards start at the default", () => {
   const view = sidebar({ "group:work": 12, "group:home": 4 });
-  act(() => keepMessy(() => seen.mark(sidebarTourKey)));
+  act(() => keepMessy(answered));
   // Only the card that would have trimmed saves full.
   expect(saved()).toEqual({ "group:work": Number.MAX_SAFE_INTEGER });
   expect(size("group:work")).toBe(ALL);
@@ -204,4 +227,19 @@ it("doesn't count icons that all fit at the default as trimming", () => {
     screen.getByRole("separator", { name: "Resize group:work" }),
   );
   expect(marks.has(gripTip)).toBe(false);
+});
+
+it("leaves other communities showing everything once answered, Solo at the default", () => {
+  const here = sidebar({ "group:work": 12 });
+  act(() => keepMessy(answered));
+  here.unmount();
+  sidebar({ "group:work": 12, solo: 12 }, "elsewhere");
+  expect(size("group:work")).toBe(ALL);
+  expect(size("solo")).toBe("undefined");
+});
+
+it("starts a new account's cards at the default", () => {
+  answer();
+  sidebar({ "group:work": 12 });
+  expect(size("group:work")).toBe("undefined");
 });

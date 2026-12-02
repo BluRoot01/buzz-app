@@ -94,14 +94,15 @@ export function Tour({
   };
   const tour = useRef<HTMLDivElement>(null);
   // Focus was in the tour when the page changed, so a control the new page
-  // removes (Next, replaced by the choice; Back, gone on the first page) hands
-  // it to the page's way forward instead of dropping it.
+  // removes hands it on instead of dropping it: Back, gone on the first page,
+  // to Next; Next, replaced by the choice, to the question itself, so no
+  // stray press answers it and both answers are a Tab away.
   const focused = useRef(false);
-  const forward = (button: HTMLButtonElement | null) => {
-    if (!button || !focused.current) return;
+  const forward = (target: HTMLElement | null) => {
+    if (!target || !focused.current) return;
     focused.current = false;
     const active = document.activeElement;
-    if (!active || active === document.body) button.focus();
+    if (!active || active === document.body) target.focus();
   };
   const last = index >= pages.length - 1;
   const choice = last && declineLabel !== undefined;
@@ -186,7 +187,12 @@ export function Tour({
             />
           </span>
           {/* The page change is announced through the title and step count. */}
-          <div className="buzz-tour-copy" aria-live="polite">
+          <div
+            ref={choice ? forward : undefined}
+            className="buzz-tour-copy"
+            aria-live="polite"
+            tabIndex={choice ? -1 : undefined}
+          >
             <PopoverTitle>{page.title}</PopoverTitle>
             {page.description != null && (
               <PopoverDescription>{page.description}</PopoverDescription>
@@ -207,7 +213,6 @@ export function Tour({
                 {declineLabel}
               </Button>
               <Button
-                ref={forward}
                 variant="prominent"
                 size="sm"
                 onClick={() => onDismiss("finished")}
