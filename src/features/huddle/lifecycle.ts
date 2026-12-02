@@ -1,3 +1,4 @@
+import type { ChannelSummary } from "../relay/contracts";
 import type { EventData } from "../relay/events";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -21,7 +22,13 @@ function transcriptLabelId(tags: EventData["tags"], name: "root" | "card") {
 export function huddleRoomMetadata(
   description: string | undefined,
   tags: EventData["tags"] = [],
-) {
+):
+  | {
+      parent: string;
+      transcription?: ChannelSummary["huddleTranscription"];
+      transcriptDestination?: ChannelSummary["huddleTranscript"];
+    }
+  | undefined {
   if (!description?.startsWith(prefix)) return;
   const [parent, previewOrigin, ...extra] = description
     .slice(prefix.length)

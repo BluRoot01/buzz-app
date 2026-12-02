@@ -364,6 +364,8 @@ type Lane = {
     restore(): Promise<void>;
     rejectedSpeechClosing?: Promise<void>;
     interruptedSpeech?: VoiceContinuation;
+    /** New seats and queued typed work wait for teardown. */
+    ending?: Promise<void>;
     /** Ends the seat, and tells its owner why. */
     end(error: Error): void;
   };
