@@ -60,6 +60,8 @@ import { useHeadReadPending, useRecovery } from "../relay/RecoveryNotice";
 import { geometryFor, geometrySignature } from "./geometry";
 import { readView, writeView } from "../../shared/view-state";
 import styles from "./Messages.module.css";
+import { SplitTimeline } from "./split/SplitTimeline";
+import { useSplitAgents } from "./split/split-agents";
 import { correctScrollTop } from "./scroll-correction";
 import { rowsSettled } from "./rows-settled";
 import { contentSelector } from "./useFloatingActionBar";
@@ -315,6 +317,9 @@ export type ChannelTimelineProps = {
 
 /** Safe to retarget through ordinary props; callers do not own internal remount keys. */
 export function ChannelTimeline(props: ChannelTimelineProps) {
+  const split = useSplitAgents();
+  if (split && !props.chatPresentation && !props.transient)
+    return <SplitTimeline key={props.channelId} {...props} />;
   return (
     <Timeline
       key={

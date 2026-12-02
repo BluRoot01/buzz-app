@@ -1,0 +1,89 @@
+/* Prototype: people's conversation and an agent rail beside it. */
+.feed {
+  --timeline-measure: 84rem;
+}
+
+.older {
+  display: flex;
+  justify-content: center;
+  padding-block: var(--space-4);
+}
+
+.canvas {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  column-gap: var(--space-12, 3rem);
+  width: min(100%, var(--timeline-measure));
+  margin: 0 auto;
+  padding-block: var(--space-4);
+}
+
+.people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.gap {
+  list-style: none;
+}
+[data-placed] .gap {
+  transition: height 160ms ease;
+}
+
+.rail {
+  position: relative;
+  min-width: 0;
+}
+
+.group {
+  position: absolute;
+  inset-inline: 0;
+}
+[data-placed] .group {
+  transition: top 160ms ease;
+}
+
+.batch + .batch {
+  margin-top: var(--space-2);
+}
+
+.more {
+  display: block;
+  margin: var(--space-1) 0 var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control, 6px);
+  color: var(--text-metadata);
+  font: inherit;
+  font-size: var(--font-size-metadata, 0.8125rem);
+  background: transparent;
+  cursor: pointer;
+}
+.more:hover {
+  color: var(--text-standard);
+  background: var(--affordance-subtle-hover);
+}
+
+.lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.link {
+  fill: none;
+  stroke: var(--border-standard);
+  stroke-width: 1;
+}
+
+.dot {
+  fill: var(--border-standard);
+}
+
+/* The rail reads quieter than the conversation. */
+.rail [data-message-id] {
+  font-size: 0.9375em;
+}

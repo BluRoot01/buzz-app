@@ -182,6 +182,7 @@ import styles from "./Channels.module.css";
 import { BOARD_MAIN_MIN_REM } from "./panel-split";
 import type { CommunityReader } from "../../features/communities/service";
 import { avatarMedia } from "../../shared/avatar-source";
+import { SplitAgentsToggle } from "../../features/messages/split/SplitAgentsToggle";
 
 /** The open Solo conversation's Archive, published for the shortcut while its visit is live. */
 export type ArchiveShortcut = {
@@ -3340,6 +3341,7 @@ function ChannelWorkspace({
                     actions={
                       <>
                         {drawer.launchers}
+                        <SplitAgentsToggle />
                         <ChannelHeaderMenu
                           startChat={
                             navigator &&
