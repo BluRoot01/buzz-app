@@ -66,6 +66,7 @@ export function initializeDraftStorage() {
   initialDrafts ??= draftStorage.ready.then(
     async () => {
       draftsLoaded = true;
+      await restoreAcceptedDrafts();
       await restoreDraftHandoffs();
     },
     () => {
@@ -190,7 +191,9 @@ async function changeDraft(
   expected: DraftBaseline | undefined,
   revision: string | null,
   purge: string | null | undefined,
-  mutation?: { type: "retire" | "replay"; cursor: number | undefined },
+  mutation?:
+    | { type: "retire" | "replay"; cursor: number | undefined }
+    | { type: "accept"; cursor: number | undefined; digest: string },
 ): Promise<DraftSaveResult> {
   if (expected === undefined || purge === undefined) return "failed";
   try {
@@ -201,9 +204,13 @@ async function changeDraft(
         (record, token) => {
           if (purge !== token) return { result: "changed" };
           const same = record.revision === revision;
-          const matches = Array.isArray(expected)
-            ? expected.includes(record.revision)
-            : record.revision === expected;
+          const matches =
+            mutation?.type === "accept"
+              ? record.revision !== null &&
+                revisionDigest(record.revision) === mutation.digest
+              : Array.isArray(expected)
+                ? expected.includes(record.revision)
+                : record.revision === expected;
           const result = same || matches ? "saved" : "changed";
           const history = record.history ?? [0];
           if (
@@ -217,18 +224,22 @@ async function changeDraft(
                 history[0] > mutation.cursor))
           )
             return { result: same ? "saved" : "changed" };
-          if (
-            mutation?.type === "retire" &&
-            typeof expected === "string" &&
-            expected !== revision
-          ) {
-            if (wasRetired(history, expected, mutation.cursor))
+          const retiredDigest =
+            mutation?.type === "accept"
+              ? mutation.digest
+              : mutation?.type === "retire" &&
+                  typeof expected === "string" &&
+                  expected !== revision
+                ? revisionDigest(expected)
+                : undefined;
+          if (retiredDigest && mutation) {
+            if (wasDigestRetired(history, retiredDigest, mutation.cursor))
               return { result: same ? "saved" : "changed" };
             return {
               result,
-              record: rememberRetirement(
+              record: rememberRetirementDigest(
                 matches ? { ...record, revision } : record,
-                expected,
+                retiredDigest,
               ),
             };
           }
@@ -590,6 +601,7 @@ export function conflictDraftKey(scope: string, key: string) {
 }
 
 const draftHandoffSuffix = ".pending";
+const acceptedDraftSuffix = ".accepted";
 const unpromotedDraftConflicts = new Map<
   string,
   { pending: string; raw: string }
@@ -630,8 +642,38 @@ export function stageDraftHandoff(
     purge === undefined
   )
     return;
-  const backupKey = conflictDraftKey(scope, key) + draftHandoffSuffix;
-  const value = JSON.stringify([purge, cursor, expected, revision]);
+  return stageDraftReceipt(
+    conflictDraftKey(scope, key) + draftHandoffSuffix,
+    JSON.stringify([purge, cursor, expected, revision]),
+  );
+}
+
+/** Keep a compact receipt until the accepted revision is retired in IndexedDB. */
+export function stageAcceptedDraft(
+  scope: string,
+  key: string,
+  expected: string | null | undefined,
+  replacement: string,
+  purge: string | null | undefined,
+  cursor: number | undefined,
+) {
+  if (
+    !draftStorage ||
+    !isStoredDraft(key) ||
+    expected == null ||
+    expected === replacement ||
+    purge === undefined ||
+    viewScopePurgeToken(scope) !== purge ||
+    draftWasRetired(scope, key, expected, cursor)
+  )
+    return;
+  return stageDraftReceipt(
+    conflictDraftKey(scope, key) + acceptedDraftSuffix,
+    JSON.stringify([purge, cursor, revisionDigest(expected), replacement]),
+  );
+}
+
+function stageDraftReceipt(backupKey: string, value: string) {
   try {
     sessionStorage.setItem(backupKey, value);
     return () => {
@@ -644,6 +686,53 @@ export function stageDraftHandoff(
     };
   } catch {
     /* A normal draft flush can still commit in IndexedDB. */
+  }
+}
+
+async function restoreAcceptedDrafts() {
+  try {
+    const receipts = Object.keys(sessionStorage).filter(
+      (key) =>
+        key.startsWith(conflictDraftPrefix) &&
+        key.endsWith(acceptedDraftSuffix),
+    );
+    for (const receipt of receipts) {
+      const raw = sessionStorage.getItem(receipt);
+      if (raw === null) continue;
+      let scope: string, key: string, digest: string, replacement: string;
+      let purge: string | null, cursor: number | null;
+      try {
+        [scope, key] = JSON.parse(
+          receipt.slice(
+            conflictDraftPrefix.length,
+            -acceptedDraftSuffix.length,
+          ),
+        );
+        [purge, cursor, digest, replacement] = JSON.parse(raw);
+      } catch {
+        sessionStorage.removeItem(receipt);
+        continue;
+      }
+      if (
+        typeof scope === "string" &&
+        typeof key === "string" &&
+        isStoredDraft(key) &&
+        typeof digest === "string" &&
+        /^[a-f0-9]{64}$/.test(digest) &&
+        typeof replacement === "string" &&
+        viewScopePurgeToken(scope) === purge &&
+        (await changeDraft(scope, key, null, replacement, purge, {
+          type: "accept",
+          digest,
+          cursor: cursor ?? undefined,
+        })) === "failed"
+      )
+        continue;
+      if (sessionStorage.getItem(receipt) === raw)
+        sessionStorage.removeItem(receipt);
+    }
+  } catch {
+    /* IndexedDB remains authoritative when session storage is unavailable. */
   }
 }
 
@@ -816,15 +905,23 @@ export function draftWasRetired(
 }
 
 function wasRetired(
-  [end, ...revisions]: RetirementHistory,
+  history: RetirementHistory,
   revision: string,
+  cursor: number | undefined,
+) {
+  return wasDigestRetired(history, revisionDigest(revision), cursor);
+}
+
+function wasDigestRetired(
+  [end, ...revisions]: RetirementHistory,
+  digest: string,
   cursor: number | undefined,
 ) {
   return (
     cursor !== undefined &&
     revisions
       .slice(Math.max(0, cursor - end + revisions.length))
-      .includes(revisionDigest(revision))
+      .includes(digest)
   );
 }
 
@@ -832,14 +929,17 @@ function rememberRetirement(
   record: DraftRecord,
   revision: string,
 ): DraftRecord {
+  return rememberRetirementDigest(record, revisionDigest(revision));
+}
+
+function rememberRetirementDigest(
+  record: DraftRecord,
+  digest: string,
+): DraftRecord {
   const [end, ...previous] = record.history ?? [0];
   return {
     ...record,
-    history: [
-      end + 1,
-      ...previous.slice(1 - maxRetiredRevisions),
-      revisionDigest(revision),
-    ],
+    history: [end + 1, ...previous.slice(1 - maxRetiredRevisions), digest],
   };
 }
 

@@ -92,6 +92,52 @@ test("a conversation draft survives an interrupted save after switching chats", 
 
 test.describe("Conversation draft recovery", () => {
   test.use({ productionBroker: true });
+  for (const peerEdit of [false, true])
+    test(`an interrupted send cleanup ${peerEdit ? "preserves a peer draft" : "cannot reopen sent text"}`, async ({
+      page,
+      app,
+    }) => {
+      await open(page, app);
+      const composer = alphaComposer(page);
+      const peer = await page.context().newPage();
+      await open(peer, app);
+      await composer.fill("Already sent before reload");
+      await expect(alphaComposer(peer)).toHaveJSProperty(
+        "value",
+        "Already sent before reload",
+      );
+      await page.evaluate(() => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (record, ...args) {
+          const request = put.call(this, record, ...args);
+          if (record.key === "draft:alpha" && record.history?.[0]) {
+            IDBObjectStore.prototype.put = put;
+            this.transaction.abort();
+          }
+          return request;
+        };
+      });
+      await composer.press("Enter");
+      await expect(
+        page.getByText("Already sent before reload", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Retry draft cleanup" }),
+      ).toBeVisible();
+      if (peerEdit) {
+        const peerComposer = alphaComposer(peer);
+        await peerComposer.fill("Keep another window’s draft");
+        // Deactivation flushes the pending edit before the next window opens.
+        await peer.getByRole("button", { name: "Beta", exact: true }).click();
+      }
+      await open(page, app);
+      await expect(composer).toHaveJSProperty(
+        "value",
+        peerEdit ? "Keep another window’s draft" : "",
+      );
+      await peer.close();
+    });
+
   test("editing a sent message preserves an interrupted conversation draft", async ({
     page,
     app,

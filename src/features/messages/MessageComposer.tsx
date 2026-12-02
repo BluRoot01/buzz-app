@@ -152,6 +152,7 @@ import {
   viewScopePurgeToken,
   refreshDraftView,
   saveDraftRevision,
+  stageAcceptedDraft,
   stageDraftHandoff,
   retireDraftRevision,
   writeDraftView,
@@ -268,6 +269,7 @@ type AcceptedDraft = {
   revision: string | null | undefined;
   retirementCursor: number | undefined;
   retiredByOwner?: boolean;
+  clearReceipt?: (() => void) | undefined;
 };
 // Failed post-acceptance cleanup survives composer remounts within this session.
 // This is recovery evidence only, not another persistent draft inventory.
@@ -2341,6 +2343,17 @@ function Composer({
     }
     const result = persist(pending.next, undefined, pending);
     const finish = (result: DraftSaveResult) => {
+      if (
+        result === "saved" ||
+        (pending.revision != null &&
+          draftWasRetired(
+            scope,
+            draftKey,
+            pending.revision,
+            pending.retirementCursor,
+          ))
+      )
+        pending.clearReceipt?.();
       if (recoveryFor(session).get(recoveryKey) !== pending) return;
       // No stale sent text needs cleanup if nothing was saved and absence is
       // still readable.
@@ -4075,7 +4088,22 @@ function Composer({
       };
       // A failed draft save can leave the outgoing text only in the reload
       // handoff. Retire it once publication takes ownership.
-      const retireSentHandoff = () => {
+      const pending: AcceptedDraft = {
+        next: mentionDraft(""),
+        revision: savedRevision,
+        retirementCursor,
+      };
+      const sendPurge = purge.current;
+      const rememberAcceptance = () => {
+        if (!retiredByOwner)
+          pending.clearReceipt = stageAcceptedDraft(
+            scope,
+            draftKey,
+            savedRevision,
+            JSON.stringify(pending.next),
+            sendPurge,
+            retirementCursor,
+          );
         const staged = stagedTextHandoff.current;
         if (staged && (staged === handoffAtSend || staged.draft === captured))
           retireTextHandoff();
@@ -4095,10 +4123,10 @@ function Composer({
           return;
         }
         id = await publish(uploaded);
-        retireSentHandoff();
+        rememberAcceptance();
       } else if (capturedAttachments.length) {
         // The revision acceptance saves; remembered agents are not a draft.
-        const followup = JSON.stringify(mentionDraft(""));
+        const followup = JSON.stringify(pending.next);
         // Name it as the sidebar does; a thread link opens the thread.
         const listed = channels().find((channel) => channel.id === channelId);
         const name = channelText({ ...listed, name: channelName });
@@ -4118,7 +4146,7 @@ function Composer({
             // Report a synchronous publication before the new row can render.
             const result = publish(uploaded);
             const sent = typeof result === "string" ? result : await result;
-            retireSentHandoff();
+            rememberAcceptance();
             if (sent) answered();
             if (sent && live.current) onSend?.(sent);
           },
@@ -4218,18 +4246,13 @@ function Composer({
         const result = publish([], true);
         if (typeof result !== "string") setSending(true);
         id = typeof result === "string" ? result : await result;
-        retireSentHandoff();
+        rememberAcceptance();
       }
       // Nothing is saved for the remembered agents: this composer shows them
       // in memory, and any composer here, on any device, seeds them from the
       // sent message once it lands (see seedMentions).
       const followUp = next;
-      const pending = {
-        next: mentionDraft(""),
-        revision: savedRevision,
-        retirementCursor,
-        retiredByOwner,
-      };
+      pending.retiredByOwner = retiredByOwner;
       recoveryFor(session).set(recoveryKey, pending);
       setAccepted(pending);
       // A send answers the details read over this composer, as ✕ closes them.
