@@ -17,6 +17,9 @@ const row: ChannelMessage = {
   createdAt: 1,
 };
 const profiles = new Map([[person, { name: "Morgan" }]]);
+/** A GFM table of `columns × (rows + 1)` cells once rows are padded. */
+const table = (columns: number, rows: number) =>
+  `|${"h|".repeat(columns)}\n|${"-|".repeat(columns)}\n${"|x|\n".repeat(rows)}`;
 it("copies prose mentions as exact profile links and retains Markdown and attachments", () => {
   expect(
     messageCopyText(
@@ -32,6 +35,24 @@ it("copies prose mentions as exact profile links and retains Markdown and attach
     `**Hello [@Morgan](${profileTarget(person)})**\n\nhttps://example.com/a.png`,
   );
 });
+it.each([
+  // 73 × 137 = 10,001 cells, one over the budget.
+  ["tables over the cell budget", table(73, 136), false],
+  ["tables at the cell budget", table(100, 99), true],
+  // CommonMark reads the label as text, so only GFM nests the quotes.
+  ["GFM nested too deep", `[^1]\n\n[^1]: ${"> ".repeat(98)}x`, false],
+  ["GFM nested to the limit", `[^1]\n\n[^1]: ${"> ".repeat(97)}x`, true],
+])(
+  "copies names as links only where chat shows chips: %s",
+  (_, rest, links) => {
+    const content = `Hello @Morgan\n\n${rest}`;
+    expect(messageCopyText({ ...row, content }, profiles, [])).toBe(
+      links
+        ? content.replace("@Morgan", `[@Morgan](${profileTarget(person)})`)
+        : content,
+    );
+  },
+);
 it.each([
   "`@Morgan`",
   "```\n@Morgan\n```",

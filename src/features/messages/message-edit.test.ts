@@ -25,6 +25,9 @@ function firstRow(events: EventData[]) {
   return row;
 }
 const profiles = new Map([[person, { id: person, name: "Sam" }]]);
+/** A GFM table of `columns × (rows + 1)` cells once rows are padded. */
+const table = (columns: number, rows: number) =>
+  `|${"h|".repeat(columns)}\n|${"-|".repeat(columns)}\n${"|x|\n".repeat(rows)}`;
 
 describe("message edit round trips", () => {
   it("retains attachment Markdown and binds existing exact mention identities", () => {
@@ -64,6 +67,27 @@ describe("message edit round trips", () => {
       },
     ]);
     expect(messageEditText(row, profiles)).toBe(content);
+  });
+  it.each([
+    // 73 × 137 = 10,001 cells, one over the budget.
+    ["tables over the cell budget", table(73, 136), false],
+    ["tables at the cell budget", table(100, 99), true],
+    // CommonMark reads the label as text, so only GFM nests the quotes.
+    ["GFM nested too deep", `[^1]\n\n[^1]: ${"> ".repeat(98)}x`, false],
+    ["GFM nested to the limit", `[^1]\n\n[^1]: ${"> ".repeat(97)}x`, true],
+  ])("links names only where chat shows chips: %s", (_, rest, links) => {
+    const content = `Hello @Sam\n\n${rest}`;
+    const tags = [
+      ["h", "room"],
+      ["p", person],
+    ];
+    expect(
+      messageEditText(firstRow([{ ...original, content, tags }]), profiles),
+    ).toBe(
+      links
+        ? content.replace("@Sam", `[@Sam](${profileTarget(person)})`)
+        : content,
+    );
   });
   it("starts from the latest edit rather than the original body", () => {
     const edit = {

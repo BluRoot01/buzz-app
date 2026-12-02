@@ -28,7 +28,11 @@ import { parseBuzzLink } from "../navigation/buzz-links";
 import styles from "./Messages.module.css";
 import { LinkLabel } from "../../bundled/links/InlineLink";
 import { parseGfm, peekGfm } from "../markdown/parse-cache";
-import { fitsMessageBudget, MessageMarkdown } from "./MessageMarkdown";
+import {
+  fitsMessageBudget,
+  MessageMarkdown,
+  rendersAsText,
+} from "./MessageMarkdown";
 import { plainText } from "../notifications/content";
 import { detailsBrief } from "../relay/audience";
 import { serializeSelection } from "./selection-copy";
@@ -398,6 +402,29 @@ second
       `|x||x|${"h|".repeat(199)}\n|${"-|".repeat(200)}\n${"|x|\n".repeat(60)}`,
     ])
       expect(render(content)).not.toContain("<table");
+  });
+
+  it("tells Edit and Copy when the conversation shows a body as text", () => {
+    const fallback = `<div class="${styles.plainText}">`;
+    for (const content of [
+      table(16, 16),
+      table(100, 99),
+      table(73, 136),
+      `${table(100, 99)}\n|h|\n|-|\n`,
+      `a[^1]\n\n[^1]: ${table(200, 60).replaceAll("\n", "\n    ")}`,
+      `|x||x|${"h|".repeat(199)}\n|${"-|".repeat(200)}\n${"|x|\n".repeat(60)}`,
+      `[^1]\n\n[^1]: ${"> ".repeat(97)}x`,
+      `[^1]\n\n[^1]: ${"> ".repeat(98)}x`,
+      `${"> ".repeat(101)}x`,
+      "**bold** and ~~gone~~",
+      "plain words",
+    ]) {
+      const body = `Hello @Mic\n\n${content}`;
+      const { row } = props(body);
+      expect(rendersAsText(row, profiles, []), content.slice(0, 40)).toBe(
+        render(body).startsWith(fallback),
+      );
+    }
   });
 
   it("holds a cached GFM parse to the table cell budget", () => {

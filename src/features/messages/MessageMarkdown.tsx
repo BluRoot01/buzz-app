@@ -1066,6 +1066,35 @@ export const fitsMessageBudget = (content: string) =>
     );
   });
 
+/** Whether the conversation shows a row's body as its text, with no chips:
+ * past the parse limits, or when GFM nests it deeper than
+ * `MAX_MARKDOWN_DEPTH` or its tables have more than `DOCUMENT_RENDER_CELLS`
+ * cells. Edit and Copy read it, so that they turn names into profile links
+ * only where the conversation shows chips. As for previews, GFM without
+ * literal autolinks decides, so no autolink parse runs. Literal autolinks do
+ * not change tables, but they can change the depth at the limit (see
+ * `fitsMessageBudget`). */
+export function rendersAsText(
+  row: Parameters<typeof protectInlineContent>[0],
+  profiles: ReadonlyMap<string, Profile> | undefined,
+  agents: typeof emptyReferenceDirectory.agents,
+) {
+  const prepared = preparedMarkdown(row.content);
+  if (prepared.kind === "plain") return true;
+  const { content } = protectInlineContent(
+    row,
+    profiles,
+    prepared,
+    agents,
+    prepared.spoilerDelimiters,
+  );
+  // Without GFM syntax, GFM's tree is CommonMark's, which the preparation
+  // scanned, with literal autolinks added.
+  if (isPlainProse(content) || !mayNestOrTabulate(content)) return false;
+  const measured = measureGfmWithoutAutolinks(content, MAX_MARKDOWN_DEPTH);
+  return measured === undefined || measured.tableCells > DOCUMENT_RENDER_CELLS;
+}
+
 /** Single GFM depth boundary for message rendering: returns `null` when GFM
  * nesting exceeds `MAX_MARKDOWN_DEPTH` (either from a cached `parseGfm` result
  * or a `TOO_DEEP` throw from `remarkSingletonGfm`), and caches that decision

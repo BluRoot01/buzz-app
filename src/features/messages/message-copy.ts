@@ -4,6 +4,7 @@ import { parseOpenTarget } from "../navigation/targets";
 import { splitPartition } from "../relay/partition";
 import { profileMentionParts } from "./profile-mentions";
 import { isLiteralMarkdownContext } from "./markdown-preparation";
+import { rendersAsText } from "./MessageMarkdown";
 
 export function messageCopyText(
   row: ChannelMessage,
@@ -13,7 +14,8 @@ export function messageCopyText(
   let content = row.content;
   if (content.length <= MAX_MARKDOWN_LENGTH) {
     const scan = scanMarkdown(content);
-    if (!scan.tooDeep) {
+    // Chat shows a body past the limits as its text, with no chips.
+    if (!scan.tooDeep && !rendersAsText(row, profiles, agents ?? [])) {
       const ranges: { start: number; end: number }[] = [];
       const pending = [scan.tree];
       while (pending.length) {
