@@ -1908,8 +1908,16 @@ function Composer({
   }, [disabled, attachments.store]);
   // Queued uploads wait for the release too; they resume where they were.
   // The hold starts in the commit that holds Send, before an upload settles.
+  // It ends with the passive effects, after a closing composer's store
+  // subscription ends, so only a view that stays open resumes the queue.
+  const uploadHold = useRef<() => void>(undefined);
   useLayoutEffect(() => {
-    if (replyHeld) return attachments.store.hold();
+    if (replyHeld) uploadHold.current = attachments.store.hold();
+  }, [replyHeld, attachments.store]);
+  useEffect(() => {
+    const release = uploadHold.current;
+    uploadHold.current = undefined;
+    return release;
   }, [replyHeld, attachments.store]);
   useEffect(() => {
     const pending = pickerFocus.current;

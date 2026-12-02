@@ -2136,7 +2136,7 @@ async function mountUploadComposer(
   // Another view's composer for the same draft, and whether its workspace holds.
   let twin: boolean | undefined;
   // Work that runs in the commit that holds the composer.
-  let onHeld: (() => void) | undefined;
+  let onHeld: (() => void | (() => void)) | undefined;
   const one = (active: boolean, shown: boolean, probe = false) => (
     <StillHeld active={active}>
       <MessageComposer
@@ -2200,7 +2200,7 @@ async function mountUploadComposer(
     },
     present: (presented: boolean, shown = true) =>
       view.rerender(composer(presented, shown)),
-    hold: (next: boolean, during?: () => void) => {
+    hold: (next: boolean, during?: () => void | (() => void)) => {
       held = next;
       onHeld = during;
       view.rerender(composer());
@@ -2239,10 +2239,16 @@ const firstMentionTool = {
   subscribe: () => () => {},
 };
 
-function InHeldCommit({ run }: { run: (() => void) | undefined }) {
+/** Runs work in the commit that holds the composer, and its cleanup in the
+ * commit that closes it, after the composer's own layout cleanup. */
+function InHeldCommit({
+  run,
+}: {
+  run: (() => void | (() => void)) | undefined;
+}) {
   const { held } = useReplyHold();
   useLayoutEffect(() => {
-    if (held) run?.();
+    if (held) return run?.();
   }, [held, run]);
   return null;
 }
@@ -2707,6 +2713,22 @@ it("holds queued uploads from the commit that holds Send", async () => {
   h.hold(false);
   await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
   expect(h.uploadCalls[1]?.file.name).toBe("two.txt");
+});
+
+it("starts no queued upload when the only held composer closes", async () => {
+  const h = await mountUploadComposer();
+  pickAttachments(h.container, [attachmentFile("one.txt")]);
+  await waitFor(() => expect(h.uploadCalls).toHaveLength(1));
+  let closing: string | undefined;
+  // The file's state as the composer closes, before its passive cleanup.
+  h.hold(true, () => () => {
+    closing = h.files().snapshot()[0]?.status;
+  });
+  expect(h.uploadCalls[0]?.signal.aborted).toBe(true);
+  h.unmount();
+  expect(closing).toBe("queued");
+  await act(async () => {});
+  expect(h.uploadCalls).toHaveLength(1);
 });
 
 it.each([
