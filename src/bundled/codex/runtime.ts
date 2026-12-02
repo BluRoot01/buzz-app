@@ -228,6 +228,7 @@ type Request = {
   finalDelivery?: Error | true;
   voiceContinuation?: VoiceContinuation;
   step?: (tool: string, target?: string, origin?: "buzz") => void;
+  action?: Delivery["action"];
   acknowledged?: (input?: Readonly<{ steering?: true }>) => void;
   accepted?: () => void;
   superseded?: () => void;
@@ -319,6 +320,8 @@ type Active = {
   requests: Request[];
   /** Latest acknowledged mention per Buzz thread; independent of session scope. */
   activity: Map<string, Request>;
+  /** Steered input may not have been consumed by the running inference yet. */
+  actionAmbiguous?: boolean;
   /** The first delivery's gateway route revision, channel and thread: a
    * request steers in only with the same ones, and then runs under the
    * turn's frozen headers. */
@@ -529,6 +532,28 @@ const titlePrompt = (text: string) =>
   `Generate a concise, single-line task title of at most 36 characters and under five words where possible. Start with an imperative verb. Capitalize only the first word unless the user's language, proper nouns, acronyms, or code terms require otherwise. Write in the user's language. Do not use quotes, markdown, or trailing punctuation. Do not answer the request.\n\nUser prompt:\n${[...text].slice(0, 800).join("")}`;
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+/** A failed turn's error as Codex reports it on `turn/completed`. */
+type TurnError = { message?: string; codexErrorInfo?: unknown };
+/** A Codex turn that ended failed, keeping Codex's error. */
+class TurnFailed extends Error {
+  constructor(readonly turnError: TurnError) {
+    super(turnError.message ?? "Codex turn failed");
+  }
+}
+/** Whether the provider refused the thread's request itself. Codex resends
+ * the whole thread each turn, so the same history fails the same way and only
+ * a fresh thread recovers. Codex 0.171.0 reports an HTTP 400 with an error
+ * code it doesn't know as `InvalidRequest`, which `protocol/src/error.rs` maps
+ * to `other`, not `badRequest`; until Codex maps it, the provider's
+ * `invalid_request_error` in the message marks it. */
+export function shouldResetCodexThread(turnError: TurnError) {
+  const info = turnError.codexErrorInfo;
+  if (info === "badRequest") return true;
+  return (
+    info === "other" &&
+    (turnError.message ?? "").includes("invalid_request_error")
+  );
+}
 /** Puts back the notes a request took, for a turn that never took it in. */
 function restoreNotes(request: Request) {
   if (request.notes)
@@ -2174,7 +2199,17 @@ export class CodexRuntime {
     );
     seat.signal.throwIfAborted();
     const entry = this.entry(agent.key, reads.scope);
-    const lane = laneFor(entry, key, settings.scope === "community");
+    let lane = laneFor(entry, key, settings.scope === "community");
+    // An ending seat closes after the typed work queued behind it; a rejoin
+    // waits for that instead of being refused.
+    const ending = lane.voice?.ending;
+    if (ending) {
+      await abortable(
+        ending.catch(() => {}),
+        seat.signal,
+      );
+      lane = laneFor(entry, key, settings.scope === "community");
+    }
     if (lane.voice || lane.voiceOpening)
       throw new Error("This conversation already has a voice seat");
     lane.voiceOpening = true;
@@ -2407,7 +2442,10 @@ export class CodexRuntime {
           signal,
           ...(inOrigin && { origin: seat.conversation }),
           end(error) {
-            void close();
+            this.ending = close();
+            void this.ending.catch((failure) =>
+              console.error("Codex could not close the Huddle seat", failure),
+            );
             seat.ended(error);
           },
           restore: async () => {
@@ -2910,6 +2948,7 @@ export class CodexRuntime {
       failActivity,
       ...(delivery.accepted ? { accepted: delivery.accepted } : {}),
       ...(delivery.step ? { step: delivery.step } : {}),
+      ...(delivery.action ? { action: delivery.action } : {}),
       ...(delivery.acknowledged ? { acknowledged: delivery.acknowledged } : {}),
       ...(delivery.superseded ? { superseded: delivery.superseded } : {}),
       ...(trigger.type === "mention" && trigger.resumed
@@ -3052,6 +3091,9 @@ export class CodexRuntime {
                     request.solo ? request.canvas : NO_PROJECT,
                   ).section
                 : undefined;
+              // Queue acknowledgement cannot identify which input produced
+              // subsequent items. Resume action evidence at the next turn.
+              active.actionAmbiguous = true;
               const steered = active.rpc.request("turn/steer", {
                 threadId: active.threadId,
                 expectedTurnId: active.turnId,
@@ -4699,12 +4741,25 @@ export class CodexRuntime {
     const { settings, agent } = request;
     // A community wake can report its deadline before Codex has stopped.
     const waitForNative = request.unaddressed !== undefined;
+    const actions = new Set<string>();
+    const earlyActions: { id: string; turnId: string; observedAt: number }[] =
+      [];
+    let actionReady = false;
+    const reportAction = (event: (typeof earlyActions)[number]) => {
+      if (
+        event.turnId === active.turnId &&
+        !active.actionAmbiguous &&
+        !active.stopped &&
+        !signal.aborted
+      )
+        request.action?.(event.id, event.observedAt);
+    };
     let textReply: string | undefined;
     const followed = follow(
       server.rpc,
       waitForNative ? undefined : signal,
       active,
-      (method, item) => {
+      (method, item, turnId) => {
         if (signal.aborted) return;
         if (
           method === "item/completed" &&
@@ -4714,6 +4769,19 @@ export class CodexRuntime {
         )
           textReply = item.text;
         const step = method === "item/started" ? codexStep(item) : undefined;
+        if (
+          step &&
+          turnId &&
+          typeof item.id === "string" &&
+          !actions.has(JSON.stringify([turnId, item.id]))
+        ) {
+          actions.add(JSON.stringify([turnId, item.id]));
+          const event = { id: item.id, turnId, observedAt: Date.now() };
+          // A stdout chunk can include items before the start reply's promise
+          // continuation installs the receipt. Confirm its turn before crediting it.
+          if (!actionReady) earlyActions.push(event);
+          else reportAction(event);
+        }
         if (step)
           for (const taken of active.activity.values())
             taken.step?.(step.tool, step.target, step.origin);
@@ -4775,7 +4843,7 @@ export class CodexRuntime {
         ready();
         return;
       }
-      seat = lane.voice;
+      seat = lane.voice?.ending ? undefined : lane.voice;
       // A seat keeps its loaded thread between turns, and the owner can
       // change a section or the session scope meanwhile: its turns get the
       // sections as they are. Its lane fixes its place and folder.
@@ -5015,6 +5083,9 @@ export class CodexRuntime {
           ]);
         for (const taken of active.requests)
           this.acknowledgeActivity(active, taken);
+        actionReady = true;
+        for (const event of earlyActions) reportAction(event);
+        earlyActions.length = 0;
         // A conversation new to this agent: name its Solo chat meanwhile.
         if (!continuation && request.named && !saved && !server.protection)
           void this.offerTitle(
@@ -5171,7 +5242,29 @@ export class CodexRuntime {
       }
       const why = explain?.();
       if (!signal.aborted) {
-        const reason = `Codex could not finish: ${message(error)}.`;
+        const reset =
+          error instanceof TurnFailed &&
+          shouldResetCodexThread(error.turnError);
+        if (reset) {
+          // The next mention starts a new Codex thread, not this refused one.
+          const { [key]: _, ...kept } = entry.saved;
+          entry.saved = kept;
+          await this.storage
+            .set(entry.storageKey, JSON.stringify(kept))
+            .catch((failure) =>
+              console.error("Codex could not forget its thread", failure),
+            );
+          // A seat would keep sending typed work to the refused thread.
+          if (lane.voice && lane.voice.loaded.threadId === active.threadId)
+            lane.voice.end(
+              new Error(
+                "Codex started a fresh session. Join the huddle again to use it.",
+              ),
+            );
+        }
+        const reason = `Codex could not finish: ${message(error)}.${
+          reset ? " Your next mention starts a fresh Codex session." : ""
+        }`;
         await this.publishOwed(active, reason).catch((failure) =>
           console.error("Codex could not publish its failure", failure),
         );
@@ -5239,6 +5332,7 @@ export class CodexRuntime {
 }
 /** A started or completed item, as the app-server reports it. */
 type Item = {
+  id?: string;
   type: string;
   text?: string;
   phase?: string;
@@ -5257,7 +5351,7 @@ function follow(
     finished: boolean;
     terminalStatus?: string;
   },
-  onItem?: (method: string, item: Item) => void,
+  onItem?: (method: string, item: Item, turnId?: string) => void,
 ) {
   let finish!: (status: string) => void;
   let fail!: (error: Error) => void;
@@ -5273,8 +5367,9 @@ function follow(
     const p = wire.params as
       | {
           threadId?: string;
+          turnId?: string;
           message?: string;
-          turn?: { id: string; status: string; error?: { message: string } };
+          turn?: { id: string; status: string; error?: TurnError };
           item?: Item;
         }
       | undefined;
@@ -5284,17 +5379,18 @@ function follow(
     }
     if (!p || !turn.threadId || p.threadId !== turn.threadId) return;
     if (p.turn && turn.turnId && p.turn.id !== turn.turnId) return;
+    if (p.turnId && turn.turnId && p.turnId !== turn.turnId) return;
     const terminalTurn = wire.method === "turn/completed" ? p.turn : undefined;
     // Local failure can settle the caller before Codex settles the turn.
     if (terminalTurn) sawCompletion = true;
     if (turn.finished) return;
     if (wire.method === "turn/started" && p.turn) turn.turnId = p.turn.id;
-    if (p.item && wire.method) onItem?.(wire.method, p.item);
+    if (p.item && wire.method) onItem?.(wire.method, p.item, p.turnId);
     if (terminalTurn) {
       turn.terminalStatus = terminalTurn.status;
       turn.finished = true;
       if (terminalTurn.status === "failed")
-        fail(new Error(terminalTurn.error?.message ?? "Codex turn failed"));
+        fail(new TurnFailed(terminalTurn.error ?? {}));
       else finish(terminalTurn.status);
     }
   });

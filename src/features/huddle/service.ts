@@ -211,6 +211,7 @@ export function createHuddles(
       phase: "leaving",
       ...(ending && !disposed && { cleanHangup: true }),
       participants: [],
+      ...(ending && { cleanHangup: true as const }),
     });
     closing = Promise.resolve().then(async () => {
       try {

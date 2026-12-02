@@ -1,3 +1,4 @@
+import { isStableArray } from "../../shared/freeze-array.ts";
 /** Owner-only display projection of observer telemetry into turns and items.
  * Raw session retention is unchanged; this reads allowlisted ACP fields only. */
 import { isMessageTool } from "../../buzz-mcp/message-tools";
@@ -41,8 +42,10 @@ export type ToolItem = Base & {
   completedAt?: number;
   truncated: boolean;
   permission?: { options: string[]; outcome?: string };
-  /** Calls recorded while this script was executing, in recorded order. */
+  /** Calls recorded while this tool was executing, in recorded order. */
   children?: TranscriptItem[];
+  /** Heading above `children`; defaults to `"Calls recorded during this script"`. */
+  childrenLabel?: string;
 };
 export type TranscriptItem =
   | (Base & { type: "system"; sections: PromptSection[] })
@@ -363,7 +366,7 @@ export function activityTranscript(
   name?: (pubkey: string) => string | undefined,
 ): Transcript {
   // The cache is per records, agent and channel, not per `name`.
-  if (name || !Object.isFrozen(records))
+  if (name || !isStableArray(records))
     return buildTranscript(records, scope, name);
   let byScope = transcripts.get(records);
   if (!byScope) {

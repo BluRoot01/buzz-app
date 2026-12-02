@@ -59,6 +59,7 @@ export function createHuddleVoices(
       | undefined,
     transcription: "off" | "room" | undefined,
   ): Seat {
+    const callSession = session;
     const id = crypto.randomUUID();
     const callSession = session;
     const remoteCall = huddles.voiceAgent?.() === agent.pubkey;
@@ -292,7 +293,7 @@ export function createHuddleVoices(
       voice,
       stop,
       input,
-      mixesPeers: !!transcriptDestination,
+      mixesPeers: !!transcriptDestination && agent.type === "buzz.codex/codex",
     };
   }
   function sync() {
@@ -332,7 +333,12 @@ export function createHuddleVoices(
                 agent.owner === destination.viewer &&
                 relayOrigin(agent.relay) ===
                   relayOrigin(destination.relayUrl) &&
-                types.some((type) => type.key === agent.type && type.voice),
+                types.some(
+                  (type) =>
+                    type.key === agent.type &&
+                    type.voice &&
+                    (type.voiceReady?.() ?? true),
+                ),
             )
         : [];
     if (connected && candidates.length && !resolution) {
@@ -376,8 +382,7 @@ export function createHuddleVoices(
           (agent) =>
             channel.members?.includes(agent.pubkey) &&
             (!transcriptDestination ||
-              (agent.type === "buzz.codex/codex" &&
-                parent?.members?.includes(agent.pubkey) &&
+              (parent?.members?.includes(agent.pubkey) &&
                 !parent.archived &&
                 !parent.cached)),
         )

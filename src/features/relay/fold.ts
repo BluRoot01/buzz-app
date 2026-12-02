@@ -5,6 +5,7 @@ import { validatedBlurhash } from "./blurhash";
 import { threadReference } from "./thread-reference";
 import { messageAudience } from "./audience";
 import { relayedFromClaim, relayNotice } from "./relayed-from";
+import { threadTitleClaim } from "./thread-title";
 import { pluginRequestId } from "./plugin-request";
 import { emojiTags } from "./emoji";
 import { objectBody } from "./body";
@@ -36,6 +37,7 @@ import {
 } from "./membership";
 import { reactionTarget } from "./reaction-target";
 import { compareMessages, eventMs } from "./message-order";
+import { freezeArray } from "../../shared/freeze-array.ts";
 const HEX64 = /^[0-9a-f]{64}$/;
 
 function isLegacyVoiceNote(mime: string | undefined, name: string | undefined) {
@@ -185,10 +187,10 @@ export function parseAttachments(
 function parseSummary(
   event: EventData | undefined,
 ): Pick<ChannelMessage, "replyCount" | "participants"> {
-  if (!event) return { replyCount: 0, participants: Object.freeze([]) };
+  if (!event) return { replyCount: 0, participants: freezeArray([]) };
   try {
     const body = objectBody(event.content);
-    if (!body) return { replyCount: 0, participants: Object.freeze([]) };
+    if (!body) return { replyCount: 0, participants: freezeArray([]) };
     const replyCount =
       typeof body.descendant_count === "number" &&
       Number.isInteger(body.descendant_count) &&
@@ -207,10 +209,10 @@ function parseSummary(
       : [];
     return {
       replyCount,
-      participants: Object.freeze([...new Set(participants)]),
+      participants: freezeArray([...new Set(participants)]),
     };
   } catch {
-    return { replyCount: 0, participants: Object.freeze([]) };
+    return { replyCount: 0, participants: freezeArray([]) };
   }
 }
 
@@ -409,11 +411,11 @@ export function foldMessages(
             createdAtMs: eventMs(event),
             content: "",
             membership,
-            mentions: Object.freeze([]),
-            attachments: Object.freeze([]),
-            reactions: Object.freeze([]),
+            mentions: freezeArray([]),
+            attachments: freezeArray([]),
+            reactions: freezeArray([]),
             replyCount: 0,
-            participants: Object.freeze([]),
+            participants: freezeArray([]),
           }),
         );
       continue;
@@ -440,9 +442,9 @@ export function foldMessages(
         ? projectMarkdownAttachments(content, imetaUrls)
         : {
             content,
-            seams: Object.freeze([] as number[]),
-            urls: Object.freeze([] as string[]),
-            names: Object.freeze([]),
+            seams: freezeArray([] as number[]),
+            urls: freezeArray([] as string[]),
+            names: freezeArray([]),
           };
     const attachmentNames = new Map<string, string>();
     for (const { url, name } of projected.names)
@@ -505,6 +507,7 @@ export function foldMessages(
               }),
             }
           : {}),
+        ...(threadTitleClaim(event) ? { threadTitle: true as const } : {}),
         ...(() => {
           // One exact id, or none: conflicting claims bind no request.
           const ids = new Set(
@@ -544,7 +547,7 @@ export function foldMessages(
           : {}),
         ...(edits[0] ? { edited: true as const, editId: edits[0].id } : {}),
         ...(projected.seams.length ? { attachmentSeams: projected.seams } : {}),
-        mentionReferences: Object.freeze([
+        mentionReferences: freezeArray([
           ...new Set(
             event.tags.flatMap((tag) =>
               tag.length === 2 &&
@@ -556,7 +559,7 @@ export function foldMessages(
             ),
           ),
         ]),
-        mentions: Object.freeze([
+        mentions: freezeArray([
           ...new Set(
             event.tags.flatMap(([name, value]) =>
               name === "p" && value && HEX64.test(value) ? [value] : [],
@@ -566,7 +569,7 @@ export function foldMessages(
         ...(attachmentEvent !== event
           ? { attachmentSourceId: attachmentEvent.id }
           : {}),
-        attachments: Object.freeze(
+        attachments: freezeArray(
           parseAttachments(attachmentEvent, projected.urls, attachmentNames),
         ),
         emoji: emojiTags(
@@ -626,7 +629,7 @@ export function groupReactions(
       );
     groups.set(key, group);
   }
-  return Object.freeze(
+  return freezeArray(
     [...groups.values()]
       .filter((group) => group.events.length > 0)
       .sort(
@@ -636,7 +639,7 @@ export function groupReactions(
         Object.freeze({
           content,
           ...(emoji ? { emoji } : {}),
-          events: Object.freeze(events),
+          events: freezeArray(events),
         }),
       ),
   );
