@@ -102,15 +102,11 @@ export function DocImageNotice({
   const allow = () => {
     if (imagePreference.snapshot().loadExternal) return;
     if (imagePreference.set(true)) {
-      notify(
-        "External images allowed. You can turn them off in Docs settings.",
-        "success",
-        {
-          label: "Docs settings",
-          onClick: openImageSettings,
-          reachableOverModal: true,
-        },
-      );
+      notify("Docs will now show external images automatically.", "success", {
+        label: "Open Docs settings",
+        onClick: openImageSettings,
+        reachableOverModal: true,
+      });
     } else {
       notify("Couldn’t save your image preference. Try again.", "error");
     }
