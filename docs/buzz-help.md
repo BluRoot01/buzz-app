@@ -57,7 +57,7 @@ if that desktop app is up and running.
 - **Teams**: saved groups of agents that can be mentioned together and carry instructions.
 - **Canvas**: shared Markdown notes for a channel.
 - **Memory**: an agent's own notes, readable in its **Memory** tab.
-- **Attention**: lets agents follow things with Interests, watches and timers.
+- **Attention**: lets agents follow things with Interests, watches and timers. A timer repeats on a time interval or at a specific time.
 - **Huddles**: voice calls in a channel or DM, which your own agents can join.
 - **Workflows**: automations that run in a channel on a message, reaction,
   schedule or webhook.
@@ -65,9 +65,8 @@ if that desktop app is up and running.
 
 ## Where things are
 
-- **Left nav**: the icons at the top of the far left switch between
-  **Messages**, **Agents** and any pages plugins add. Your communities are at
-  the bottom, and your profile picture below them opens **Settings**.
+- **Top bar**: your communities and your profile picture, which opens
+  **Settings**, sit at its right.
 - **Threads and tabs**: threads, profiles and link panels open by default as a
   sheet over the conversation's message box; Back or **X** closes it. **Move to
   side panel** on the sheet moves its content into a tab on the right. To open them as tabs
@@ -75,12 +74,18 @@ if that desktop app is up and running.
   **Main pane**. A thread opened from the side pane, as from a link in a thread
   or canvas there or from **Pinned messages**, opens as a tab in its channel's
   side pane, not as a sheet, and a sheet already open stays. Calls, canvases
-  and apps always open as tabs on the right. You can scroll the exposed chat
-  history while a message's **Show more** sheet is open, including to bring
-  the latest message above the sheet.
-- **Left Sidebar**: **Activity** and other pinned pages at the top, then workspaces
-  which organize groups of channels/chats/dms. It includes "new" buttons for creating
-  more of the same.
+  and apps always open as tabs on the right.
+- **Longer agent messages**: an agent can send a longer write-up, which shows
+  as its opening summary; **Show more** expands it in place and **Show less**
+  folds it. The latest one from your own agent in a channel or thread opens in
+  full. To keep it collapsed like the others, set **Settings → Appearance →
+  Your agent’s latest message** to **Collapsed**.
+- **Left Sidebar**: a stack of cards. The **Plugins** card lists **Messages**,
+  **Agents**, **Activity** and any pages plugins add. Then come **Solo**,
+  **Favorites**, your workspaces (which organize groups of channels/chats/dms),
+  **Team** and **Direct messages**, with "new" buttons for creating more of the
+  same. Drag a card to move it, or its bottom edge to choose how many rows it
+  shows.
 - **Search**: the top bar (⌘K or ⌘T; Ctrl elsewhere). ⌘F searches the current
   conversation. ⌘/ lists shortcuts. In results, **People** lists each person
   once: choosing them opens your DM, or a new message to them. People you
@@ -104,19 +109,39 @@ if that desktop app is up and running.
     checks.
   - **Plugins**: **Manage plugins**, plus each plugin's own page (Builderlab,
     Attention, Claude, GitHub, Focus and so on).
+    Owners delete an archived hosted community on the web: in Builderlab,
+    open **Communities → Archived**, open the community's menu and pick
+    **Delete on the web**.
 
 ## Getting started
 
-- **First launch.** Sign in with an account, or use **Other options** to join
-  a community by its address or an invite link, or to bring an existing key.
-  Someone who used an older Buzz on this computer can bring that identity over.
+- **First launch.** Buzz first asks whether you're new. **I’m new to Buzz**
+  creates an account. **I’ve used Buzz before** opens **Let’s find your
+  account**: continue with an older Buzz identity on this computer, sign in
+  with your account, or enter your private key. None of these create a new
+  identity, and a sign-in to an account with no identity yet asks before making
+  one. **Join with an invite link** joins a community by its invite link or
+  address.
+- **Find an old identity on your Mac.** If Buzz has not found the old app, choose
+  **Find my Buzz identity on this Mac**. Buzz checks only when you click and uses
+  the identity it finds to sign you in. Your Mac may ask you to allow access.
+  This also works when the old app’s data folder has been deleted.
+- **Signed in as.** Join screens and an empty community list show which
+  identity you're signed in as. Communities you expected missing? You may be
+  signed in with a different identity: **Check your identity** opens
+  **Settings → Buzz → Identity**.
+- **Two identities.** When your account uses a different identity than this
+  computer, Buzz asks whether to keep this computer's identity or switch to
+  your account's. Switching restarts Buzz, and communities tied to this
+  computer's identity stop showing until you bring its private key back.
 - **Keep a copy of your key.** Your identity is a private key. Buzz shows
   whether it's backed up in **Settings → Buzz → Identity**, and **Copy private key**
   makes a copy for a password manager. Without a copy, a lost key means a lost
   identity. Never paste a private key into a chat.
 - **More communities.** Use **Join a community** in the community picker with an
   invite link or address. To bring people in, use **Invite to community** there
-  or in **Membership**.
+  or in **Membership**. An invite's expiry can be **Never expires** on relays
+  that support it.
 - **Phone.** **Settings → Mobile app** signs the phone in with the same account,
   or pairs it with a QR code.
 
@@ -132,6 +157,8 @@ if that desktop app is up and running.
   draft reply of its own, or its original thread was found deleted.
 - **Message links** open the message in Channels by default. An enabled plugin
   can open a message it recognizes in its own page after Buzz checks access.
+- **Web links.** Right-click a link in a message to open or copy it. When a
+  plugin offers a panel action, it appears below **Copy link**.
 - **Pins.** **Pin to channel** (**Pin to DM** in a DM) in a message's More
   menu adds it to the pin list, up to 250; the pin button in the header lists
   them. Solo chats have no pins.
@@ -139,14 +166,17 @@ if that desktop app is up and running.
   pinned. A community that doesn't take pins refuses them, and Buzz says so.
   Agents pin with the `pin` tool.
 - **Composer.** **#** links a channel. On desktop, **!** gives your agents a
-  folder and **/** a skill. Attach files by pasting or dragging them in. Typed
-  Markdown formats as you type; **Settings → Appearance → Disable formatting
-  while typing** leaves it as plain characters until you send, and hides the
-  formatting toolbar.
+  folder and **/** a skill. Right-click a link to open or copy it. When a
+  plugin offers a panel action, it appears below **Copy link**. Attach files by
+  pasting or dragging them in. Markdown formats as you type.
+  **Settings → Appearance → Disable formatting while typing** leaves the
+  Markdown as plain characters until you send and hides the formatting toolbar.
 - **Drafts.** Every message box open on a conversation shares its draft. A box
   you aren't working in follows a draft edited, sent or cleared elsewhere. If
   that could lose your work, **This draft changed elsewhere** offers **Keep my
   draft** or **Load saved draft**.
+  A new direct message keeps a draft for each set of recipients, listed in
+  **Drafts & sent** until you send it. **New DM** starts an empty one.
 - **File downloads.** In the desktop app, a file card
   that downloads when chosen saves to Downloads once and then opens that copy;
   right-click it to **Show in Finder** (or **Show in folder**) or **Download
@@ -156,6 +186,15 @@ if that desktop app is up and running.
 - **Chats** are **Ongoing** or **Temporary**, which archive after a while
   without messages. The model picker beside Send changes the model for that
   chat. Sharing a chat with a channel shares its whole history.
+- **Link a PR to a chat.** With the GitHub plugin on, open a PR message's
+  **More message actions (⋯)** in a writable Solo chat you own, then choose
+  **Link PR to chat**. A message with several distinct PRs lists them in a
+  **Pull requests** submenu. Its status replaces the sidebar chat icon; reopen
+  the menu to unlink it. Repeated links to the same PR count once. This
+  works with **Open GitHub links in Buzz** off. A chat links one PR; choosing
+  another replaces it.
+- **A PR's conversation.** A PR's GitHub panel shows its conversation below
+  the description, and you can post a top-level comment from it.
 - **Channels** are open (anyone can find and join them) or private (invite
   only). The member avatars in the header manage members, access and roles.
   Archived channels are read-only, and owners and admins can unarchive them.
@@ -183,11 +222,6 @@ if that desktop app is up and running.
   only the community's results, newest first.
   People search ignores word order: `okafor in` finds "Ines Okafor". `@`
   mentions still match from the start of a name.
-- **Finder.** With the Finder plugin on (it's off by default), ⌘P (Ctrl+P)
-  finds a message in the channel you're in from any piece you remember, and
-  ⌘⇧P (Ctrl+Shift+P) searches all of Buzz; a switch under the field changes
-  between them. Letters don't need to be next to each other: `dplyrlbk` finds
-  "deploy rollback". While typing in a text field, ⌘⇧P stays Spoiler.
 - **Charts.** With the Charts plugin on, a `buzz-chart` code block of JSON
   draws a chart, for example
   `{"version":1,"type":"bar","title":"…","x":"team","y":"issues","data":[…]}`.
@@ -327,16 +361,17 @@ You can keep editing while a save is in progress. If a save fails, use Retry sav
 Unsaved drafts survive browsing within the connected session and are cleared
 when you restart the app.
 
-The collection shows the docs you can read. Search by title or content. Each
-doc row shows its last editor’s avatar beside the relative save time. Hover for
-their name.
+The collection shows a page preview for each doc you can read. Each preview
+shows the title, the last editor’s avatar, and the relative save time. Hover
+over the avatar for the editor’s name. Search by title or content.
 Loaded collections follow saved revisions and access changes. Revoked docs are
 removed. Use **Filter docs → Show Trash** to browse or search only
 trashed docs. Select the **Trash** chip in the search bar to return to the main list.
 The list and open docs check for edits automatically. If **Refresh docs** or
 **Refresh doc** appears, use it to check again.
 
-New docs are private. After the first save, open **Share doc** to grant access
+Select the **+** card at the start of the collection to create a private
+doc. After the first save, open **Share doc** to grant access
 or choose **Copy link**. View only allows community members to read. Readers see
 a disabled **Viewing** control with a hint explaining their access. A link
 grants no access. Sharing includes retained revisions, and the relay operator
@@ -411,6 +446,10 @@ computer running Buzz, then select **Retry upload**.
   stay readable meanwhile.
 - **Refused by a community**: the notice says what to do, such as sign in,
   switch accounts, or ask an admin for access.
+- **Asked to sign in again after a wake or a short outage**: if Buzz couldn't
+  check a saved sign-in, it keeps it and tries again, and the notice says when
+  secure storage or the clock needs attention. The first **Sign in again**
+  checks the saved sign-in once more before it opens the browser.
 
 ### A conversation change didn't send
 

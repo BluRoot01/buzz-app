@@ -57,7 +57,7 @@ it("deletes after confirming, and keeps the dialog open with the error when Dele
 it("offers Remove from Buzz anyway with the provider's error once its provider can't remove it", async () => {
   const user = userEvent.setup();
   const stranded =
-    "Ada is archived and hidden, but its provider couldn't remove it: Agent not found.";
+    "Ada was hidden in this community, but couldn't be shut down: Agent not found.";
   const removeFromBuzz = vi.fn<Agents["removeFromBuzz"]>(async () => {});
   const onRemoved = vi.fn();
   render(
@@ -69,7 +69,7 @@ it("offers Remove from Buzz anyway with the provider's error once its provider c
   );
   await user.click(screen.getByRole("button", { name: "Delete agent" }));
   expect(screen.getByRole("alert")).toHaveTextContent(stranded);
-  expect(screen.getByText(/which may still hold it/)).toBeVisible();
+  expect(screen.getByText(/without deleting it remotely/)).toBeVisible();
   await user.click(
     screen.getByRole("button", { name: "Remove from Buzz anyway" }),
   );

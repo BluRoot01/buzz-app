@@ -1,4 +1,5 @@
 // biome-ignore-all lint/a11y/noNoninteractiveTabindex: The history region must support keyboard scrolling.
+import type { DetailsState } from "./DetailsMessage";
 import { AgentConnectionSetup } from "../agents/AgentConnectionSetup";
 import { detailsSheetOverlap, useComposerScope } from "./composer-overlay";
 import { TypingIndicator, useLiveConversationAgents } from "./TypingIndicator";
@@ -45,9 +46,11 @@ import { MessageRow, type MessageLinkOrigin } from "./MessageRow";
 import { MessageContextMenus } from "./MessageActionBar";
 import {
   continuesMessageGroup,
+  newestRow,
   publicMessageNeighbor,
 } from "./message-grouping";
 import { calendarDay } from "../../shared/datetime";
+import { renderedOncePerRender } from "./rendered-once-per-render";
 import type {
   Attachment,
   ChannelMessage,
@@ -865,13 +868,16 @@ function Timeline({
     [presentation.groups, chronologicalRows, newMessageBoundaryId],
   );
   const stableActivity = useStableRowActivity(chronologicalRows);
-  const rowsById = useMemo(
-    () => new Map(chronologicalRows.map((row) => [row.id, row])),
-    [chronologicalRows],
-  );
+  const rowById = useMemo(() => {
+    let byId: Map<string, ChannelMessage> | undefined;
+    return (id: string) => {
+      byId ??= new Map(chronologicalRows.map((row) => [row.id, row]));
+      return byId.get(id);
+    };
+  }, [chronologicalRows]);
   const stoppedRequest = (id: string) => {
     const request = presentation.replyRequests.get(id);
-    return request ? rowsById.get(request) : undefined;
+    return request ? rowById(request) : undefined;
   };
   const liveAgents = useLiveConversationAgents(
     queries,
@@ -971,7 +977,13 @@ function Timeline({
   const signature = () =>
     `${geometrySignature(visibleRows, profiles, resolveName)}:${JSON.stringify([...foldedActivity].sort())}`;
   // Mount the saved boundary before restoration measures its divider inset.
-  const keptIndices = rows.flatMap((row, index) =>
+  const nothingKept =
+    !focusedMessageId &&
+    !focusedActivityId &&
+    !pinnedIds.size &&
+    !disclosures.size &&
+    !newMessageBoundaryId;
+  const keptIndices = (nothingKept ? [] : rows).flatMap((row, index) =>
     row.id === focusedMessageId ||
     row.id === focusedActivityId ||
     (disclosures.get(row.id)?.ids[0] === focusedActivityId &&
@@ -1118,6 +1130,55 @@ function Timeline({
   // reader input. Its own end alignment and Virtua's offset corrections can
   // scroll upward before rows re-measure; only reader input may cancel follow.
   const layoutCorrection = useRef(false);
+  // Opening details in place is reading intent: stop following the latest
+  // message, so what opened stays where the reader is looking.
+  const expandDetails = useCallback(() => {
+    intent.current++;
+    follow.current = false;
+    userScrolled.current = true;
+    restoredAnchor.current = undefined;
+  }, []);
+  // The latest message, when it is details that drew themselves expanded.
+  const autoOpened = useRef<string | undefined>(undefined);
+  const latestPublicId = useRef<string | undefined>(undefined);
+  latestPublicId.current = lastPublicMessage?.id;
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const openedDetails = useCallback((id: string) => {
+    autoOpened.current = id;
+  }, []);
+  // Rows the list unmounts come back expanded or folded as they were left.
+  const [detailsState] = useState(() => new Map<string, DetailsState>());
+  /** The row of the latest message when it is details that opened on their
+   * own taller than the view, which a follower reads from its start instead
+   * of its end; -1 otherwise. Once found, the reader stops following. */
+  const tallOpenedIndex = () => {
+    const id = autoOpened.current;
+    const element = scroller.current;
+    if (!id || !element) return -1;
+    if (id !== latestPublicId.current) {
+      autoOpened.current = undefined;
+      return -1;
+    }
+    const row = element.querySelector<HTMLElement>(
+      `[data-message-id="${CSS.escape(id)}"]`,
+    );
+    if (
+      !row ||
+      row.getBoundingClientRect().height <=
+        element.clientHeight - size.edgeHeight
+    )
+      return -1;
+    const index = rowsRef.current.findIndex((each) => each.id === id);
+    if (index < 0) return -1;
+    autoOpened.current = undefined;
+    follow.current = false;
+    userScrolled.current = true;
+    restoredAnchor.current = undefined;
+    return index;
+  };
+  const tallOpenedRef = useRef(tallOpenedIndex);
+  tallOpenedRef.current = tallOpenedIndex;
   // A following reader's distance from the end of a Show more sheet's extra
   // room, while they keep the latest messages above the sheet.
   const roomGap = useRef<number | undefined>(undefined);
@@ -1271,9 +1332,12 @@ function Timeline({
     restSpaceHeight,
   ]);
   const inlineSignal = inlineTarget?.signal;
-  const targetIndex = rows.findIndex(
-    (row) => row.id === (containedOwners.get(targetId ?? "") ?? targetId),
-  );
+  const targetIndex =
+    targetId === undefined
+      ? -1
+      : rows.findIndex(
+          (row) => row.id === (containedOwners.get(targetId) ?? targetId),
+        );
   // The reveal keeps its row in place through late measurement until any newer
   // intent: reader input, a send or Jump to latest.
   const targetIntent = useRef<number | undefined>(undefined);
@@ -1505,20 +1569,20 @@ function Timeline({
     scroller,
     settled,
     restoring,
-    latestMessageId: window.rows
-      .filter((row) => !row.membership && !row.huddle)
-      .at(-1)?.id,
+    latestMessageId: newestRow(
+      window.rows,
+      (row) => !row.membership && !row.huddle,
+    )?.id,
     // The channel's read mark stops at its newest top-level post: an "Also
     // send to channel" reply at the bottom is not one.
-    catchUpMessageId: window.rows
-      .filter(
-        (row) =>
-          !row.membership &&
-          !row.huddle &&
-          !row.threadRootId &&
-          !row.replyParentId,
-      )
-      .at(-1)?.id,
+    catchUpMessageId: newestRow(
+      window.rows,
+      (row) =>
+        !row.membership &&
+        !row.huddle &&
+        !row.threadRootId &&
+        !row.replyParentId,
+    )?.id,
     // Reading before the entry boundary settles would erase the evidence it
     // waits for: catch-up reads every loaded row and observe the unread ones,
     // and either advances the read revision that settles it with no line.
@@ -1551,9 +1615,10 @@ function Timeline({
   const heldId = retained?.id ?? savedPosition.current?.anchor?.id;
   // Nested activity is measured by its disclosure, in both snapshots. Keep
   // the inner ID/Y for the exact reading anchor, but compare owner offsets.
-  const held = previous.indexOf(
-    edges.current.containedOwners.get(heldId ?? "") ?? heldId ?? "",
-  );
+  const held =
+    heldId === undefined
+      ? -1
+      : previous.indexOf(edges.current.containedOwners.get(heldId) ?? heldId);
   // Measured before commit: this render's rows can change the row's top. A
   // follower is never held, unless a reveal or return takes it off the end.
   const readerRow =
@@ -1595,6 +1660,11 @@ function Timeline({
       // A reader who has left the end is the reader hold's to keep.
       if (!follow.current || !settled.current || !handle.current) return;
       layoutCorrection.current = true;
+      const tall = tallOpenedRef.current();
+      if (tall >= 0) {
+        handle.current.scrollToIndex(tall, { align: "start" });
+        return;
+      }
       const tailHeight =
         (activityTail.current?.getBoundingClientRect().height ?? 0) +
         restSpaceHeight() +
@@ -2126,6 +2196,11 @@ function Timeline({
         follow.current = false;
       } else if (follow.current) {
         layoutCorrection.current = true;
+        const tall = revealIndex >= 0 ? -1 : tallOpenedRef.current();
+        if (tall >= 0) {
+          handle.current.scrollToIndex(tall, { align: "start" });
+          return;
+        }
         const tailHeight =
           endIndex === rows.length - 1
             ? (activityTail.current?.getBoundingClientRect().height ?? 0) +
@@ -2650,14 +2725,18 @@ function Timeline({
               heldReader.current?.intent !== intent.current
             )
               // A size change refreshes geometry, never bottom-follow intent.
-              savedPosition.current = { ...positionAt(element), bottom: false };
+              savedPosition.current = {
+                ...positionAt(element),
+                bottom: false,
+              };
           }}
           as="ol"
           item="li"
+          data={rows}
           startMargin={size.edgeHeight}
           {...(initialCache.current ? { cache: initialCache.current } : {})}
         >
-          {rows.map((row, index) => {
+          {renderedOncePerRender((row, index) => {
             const disclosure = disclosures.get(row.id);
             const hidden = foldedActivity.has(row.id);
             const previousRow =
@@ -2737,6 +2816,10 @@ function Timeline({
                   {...(onOpenMediaReview ? { onOpenMediaReview } : {})}
                   retry={queries.outbox?.retry}
                   keepMounted={keepRowMounted}
+                  onExpandDetails={expandDetails}
+                  onAutoOpenDetails={openedDetails}
+                  detailsState={detailsState}
+                  latest={!inside && row.id === lastPublicMessage?.id}
                   day={!inside && day && !disclosure}
                 />
               );

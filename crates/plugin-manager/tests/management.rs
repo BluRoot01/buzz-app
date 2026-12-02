@@ -1008,7 +1008,13 @@ fn reload_from_exact_folder(name: &str, with_trimmed_sibling: bool) {
 }
 #[test]
 fn reload_reads_the_exact_recorded_folder_name() {
-    for name in [" plugin", "plugin ", " plugin "] {
+    // Windows strips trailing spaces from folder names.
+    let names: &[&str] = if cfg!(windows) {
+        &[" plugin"]
+    } else {
+        &[" plugin", "plugin ", " plugin "]
+    };
+    for &name in names {
         reload_from_exact_folder(name, true);
         reload_from_exact_folder(name, false);
     }
@@ -1429,7 +1435,6 @@ fn bundled_defaults_preserve_saved_choices_and_only_channels_is_required() {
                 | "buzz.workflows"
                 | "buzz.mesh-compute"
                 | "buzz.focus"
-                | "buzz.finder"
                 | "buzz.drafts-and-sent"
                 | "buzz.changesets"
                 | "buzz.charts"

@@ -1798,7 +1798,7 @@ export function parsePolicy(value: unknown): ModelPolicy | undefined {
     item.length > 0 &&
     item.length <= POLICY_ENTRIES &&
     Array.from(item).every((entry) => text(entry) && valid(entry))
-      ? Object.freeze([...new Set<string>(item)])
+      ? freezeArray([...new Set<string>(item)])
       : undefined;
   const harnesses = record(value);
   if (!harnesses || harnesses.length > POLICY_ENTRIES) return undefined;
@@ -1847,7 +1847,7 @@ export function parsePolicy(value: unknown): ModelPolicy | undefined {
 /** Earlier thread messages a model router may read. */
 const ROUTE_HISTORY = 20;
 /** The most prompt text a model router is given. */
-const ROUTE_PROMPT_CHARS = 16_000;
+const ROUTE_PROMPT_CHARS = 48_000;
 /** Where a routed turn runs, as its router reads it. */
 type RoutePlace = Readonly<{
   /** The conversation as its harness keys the session. */
@@ -2621,6 +2621,7 @@ export function teamPrompt(
 }
 export { fromOwner, mentionAuthority } from "./owner-attestation";
 import type { MentionRefusal } from "./owner-attestation";
+import { freezeArray } from "../../shared/freeze-array.ts";
 
 /** What Agents needs of the communities: the viewer, the selected one, and
  * a connection to any joined one without selecting it. */
@@ -2717,7 +2718,7 @@ function listingsOf(events: readonly EventData[], viewer: string) {
       }),
     );
   }
-  return Object.freeze(listings);
+  return freezeArray(listings);
 }
 /** A picture as a record carries it: an HTTPS image URL, never inline data. */
 const recordPicture = (value: unknown) => {
@@ -3066,9 +3067,9 @@ export class AgentsService extends Service implements Agents {
     this.records = readRecords(storage);
     void splitLegacyRecords(storage, this.records);
     void splitLegacyCheckpoints(storage);
-    this.unfinished = Object.freeze(readUnfinished(storage));
+    this.unfinished = freezeArray(readUnfinished(storage));
     this.unarchiving = readArchiveUnchecked(storage);
-    this.teamList = Object.freeze(readTeams(storage));
+    this.teamList = freezeArray(readTeams(storage));
     this.syncedTeams = new SyncedTeams(storage);
     this.teamMoves = new TeamMoves(storage);
     this.state = Object.freeze({
@@ -3077,7 +3078,7 @@ export class AgentsService extends Service implements Agents {
       agents: [],
       running: [],
       interrupted: [],
-      watchReadFailures: Object.freeze([]),
+      watchReadFailures: freezeArray([]),
       teams: this.teamList,
     });
     this.protection = new AgentProtectionService(
@@ -4044,9 +4045,9 @@ export class AgentsService extends Service implements Agents {
         // Clear what is shown without reconciling, which would make new runners.
         this.state = Object.freeze({
           ...this.state,
-          agents: Object.freeze([]),
-          running: Object.freeze([]),
-          interrupted: Object.freeze([]),
+          agents: freezeArray([]),
+          running: freezeArray([]),
+          interrupted: freezeArray([]),
           syncsTeams: false,
         });
         this.notify();
@@ -4083,7 +4084,7 @@ export class AgentsService extends Service implements Agents {
     )
       throw new Error("Agent type skillFolders must be up to 8 folders");
     const skillFolders = folders
-      ? Object.freeze(folders.map((folder) => folder.trim()).filter(Boolean))
+      ? freezeArray(folders.map((folder) => folder.trim()).filter(Boolean))
       : undefined;
     const { remote } = type;
     if (
@@ -4223,13 +4224,13 @@ export class AgentsService extends Service implements Agents {
         !names.every((name) => typeof name === "string" && HARNESS.test(name))
       )
         throw new Error("it is not a list of harness names");
-      return Object.freeze([...new Set<string>(names)]);
+      return freezeArray([...new Set<string>(names)]);
     } catch (error) {
       console.warn(
         `Plugin ${given.plugin}'s gateway harnesses were not used, so none are enabled`,
         error instanceof Error ? error.message : error,
       );
-      return Object.freeze([]);
+      return freezeArray([]);
     }
   }
   /** The plugin `modelPolicy` asks this launch, once it has called. */
@@ -5791,7 +5792,7 @@ export class AgentsService extends Service implements Agents {
     }
     const value: LocalAgentsSnapshot = Object.freeze({
       status: state.status,
-      agents: Object.freeze(
+      agents: freezeArray(
         identities
           .filter((identity) => !identity.deleted)
           .map(({ key, pubkey, name, relay, owner, picture, type, deleting }) =>
@@ -5809,7 +5810,7 @@ export class AgentsService extends Service implements Agents {
       ),
       ...(hosted.length
         ? {
-            hosted: Object.freeze(
+            hosted: freezeArray(
               hosted.map(({ pubkey, name, relay, owner, picture, type }) =>
                 Object.freeze({
                   pubkey,
@@ -7930,13 +7931,14 @@ export class AgentsService extends Service implements Agents {
         }),
       ).values(),
     ];
-    const unfinished = `${identity.name} isn't deleted yet and may still be in some channels. It stays stopped; Delete it again to finish.`;
+    const unfinished = (detail?: string) =>
+      `Couldn't finish deleting ${identity.name}; it's stopped, but may still appear in some channels.${detail ? ` ${detail}` : ""} Try again.`;
     // Left its home, which keeps its config: that is archived first, so a
     // failure leaves it listed here to Delete again.
     if (!rows.some((row) => row.key === pubkey))
       await this.archiveHomeConfig(identity).catch((error: unknown) => {
         console.warn(`Agent ${identity.name} config was not archived`, error);
-        throw new Error(`${unfinished} Its home community isn't connected.`);
+        throw new Error(unfinished("Its home community isn't connected."));
       });
     // Its config channel can't be archived until its home's coordinator is
     // up, so nothing is removed before then.
@@ -7944,7 +7946,7 @@ export class AgentsService extends Service implements Agents {
       Object.keys(this.configBinding(identity)).length &&
       !this.communityConfigs.get(this.configHome(identity))
     )
-      throw new Error(`${unfinished} Its home community isn't connected.`);
+      throw new Error(unfinished("Its home community isn't connected."));
     const here = rows.filter((member) => originOf(member.relay) === shown);
     const left: Member[] = [];
     let offline = false;
@@ -7960,13 +7962,13 @@ export class AgentsService extends Service implements Agents {
     }
     if (left.length && rows.length === 1)
       throw new Error(
-        offline ? `${unfinished} Its community isn't connected.` : unfinished,
+        offline ? unfinished("Its community isn't connected.") : unfinished(),
       );
     if (left.length) {
       // Shows it gone from the communities it did leave.
       await refresh();
       throw new Error(
-        `${unfinished} It is still in ${left.map(hostOf).join(", ")}.`,
+        unfinished(`It is still in ${left.map(hostOf).join(", ")}.`),
       );
     }
     for (const origin of this.listings.keys()) this.unlist(origin, pubkey);
@@ -8218,7 +8220,7 @@ export class AgentsService extends Service implements Agents {
     const departed = await this.depart(member);
     if (departed !== "done")
       throw new Error(
-        `${name} hasn't left ${hostOf(member)} yet and may still be in some of its channels. It stays stopped there; Remove it again to finish.${departed === "offline" ? " That community isn't connected." : ""}`,
+        `Couldn't finish removing ${name} from ${hostOf(member)}; it's stopped there, but may still appear in some channels.${departed === "offline" ? " That community isn't connected." : ""} Try again.`,
       );
     // Its home record keeps the agent's settings, but not what it paid
     // attention to there.
@@ -8279,29 +8281,28 @@ export class AgentsService extends Service implements Agents {
         console.warn(`Agent ${agent.name} was not archived`, error);
         throw new Error(
           error instanceof UnattestedProfile
-            ? `${agent.name} wasn't deleted: this community archives it only when its profile names you as its owner, and only its provider can publish that profile.`
-            : `${agent.name} wasn't deleted: Buzz couldn't archive it in this community. Delete it again.`,
+            ? `Couldn't delete ${agent.name} because this community can't verify that you own it. Ask a community admin to remove it.`
+            : `Couldn't delete ${agent.name} from this community. Try again.`,
         );
       }
       try {
         // Only an unfinished setup is listed here without its provider.
-        if (!remote) throw new Error("it isn't installed in this app");
+        if (!remote) throw new Error("its plugin isn't installed in this app");
         await remote.remove({ pubkey, community: agent.relay, signal });
       } catch (error) {
         console.warn(`Agent ${agent.name} was not removed`, error);
-        const reason = `its provider couldn't remove it: ${message(error).replace(/\.$/, "")}.${agent.unfinished ? "" : " It may still be running."}`;
+        const detail = message(error).replace(/\.$/, "");
         // A disconnect aborts it; that is no failure of its provider's.
         const strands =
           !signal.aborted && this.bound.get(origin)?.binding === binding;
         const next = strands
-          ? "Delete it again, or remove it from Buzz anyway."
-          : "Delete it again.";
+          ? "Try deleting it again, or remove it from Buzz anyway."
+          : "Try deleting it again.";
+        const running = agent.unfinished ? "" : " It may still be running.";
         const stranded =
           archive === "archived"
-            ? `${agent.name} is archived and hidden, but ${reason} ${next}`
-            : archive === "skipped"
-              ? `${agent.name} wasn't deleted: ${reason} This community advertises no archive authority, so it wasn't archived. ${next}`
-              : `${agent.name} wasn't deleted: ${reason} ${next}`;
+            ? `${agent.name} was hidden in this community, but couldn't be ${agent.unfinished ? "deleted remotely" : "shut down"}: ${detail}.${running} ${next}`
+            : `Couldn't delete ${agent.name}: ${detail}.${running} ${next}`;
         if (strands) this.strand(binding.scope, pubkey, stranded);
         throw new Error(stranded);
       }
@@ -8409,7 +8410,7 @@ export class AgentsService extends Service implements Agents {
         id: teamId,
         name: name.trim(),
         instructions,
-        members: Object.freeze([...new Set(members)]),
+        members: freezeArray([...new Set(members)]),
       });
       await this.changeSyncedTeam(home, team, {
         ...(opened?.revision
@@ -8428,7 +8429,7 @@ export class AgentsService extends Service implements Agents {
       id: id ?? crypto.randomUUID(),
       name: name.trim(),
       instructions,
-      members: Object.freeze([...new Set(members)]),
+      members: freezeArray([...new Set(members)]),
     });
     await this.writeTeams(
       id
@@ -8486,7 +8487,7 @@ export class AgentsService extends Service implements Agents {
       id,
       name: saved?.name ?? team.name,
       instructions: saved?.instructions ?? team.instructions,
-      members: Object.freeze([...new Set(members)]),
+      members: freezeArray([...new Set(members)]),
     });
     await this.writeTeams(
       saved
@@ -8819,7 +8820,7 @@ export class AgentsService extends Service implements Agents {
     });
   }
   private showTeams(teams: readonly Team[]) {
-    this.teamList = Object.freeze(teams);
+    this.teamList = freezeArray(teams);
     this.teamsChanged();
     return this.teamList;
   }
@@ -8850,7 +8851,7 @@ export class AgentsService extends Service implements Agents {
     });
   }
   private showUnfinished(unfinished: readonly Unfinished[]) {
-    this.unfinished = Object.freeze(unfinished);
+    this.unfinished = freezeArray(unfinished);
     this.update();
     return this.unfinished;
   }
@@ -8875,7 +8876,7 @@ export class AgentsService extends Service implements Agents {
         (row) => !edits?.has(row.pubkey),
       );
       const written = [...(edits?.values() ?? [])].filter((row) => !!row);
-      this.listings.set(origin, Object.freeze([...read, ...written]));
+      this.listings.set(origin, freezeArray([...read, ...written]));
       this.edits.delete(origin);
       // Listings read, config up and reconnect each start a run; `moving`
       // makes their overlap safe, on purpose.
@@ -8988,7 +8989,7 @@ export class AgentsService extends Service implements Agents {
     }
     const rest = listings.filter((entry) => entry.pubkey !== pubkey);
     if (row || rest.length !== listings.length)
-      this.listings.set(origin, Object.freeze(row ? [...rest, row] : rest));
+      this.listings.set(origin, freezeArray(row ? [...rest, row] : rest));
   }
   /** The selected community's agents that are not here: hosted ones, set up
    * or not, and ones on the viewer's other devices. */
@@ -10069,9 +10070,9 @@ export class AgentsService extends Service implements Agents {
     ) {
       this.state = Object.freeze({
         ...this.state,
-        agents: Object.freeze(agents),
-        running: Object.freeze(running),
-        interrupted: Object.freeze(interrupted),
+        agents: freezeArray(agents),
+        running: freezeArray(running),
+        interrupted: freezeArray(interrupted),
         syncsTeams,
       });
       this.notify();
@@ -10246,7 +10247,7 @@ export class AgentsService extends Service implements Agents {
     )
       this.state = Object.freeze({
         ...this.state,
-        watchReadFailures: Object.freeze(failures),
+        watchReadFailures: freezeArray(failures),
       });
     for (const listener of this.listeners) listener();
   }
