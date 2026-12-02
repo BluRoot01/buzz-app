@@ -15,10 +15,20 @@
   ],
   "packageRules": [
     {
-      "description": "Tauri 2 requires the GTK 0.18 native-link and type family.",
-      "matchManagers": ["cargo"],
-      "matchPackageNames": ["gtk"],
-      "allowedVersions": "<0.19"
+      "description": "tauri 2.13 needs wry 0.58, webkit2gtk 3 and gtk 0.19, and tauri-plugin-dialog 2.8.4 needs rfd 0.17, which src-tauri's rfd must share for its GTK backend, so they all move together in one PR.",
+      "matchPackageNames": [
+        "tauri",
+        "tauri-build",
+        "tauri-plugin-*",
+        "@tauri-apps/*",
+        "wry",
+        "webkit2gtk",
+        "gtk",
+        "rfd"
+      ],
+      "groupName": "tauri",
+      "groupSlug": "tauri",
+      "separateMajorMinor": false
     },
     {
       "description": "sha2 0.11 removes the LowerHex implementation used for artifact revisions.",
@@ -37,18 +47,6 @@
       "matchManagers": ["cargo"],
       "matchPackageNames": ["tokio-tungstenite"],
       "allowedVersions": "<0.30"
-    },
-    {
-      "description": "wry 0.58 links webkit2gtk-sys 3, but tauri 2.12.4 and src-tauri's webkit2gtk pin link 2.0, and only one may link web_kit2.",
-      "matchManagers": ["cargo"],
-      "matchPackageNames": ["wry"],
-      "allowedVersions": "<0.58"
-    },
-    {
-      "description": "src-tauri's rfd gets its GTK backend only by sharing tauri-plugin-dialog's rfd 0.16, so moving past 0.16 needs its own backend feature and its own PR.",
-      "matchManagers": ["cargo"],
-      "matchPackageNames": ["rfd"],
-      "allowedVersions": "<0.17"
     },
     {
       "description": "The Windows browser host passes webview2-com's COM interfaces to windows-core, so it must stay on the 0.62 that webview2-com 0.39 uses.",
