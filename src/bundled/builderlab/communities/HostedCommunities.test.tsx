@@ -200,6 +200,27 @@ it("offers browser sign-in when no Builderlab session exists", async () => {
   expect(calls.map(([url]) => url)).not.toContain("/api/builderlab/list");
 });
 
+it("names the server it acts on and creates under its host", async () => {
+  render(
+    <HostedCommunities
+      api={brokerApi}
+      active={() => true}
+      server="app.staging.example"
+      hostSuffix="communities.staging.example"
+    />,
+  );
+  expect(
+    await screen.findByRole("region", { name: "Communities" }),
+  ).toHaveTextContent("app.staging.example");
+  const input = await openCreate();
+  expect(
+    screen.getByRole("dialog", { name: "Create community" }),
+  ).toHaveAccessibleDescription(
+    "Choose your community’s address on app.staging.example.",
+  );
+  expect(input).toHaveAccessibleDescription(".communities.staging.example");
+});
+
 it("connects the Buzz identity when the account has none", async () => {
   routes["/api/builderlab/identity"] = () => ({
     error: { code: "missing_mapping", setup_needed: true },
@@ -2256,7 +2277,7 @@ it("explains a same-owner envelope saved for another origin without asking to sw
   renderCard();
   expect(
     await screen.findByText(
-      "This identity has a deletion request saved from a different app address on this device. It can't be checked here, so contact support before starting another deletion.",
+      "This identity has a deletion request saved for other.example on this device. It can't be checked here. Check its status there before starting another deletion.",
     ),
   ).toBeVisible();
   expect(
@@ -2298,7 +2319,7 @@ it("explains a same-owner other-origin slot occupied at final confirmation", asy
     within(dialog).getByRole("button", { name: "Start deletion" }),
   );
   expect(within(dialog).getByRole("alert")).toHaveTextContent(
-    "Deletion was not sent. This identity has a deletion request saved from a different app address on this device. Contact support before starting another deletion.",
+    "Deletion was not sent. This identity has a deletion request saved for other.example on this device. Check its status there before starting another deletion.",
   );
   expect(localStorage.getItem(DELETION_PENDING_KEY)).toBe(original);
   expect(deletionPosts()).toHaveLength(0);
