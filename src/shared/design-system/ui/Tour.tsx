@@ -186,11 +186,12 @@ export function Tour({
               onClick={() => onDismiss("dismissed")}
             />
           </span>
-          {/* The page change is announced through the title and step count. */}
+          {/* The page change is announced through the title and step count.
+              The question takes focus instead, which reads it once. */}
           <div
             ref={choice ? forward : undefined}
             className="buzz-tour-copy"
-            aria-live="polite"
+            aria-live={choice ? "off" : "polite"}
             tabIndex={choice ? -1 : undefined}
           >
             <PopoverTitle>{page.title}</PopoverTitle>

@@ -119,9 +119,12 @@ export function useSidebarCardSize(scope: string, card: string) {
     tidyShow.held(key),
   );
   // Full only as the earlier sidebar showed it (or until the tidy show comes
-  // here).
+  // here), and only for someone who used it, so a stray record can't keep a
+  // new account's cards full.
   const provisional =
-    saved === undefined && card !== "solo" && (start === "earlier" || held);
+    saved === undefined &&
+    card !== "solo" &&
+    ((start === "earlier" && earlierPerson) || held);
   const size = provisional ? ALL : saved;
   const resize = useCallback(
     (next: number | undefined) => {

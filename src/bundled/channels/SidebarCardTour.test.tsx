@@ -243,3 +243,10 @@ it("starts a new account's cards at the default", () => {
   sidebar({ "group:work": 12 });
   expect(size("group:work")).toBe("undefined");
 });
+
+it("ignores a community recorded as earlier once the person turns out new", () => {
+  sidebar({ "group:work": 12 });
+  expect(size("group:work")).toBe(ALL);
+  answer();
+  expect(size("group:work")).toBe("undefined");
+});
