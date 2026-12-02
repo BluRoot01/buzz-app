@@ -126,11 +126,12 @@ export function moveDraftViews(
 }
 
 type DraftSaveResult = "saved" | "changed" | "failed";
+type DraftBaseline = string | null | (string | null)[];
 
 async function changeDraft(
   scope: string,
   key: string,
-  expected: string | null | undefined,
+  expected: DraftBaseline | undefined,
   revision: string | null,
   purge: string | null | undefined,
   mutation?: { type: "retire" | "replay"; cursor: number | undefined },
@@ -144,7 +145,9 @@ async function changeDraft(
         (record, token) => {
           if (purge !== token) return { result: "changed" };
           const same = record.revision === revision;
-          const matches = record.revision === expected;
+          const matches = Array.isArray(expected)
+            ? expected.includes(record.revision)
+            : record.revision === expected;
           const result = same || matches ? "saved" : "changed";
           const history = record.history ?? [0];
           if (
@@ -155,7 +158,7 @@ async function changeDraft(
             return { result: same ? "saved" : "changed" };
           if (
             mutation?.type === "retire" &&
-            expected !== null &&
+            typeof expected === "string" &&
             expected !== revision
           ) {
             if (wasRetired(history, expected, mutation.cursor))
@@ -527,7 +530,7 @@ const draftHandoffSuffix = ".pending";
 export function stageDraftHandoff(
   scope: string,
   key: string,
-  expected: string | null | undefined,
+  expected: DraftBaseline | undefined,
   revision: string,
   purge: string | null | undefined,
   cursor: number | undefined,
@@ -572,7 +575,7 @@ async function restoreDraftHandoffs() {
         key: string,
         revision: string,
         cursor: number | undefined;
-      let purge: string | null, expected: string | null;
+      let purge: string | null, expected: DraftBaseline;
       try {
         [scope, key] = JSON.parse(
           conflictKey.slice(conflictDraftPrefix.length),
@@ -587,7 +590,12 @@ async function restoreDraftHandoffs() {
         typeof key === "string" &&
         isStoredDraft(key) &&
         typeof revision === "string" &&
-        (expected === null || typeof expected === "string") &&
+        (expected === null ||
+          typeof expected === "string" ||
+          (Array.isArray(expected) &&
+            expected.every(
+              (value) => value === null || typeof value === "string",
+            ))) &&
         viewScopePurgeToken(scope) === purge &&
         !draftWasRetired(scope, key, revision, cursor ?? undefined)
       ) {

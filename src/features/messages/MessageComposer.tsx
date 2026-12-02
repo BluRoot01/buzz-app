@@ -725,7 +725,8 @@ function Composer({
     [scope, draftKey],
   );
   const [conflictOnOpen] = useState(() => {
-    if (submission || accepted || purgeToken === undefined) return;
+    if (submission?.recoveredDraft || accepted || purgeToken === undefined)
+      return;
     try {
       const raw = sessionStorage.getItem(conflictKey);
       if (!raw) return;
@@ -1314,6 +1315,7 @@ function Composer({
   }>(null);
   const draftSaveInFlight = useRef<Promise<DraftSaveResult>>(undefined);
   const submissionSave = useRef<Promise<DraftSaveResult>>(undefined);
+  const submissionWrites = useRef(new Set<{ revision: string }>());
   const cancelDraftSave = useCallback(() => {
     const pending = pendingDraftSave.current;
     if (!pending) return;
@@ -1336,18 +1338,23 @@ function Composer({
   }, [presented, flushDraft]);
   const flushBeforeUnload = useEffectEvent(() => {
     const draft = valueRef.current;
+    const writes = [...submissionWrites.current];
+    const latest = writes.at(-1);
     const retireHandoff =
-      !submission &&
       !accepted &&
       !editing.target &&
       !conflictDraft.current &&
-      dirty.current &&
-      (pendingDraftSave.current || draftSaveInFlight.current)
+      (latest ||
+        (!submission &&
+          dirty.current &&
+          (pendingDraftSave.current || draftSaveInFlight.current)))
         ? stageDraftHandoff(
             scope,
             draftKey,
-            revision.current,
-            JSON.stringify(draft),
+            latest && revision.current !== undefined
+              ? [revision.current, ...writes.map((write) => write.revision)]
+              : revision.current,
+            latest?.revision ?? JSON.stringify(draft),
             purgeToken,
             savedCursor.current,
           )
@@ -1398,7 +1405,7 @@ function Composer({
     updateDraft(next);
     if (source === "prefill" || editing.target) return;
 
-    if (submission) {
+    if (submission && !conflictDraft.current) {
       // Submission recovery checks the durable prompt before restoring a
       // rejected send. It must see newer edits made in another window.
       const result = writeDraftView(scope, draftKey, next, purgeToken);
@@ -1409,11 +1416,18 @@ function Composer({
         );
       };
       if (result instanceof Promise) {
+        const write = { revision: JSON.stringify(next) };
+        submissionWrites.current.add(write);
         if (!submissionSave.current) {
           unsavedDraft.current = true;
           submission.unsaved?.(true);
         }
         const save = result.then((saved) => {
+          submissionWrites.current.delete(write);
+          if (saved) {
+            revision.current = write.revision;
+            savedCursor.current = draftRetirementCursor(scope, draftKey);
+          }
           if (submissionSave.current === save) {
             submissionSave.current = undefined;
             update(saved);
@@ -4956,40 +4970,35 @@ function Composer({
               current choices remain until this composer closes.
             </p>
           )}
-          {!editing.target &&
-            !submission &&
-            (accepted || conflict || storageFailed) && (
-              <div>
-                <p role="alert">
-                  {accepted
-                    ? "Message accepted. Could not update the saved draft. Retry cleanup before sending again."
-                    : storageFailed
-                      ? "Could not save this draft on this device. Your edits are kept here."
-                      : "This draft changed elsewhere. Your edits are kept here; choose which draft to keep."}
-                </p>
-                {accepted ? (
-                  <Button type="button" onClick={() => finishDraft(accepted)}>
-                    Retry draft cleanup
+          {!editing.target && (accepted || conflict || storageFailed) && (
+            <div>
+              <p role="alert">
+                {accepted
+                  ? "Message accepted. Could not update the saved draft. Retry cleanup before sending again."
+                  : storageFailed
+                    ? "Could not save this draft on this device. Your edits are kept here."
+                    : "This draft changed elsewhere. Your edits are kept here; choose which draft to keep."}
+              </p>
+              {accepted ? (
+                <Button type="button" onClick={() => finishDraft(accepted)}>
+                  Retry draft cleanup
+                </Button>
+              ) : conflict ? (
+                <>
+                  <Button type="button" onClick={() => resolveDraft(false)}>
+                    Load saved draft
                   </Button>
-                ) : conflict ? (
-                  <>
-                    <Button type="button" onClick={() => resolveDraft(false)}>
-                      Load saved draft
-                    </Button>
-                    <Button type="button" onClick={() => resolveDraft(true)}>
-                      Keep my draft
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    type="button"
-                    onClick={() => persist(valueRef.current)}
-                  >
-                    Retry draft save
+                  <Button type="button" onClick={() => resolveDraft(true)}>
+                    Keep my draft
                   </Button>
-                )}
-              </div>
-            )}
+                </>
+              ) : (
+                <Button type="button" onClick={() => persist(valueRef.current)}>
+                  Retry draft save
+                </Button>
+              )}
+            </div>
+          )}
           {editing.retryable && (
             <>
               <p role="status">Your edit is still in the outbox.</p>

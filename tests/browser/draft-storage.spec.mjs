@@ -1,5 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 import { test as storageTest } from "./source-fixture.mjs";
+import { newChat } from "./navigation.mjs";
 import { open } from "./timeline.mjs";
 
 const alphaComposer = (page) =>
@@ -53,6 +54,43 @@ test("a composer draft survives reload when localStorage is full", async ({
     "value",
     "A draft saved with a full local store",
   );
+});
+
+test("a New chat draft survives reload during its IndexedDB save", async ({
+  page,
+  app,
+}) => {
+  await page.goto(app.origin);
+  await newChat(page);
+  const prompt = page.getByRole("textbox", { name: "Message your agents" });
+  await expect(prompt).toBeVisible();
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (record, ...args) {
+      const request = put.call(this, record, ...args);
+      if (
+        record.key === "solo:new-draft" &&
+        record.revision?.includes("Keep this question")
+      ) {
+        IDBObjectStore.prototype.put = put;
+        window.dispatchEvent(new PageTransitionEvent("pagehide"));
+        this.transaction.abort();
+      }
+      return request;
+    };
+  });
+  await prompt.fill("Keep this question");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.values(sessionStorage).some((value) =>
+          value.includes("Keep this question"),
+        ),
+      ),
+    )
+    .toBe(true);
+  await page.reload();
+  await expect(prompt).toHaveText("Keep this question");
 });
 
 storageTest(
