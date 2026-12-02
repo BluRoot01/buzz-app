@@ -79,6 +79,7 @@ export class ThreadScrollController {
   private sent: string | undefined;
   private runwayLength: number | undefined;
   private wasActive = false;
+  private hadLayout = false;
 
   constructor(
     private layout: VirtualListLayout,
@@ -194,7 +195,17 @@ export class ThreadScrollController {
     return Math.max(0, Math.min(this.max(), this.pane?.scrollTop ?? 0));
   }
   private shown() {
-    return !!(this.pane?.clientWidth && this.pane.clientHeight);
+    const el = this.pane;
+    if (!el) return false;
+    if (el.clientWidth && el.clientHeight) {
+      this.hadLayout = true;
+      return true;
+    }
+    return (
+      !this.hadLayout &&
+      !document.documentElement.clientWidth &&
+      !el.closest("[hidden]")
+    );
   }
 
   /** All programmatic movement of this scroller, including canceling a native

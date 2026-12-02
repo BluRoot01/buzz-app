@@ -1090,13 +1090,22 @@ it("reveals and highlights an off-screen Sent reply in its visible preview", asy
   let scrolled = false;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
-      const isTarget = this.dataset.messageId === sent.id;
+      const isTarget =
+        this.closest("[data-message-id]")?.getAttribute("data-message-id") ===
+        sent.id;
       return new DOMRect(
         0,
         isTarget && !scrolled ? 2000 : 0,
         800,
         isTarget ? 100 : 600,
       );
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(3000);
+  HTMLElement.prototype.scrollTo = vi.fn(
+    (options?: ScrollToOptions | number) => {
+      const top = typeof options === "number" ? options : (options?.top ?? 0);
+      if (top >= 1500) scrolled = true;
     },
   );
   vi.mocked(HTMLElement.prototype.scrollIntoView).mockImplementation(function (
