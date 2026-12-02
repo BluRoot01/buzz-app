@@ -29,6 +29,7 @@ import type { Agents } from "../../features/agents/service";
 import type { Navigation } from "../../features/navigation/controller";
 import type { OpenTarget } from "../../features/navigation/targets";
 import { OwnedContribution } from "../../plugins/OwnedContribution";
+import { SidebarSheetScope } from "./SidebarSectionSheet";
 import type {
   RegisteredSidebarRestriction,
   SidebarScope,
@@ -249,7 +250,7 @@ function ScopedSidebar({
                     </>
                   );
                   return (
-                    <>
+                    <SidebarSheetScope list={sidebar.list}>
                       {sources(
                         "solo",
                         (source) =>
@@ -321,7 +322,7 @@ function ScopedSidebar({
                         {after}
                       </props.Frame>
                       {dialogs}
-                    </>
+                    </SidebarSheetScope>
                   );
                 },
               })}

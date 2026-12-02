@@ -1229,3 +1229,53 @@ html[data-keyboard-navigation] .settingsTitleAction:focus-visible {
     transition: none;
   }
 }
+
+/* "See all": a row under the last conversation that shows, while some don't. */
+.cardSeeAll {
+  display: flow-root;
+}
+
+/* One card's conversations, in a sheet over the sidebar's list. */
+.sheetHost:empty {
+  display: none;
+}
+.sectionSheet {
+  position: absolute;
+  inset-block: var(--sidebar-padding);
+  inset-inline: 0 var(--sidebar-padding-end);
+  z-index: 4;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  transform: translateY(0);
+  opacity: 1;
+  transition:
+    transform var(--duration-panel-enter) var(--easing-enter),
+    opacity var(--duration-panel-enter) var(--easing-enter);
+  @starting-style {
+    transform: translateY(var(--space-6));
+    opacity: 0;
+  }
+}
+html[data-keyboard-input] .sectionSheet {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sectionSheet {
+    transition: none;
+    transform: none;
+  }
+}
+.sectionSheetBody {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: var(--space-1);
+}
+.sectionSheetRows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}

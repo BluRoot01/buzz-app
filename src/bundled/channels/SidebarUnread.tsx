@@ -14,6 +14,7 @@ import {
 } from "react";
 import { CONVERSATION_LIST_LABEL, NEEDS_YOU } from "./conversation-rows";
 import { sidebarScrollAnchor } from "./sidebar-scroll-anchor";
+import { SidebarSheetHost } from "./SidebarSectionSheet";
 import styles from "./Channels.module.css";
 import { avatarMedia } from "../../shared/avatar-source";
 import type { ChannelSummary, Profile } from "../../features/relay/contracts";
@@ -430,7 +431,12 @@ export function SidebarUnread({
     <SidebarList
       navigation={{ label: CONVERSATION_LIST_LABEL, ref: list }}
       contentRef={content}
-      overlay={edgeCues}
+      overlay={
+        <>
+          {edgeCues}
+          <SidebarSheetHost />
+        </>
+      }
     >
       {children}
     </SidebarList>

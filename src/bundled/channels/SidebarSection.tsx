@@ -50,6 +50,7 @@ import {
   useSidebarUnreadsFirst,
 } from "./SidebarUnreadsFirst";
 import { isChannelSectionKey } from "./sidebar-sections";
+import { SidebarSectionSheet, useSidebarSheet } from "./SidebarSectionSheet";
 import styles from "./Channels.module.css";
 
 export function SidebarSection({
@@ -489,6 +490,11 @@ export function SidebarSection({
             <div>{children}</div>
           )}
         </div>
+        {heightScope && (
+          <SidebarSectionSheet card={sectionKey} title={title}>
+            {children}
+          </SidebarSectionSheet>
+        )}
       </div>
     </>
   );
@@ -506,12 +512,14 @@ function ResizableRows({
   children: ReactNode;
 }) {
   const [size, resize, toggle] = useSidebarCardSize(scope, card);
+  const sheet = useSidebarSheet();
   return (
     <SidebarCardResize
       label={label}
       size={size}
       onResize={resize}
       onToggle={toggle}
+      onSeeAll={sheet && ((opener) => sheet.show(card, opener))}
     >
       {children}
     </SidebarCardResize>
