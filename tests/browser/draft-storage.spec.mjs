@@ -138,6 +138,80 @@ test.describe("Conversation draft recovery", () => {
       await peer.close();
     });
 
+  test("typing during attachment recovery keeps the new draft and the failed send separate", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    let failUpload;
+    await page.route(
+      "**/api/relay/**/upload",
+      (route) =>
+        new Promise((done) => {
+          failUpload = () => route.fulfill({ json: {} }).finally(done);
+        }),
+    );
+    const composer = alphaComposer(page);
+    await page.getByLabel("Choose attachments").setInputFiles({
+      name: "original.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("original"),
+    });
+    await composer.fill("Original attachment caption");
+    await composer.press("Enter");
+    await expect.poll(() => typeof failUpload).toBe("function");
+    await expect(composer).toHaveJSProperty("value", "");
+    await expect(composer).toBeEditable();
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (record, ...args) {
+        const request = put.call(this, record, ...args);
+        if (
+          record.key === "draft:alpha" &&
+          record.revision.includes("Original attachment caption")
+        ) {
+          IDBObjectStore.prototype.put = put;
+          const { transaction } = this;
+          const complete = transaction.oncomplete;
+          transaction.oncomplete = (event) => {
+            window.completeDraftRecovery = () =>
+              complete.call(transaction, event);
+          };
+        }
+        return request;
+      };
+    });
+    await failUpload();
+    await expect
+      .poll(() => page.evaluate(() => typeof window.completeDraftRecovery))
+      .toBe("function");
+    await composer.fill("Keep this new caption");
+    await page.evaluate(() => window.completeDraftRecovery());
+    await expect(
+      page.getByText(/Failed send to #Alpha was kept/),
+    ).toBeVisible();
+    const form = page.getByRole("form", { name: "Send a message to Alpha" });
+    await expect(form.getByText("original.txt", { exact: true })).toHaveCount(
+      0,
+    );
+    const peer = await page.context().newPage();
+    await open(peer, app);
+    await expect(alphaComposer(peer)).toHaveJSProperty(
+      "value",
+      "Keep this new caption",
+    );
+    await peer.close();
+    await composer.fill("");
+    await page
+      .getByRole("button", { name: "Retry failed send recovery" })
+      .click();
+    await expect(composer).toHaveJSProperty(
+      "value",
+      "Original attachment caption",
+    );
+    await expect(form.getByText("original.txt", { exact: true })).toBeVisible();
+  });
+
   test("editing a sent message preserves an interrupted conversation draft", async ({
     page,
     app,

@@ -1507,7 +1507,7 @@ function Composer({
     expected?: string | null,
     acceptedDraft?: AcceptedDraft,
   ): DraftSave {
-    const run = () =>
+    return queueDraftSave(() =>
       persistNow(
         next,
         acceptedDraft
@@ -1516,7 +1516,11 @@ function Composer({
             ? revision.current
             : expected,
         acceptedDraft,
-      );
+      ),
+    );
+  }
+
+  function queueDraftSave(run: () => DraftSave) {
     const inFlight = draftSaveInFlight.current;
     const result = inFlight ? inFlight.then(run) : run();
     if (!(result instanceof Promise)) return result;
@@ -4217,18 +4221,49 @@ function Composer({
               host ? [scope, `${draftKey}:files`] : undefined,
             );
             if (target.snapshot().length) return "conflict";
-            if (
-              current !== capturedRevision &&
-              (await saveDraftRevision(
-                scope,
-                draftKey,
-                current,
-                capturedRevision,
-                purge.current,
-              )) !== "saved"
-            )
-              return false;
-            if (!target.adopt(files)) return false;
+            const visible = valueRef.current;
+            const recoveryPurge = purge.current;
+            const recovery = await queueDraftSave(async () => {
+              const changed = () =>
+                valueRef.current !== visible || target.snapshot().length > 0;
+              if (changed()) return "changed";
+              writing.current = true;
+              try {
+                const needsSave = current !== capturedRevision;
+                if (needsSave) {
+                  const saved = await saveDraftRevision(
+                    scope,
+                    draftKey,
+                    current,
+                    capturedRevision,
+                    recoveryPurge,
+                  );
+                  if (saved !== "saved") return saved;
+                }
+                const conflicted =
+                  changed() ||
+                  viewScopePurgeToken(scope) !== recoveryPurge ||
+                  viewRevision(scope, draftKey) !== capturedRevision;
+                if (!conflicted && target.adopt(files)) return "saved";
+                // Leave any newer peer revision in place. A local edit queued
+                // during recovery can then save against its original baseline.
+                if (needsSave)
+                  await saveDraftRevision(
+                    scope,
+                    draftKey,
+                    capturedRevision,
+                    current ?? null,
+                    recoveryPurge,
+                  );
+                return conflicted ? "changed" : "failed";
+              } finally {
+                writing.current = false;
+              }
+            });
+            if (recovery !== "saved") {
+              reconcileDraft();
+              return recovery === "changed" ? "conflict" : false;
+            }
             recoveryFor(session).delete(recoveryKey);
             // The whole captured pick set returns with the whole draft; the
             // recipient filter above applies again on the next send.
