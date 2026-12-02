@@ -98,7 +98,8 @@ export function DetailsMessage({
   const clip = useRef<HTMLDivElement>(null);
   const [clipped, setClipped] = useState(false);
   // Expanded, nothing is held back; the toggle stays for Show less. One that
-  // starts expanded offers it when there is more than its brief.
+  // starts expanded offers it when there is more than its brief, also once a
+  // narrower pane wraps it past the brief.
   useLayoutEffect(() => {
     const element = clip.current;
     if (!element) return;
@@ -107,7 +108,7 @@ export function DetailsMessage({
       : () => setClipped(holdsBack(element));
     measure();
     const resized =
-      expanded || typeof ResizeObserver === "undefined"
+      typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver(measure);
     resized?.observe(element);

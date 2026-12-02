@@ -276,3 +276,49 @@ it("offers Show less on open text that wraps past the brief's lines", () => {
     sheet.remove();
   }
 });
+
+it("offers Show less on open text that a narrower pane wraps past the brief's lines", () => {
+  const sheet = document.createElement("style");
+  sheet.textContent = `.${styles.plainText} { line-height: 21px; }`;
+  document.head.append(sheet);
+  let lines = 1;
+  for (const box of ["scrollHeight", "clientHeight"] as const)
+    vi.spyOn(HTMLElement.prototype, box, "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.className === styles.plainText ? lines * 21 : 0;
+    });
+  // The observers of the details body, which the pane's width resizes.
+  const resized = new Set<() => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: () => void) {}
+      observe(target: Element) {
+        if (target.className === styles.detailsBody) resized.add(this.callback);
+      }
+      unobserve() {}
+      disconnect() {
+        resized.delete(this.callback);
+      }
+    },
+  );
+  try {
+    // Past the depth limit: one line of text, at a wide width.
+    render(row("owner", true, `${">".repeat(101)} x`));
+    expect(screen.getByText(/^>+ x/).className).toBe(styles.plainText);
+    expect(screen.queryByRole("button", { name: /Show/ })).toBeNull();
+    // The pane narrows, and the text wraps to 5 lines.
+    lines = 5;
+    act(() => {
+      for (const callback of resized) callback();
+    });
+    expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  } finally {
+    sheet.remove();
+    vi.unstubAllGlobals();
+  }
+});

@@ -200,6 +200,32 @@ test("a details message that shows as text past a parse limit folds to its brief
   expect((await lines(ownWrapped)).shown).toBeGreaterThan(20);
 });
 
+test("an open details message offers Show less when a narrower pane wraps its text past the brief", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  // Past the depth limit: one line of text, which wraps at a narrow width.
+  const own = post(app, `${">".repeat(101)} ${"wrap ".repeat(30)}x`);
+  const text = row(page, own).getByText(/^>+ wrap/);
+  await expect(text).toBeVisible();
+  const lines = () =>
+    text.evaluate(
+      (element) =>
+        element.clientHeight /
+        Number.parseFloat(getComputedStyle(element).lineHeight),
+    );
+  expect(await lines()).toBeLessThan(4);
+  const less = row(page, own).getByRole("button", {
+    name: "Show less",
+    exact: true,
+  });
+  await expect(less).toHaveCount(0);
+  await page.setViewportSize({ width: 480, height: 950 });
+  await expect(less).toHaveAttribute("aria-expanded", "true");
+  expect(await lines()).toBeGreaterThan(5);
+});
+
 test.describe("In a long channel", () => {
   test.use({ historyCounts: { alpha: 120, beta: 1 } });
 
