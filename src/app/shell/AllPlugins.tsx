@@ -280,7 +280,7 @@ export function AllPlugins({
           }
         >
           <div className={styles.header}>
-            <PopoverTitle size="lg">Your plugins</PopoverTitle>
+            <PopoverTitle>Your plugins</PopoverTitle>
             <Select
               variant="compact"
               size="sm"

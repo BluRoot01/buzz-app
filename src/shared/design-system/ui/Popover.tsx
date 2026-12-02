@@ -103,24 +103,17 @@ export function PopoverPopup({
   );
 }
 
-const TITLE_TYPE = {
-  sm: "text-label-sm",
-  md: "text-label",
-  lg: "text-body-lg",
-} as const;
-
 export function PopoverTitle({
   size = "md",
   ...props
 }: Omit<ComponentProps<typeof BasePopover.Title>, "className"> & {
-  /** `sm` for a title sharing a row with compact controls; `lg` for a
-   * larger, regular-weight title that heads a wide popover. */
-  size?: "sm" | "md" | "lg";
+  /** `sm` for a title sharing a row with compact controls. */
+  size?: "sm" | "md";
 }) {
   return (
     <BasePopover.Title
       {...props}
-      className={`buzz-popover-title ${TITLE_TYPE[size]}`}
+      className={`buzz-popover-title ${size === "sm" ? "text-label-sm" : "text-label"}`}
     />
   );
 }
