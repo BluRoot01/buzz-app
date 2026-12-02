@@ -36,10 +36,15 @@ import type {
   Agents,
 } from "./service";
 import type { RoutedPick, TurnPick } from "./model-routes";
-import type { LocalAgentActivity, WorkOutcome } from "./local-activity";
+import type {
+  LocalAgentActivity,
+  StepOrigin,
+  WorkOutcome,
+} from "./local-activity";
 import type { MentionRefusal } from "./owner-attestation";
 import type { MentionPlacement } from "./mention-placement";
 import { threadReference } from "../relay/thread-reference";
+import { agentAudience } from "../relay/audience";
 import {
   hasEventProof,
   type ReadFilter,
@@ -69,6 +74,7 @@ import {
   type AttentionValue,
   sourceCompleted,
   sourceSignature,
+  nextOccurrence,
   timerSpent,
   timerState,
   type TimerState,
@@ -3159,10 +3165,11 @@ export class AgentRunners {
     );
   }
 
-  // Spec schedule rules: occurrence k is due at armed_at + k × interval, at most one
-  // runs when overdue, then the next is due interval after it ran. A timer with no
-  // saved state counts what was already due as used (see timerState). Checked as a
-  // run starts, so no timer has more than one occurrence waiting, and one removed,
+  // Spec schedule rules: occurrence k is due at armed_at + k × interval, or at
+  // the schedule's k-th local time. At most one runs when overdue, then the next
+  // is due an interval after it ran, or at the schedule's next local time. A
+  // timer with no saved state counts what was already due as used (see
+  // timerState). Checked as a run starts, so no timer has more than one occurrence waiting, and one removed,
   // disabled or expired meanwhile never runs. The longest-waiting timer runs first,
   // so one whose runs outlast its interval cannot hold back the others.
   private dueTimer(
@@ -3212,7 +3219,7 @@ export class AgentRunners {
     const ran = next && {
       ...next.state,
       used: next.state.used + 1,
-      nextDue: now + next.timer.interval_secs,
+      nextDue: nextOccurrence(next.timer, now),
     };
     if (next && ran)
       changed = {
@@ -3311,12 +3318,27 @@ export class AgentRunners {
       job.channelId ??
       event.tags.find(([key]) => key === "h")?.[1];
     if (!scope || !channelId) return;
-    const threadRootId = threadReference(event)?.rootId;
     const channel = this.host.channel(agent, event);
-    const thread =
-      threadRootId &&
-      (trigger.type === "mention" ||
-        (channel?.channelType !== "solo" && channel?.channelType !== "dm"));
+    // A mention's work is where its turn will be, by the turn's own rule:
+    // a thread on a top-level mention, from the start, or where a resumed
+    // turn was placed. `placed` moves it if a plugin places the turn
+    // elsewhere. A DM is answered at its top level, so its work stays there.
+    const place =
+      trigger.type === "mention" && channel?.channelType !== "dm"
+        ? placeOf(
+            trigger,
+            channelId,
+            channel?.channelType === "solo",
+            job.placed?.placement,
+          )
+        : undefined;
+    const threadRootId =
+      place && "root" in place ? place.root : threadReference(event)?.rootId;
+    const thread = place
+      ? "root" in place
+      : threadRootId &&
+        channel?.channelType !== "solo" &&
+        channel?.channelType !== "dm";
     const soloChat =
       channel?.channelType === "solo" &&
       !channel.cached &&
@@ -3878,8 +3900,10 @@ export class AgentRunners {
                 // While a route chooses, its Stop calls this one too.
                 if (!selecting) job.work?.interruptible(stop);
               },
-              step: (tool: string, target?: string) =>
-                job.work?.step(tool, target),
+              action: (eventId: string, observedAt?: number) =>
+                job.work?.action(eventId, observedAt),
+              step: (tool: string, target?: string, origin?: StepOrigin) =>
+                job.work?.step(tool, target, origin),
             }
           : {}),
         ...(!job.work && type.sessionAdmission
@@ -4142,7 +4166,7 @@ export class AgentRunners {
                 !channel.metadataPending
               )
                 work.confirmSolo(channel.name ?? undefined);
-              work.reply(published.id);
+              work.reply(published.id, !agentAudience(published));
             }
             return published;
           } catch (error) {
@@ -4496,6 +4520,9 @@ export class AgentRunners {
             resumable,
             entry(!!nativePlacement || savedNative !== undefined),
           );
+        // Its activity follows, as the typing does.
+        if (decided && trigger.type === "mention")
+          work?.placed("root" in decided ? decided.root : undefined);
       },
       pinNativePlacement: () => {
         if (holds <= 0 || !resumable || nativePlacement) return;

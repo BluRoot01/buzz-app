@@ -567,6 +567,133 @@ it("refuses an everyone message over 128 words, or a brief over 50, on send but 
   expect(published).toHaveLength(3);
 });
 
+it("stamps each message with its session's context size, when known", async () => {
+  const { client, published } = fake(community);
+  const context = { channel: "chan", root };
+  let tokens: number | undefined = 435_123;
+  const stamped = { ...client, contextTokens: () => tokens };
+  await callTool(stamped, context, "send", { text: "a", audience: "agents" });
+  await callTool(stamped, context, "reply_in_subthread", {
+    parent: nested,
+    text: "b",
+    audience: "agents",
+  });
+  tokens = undefined;
+  await callTool(stamped, context, "send", { text: "c", audience: "agents" });
+  expect(published.map((event) => event.content)).toEqual(["a", "b", "c"]);
+  expect(
+    published.map((event) =>
+      event.tags.filter(([name]) => name === "buzz:context"),
+    ),
+  ).toEqual([[["buzz:context", "435123"]], [["buzz:context", "435123"]], []]);
+});
+
+it("stamps the context size only on the session's own conversation", async () => {
+  const elsewhere = "3".repeat(64);
+  const sideThread = "4".repeat(64);
+  const { client, published } = fake([
+    ...community,
+    event({ id: elsewhere, tags: [["h", "other"]] }),
+    event({ id: sideThread }),
+  ]);
+  const stamped = { ...client, contextTokens: () => 435_123 };
+  const stampedOf = async (
+    context: Parameters<typeof callTool>[1],
+    name: string,
+    args: Record<string, unknown>,
+    withClient: typeof stamped = stamped,
+  ) => {
+    const before = published.length;
+    await callTool(withClient, context, name, {
+      text: "x",
+      audience: "agents",
+      ...args,
+    });
+    const event = published[before];
+    expect(event).toBeDefined();
+    return !!event?.tags.some(([tag]) => tag === "buzz:context");
+  };
+  // A thread's session: its own thread only.
+  const inThread = { channel: "chan", root };
+  expect(await stampedOf(inThread, "send", {})).toBe(true);
+  expect(await stampedOf(inThread, "send", { reply: nested })).toBe(true);
+  expect(
+    await stampedOf(inThread, "reply_in_subthread", { parent: nested }),
+  ).toBe(true);
+  expect(await stampedOf(inThread, "send", { channel: "chan" })).toBe(false);
+  expect(await stampedOf(inThread, "send", { reply: sideThread })).toBe(false);
+  expect(
+    await stampedOf(inThread, "reply_in_subthread", { parent: sideThread }),
+  ).toBe(false);
+  expect(await stampedOf(inThread, "send", { channel: "other" })).toBe(false);
+  expect(await stampedOf(inThread, "send", { reply: elsewhere })).toBe(false);
+  // A channel's session: anywhere in its channel, and nowhere else.
+  const inChannel = { channel: "chan" };
+  expect(await stampedOf(inChannel, "send", {})).toBe(true);
+  expect(await stampedOf(inChannel, "send", { reply: sideThread })).toBe(true);
+  expect(await stampedOf(inChannel, "send", { channel: "other" })).toBe(false);
+  expect(
+    await stampedOf(inChannel, "reply_in_subthread", { parent: elsewhere }),
+  ).toBe(false);
+  // Unless the channel's threads have, or may have, sessions of their own.
+  let apart: boolean | undefined = true;
+  const split = { ...stamped, threadsApart: () => apart };
+  expect(await stampedOf(inChannel, "send", {}, split)).toBe(true);
+  expect(await stampedOf(inChannel, "send", { reply: sideThread }, split)).toBe(
+    false,
+  );
+  apart = undefined;
+  expect(await stampedOf(inChannel, "send", { reply: sideThread }, split)).toBe(
+    false,
+  );
+  apart = false;
+  expect(await stampedOf(inChannel, "send", { reply: sideThread }, split)).toBe(
+    true,
+  );
+  expect(
+    await stampedOf({ channel: "chan", wholeChannel: true, root }, "send", {
+      reply: sideThread,
+    }),
+  ).toBe(true);
+});
+
+it("stamps a subthread reply anywhere in the session's task subthread", async () => {
+  const inTask = event({
+    id: "3".repeat(64),
+    tags: [
+      ["h", "chan"],
+      ["e", root, "", "root"],
+      ["e", nested, "", "reply"],
+    ],
+  });
+  const sibling = event({
+    id: "5".repeat(64),
+    tags: [
+      ["h", "chan"],
+      ["e", root, "", "reply"],
+    ],
+  });
+  const { client, published } = fake([...community, inTask, sibling]);
+  const stamped = { ...client, contextTokens: () => 435_123 };
+  const context = { channel: "chan", root: nested, sourceRoot: root };
+  for (const parent of [nested, inTask.id, sibling.id])
+    await callTool(stamped, context, "reply_in_subthread", {
+      parent,
+      text: "x",
+      audience: "agents",
+    });
+  expect(
+    published.map((event) =>
+      event.tags.some(([name]) => name === "buzz:context"),
+    ),
+  ).toEqual([true, true, false]);
+  expect(published[1]?.tags.slice(0, 3)).toEqual([
+    ["h", "chan"],
+    ["e", root, "", "root"],
+    ["e", inTask.id, "", "reply"],
+  ]);
+});
+
 it("refuses to post a name it cannot resolve unless told who it means", async () => {
   const { client, published } = fake(community);
   const context = { channel: "chan", root };
@@ -668,6 +795,18 @@ it("tags a member by the names the relay verified, ahead of names people gave th
       ["p", alice],
     ]);
   }
+  // A period ends a sentence but continues a handle.
+  await callTool(tagged, context, "send", {
+    audience: "everyone",
+    text: "Ask @asmith.",
+  });
+  expect(published.at(-1)?.tags).toContainEqual(["p", alice]);
+  await expect(
+    callTool(tagged, context, "send", {
+      audience: "everyone",
+      text: "Ask @asmith.lee",
+    }),
+  ).rejects.toThrow("No single channel member is @asmith.lee");
   for (const name of ["forged", "bobby", "bad"])
     await expect(
       callTool(tagged, context, "send", {
@@ -682,6 +821,143 @@ it("tags a member by the names the relay verified, ahead of names people gave th
     text: "@asmith hi",
   });
   expect(published.at(-1)?.tags).toContainEqual(["p", bob]);
+});
+
+it("mentions people by the handle a key lookup returns when the host learns the relay's key lazily", async () => {
+  const relay = keypair();
+  const { client, published } = fake([
+    members,
+    profile(alice, "Alice Canonical"),
+    // Bob, who has no verified username, displays Alice's handle.
+    profile(bob, "asmith"),
+    event({ id: root }),
+    eventDto(
+      signed(relay, {
+        kind: 30382,
+        content: "",
+        created_at: 100,
+        tags: [
+          ["d", alice],
+          ["p", alice],
+          ["active", "true"],
+          ["issuer_label", "Example"],
+          ["verified_at", "100"],
+          ["display_name", "Alice Canonical"],
+          ["username", "asmith"],
+        ],
+      }),
+    ),
+  ]);
+  const relayAuthorLookup = vi.fn(async () => relay.pubkey);
+  const lazy = { ...client, relayAuthorLookup };
+  expect(await callTool(lazy, {}, "users", { ids: [alice, bob] })).toBe(
+    [`${alice} "Alice Canonical" @asmith`, `${bob} "asmith"`].join("\n"),
+  );
+  const context = { channel: "chan", root };
+  const sent = async (args: Record<string, unknown>) => {
+    await callTool(lazy, context, "send", { audience: "everyone", ...args });
+    const last = published.at(-1);
+    return {
+      content: last?.content,
+      to: last?.tags.filter((t) => t[0] === "p").map((t) => t[1]),
+    };
+  };
+  relayAuthorLookup.mockClear();
+  expect(
+    await sent({ text: "@asmith please look", mentions: [alice] }),
+  ).toEqual({ content: "@asmith please look", to: [alice] });
+  // Verified names and the archive check share one lookup of the relay's key.
+  expect(relayAuthorLookup).toHaveBeenCalledOnce();
+  // An @ inside a word, as in an email address, names nobody and reads no
+  // verified names.
+  vi.mocked(client.query).mockClear();
+  expect(
+    await sent({ text: "mail alice@example.test", mentions: [alice] }),
+  ).toEqual({ content: "mail alice@example.test", to: [alice] });
+  expect(
+    vi
+      .mocked(client.query)
+      .mock.calls.flatMap(([filters]) => filters)
+      .some((filter) => (filter.kinds as number[]).includes(30382)),
+  ).toBe(false);
+  expect(await sent({ text: "@asmith please look" })).toEqual({
+    content: "@asmith please look",
+    to: [alice],
+  });
+  expect(
+    await sent({ text: "@asmith and Bob, please look", mentions: [bob] }),
+  ).toEqual({ content: "@asmith and Bob, please look", to: [bob, alice] });
+});
+
+it("sends with the names people gave themselves when the relay's key or verified names never arrive", async () => {
+  vi.useFakeTimers();
+  try {
+    const { client, published } = fake(community);
+    const never = () => new Promise<never>(() => {});
+    const query = client.query;
+    const stops: AbortSignal[] = [];
+    for (const stalled of [
+      { ...client, relayAuthorLookup: never },
+      {
+        ...client,
+        relayAuthorLookup: async () => keypair().pubkey,
+        query: vi.fn(
+          (filters: readonly Filter[], options?: { signal?: AbortSignal }) => {
+            if (!(filters[0]?.kinds as number[] | undefined)?.includes(30382))
+              return query(filters);
+            if (options?.signal) stops.push(options.signal);
+            return never();
+          },
+        ),
+      },
+    ]) {
+      let settled = false;
+      const sent = callTool(stalled, { channel: "chan", root }, "send", {
+        audience: "everyone",
+        text: "@Bob hi",
+      }).finally(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(stops.some((stop) => stop.aborted)).toBe(false);
+      expect(settled).toBe(false);
+      // Names and the archive check share one deadline, not one each: the
+      // send ends just past it, not a second five seconds later.
+      await vi.advanceTimersByTimeAsync(2);
+      expect(settled).toBe(true);
+      expect(await sent).toMatch(/^sent /);
+      expect(published.at(-1)?.tags).toContainEqual(["p", bob]);
+    }
+    // The stalled verified read is stopped at the deadline, not left open.
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.aborted).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("still refuses an archived recipient when the relay's key takes part of the send's deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const client = archivedPeople();
+    const slow = {
+      ...client,
+      relayAuthorLookup: () =>
+        new Promise<string>((resolve) =>
+          setTimeout(() => resolve(client.signingAuthority), 2_000),
+        ),
+    };
+    const sent = callTool(slow, { channel: "chan", root }, "send", {
+      audience: "everyone",
+      text: "@Bob hi",
+    });
+    const refused = expect(sent).rejects.toThrow("is archived");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await refused;
+    expect(client.publish).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("replies to a message inside a thread at the thread's root, and posts a file's text and attachments", async () => {
@@ -1055,6 +1331,7 @@ it("shows a message's meaningful tags in a read, but not its bookkeeping", async
     ["t", "release"],
     ["imeta", "url https://relay.test/media/a.png", "m image/png"],
     ["buzz:request", nested],
+    ["buzz:context", "435123"],
   ];
   const auth = ["auth", bob, "kind=9", "8".repeat(128)];
   const hidden = [
@@ -1521,7 +1798,7 @@ it("refuses search arguments it cannot apply, saying how to fix them", async () 
   expect(
     vi
       .mocked(client.query)
-      .mock.calls.flat(2)
+      .mock.calls.flatMap(([filters]) => filters)
       .some((filter) => (filter.kinds as number[]).includes(9)),
   ).toBe(false);
   await expect(search(client, { q: "zebra", in: "c3" })).resolves.toBe(
@@ -4163,9 +4440,13 @@ it("finds a user by a verified full name that differs from their profile name", 
   expect(client.searchProfiles).toHaveBeenCalledWith("jordan rivera", 100);
   expect(found).toBe(
     [
-      `${alice} "Alice Smith" (verified: Jordan Rivera)`,
-      `${carol} (verified: Casey Quinn)`,
+      `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
+      `${carol} (verified: Casey Quinn) @cquinn`,
     ].join("\n"),
+  );
+  // Searching by the handle itself finds its holder's key and handle.
+  expect(await callTool(client, {}, "users", { q: "jrivera" })).toContain(
+    `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
   );
 });
 
@@ -4179,8 +4460,8 @@ it("learns the relay's key only when a people search needs it", async () => {
   const found = await callTool(lazy, {}, "users", { q: "Jordan Rivera" });
   expect(found).toBe(
     [
-      `${alice} "Alice Smith" (verified: Jordan Rivera)`,
-      `${carol} (verified: Casey Quinn)`,
+      `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
+      `${carol} (verified: Casey Quinn) @cquinn`,
     ].join("\n"),
   );
 });
@@ -4272,8 +4553,8 @@ it("keeps the people the search found when reading verified names fails, but nam
   const found = await callTool(client, {}, "users", { q: "Jordan Rivera" });
   expect(found).toBe(
     [
-      `${alice} "Alice Smith" (verified: Jordan Rivera)`,
-      `${carol} (verified: Casey Quinn)`,
+      `${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
+      `${carol} (verified: Casey Quinn) @cquinn`,
     ].join("\n"),
   );
   await expect(
@@ -4291,7 +4572,7 @@ it("keeps the community's order for a person it found with no profile", async ()
   ]);
   const found = await callTool(client, {}, "users", { q: "q" });
   expect(found).toBe(
-    `${carol} (verified: Casey Quinn)\n${alice} "Alice Smith" (verified: Jordan Rivera)`,
+    `${carol} (verified: Casey Quinn) @cquinn\n${alice} "Alice Smith" (verified: Jordan Rivera) @jrivera`,
   );
 });
 
@@ -4422,16 +4703,26 @@ it("reads no archive list signed by a contact key alone", async () => {
   ]);
 });
 
-it("goes on without an archive list held open", async () => {
+it("goes on without an archive list or verified names held open", async () => {
   vi.useFakeTimers();
   try {
-    const client = archivedPeople();
-    const query = client.query;
-    client.query = vi.fn((filters: readonly Filter[]) =>
-      (filters[0]?.kinds as number[] | undefined)?.includes(13535)
-        ? new Promise<never>(() => {})
-        : query(filters),
-    );
+    const base = archivedPeople();
+    const query = base.query;
+    const verifiedReads: AbortSignal[] = [];
+    const client = {
+      ...base,
+      relayAuthor: base.signingAuthority,
+      query: vi.fn(
+        (filters: readonly Filter[], options?: { signal?: AbortSignal }) => {
+          const kinds = filters[0]?.kinds as number[] | undefined;
+          if (kinds?.includes(30382) && options?.signal)
+            verifiedReads.push(options.signal);
+          return kinds?.some((kind) => kind === 13535 || kind === 30382)
+            ? new Promise<never>(() => {})
+            : query(filters);
+        },
+      ),
+    };
     const warning =
       "warning: the relay's archive list could not be read, so archived identities are not left out or marked.";
     const byId = callTool(client, {}, "users", { ids: [bob] });
@@ -4441,7 +4732,12 @@ it("goes on without an archive list held open", async () => {
     expect(client.query).toHaveBeenCalledWith([
       { kinds: [0], authors: [bob], limit: 1 },
     ]);
-    await vi.advanceTimersByTimeAsync(5000);
+    // Both lookups start a verified read, and each is stopped at the deadline.
+    expect(verifiedReads).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(verifiedReads.some((read) => read.aborted)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(verifiedReads.every((read) => read.aborted)).toBe(true);
     expect(await byId).toBe(`${bob} "Bob"\n${warning}`);
     expect(await search).toBe(
       `${alice} "Alice Smith"\n${bob} "Bob"\n${warning}`,

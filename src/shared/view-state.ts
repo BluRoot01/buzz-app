@@ -81,6 +81,29 @@ export function draftCoordinates(key: string) {
       }
     : undefined;
 }
+const newMessageDraftKey =
+  /^direct-message:draft:([0-9a-f]{64}(?:\.[0-9a-f]{64}){0,7})$/;
+/** Earlier builds' single New message draft, to whoever To held; now only
+ * a draft to nobody yet, which those builds could leave. */
+export const NEW_MESSAGE_DRAFT = "direct-message:new-draft";
+/** Whom the New message page's shown draft is for, which names where it is
+ * kept: its To, or while To is emptied to replace someone, the recipients
+ * it last had. */
+export const NEW_MESSAGE_DRAFT_FOR = "direct-message:draft-for";
+/** Where a new direct message's draft is kept: under its recipients, since
+ * it has no channel until its first send. */
+export const newMessageDraftKeyFor = (
+  pubkeys: readonly [string, ...string[]],
+) => `direct-message:draft:${[...new Set(pubkeys)].sort().join(".")}`;
+/** The recipients of a new direct message's waiting draft. */
+export function newMessageDraftRecipients(key: string) {
+  return newMessageDraftKey.exec(key)?.[1]?.split(".");
+}
+/** Drafts that Drafts & sent lists: a conversation's, or a new message's. */
+export const listedDraftKey = (key: string) =>
+  key === NEW_MESSAGE_DRAFT ||
+  !!draftCoordinates(key) ||
+  !!newMessageDraftRecipients(key);
 // `key` names the one key that changed; undefined means any key may have.
 const changed = (
   scope: string,
@@ -607,7 +630,7 @@ export function listDraftViews(
       )
         continue;
       const key = draftKeyForMove(pair[1]) ?? pair[1];
-      if (seen.has(key) || !draftCoordinates(key)) continue;
+      if (seen.has(key) || !listedDraftKey(key)) continue;
       seen.add(key);
       const draft = parseDraftView(viewRevision(scope, key));
       if (draft === "oversized") {
@@ -632,7 +655,7 @@ export function listDraftViews(
   // Direct scoped lookup preserves an emptied selected editor even beyond the cap.
   if (
     selected &&
-    draftCoordinates(selected) &&
+    listedDraftKey(selected) &&
     !drafts.some((entry) => entry.key === selected)
   ) {
     try {

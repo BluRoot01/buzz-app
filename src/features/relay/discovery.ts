@@ -375,7 +375,7 @@ export class DiscoveryState {
     if (this.denied.has(id))
       return this.confirmedPreviews.has(id) && this.open(id);
     const roster = this.rosters.get(id);
-    if (roster && hasTag(roster, "p", this.viewer)) return true;
+    if (roster && this.parse(roster).member) return true;
     return (
       this.open(id) || (!roster && !this.metadata.has(id) && !this.complete)
     );
@@ -392,19 +392,18 @@ export class DiscoveryState {
       this.canAccess(id) &&
       !this.denied.has(id) &&
       !this.cached.has(id) &&
-      (roster
-        ? hasTag(roster, "p", this.viewer)
-        : !this.complete && !this.open(id))
+      (roster ? this.parse(roster).member : !this.complete && !this.open(id))
     );
   }
   canWrite(id: string): boolean {
     return this.canParticipate(id) && this.viewerRole(id) !== "guest";
   }
   // Per signed roster event, so a large roster is not parsed, sorted and
-  // scanned for the (fixed) viewer again on every `get`.
+  // scanned for the (fixed) viewer again on every `get` or access check.
   private readonly parsed = new WeakMap<
     RelayEvent,
     {
+      member: boolean;
       members: readonly string[];
       owners: readonly string[];
       viewerRole: ChannelSummary["viewerRole"];
@@ -418,6 +417,7 @@ export class DiscoveryState {
       );
       const role = entries.length === 1 ? entries[0]?.[3] : undefined;
       parsed = {
+        member: entries.length > 0,
         members: rosterKeys(roster),
         owners: rosterKeys(roster, "owner"),
         // A contradictory guest entry cannot restore writing through another role.
@@ -437,7 +437,7 @@ export class DiscoveryState {
   }
   authorized(id: string): boolean {
     const roster = this.rosters.get(id);
-    return !this.denied.has(id) && !!roster && hasTag(roster, "p", this.viewer);
+    return !this.denied.has(id) && !!roster && this.parse(roster).member;
   }
   metadataVersion(id: string): RelayEvent | undefined {
     return this.metadata.get(id);

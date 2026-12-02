@@ -590,6 +590,34 @@ describe("harnessKit.systemPrompt", () => {
       /<buzz-tools-unavailable>[\s\S]*final message is posted as your reply/,
     );
   });
+
+  it("points a conversation in its own folder to workspace only when distinct from cwd", async () => {
+    const { kit, delivery } = setup();
+    const d = delivery({ type: "mention", event: message("1", "x") });
+    const distinct = await kit.systemPrompt(d, {
+      scope: "thread",
+      cwd: "/repo",
+      workspace: "/ws",
+      instructions: "",
+    });
+    expect(distinct).toContain(
+      "<workspace>\nCurrent working directory: /repo\n</workspace>",
+    );
+    expect(distinct).toContain(
+      "Your persistent workspace is at `/ws`, not in your working directory, which is this conversation's own folder:",
+    );
+
+    const same = await kit.systemPrompt(d, {
+      scope: "thread",
+      cwd: "/ws",
+      workspace: "/ws",
+      instructions: "",
+    });
+    expect(same).toContain(
+      "Your persistent workspace is in your working directory:",
+    );
+    expect(same).not.toContain("this conversation's own folder");
+  });
 });
 
 describe("harnessKit.reply", () => {
@@ -714,6 +742,51 @@ describe("harnessKit.tools", () => {
     expect(JSON.stringify(without)).toContain("cannot read ./a.txt");
     await call(kit.tools(agent, conversation, { read }));
     expect(read).toHaveBeenCalledWith("./a.txt");
+  });
+
+  it("stamps each message with the context size the harness feeds in", async () => {
+    const { kit, agent, delivery, published } = setup();
+    const event = reply("2", "1", "@Ampy go");
+    const conversation = await kit.conversation(
+      delivery({ type: "mention", event }),
+      "thread",
+    );
+    let tokens: number | undefined = 435_123;
+    const handler = kit.tools(agent, conversation, {
+      contextTokens: () => tokens,
+    });
+    const send = (id: number, text: string) =>
+      handler({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name: "send", arguments: { text, audience: "agents" } },
+      });
+    await send(5, "sized");
+    tokens = undefined;
+    await send(6, "unknown");
+    await kit.tools(
+      agent,
+      conversation,
+    )({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "tools/call",
+      params: {
+        name: "send",
+        arguments: { text: "unfed", audience: "agents" },
+      },
+    });
+    expect(
+      published.map((event) => [
+        event.content,
+        event.tags.filter(([name]) => name === "buzz:context"),
+      ]),
+    ).toEqual([
+      ["sized", [["buzz:context", "435123"]]],
+      ["unknown", []],
+      ["unfed", []],
+    ]);
   });
 
   it("builds its client again after a reload, with the new session's relay key", async () => {

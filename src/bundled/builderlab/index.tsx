@@ -17,6 +17,7 @@ import {
   createNativeSession,
   followCommunity,
   nativeBuilderlab,
+  signInAgain,
 } from "./session";
 import { createAgentClient } from "./agents/client";
 import { startTurnStatusRecovery } from "./agents/turn-status";
@@ -303,6 +304,7 @@ export const apply: PluginModule["apply"] = (ctx) => {
         onOverview={onOverview}
         join={ctx.communityJoin?.open}
         sharedSignIn
+        onSwitchAccount={() => signInAgain(session)}
       />
     ) : (
       heading
