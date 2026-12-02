@@ -1902,11 +1902,14 @@ function Composer({
     !active || editingDisabled || !!editing.target || !canAttach || replyHeld,
     refuseAttachment,
   );
+  useEffect(() => {
+    if (disabled) attachments.store.cancel();
+    else attachments.store.resume();
+  }, [disabled, attachments.store]);
   // Queued uploads wait for the release too; they resume where they were.
   useEffect(() => {
-    if (disabled || replyHeld) attachments.store.cancel();
-    else attachments.store.resume();
-  }, [disabled, replyHeld, attachments.store]);
+    if (replyHeld) return attachments.store.hold();
+  }, [replyHeld, attachments.store]);
   useEffect(() => {
     const pending = pickerFocus.current;
     if (!pending) return;

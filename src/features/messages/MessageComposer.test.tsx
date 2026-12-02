@@ -2132,33 +2132,39 @@ async function mountUploadComposer(
   const scope = `https://relay.example.test:${viewer.pubkey}`;
   // A workspace hold around a composer that keeps its own draft.
   let held = false;
+  // Another view's composer for the same draft, and whether its workspace holds.
+  let twin: boolean | undefined;
+  const one = (active: boolean, shown: boolean) => (
+    <StillHeld active={active}>
+      <MessageComposer
+        shown={shown}
+        session={owner.session}
+        scope={scope}
+        channelId={destination}
+        channelName={destination === "channel" ? "General" : "Random"}
+        {...(options.mediaTimeSeconds !== undefined
+          ? { mediaTimeSeconds: options.mediaTimeSeconds }
+          : {})}
+        mediaTargetUrl={options.mediaTargetUrl}
+        defaultMention={options.defaultMention}
+        requireMention={options.requireMention}
+        {...(options.extensions ? { extensions: options.extensions } : {})}
+        {...(options.threadRootId
+          ? { threadRootId: options.threadRootId }
+          : {})}
+        sourceRootId={options.sourceRootId}
+        {...(options.replyParentId
+          ? { replyParentId: options.replyParentId }
+          : {})}
+        {...(options.onSend ? { onSend: options.onSend } : {})}
+      />
+    </StillHeld>
+  );
   const composer = (presented = true, shown = true) => (
     <AgentsContext.Provider value={options.agents}>
       <ConversationPresentation value={presented}>
-        <StillHeld active={held}>
-          <MessageComposer
-            shown={shown}
-            session={owner.session}
-            scope={scope}
-            channelId={destination}
-            channelName={destination === "channel" ? "General" : "Random"}
-            {...(options.mediaTimeSeconds !== undefined
-              ? { mediaTimeSeconds: options.mediaTimeSeconds }
-              : {})}
-            mediaTargetUrl={options.mediaTargetUrl}
-            defaultMention={options.defaultMention}
-            requireMention={options.requireMention}
-            {...(options.extensions ? { extensions: options.extensions } : {})}
-            {...(options.threadRootId
-              ? { threadRootId: options.threadRootId }
-              : {})}
-            sourceRootId={options.sourceRootId}
-            {...(options.replyParentId
-              ? { replyParentId: options.replyParentId }
-              : {})}
-            {...(options.onSend ? { onSend: options.onSend } : {})}
-          />
-        </StillHeld>
+        {one(held, shown)}
+        {twin !== undefined && one(twin, shown)}
       </ConversationPresentation>
     </AgentsContext.Provider>
   );
@@ -2192,6 +2198,11 @@ async function mountUploadComposer(
       view.rerender(composer(presented, shown)),
     hold: (next: boolean) => {
       held = next;
+      view.rerender(composer());
+    },
+    /** Mounts, holds or (undefined) unmounts the other view's composer. */
+    twin: (next: boolean | undefined) => {
+      twin = next;
       view.rerender(composer());
     },
   };
@@ -2656,6 +2667,29 @@ it("starts no queued upload while its workspace is held", async () => {
   h.hold(false);
   await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
 });
+
+it.each([
+  ["a held composer, then a confirmed one", true],
+  ["a confirmed composer, then a held one", false],
+])(
+  "uploads a shared draft's files only once no composer holds them: %s",
+  async (_, heldFirst) => {
+    const h = await mountUploadComposer();
+    pickAttachments(h.container, [attachmentFile("one.txt")]);
+    await waitFor(() => expect(h.uploadCalls).toHaveLength(1));
+    if (heldFirst) {
+      h.hold(true);
+      h.twin(false);
+    } else h.twin(true);
+    await act(async () => {});
+    expect(h.uploadCalls[0]?.signal.aborted).toBe(true);
+    expect(h.uploadCalls).toHaveLength(1);
+    if (heldFirst) h.hold(false);
+    else h.twin(undefined);
+    await waitFor(() => expect(h.uploadCalls).toHaveLength(2));
+    expect(h.uploadCalls[1]?.file.name).toBe("one.txt");
+  },
+);
 
 it("retries no upload while its workspace is held", async () => {
   const h = await mountUploadComposer();
