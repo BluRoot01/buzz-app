@@ -1361,6 +1361,55 @@ storageTest(
 );
 
 storageTest(
+  "reopening an attachment draft during explicit cleanup keeps it empty",
+  async ({ page, context, sourceOrigin }) => {
+    const url = `${sourceOrigin}/pending-attachment-clear-test`;
+    await context.route(url, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+    );
+    await page.goto(url);
+    const result = await page.evaluate(async () => {
+      const { attachmentDraft, clearAttachmentDraft } = await import(
+        "/src/features/messages/attachment-draft.ts"
+      );
+      const { initializeDraftStorage, writeDraftView } = await import(
+        "/src/shared/view-state.ts"
+      );
+      const scope = "example:viewer";
+      const key = "draft:room";
+      const partition = `${scope}:${key}`;
+      const session = {};
+      const saved = [scope, `${key}:files`];
+      const open = () =>
+        attachmentDraft(session, partition, "room", false, saved);
+      await initializeDraftStorage();
+      await writeDraftView(...saved, [
+        {
+          name: "removed.txt",
+          url: "https://example.com/removed.txt",
+          type: "text/plain",
+          size: 1,
+          sha256: "1".repeat(64),
+        },
+      ]);
+      const draft = open();
+      const unsubscribe = draft.subscribe(() => {});
+      unsubscribe();
+
+      clearAttachmentDraft(session, partition);
+      const reopened = open();
+      const before = reopened.snapshot().map(({ file }) => file.name);
+      await draft.waitForSave();
+      return {
+        before,
+        after: reopened.snapshot().map(({ file }) => file.name),
+      };
+    });
+    expect(result).toEqual({ before: [], after: [] });
+  },
+);
+
+storageTest(
   "a failed IndexedDB purge still forgets the community’s browser storage",
   async ({ page, context, sourceOrigin }) => {
     const url = `${sourceOrigin}/draft-purge-test`;

@@ -682,6 +682,7 @@ export function attachmentDraft(
       cancelActive();
       items = [];
       emit();
+      releaseIdleOwner();
     },
   };
   handoffs.set(store, {
@@ -735,11 +736,7 @@ export function attachmentDraft(
 /** A confirmed deletion discards only this session's exact scoped composer files.
  * A missing store is a no-op; do not allocate a draft merely to clear it. */
 export function clearAttachmentDraft(session: ComposerSession, key: string) {
-  const owners = drafts.get(session);
-  const store = owners?.get(key);
-  if (!store) return;
-  store.clear(); // abort uploads before disposing the scoped entry
-  if (owners?.get(key) === store) owners.delete(key);
+  drafts.get(session)?.get(key)?.clear();
 }
 
 /** Discard only the files selected when an asynchronous clear starts. */
