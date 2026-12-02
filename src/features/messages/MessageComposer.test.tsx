@@ -7595,6 +7595,31 @@ it("sends a pasted fenced block verbatim on Enter instead of opening a block fro
   expect(h.input()).toHaveValue("");
 });
 
+it("opens a link from a thread draft in the source thread", async () => {
+  const onOpenLink = vi.fn(() => true);
+  const h = mount({
+    threadRootId: "task-anchor",
+    sourceRootId: "source-thread",
+    onOpenLink,
+  });
+  const url = "buzz://channel/alpha";
+  await h.user.click(h.input());
+  fireEvent.paste(h.input(), {
+    clipboardData: {
+      items: [],
+      getData: (type: string) =>
+        type === "text/plain" ? `[Alpha](${url})` : "",
+    },
+  });
+  fireEvent.contextMenu(within(h.input()).getByText("Alpha"));
+  await h.user.click(
+    await screen.findByRole("menuitem", { name: "Open link" }),
+  );
+  await waitFor(() =>
+    expect(onOpenLink).toHaveBeenCalledWith(url, { rootId: "source-thread" }),
+  );
+});
+
 it("keeps a composed message unchanged through caret keys at its end and refuses a Right Arrow committed as text in either form", async () => {
   const h = mount();
   await h.user.type(h.input(), "```");

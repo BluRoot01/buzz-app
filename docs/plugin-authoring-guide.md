@@ -274,6 +274,9 @@ Other grants (`mcp`, `managedFiles`, `publicImages`, `publicPages`, `agentHooks`
 - A canonical plugin page link can open beside a conversation if the named
   plugin registers a matching panel with `addressable: true`. Links fall back
   to the plugin page if the panel does not qualify.
+- A registered panel can set `linkMenu: { label, icon? }` to add an
+  action below the standard link actions when a web link in a draft or sent
+  message resolves to that panel. Use a plain-text label of up to 120 characters.
 - Call `ctx.panels.useTabTitle(label, icon?, actions?)` inside a panel to set
   its tab title. Optional `{ label, run }` actions appear in its context menu
   while the panel is mounted. Keep the actions array stable across renders.
