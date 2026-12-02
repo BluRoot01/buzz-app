@@ -42,7 +42,7 @@ import {
   newMessageTarget,
   soloDraftTarget,
 } from "../../features/channel-navigation/routes";
-import { readView, writeView } from "../../shared/view-state";
+import { readView, writeDraftView } from "../../shared/view-state";
 import {
   hasDraftContent,
   mentionDraft,
@@ -663,8 +663,8 @@ function CommunitySearch({
           // the question is written before New chat opens, never after.
           const scopeKey = relay.scope;
           const tag = `@${agent.name}`;
-          const ask = () => {
-            writeView(scopeKey, NEW_CHAT_DRAFT, {
+          const ask = async () => {
+            const saved = await writeDraftView(scopeKey, NEW_CHAT_DRAFT, {
               text: `${tag} Search Buzz to answer: ${question}`,
               recipients: [
                 {
@@ -675,6 +675,11 @@ function CommunitySearch({
                 },
               ],
             });
+            if (!inScope()) return;
+            if (!saved) {
+              notify("Could not save the question in New chat", "error");
+              return;
+            }
             void services.navigation.open(
               soloDraftTarget(scopeKey, { agent: agent.pubkey }),
             );
@@ -687,7 +692,7 @@ function CommunitySearch({
             ),
           );
           close();
-          if (!kept) ask();
+          if (!kept) void ask();
           else
             notify("New chat already has an unsent draft", "info", {
               label: "Replace it",
@@ -698,7 +703,7 @@ function CommunitySearch({
                   inScope() &&
                   services.communities.relay.snapshot().scope === scopeKey
                 )
-                  ask();
+                  void ask();
               },
             });
         }}

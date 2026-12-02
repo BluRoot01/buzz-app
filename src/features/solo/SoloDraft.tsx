@@ -14,6 +14,7 @@ import {
   SoloDraftView,
 } from "./SoloPresentation";
 import type { SoloDraftStart } from "../channel-navigation/solo-navigation-contract";
+import { Button } from "../../shared/design-system/ui/Button";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import { useToastNotification } from "../../shared/design-system/ui/Toast";
 import { GearIcon } from "../../shared/design-system/icons";
@@ -23,11 +24,19 @@ import {
   parseChatSetup,
   type ChatSetup,
 } from "./workspace";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { RelaySession } from "../relay/session";
 import { ownedSoloAgents } from "../relay/solo-admins";
 import {
   readView,
+  saveDraftRevision,
+  viewScopePurgeToken,
   writeView,
   writeDraftView,
   subscribeView,
@@ -126,15 +135,22 @@ export function soloDraftInput() {
 
 /** A named route replaces earlier toolbar picks and legacy tag-only defaults,
  * while authored inline mentions remain part of the person's draft. */
-function prepareNamedAgentDraft(scope: string, key: string, agent?: string) {
-  if (!agent) return;
+function prepareNamedAgentDraft(scope: string, key: string, agent: string) {
   writeView(scope, `${key}:agents`, null);
+  const revision = viewRevision(scope, key);
   const saved = mentionDraft(readView<unknown>(scope, key, ""));
   if (
     addressingOnly(saved) &&
     !saved.recipients.some((item) => item.pubkey === agent)
   )
-    writeView(scope, key, null);
+    return saveDraftRevision(
+      scope,
+      key,
+      revision,
+      null,
+      viewScopePurgeToken(scope),
+    );
+  return "saved" as const;
 }
 
 /** Whether New chat holds nothing of the person's since a start cleared it:
@@ -247,7 +263,27 @@ export function SoloDraft({
           : "solo";
   const notify = useToastNotification();
   // Reconcile explicit route intent before the composer restores its pick.
-  useState(() => prepareNamedAgentDraft(scope, `${draftKey}:new-draft`, agent));
+  const [preparedAgent, setPreparedAgent] = useState<string | null>();
+  const [agentPreparationRetry, setAgentPreparationRetry] = useState(0);
+  const agentIntent =
+    agent && JSON.stringify([scope, draftKey, agent, agentPreparationRetry]);
+  useLayoutEffect(() => {
+    if (!agent) return;
+    let current = true;
+    const finish = (result: "saved" | "changed" | "failed") => {
+      if (current) setPreparedAgent(result === "saved" ? agentIntent : null);
+    };
+    const prepared = prepareNamedAgentDraft(
+      scope,
+      `${draftKey}:new-draft`,
+      agent,
+    );
+    if (prepared instanceof Promise) void prepared.then(finish);
+    else finish(prepared);
+    return () => {
+      current = false;
+    };
+  }, [scope, draftKey, agent, agentIntent]);
   // Read the source live: starting the chat consumes it.
   const linkedSource = useCallback(
     () => (source ? readLinkedChat(scope, draftKey)?.link : undefined),
@@ -1013,7 +1049,22 @@ export function SoloDraft({
         />
       }
     >
-      {composer}
+      {!agentIntent || preparedAgent === agentIntent ? (
+        composer
+      ) : preparedAgent === null ? (
+        <div>
+          <p role="alert">Could not prepare the saved draft for this agent.</p>
+          <Button
+            type="button"
+            onClick={() => {
+              setPreparedAgent(undefined);
+              setAgentPreparationRetry((retry) => retry + 1);
+            }}
+          >
+            Retry draft preparation
+          </Button>
+        </div>
+      ) : null}
       {settingsOpen && (
         <DraftSettings
           location={header.location}

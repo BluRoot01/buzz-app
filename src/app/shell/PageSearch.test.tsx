@@ -1,3 +1,4 @@
+import * as viewState from "../../shared/view-state";
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { Context } from "@deepseek-ai/cordis";
@@ -1392,6 +1393,16 @@ it("keeps an unsent New chat draft when asking, and opens New chat with the ques
       },
     ],
   };
+  let release = () => {};
+  const committed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const save = vi
+    .spyOn(viewState, "writeDraftView")
+    .mockImplementation(async (scope, key, draft) => {
+      await committed;
+      return writeView(scope, key, draft);
+    });
   // New chat's composer reads its draft as it opens, so it must open only
   // once the question is written.
   const opened: unknown[] = [];
@@ -1406,6 +1417,9 @@ it("keeps an unsent New chat draft when asking, and opens New chat with the ques
     expect(f.draft()).toEqual(unsent);
     expect(f.open).not.toHaveBeenCalled();
     fireEvent.click(within(notice).getByRole("button", { name: "Replace it" }));
+    expect(f.open).not.toHaveBeenCalled();
+    expect(f.draft()).toEqual(unsent);
+    release();
     await vi.waitFor(() =>
       expect(f.open).toHaveBeenCalledExactlyOnceWith(
         soloDraftTarget(f.scope, { agent: f.agent.pubkey }),
@@ -1414,6 +1428,8 @@ it("keeps an unsent New chat draft when asking, and opens New chat with the ques
     expect(opened).toEqual([question]);
     expect(f.draft()).toEqual(question);
   } finally {
+    release();
+    save.mockRestore();
     await f.dispose();
   }
 });

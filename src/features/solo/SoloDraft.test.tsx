@@ -1,3 +1,4 @@
+import * as viewState from "../../shared/view-state";
 // @vitest-environment jsdom
 import { soloDraft } from "../channel-navigation/routes";
 import {
@@ -1602,18 +1603,35 @@ it("a named agent replaces a saved new-chat draft that holds only another agent'
   const scope = "me-route-agent-after-default";
   // A draft saved by an earlier default that tagged its agent in the text.
   writeView(scope, "solo:new-draft", taggedDraft(""));
-  render(
-    <SoloDraft
-      agent={"b".repeat(64)}
-      session={f.session}
-      scope={scope}
-      extensions={withPill}
-      onStarted={vi.fn()}
-    />,
-  );
-  const input = screen.getByRole("textbox");
-  await waitFor(() => expect(sendingTo("Outside agent")).toBeInTheDocument());
-  expect(input).not.toHaveTextContent("@Member agent");
+  let release = () => {};
+  const committed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const save = vi
+    .spyOn(viewState, "saveDraftRevision")
+    .mockImplementation(async (scope, key) => {
+      await committed;
+      return writeView(scope, key, null) ? "saved" : "failed";
+    });
+  try {
+    render(
+      <SoloDraft
+        agent={"b".repeat(64)}
+        session={f.session}
+        scope={scope}
+        extensions={withPill}
+        onStarted={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("textbox")).toBeNull();
+    release();
+    const input = await screen.findByRole("textbox");
+    await waitFor(() => expect(sendingTo("Outside agent")).toBeInTheDocument());
+    expect(input).not.toHaveTextContent("@Member agent");
+  } finally {
+    release();
+    save.mockRestore();
+  }
 });
 
 it("a named agent keeps a saved new-chat draft that has the person's own text, whose mention is the recipient", async () => {
