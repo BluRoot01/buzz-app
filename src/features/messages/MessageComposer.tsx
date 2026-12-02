@@ -152,6 +152,7 @@ import {
   viewScopePurgeToken,
   refreshDraftView,
   saveDraftRevision,
+  captureDraftHandoff,
   stageAcceptedDraft,
   stageDraftHandoff,
   retireDraftRevision,
@@ -793,6 +794,9 @@ function Composer({
     draft: MentionDraft;
     retire(): void;
   }>(undefined);
+  const [retireInheritedHandoff] = useState(() =>
+    captureDraftHandoff(scope, draftKey),
+  );
   const retireTextHandoff = useCallback(() => {
     stagedTextHandoff.current?.retire();
     stagedTextHandoff.current = undefined;
@@ -822,6 +826,7 @@ function Composer({
       pending.saved = { draft: pending.draft, revision: raw, cursor };
       retireUnpromotedConflict?.();
       retireTextHandoff();
+      retireInheritedHandoff?.();
     } catch {
       // Keep the edit available in the mounted editor if storage fails.
     }
@@ -830,6 +835,7 @@ function Composer({
     draftKey,
     scope,
     retireTextHandoff,
+    retireInheritedHandoff,
     retireUnpromotedConflict,
   ]);
   function forgetConflict() {
@@ -1452,7 +1458,10 @@ function Composer({
       const result = writeDraftView(scope, draftKey, next, purge.current);
       const update = (saved: boolean) => {
         unsavedDraft.current = !saved;
-        if (saved) retireTextHandoff();
+        if (saved) {
+          retireTextHandoff();
+          retireInheritedHandoff?.();
+        }
         setStorageFailed(!saved);
         submission.unsaved?.(
           unsavedDraft.current || unsavedPicks.current.size > 0,
@@ -1589,6 +1598,7 @@ function Composer({
         savedCursor.current = draftRetirementCursor(scope, draftKey);
         if (next === valueRef.current) {
           retireTextHandoff();
+          if (!acceptedDraft) retireInheritedHandoff?.();
           forgetConflict();
           // Typing may continue while the transaction is pending.
           dirty.current = false;
@@ -4108,6 +4118,7 @@ function Composer({
             sendPurge,
             retirementCursor,
           );
+        retireInheritedHandoff?.();
         const staged = stagedTextHandoff.current;
         if (staged && (staged === handoffAtSend || staged.draft === captured))
           retireTextHandoff();

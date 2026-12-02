@@ -686,6 +686,23 @@ export function stageDraftHandoff(
   );
 }
 
+/** Capture only the handoff inherited from the previous editor in this tab. */
+export function captureDraftHandoff(scope: string, key: string) {
+  const backupKey = conflictDraftKey(scope, key) + draftHandoffSuffix;
+  try {
+    const inherited = sessionStorage.getItem(backupKey);
+    if (inherited === null) return;
+    let retire = true;
+    return () => {
+      if (!retire) return;
+      retire = false;
+      removeDraftReceipt(backupKey, inherited);
+    };
+  } catch {
+    // The tab can still read and write its canonical draft.
+  }
+}
+
 /** Keep a compact receipt until the accepted revision is retired in IndexedDB. */
 export function stageAcceptedDraft(
   scope: string,
@@ -714,16 +731,18 @@ export function stageAcceptedDraft(
 function stageDraftReceipt(backupKey: string, value: string) {
   try {
     sessionStorage.setItem(backupKey, value);
-    return () => {
-      try {
-        if (sessionStorage.getItem(backupKey) === value)
-          sessionStorage.removeItem(backupKey);
-      } catch {
-        /* The saved revision is authoritative. */
-      }
-    };
+    return () => removeDraftReceipt(backupKey, value);
   } catch {
     /* A normal draft flush can still commit in IndexedDB. */
+  }
+}
+
+function removeDraftReceipt(key: string, expected: string) {
+  try {
+    if (sessionStorage.getItem(key) === expected)
+      sessionStorage.removeItem(key);
+  } catch {
+    /* The saved revision is authoritative. */
   }
 }
 

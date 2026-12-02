@@ -90,6 +90,45 @@ test("a conversation draft survives an interrupted save after switching chats", 
   );
 });
 
+test("saving a replacement after switching chats retires the interrupted handoff", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  const composer = alphaComposer(page);
+  const peer = await page.context().newPage();
+  await open(peer, app);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (record, ...args) {
+      const request = put.call(this, record, ...args);
+      if (record.revision?.includes("Interrupted copy")) {
+        IDBObjectStore.prototype.put = put;
+        this.transaction.abort();
+        window.interruptedBeforeReturn = true;
+      }
+      return request;
+    };
+  });
+  await composer.fill("Interrupted copy");
+  await page.getByRole("button", { name: "Beta", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.interruptedBeforeReturn))
+    .toBe(true);
+  await page.getByRole("button", { name: "Alpha", exact: true }).click();
+  await composer.fill("Keep the replacement draft");
+  await expect(alphaComposer(peer)).toHaveJSProperty(
+    "value",
+    "Keep the replacement draft",
+  );
+  await peer.close();
+  await page.reload();
+  await expect(composer).toHaveJSProperty(
+    "value",
+    "Keep the replacement draft",
+  );
+});
+
 test("open windows receive draft updates without BroadcastChannel", async ({
   page,
   app,
