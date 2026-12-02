@@ -15,13 +15,13 @@ export type UpdateStatus =
   | { state: "unavailable" }
   | { state: "available"; version: string }
   | { state: "downloading" }
-  | { state: "installing" }
-  | { state: "ready" }
+  | { state: "installing" | "ready"; version: string; isOlder: boolean }
   | { state: "error"; message: string };
 
 /** The subset of the Tauri updater handle this owner uses. */
 export type UpdateHandle = {
   version: string;
+  isOlder?: boolean;
   download(onEvent: undefined, options: { timeout: number }): Promise<void>;
   install(): Promise<void>;
   close(): Promise<void>;
@@ -30,7 +30,7 @@ export type UpdateHandle = {
 export type UpdatePlatform = {
   desktop: boolean;
   channels?(): Promise<UpdateChannelConfig | null>;
-  check(channel?: string): Promise<UpdateHandle | null>;
+  check(channel?: string, allowOlder?: boolean): Promise<UpdateHandle | null>;
   relaunch(): Promise<void>;
 };
 
@@ -50,12 +50,16 @@ const CHECK_BLOCKED_STATES = new Set<UpdateStatus["state"]>([
 const tauriPlatform: UpdatePlatform = {
   desktop: isTauri(),
   channels: () => invoke("update_channels"),
-  check: async (channel) => {
+  check: async (channel, allowOlder) => {
     if (channel) {
       const metadata = await invoke<
-        ConstructorParameters<typeof Update>[0] | null
-      >("update_channel_check", { channel });
-      return metadata ? new Update(metadata) : null;
+        (ConstructorParameters<typeof Update>[0] & { isOlder?: boolean }) | null
+      >("update_channel_check", { channel, allowOlder });
+      if (!metadata) return null;
+      const update = new Update(metadata);
+      return metadata.isOlder
+        ? Object.assign(update, { isOlder: true })
+        : update;
     }
     return check({
       headers: { "Cache-Control": "no-cache" },
@@ -121,7 +125,11 @@ export function createUpdates(
       await current.download(undefined, {
         timeout: UPDATE_DOWNLOAD_TIMEOUT_MS,
       });
-      setStatus({ state: "ready" });
+      setStatus({
+        state: "ready",
+        version: current.version,
+        isOlder: current.isOlder === true,
+      });
     } catch (err) {
       setStatus({ state: "error", message: toErrorMessage(err) });
     } finally {
@@ -132,10 +140,10 @@ export function createUpdates(
 
   const installAndRelaunch = async () => {
     const current = update;
-    if (installInFlight || !current) return;
+    if (installInFlight || !current || status.state !== "ready") return;
     installInFlight = true;
     try {
-      setStatus({ state: "installing" });
+      setStatus({ ...status, state: "installing" });
       await current.install();
       update = null;
       await platform.relaunch();
@@ -165,6 +173,10 @@ export function createUpdates(
     checkInFlight = true;
     manualResultRequested = false;
     const started = revision;
+    let backgroundChannelCheck = false;
+    // A selected-feed background check cannot answer a request for an older release.
+    const needsManualCheck = () =>
+      manualResultRequested && (started !== revision || backgroundChannelCheck);
     try {
       await closeUpdate();
       if (disposed || started !== revision) return;
@@ -198,8 +210,13 @@ export function createUpdates(
         setStatus({ state: "idle" });
         return;
       }
-      const found = await platform.check(channelState.selected || undefined);
-      if (disposed || started !== revision) {
+      const channel = channelState.selected;
+      const allowOlder = !background || manualResultRequested;
+      backgroundChannelCheck = Boolean(channel) && !allowOlder;
+      const found = await (channel
+        ? platform.check(channel, allowOlder)
+        : platform.check(undefined));
+      if (disposed || started !== revision || needsManualCheck()) {
         await found?.close();
         return;
       }
@@ -211,7 +228,7 @@ export function createUpdates(
         setStatus({ state: "up-to-date" });
       }
     } catch (err) {
-      if (disposed || started !== revision) return;
+      if (disposed || started !== revision || needsManualCheck()) return;
       const message = toErrorMessage(err);
       if (!background || manualResultRequested || !channelsLoaded)
         setStatus(
@@ -220,8 +237,7 @@ export function createUpdates(
             : { state: "error", message },
         );
     } finally {
-      const recheck =
-        !disposed && started !== revision && manualResultRequested;
+      const recheck = !disposed && needsManualCheck();
       manualResultRequested = false;
       checkInFlight = false;
       if (recheck) void runCheck(false);

@@ -20,6 +20,11 @@ export function UpdateNotice({ updates }: { updates: Updates }) {
     updates.noticeRecovery,
     updates.noticeRecovery,
   );
+  const channel = useSyncExternalStore(
+    updates.subscribe,
+    updates.channelSnapshot,
+    updates.channelSnapshot,
+  );
   if (!recovery || inline) return null;
   const { state } = status;
   const descriptions = {
@@ -29,7 +34,9 @@ export function UpdateNotice({ updates }: { updates: Updates }) {
     checking: "Checking for updates...",
     available: "Preparing update...",
     downloading: "Downloading update...",
-    "up-to-date": "You're on the latest version.",
+    "up-to-date": channel.selected
+      ? "You're on the current version for your update channel."
+      : "You're on the latest version.",
     unavailable:
       "Automatic updates aren't available on this build. Download the latest release manually.",
     error: "",

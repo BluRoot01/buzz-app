@@ -7,14 +7,14 @@ and use only the options the app actually shows; don't invent a sequence.
 
 ## Software updates
 
-On desktop, open **Settings → Software updates** to check for a new version.
+On desktop, open **Settings → Software updates** to check for a release.
 Some distributors offer **Update channel** there. Buzz saves that choice on
-this device. Changing channel does not install or restart Buzz. It clears any
-update ready from the old channel. Check again, or wait for the next automatic
-check. Buzz keeps your current version until a newer one is available on the
-selected channel, including when you leave a beta channel. You cannot change
-channel during download or installation. Builds with one fixed feed have no
-channel choice.
+this device and clears any update ready from the previous channel. Select
+**Check for updates** to find the selected channel's current release. If it is
+older than your installed version, Buzz shows its version and offers **Install
+older version**. Choose that action to install and restart. Automatic checks
+offer only newer releases. The channel picker is unavailable during download
+or installation. Builds with one fixed feed have no channel choice.
 
 ## What Buzz is
 

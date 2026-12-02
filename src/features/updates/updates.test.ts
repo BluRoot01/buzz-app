@@ -18,7 +18,7 @@ function deferred<T = void>() {
   return { promise, resolve, reject };
 }
 
-function handle(version = "1.2.3") {
+function handle(version = "1.2.3", isOlder = false) {
   const download = deferred();
   const install = deferred();
   const update: UpdateHandle & {
@@ -27,6 +27,7 @@ function handle(version = "1.2.3") {
     close: ReturnType<typeof vi.fn>;
   } = {
     version,
+    isOlder,
     download: vi.fn(() => download.promise),
     install: vi.fn(() => install.promise),
     close: vi.fn(async () => {}),
@@ -136,13 +137,14 @@ it("keeps quiet background results out of status but reports manual ones", async
   });
 });
 
-it("surfaces a manual check requested while a background check is in flight", async () => {
+it("shares a fixed-feed background result with a manual check", async () => {
   const updates = start();
   const background = await check(0);
   void updates.checkForUpdate();
   expect(state()).toBe("checking");
   background.resolve(null);
   await vi.waitFor(() => expect(state()).toBe("up-to-date"));
+  expect(platform.check).toHaveBeenCalledOnce();
 });
 
 it("keeps a downloading or ready update when a manual check is requested", async () => {
@@ -228,7 +230,7 @@ it("reports download and install failures and retires a retry when the channel c
   expect(platform.check).toHaveBeenCalledOnce();
 
   await updater.checkForUpdate();
-  expect(platform.check).toHaveBeenLastCalledWith("beta");
+  expect(platform.check).toHaveBeenLastCalledWith("beta", true);
   second.download.resolve();
   await vi.waitFor(() => expect(state()).toBe("ready"));
 
@@ -285,7 +287,7 @@ it("saves the channel, discards a ready update, and restores the choice on resta
   (await check(0)).resolve(first.update);
   first.download.resolve();
   await vi.waitFor(() => expect(state()).toBe("ready"));
-  expect(platform.check).toHaveBeenLastCalledWith("stable");
+  expect(platform.check).toHaveBeenLastCalledWith("stable", false);
 
   updates.selectChannel("beta");
   expect(state()).toBe("idle");
@@ -298,7 +300,7 @@ it("saves the channel, discards a ready update, and restores the choice on resta
   updates.dispose();
   updates = createUpdates(platform, host);
   const next = await check(1);
-  expect(platform.check).toHaveBeenLastCalledWith("beta");
+  expect(platform.check).toHaveBeenLastCalledWith("beta", false);
   next.resolve(null);
   await vi.advanceTimersByTimeAsync(0);
 });
@@ -307,21 +309,45 @@ it.each(["found", "failed"])(
   "retires a %s check from the old channel and honors a new manual check",
   async (result) => {
     platform.channels = async () => channels;
-    updates = createUpdates(platform, channelStorage().host);
+    updates = createUpdates(platform, channelStorage("beta").host);
     const old = await check(0);
-    updates.selectChannel("beta");
+    updates.selectChannel("stable");
     await updates.checkForUpdate();
     const stale = handle();
     if (result === "found") old.resolve(stale.update);
     else old.reject(new Error("Old feed is offline"));
     const current = await check(1);
-    expect(platform.check).toHaveBeenLastCalledWith("beta");
+    expect(platform.check).toHaveBeenLastCalledWith("stable", true);
     expect(stale.update.download).not.toHaveBeenCalled();
     if (result === "found") expect(stale.update.close).toHaveBeenCalledOnce();
-    current.resolve(null);
-    await vi.waitFor(() => expect(state()).toBe("up-to-date"));
+    const { update, download } = handle("1.0.0", true);
+    current.resolve(update);
+    await vi.waitFor(() => expect(state()).toBe("downloading"));
+    await updates.installAndRelaunch();
+    download.resolve();
+    await vi.waitFor(() =>
+      expect(updates?.snapshot()).toEqual({
+        state: "ready",
+        version: "1.0.0",
+        isOlder: true,
+      }),
+    );
+    expect(update.install).not.toHaveBeenCalled();
   },
 );
+
+it("checks the same selected feed again with manual eligibility after a background check", async () => {
+  platform.channels = async () => channels;
+  updates = createUpdates(platform, channelStorage().host);
+  const background = await check(0);
+  expect(platform.check).toHaveBeenLastCalledWith("stable", false);
+  await updates.checkForUpdate();
+  background.resolve(null);
+  const manual = await check(1);
+  expect(platform.check).toHaveBeenLastCalledWith("stable", true);
+  manual.resolve(null);
+  await vi.waitFor(() => expect(state()).toBe("up-to-date"));
+});
 
 it("keeps the channel fixed while downloading or installing", async () => {
   const { host, storage } = channelStorage();
@@ -393,7 +419,7 @@ it.each(["removed", "unreadable"])(
     const manual = updates.checkForUpdate();
     (await check(0)).resolve(null);
     await manual;
-    expect(platform.check).toHaveBeenLastCalledWith("beta");
+    expect(platform.check).toHaveBeenLastCalledWith("beta", true);
     expect(updates.channelSnapshot().error).toBeNull();
   },
 );

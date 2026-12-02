@@ -80,22 +80,31 @@ export function UpdateSettings({
     "installing",
   ].includes(status.state);
   const messages = {
-    idle: "Check if a new version is available.",
+    idle: selected
+      ? `Check for the current release on ${selected.label}.`
+      : "Check if a new version is available.",
     checking: "Checking for updates…",
     "up-to-date": selected
-      ? `No newer version is available on ${selected.label}.`
+      ? `You're on the current version for ${selected.label}.`
       : "You're on the latest version.",
     unavailable:
       "Automatic updates aren't available on this build. Download the latest release manually.",
     available: "Preparing update…",
     downloading: "Downloading update…",
     installing: "Installing update…",
-    ready: "Ready to install. Buzz will restart.",
+    ready:
+      status.state === "ready"
+        ? status.isOlder
+          ? `Version ${status.version} is older than your installed version. Buzz will restart.`
+          : `Version ${status.version} is ready to install. Buzz will restart.`
+        : "",
     error: "",
   };
   const label =
     status.state === "ready" || status.state === "installing"
-      ? "Update now"
+      ? status.isOlder
+        ? "Install older version"
+        : "Update now"
       : status.state === "error"
         ? "Retry"
         : status.state === "up-to-date" || status.state === "unavailable"
@@ -112,7 +121,7 @@ export function UpdateSettings({
               variant="preference"
               value={channel.selected}
               placeholder="Choose a channel"
-              description="Changing channel does not install an update. Buzz keeps this version until your channel has a newer one."
+              description="Choose a channel, then check for updates. You decide when to install."
               error={channel.error}
               disabled={["available", "downloading", "installing"].includes(
                 status.state,

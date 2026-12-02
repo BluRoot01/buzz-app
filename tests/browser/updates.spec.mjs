@@ -119,6 +119,7 @@ async function nativeUpdater(
                   rid: ++nextResource,
                   version: "1.2.3",
                   currentVersion: "1.0.0",
+                  ...(typeof result === "object" ? result : {}),
                 }
               : null;
           }
@@ -161,11 +162,11 @@ const commands = (page) =>
 test("the channel picker retires the old update action and restores its saved choice", async ({
   page,
   app,
-}) => {
+}, info) => {
   await nativeUpdater(page, {
     checkResults: [null, true],
     channels: {
-      default: "stable",
+      default: "beta",
       channels: [
         { id: "stable", label: "Stable" },
         { id: "beta", label: "Beta" },
@@ -177,21 +178,24 @@ test("the channel picker retires the old update action and restores its saved ch
     name: "Update channel",
     exact: true,
   });
-  await expect(picker).toContainText("Stable");
+  await expect(picker).toContainText("Beta");
   await picker.click();
-  await page.getByRole("option", { name: "Beta", exact: true }).click();
-  await expect(status).toContainText("Check if a new version");
+  await page.getByRole("option", { name: "Stable", exact: true }).click();
+  await expect(status).toHaveText("Check for the current release on Stable.");
   await button(page, "Check for updates").click();
   await expect(status).toHaveText("Downloading update…");
   await expect(picker).toBeDisabled();
   await page.evaluate(() => window.finishDownload());
-  await expect(status).toHaveText("Ready to install. Buzz will restart.");
+  await expect(status).toHaveText(
+    "Version 1.2.3 is ready to install. Buzz will restart.",
+  );
+  await page.screenshot({ path: info.outputPath("newer-stable-release.png") });
   await picker.focus();
   await picker.press("ArrowDown");
-  await page.getByRole("option", { name: "Stable", exact: true }).click();
-  await expect(status).toContainText("Check if a new version");
-  await picker.click();
   await page.getByRole("option", { name: "Beta", exact: true }).click();
+  await expect(status).toHaveText("Check for the current release on Beta.");
+  await picker.click();
+  await page.getByRole("option", { name: "Stable", exact: true }).click();
   await closeSettings(page);
   await expect(button(page, READY)).toHaveCount(0);
   await page.reload();
@@ -199,7 +203,7 @@ test("the channel picker retires the old update action and restores its saved ch
   await selectSettingsSection(page, "Software updates");
   await expect(
     page.getByRole("combobox", { name: "Update channel", exact: true }),
-  ).toContainText("Beta");
+  ).toContainText("Stable");
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -208,7 +212,47 @@ test("the channel picker retires the old update action and restores its saved ch
           .map((c) => c.args.channel),
       ),
     )
-    .toEqual(["beta"]);
+    .toEqual(["stable"]);
+});
+
+test("a manual check on Stable offers an older release for explicit installation", async ({
+  page,
+  app,
+}, info) => {
+  await nativeUpdater(page, {
+    checkResults: [null, { version: "0.9.0", isOlder: true }],
+    channels: {
+      default: "beta",
+      channels: [
+        { id: "stable", label: "Stable" },
+        { id: "beta", label: "Beta" },
+      ],
+    },
+  });
+  const status = await openUpdates(page, app);
+  await page.getByRole("combobox", { name: "Update channel" }).click();
+  await page.getByRole("option", { name: "Stable", exact: true }).click();
+  await button(page, "Check for updates").click();
+  await expect(status).toHaveText("Downloading update…");
+  await page.evaluate(() => window.finishDownload());
+  await expect(status).toHaveText(
+    "Version 0.9.0 is older than your installed version. Buzz will restart.",
+  );
+  await expect(button(page, "Install older version")).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("older-stable-release.png") });
+  expect(await commands(page)).toEqual([
+    "update_channel_check",
+    "update_channel_check",
+    "plugin:updater|download",
+  ]);
+  await closeSettings(page);
+  const action = button(
+    page,
+    "Install older version 0.9.0. Buzz will restart.",
+  );
+  await expect(action).toHaveText("Install older version");
+  await action.click();
+  await expect.poll(() => commands(page)).toContain("update_restart");
 });
 
 test("update checks recover from failure, download, and restart from the top bar", async ({
@@ -313,7 +357,9 @@ test("update checks recover from failure, download, and restart from the top bar
   await expect(button(page, READY)).toHaveCount(0);
 
   await page.evaluate(() => window.finishDownload());
-  await expect(status).toHaveText("Ready to install. Buzz will restart.");
+  await expect(status).toHaveText(
+    "Version 1.2.3 is ready to install. Buzz will restart.",
+  );
   await closeSettings(page);
   await expect(button(page, READY)).toHaveText("Update");
   await expect(notices.getByRole("dialog")).toHaveCount(0);
@@ -388,7 +434,9 @@ test("the top-bar update action fits narrow windows and restarts from the keyboa
   await nativeUpdater(page, { checkResults: [true] });
   const status = await openUpdates(page, app);
   await page.evaluate(() => window.finishDownload());
-  await expect(status).toHaveText("Ready to install. Buzz will restart.");
+  await expect(status).toHaveText(
+    "Version 1.2.3 is ready to install. Buzz will restart.",
+  );
   await closeSettings(page);
   const action = button(page, READY);
   for (const width of [1200, 760]) {

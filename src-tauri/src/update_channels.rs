@@ -27,6 +27,7 @@ pub(crate) async fn update_channel_check<R: tauri::Runtime>(
     webview: tauri::Webview<R>,
     config: State<'_, Option<Config>>,
     channel: String,
+    allow_older: Option<bool>,
 ) -> Result<Option<serde_json::Value>, String> {
     let config = config
         .inner()
@@ -43,7 +44,9 @@ pub(crate) async fn update_channel_check<R: tauri::Runtime>(
             url::Url::parse(&channel.endpoint).map_err(|e| e.to_string())?
         ])
         .map_err(|e| e.to_string())?
-        .version_comparator(|current, remote| remote.version > current)
+        .version_comparator(move |current, remote| {
+            remote.version > current || (allow_older == Some(true) && remote.version < current)
+        })
         .header("Cache-Control", "no-cache")
         .map_err(|e| e.to_string())?
         .timeout(Duration::from_secs(30))
@@ -52,9 +55,15 @@ pub(crate) async fn update_channel_check<R: tauri::Runtime>(
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
         return Ok(None);
     };
+    let current = &webview.package_info().version;
+    let version = update
+        .version
+        .parse()
+        .map_err(|_| "Updater returned an invalid version")?;
     let mut metadata = serde_json::json!({
         "currentVersion": update.current_version,
         "version": update.version,
+        "isOlder": current.cmp(&version).is_gt(),
         "body": update.body,
         "rawJson": update.raw_json,
     });
