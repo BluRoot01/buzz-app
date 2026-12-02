@@ -12,7 +12,6 @@ import { Button } from "../../shared/design-system/ui/Button";
 import { NavigationItem } from "../../shared/design-system/ui/NavigationItem";
 import { needsYou } from "./conversation-rows";
 import styles from "./Channels.module.css";
-import rowStyles from "./ChannelSidebarRow.module.css";
 
 /** Conversations each card shows. The earlier pixel heights, saved under
  * "sidebar:card-heights", are no longer read: those cards show the default. */
@@ -253,8 +252,6 @@ export function SidebarCardResize({
         {onSeeAll && shown < count && (
           <div className={styles.cardSeeAll} data-card-see-all="">
             <NavigationItem
-              // An empty icon column, so the label lines up with the rows'.
-              icon={<span className={rowStyles.iconSpace} aria-hidden="true" />}
               label="See all"
               aria-label={`See all ${count} in ${label}`}
               onClick={(event) => onSeeAll(event.currentTarget)}

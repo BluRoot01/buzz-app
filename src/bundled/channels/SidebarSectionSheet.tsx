@@ -16,6 +16,12 @@ import { NavigationSectionHeading } from "../../shared/design-system/ui/Navigati
 import { XIcon } from "../../shared/design-system/icons";
 import styles from "./Channels.module.css";
 
+type HeadingButtons = (menu: {
+  open: boolean;
+  setOpen(open: boolean): void;
+  trigger: RefObject<HTMLButtonElement | null>;
+}) => ReactNode;
+
 type Opened = { card: string; opener: HTMLElement | null };
 
 type SidebarSheet = {
@@ -112,12 +118,15 @@ export function SidebarSectionSheet({
   card,
   title,
   heading,
+  buttons,
   children,
 }: {
   card: string;
   title: string;
   /** The card's own heading label, so the sheet reads as the same card. */
   heading: ReactNode;
+  /** The card's own heading buttons, given this sheet's menu. */
+  buttons: HeadingButtons;
   children: ReactNode;
 }) {
   const sheet = useSidebarSheet();
@@ -129,6 +138,7 @@ export function SidebarSectionSheet({
           key={card}
           title={title}
           heading={heading}
+          buttons={buttons}
           close={sheet.close}
         >
           {children}
@@ -142,16 +152,20 @@ export function SidebarSectionSheet({
 function OpenSheet({
   title,
   heading,
+  buttons,
   close,
   children,
 }: {
   title: string;
   heading: ReactNode;
+  buttons: HeadingButtons;
   close(focus?: boolean): void;
   children: ReactNode;
 }) {
   const frame = useRef<HTMLDivElement>(null);
   const dismiss = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const rows = useId();
   const [present, remove] = usePresence();
   useLayoutEffect(() => {
@@ -197,13 +211,23 @@ function OpenSheet({
         <NavigationSectionHeading
           disclosure
           actions={
-            <IconButton
-              ref={dismiss}
-              size="compact"
-              aria-label={`Close ${title}`}
-              icon={<XIcon size={15} aria-hidden="true" />}
-              onClick={() => close()}
-            />
+            <>
+              {/* The card's buttons show on hover, as on the card; the close
+                  button always shows. */}
+              <span
+                className={styles.sheetHeadingButtons}
+                data-navigation-reveal=""
+              >
+                {buttons({ open: menuOpen, setOpen: setMenuOpen, trigger })}
+              </span>
+              <IconButton
+                ref={dismiss}
+                size="compact"
+                aria-label={`Close ${title}`}
+                icon={<XIcon size={15} aria-hidden="true" />}
+                onClick={() => close()}
+              />
+            </>
           }
         >
           <button

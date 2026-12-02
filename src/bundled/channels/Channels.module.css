@@ -1284,6 +1284,9 @@ html[data-keyboard-input] .sectionSheet {
   border-end-end-radius: 0;
   box-shadow: var(--shadow-sheet);
 }
+.sheetHeadingButtons {
+  display: flex;
+}
 .sectionSheetRows {
   flex: 1;
   min-height: 0;
