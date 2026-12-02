@@ -277,26 +277,26 @@ export function AllPlugins({
         >
           <div className={styles.header}>
             <PopoverTitle>Your plugins</PopoverTitle>
+            {searchable && (
+              <div className={styles.search}>
+                <SearchField
+                  variant="compact"
+                  label="Search plugins"
+                  placeholder="Search plugins"
+                  value={query}
+                  onValueChange={setQuery}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowDown") return;
+                    event.preventDefault();
+                    event.currentTarget
+                      .closest(`.${styles.frame}`)
+                      ?.querySelector<HTMLElement>("[data-plugin-row]")
+                      ?.focus();
+                  }}
+                />
+              </div>
+            )}
           </div>
-          {searchable && (
-            <div className={styles.search}>
-              <SearchField
-                variant="compact"
-                label="Search plugins"
-                placeholder="Search plugins"
-                value={query}
-                onValueChange={setQuery}
-                onKeyDown={(event) => {
-                  if (event.key !== "ArrowDown") return;
-                  event.preventDefault();
-                  event.currentTarget
-                    .closest(`.${styles.frame}`)
-                    ?.querySelector<HTMLElement>("[data-plugin-row]")
-                    ?.focus();
-                }}
-              />
-            </div>
-          )}
           {/* biome-ignore lint/a11y/noStaticElementInteractions: arrow keys move between the rows' own buttons */}
           <div className={styles.body} onKeyDown={moveFocus}>
             <DndContext
