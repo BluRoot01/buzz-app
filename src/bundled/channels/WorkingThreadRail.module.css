@@ -1,0 +1,106 @@
+.rail {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: var(--space-3);
+  inset-inline-end: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.item {
+  position: relative;
+  pointer-events: auto;
+  animation: arrive var(--duration-fast) var(--easing-state) both;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+.bubble {
+  position: relative;
+  display: block;
+  inline-size: 36px;
+  block-size: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-base);
+  box-shadow:
+    0 0 0 2px var(--surface-base),
+    var(--shadow-card);
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--easing-state);
+}
+
+.bubble:hover {
+  transform: scale(1.08);
+}
+
+.bubble:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.item[data-open] .bubble {
+  box-shadow:
+    0 0 0 2px var(--surface-base),
+    0 0 0 4px var(--accent-9),
+    var(--shadow-card);
+}
+
+.bubble :global(.buzz-avatar-status),
+.bubble :global(.buzz-avatar) {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.dot {
+  position: absolute;
+  inset-block-start: -1px;
+  inset-inline-end: -1px;
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-9);
+  box-shadow: 0 0 0 2px var(--surface-base);
+}
+
+.close {
+  position: absolute;
+  inset-block-start: -4px;
+  inset-inline-start: -4px;
+  display: grid;
+  place-items: center;
+  inline-size: 16px;
+  block-size: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-inverse);
+  color: var(--surface-base);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--easing-state);
+}
+
+.item:hover .close,
+.close:focus-visible {
+  opacity: 1;
+}
+
+.tip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  max-inline-size: 240px;
+}
+
+.count {
+  color: var(--text-subtle);
+}

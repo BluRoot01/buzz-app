@@ -1,4 +1,11 @@
-import { memo, type ReactNode, useEffect, useId, useLayoutEffect } from "react";
+import {
+  memo,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+} from "react";
 import {
   ConversationTimeline,
   useConversation,
@@ -57,7 +64,18 @@ export const ChannelBody = memo(function ChannelBody({
   } = useConversation();
   // ChannelWorkspace already keys this lifetime by viewer/scope/generation.
   const continuityKey = useId();
-  const window = useChannelWindow(queries.channels, channelId);
+  const fullWindow = useChannelWindow(queries.channels, channelId);
+  // Prototype: working threads show beside the conversation, not in it.
+  const window = useMemo(
+    () =>
+      fullWindow.rows.some((row) => row.workingThread)
+        ? {
+            ...fullWindow,
+            rows: fullWindow.rows.filter((row) => !row.workingThread),
+          }
+        : fullWindow,
+    [fullWindow],
+  );
   useLayoutEffect(() => {
     clientMetrics.channelMounted(channelId);
     return () => clientMetrics.channelUnmounted(channelId);

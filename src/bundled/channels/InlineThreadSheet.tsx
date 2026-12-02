@@ -44,6 +44,7 @@ export function InlineThreadSheet({
   linkNavigation,
   tall,
   seen,
+  title = "Thread",
   close,
   moveToTab,
   onResolvedRoot,
@@ -59,6 +60,8 @@ export function InlineThreadSheet({
   tall: boolean;
   /** Records that the viewer has been shown the intro. */
   seen?: Seen | undefined;
+  /** The sheet's heading. */
+  title?: string | undefined;
   /** Explicit close: ✕, Escape or the scrim. */
   close(): void;
   /** Moves the thread to a side-pane tab. */
@@ -99,7 +102,7 @@ export function InlineThreadSheet({
           if (!next) close();
         }}
         host={host}
-        title="Thread"
+        title={title}
         containsComposer
         tall={tall}
         quick={{ placeholder, onReveal: () => setFocusRequest(1) }}

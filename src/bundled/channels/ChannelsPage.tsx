@@ -29,6 +29,7 @@ import { useReturnHighlight } from "../../features/messages/use-return-highlight
 import { useMessageOpening } from "../../features/messages/use-message-opening";
 import { ChannelBody } from "./ChannelBody";
 import { InlineThreadSheet } from "./InlineThreadSheet";
+import { WorkingThreadRail } from "./WorkingThreadRail";
 import {
   canonicalInline,
   type ConversationTarget,
@@ -2363,6 +2364,30 @@ function ChannelWorkspace({
       renderPanel: (layer) => renderLayerRef.current(layer),
     };
   }, [navigator, layerTarget, layerChannel, showLayer, dismissLayer]);
+  // Prototype: a working thread always opens inline, over the composer.
+  const openWorkingThread = (rootId: string) => {
+    const target = navigator?.snapshot().entry.target;
+    if (
+      !navigator ||
+      !currentId ||
+      target?.kind !== "conversation" ||
+      hasThreadTab(currentId, rootId)
+    ) {
+      if (currentId) openChannelThread(currentId, rootId, rootId);
+      return;
+    }
+    setSettings(undefined);
+    tabState.leaveVisit();
+    open(undefined);
+    if (target.inline !== rootId)
+      void navigator.open({
+        version: 1,
+        kind: "conversation",
+        scope: target.scope,
+        channelId: currentId,
+        inline: rootId,
+      });
+  };
   const openThread = useCallback(
     (messageId: string, threadRootId: string, intent?: "reply") => {
       if (currentId)
@@ -2973,6 +2998,15 @@ function ChannelWorkspace({
               : "Select a channel to read it."}
           </div>
         )}
+        {current && !solo && (
+          <WorkingThreadRail
+            key={`working:${current.id}`}
+            session={queries}
+            channelId={current.id}
+            openRootId={inlineThread}
+            onOpen={openWorkingThread}
+          />
+        )}
         {current && channelNotice && (
           <ChannelJoinNotice
             key={`join:${current.id}`}
@@ -3081,7 +3115,10 @@ function ChannelWorkspace({
                   }
                 : undefined
             }
-            onSend={onComposerSend}
+            onSend={(id, sentAs) => {
+              if (sentAs?.workingThread) openWorkingThread(id);
+              else onComposerSend(id);
+            }}
             onCommand={handleCommand}
             focusRequest={composerFocus}
           />
@@ -3105,6 +3142,13 @@ function ChannelWorkspace({
             !layerTarget.channelId
           }
           seen={seen}
+          title={
+            queries.channels
+              .window(current.id)
+              .rows.some((row) => row.id === inlineThread && row.workingThread)
+              ? "Working thread"
+              : undefined
+          }
           close={() => closeInline(inlineThread)}
           moveToTab={() => moveInlineToTab(inlineThread)}
           onResolvedRoot={(root) => resolveInlineRoot(inlineThread, root)}
