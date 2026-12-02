@@ -2819,10 +2819,10 @@ export const test = base.extend({
           );
         }, viewer);
       // The sidebar tour and grip tip stay away unless a journey opts in, so
-      // test viewers see the new sidebar as a new account does. Every page in
-      // the context gets this, including ones a journey opens itself.
+      // test viewers see the new sidebar as a new account does. Only the
+      // fixture's page: journeys that open their own check untouched storage.
       if (!sidebarTour)
-        await context.addInitScript((viewer) => {
+        await page.addInitScript((viewer) => {
           for (const key of [
             "buzz.channels/sidebar-tour-workspaces-1",
             "buzz.channels/sidebar-grip-tip",
