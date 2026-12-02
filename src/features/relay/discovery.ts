@@ -166,6 +166,7 @@ export class DiscoveryState {
       this.overflowRevision++;
       return false;
     }
+    this.invalidateSummary(id);
     map.set(id, event);
     this.retainedBytes = bytes;
     return true;
@@ -471,10 +472,41 @@ export class DiscoveryState {
     const event = this.metadata.get(id);
     return !!event && soloChannelMetadata(event);
   }
+  // The summary last built from a channel's signed events, keyed by its
+  // roster or else its metadata, with the access it was built for. Callers
+  // read summaries on every event batch, so an unchanged channel is not
+  // parsed again and keeps its identity.
+  private readonly summaries = new WeakMap<
+    RelayEvent,
+    {
+      joined: boolean;
+      cached: boolean;
+      summary: ChannelSummary;
+    }
+  >();
+  private invalidateSummary(id: string) {
+    // The old key can survive a metadata change or a roster omission.
+    const key = this.rosters.get(id) ?? this.metadata.get(id);
+    if (key) this.summaries.delete(key);
+  }
   get(id: string): ChannelSummary | undefined {
     const starting = this.starting.get(id);
     if (starting) return starting;
-    if (!this.canAccess(id) || (!this.authorized(id) && !this.open(id))) return;
+    if (!this.canAccess(id)) return;
+    const joined = this.authorized(id);
+    if (!joined && !this.open(id)) return;
+    const key = this.rosters.get(id) ?? this.metadata.get(id);
+    if (!key) return;
+    const cached = this.cached.has(id);
+    const last = this.summaries.get(key);
+    if (last && last.joined === joined && last.cached === cached)
+      return last.summary;
+    // Shared by every caller from now on, so no caller may change it.
+    const summary = Object.freeze(this.summarize(id));
+    this.summaries.set(key, { joined, cached, summary });
+    return summary;
+  }
+  private summarize(id: string): ChannelSummary {
     const event = this.metadata.get(id);
     // The relay tags a system roster too, so a roster that arrives before its
     // metadata (the full pass reads names later) never lists as a channel.
@@ -566,6 +598,7 @@ export class DiscoveryState {
   clearCached() {
     for (const id of this.cached) {
       this.deny(id);
+      this.invalidateSummary(id);
       // Clearing must allow a fresh identical signed roster to regrant access.
       for (const map of [this.rosters, this.metadata, this.creations]) {
         const event = map.get(id);
