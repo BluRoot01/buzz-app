@@ -92,6 +92,8 @@ function fixture({
       },
       refresh: async () => {},
       loadMore: async () => {},
+      loadNewer: async () => {},
+      latest: async () => {},
       retarget: async () => "selected",
       dispose: () => {
         entry.disposed = true;

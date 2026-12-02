@@ -230,6 +230,9 @@ export interface UnreadCapability {
    * floor. Individual reply marks do not count: they say nothing of older
    * replies. */
   threadReadThrough(channelId: string, rootId: string): number;
+  /** Where a reader left a thread: its read time, 0 if never visited, or
+   * undefined while read state is unavailable or still loading. */
+  threadVisited?(channelId: string, rootId: string): number | undefined;
   /** Saves an explicit choice; resolves once it is saved and rejects,
    * unchanged, if not. Wakes `subscribeSync` listeners. */
   follow(channelId: string, rootId: string, following: boolean): Promise<void>;
@@ -3052,6 +3055,19 @@ export function createUnread({
         frontiers[channelId] ?? -1,
         reads.floor(),
       );
+    },
+    threadVisited(channelId, rootId) {
+      if (closed || !allowed(channelId)) return undefined;
+      const sync = reads.snapshot();
+      if (sync.capability === "unsupported" || sync.status === "loading")
+        return undefined;
+      const { frontiers } = reads.state();
+      const visited = Math.max(
+        frontiers[`thread:${rootId}`] ?? -1,
+        frontiers[`thread-activity:${rootId}`] ?? -1,
+      );
+      if (visited < 0) return 0;
+      return Math.max(visited, capability.threadReadThrough(channelId, rootId));
     },
     following(channelId, rootId) {
       if (closed || !allowed(channelId)) return false;

@@ -34,10 +34,11 @@ export async function threadBinding(
   origin: string,
   viewer: string,
 ) {
+  const newer = filter.direction === "newer";
   const canonical = JSON.stringify([
     "tw",
     1,
-    "older",
+    newer ? "newer" : "older",
     threadAuthority(origin),
     viewer,
     filter["#h"]?.[0],
@@ -45,7 +46,13 @@ export async function threadBinding(
     filter.limit,
     filter.depth_limit ?? 100,
     [...new Set(filter.kinds)].sort((a, b) => a - b),
-    filter.until === undefined ? null : [filter.until, filter.before_id],
+    newer
+      ? filter.since === undefined
+        ? null
+        : [filter.since, filter.after_id]
+      : filter.until === undefined
+        ? null
+        : [filter.until, filter.before_id],
     filter.include_aux ?? false,
   ]);
   const digest = await crypto.subtle.digest(
@@ -60,14 +67,17 @@ export async function threadBinding(
   );
 }
 
-export function threadBounds(event: RelayEvent): {
+export function threadBounds(
+  event: RelayEvent,
+  direction: "older" | "newer" = "older",
+): {
   hasMore: boolean;
   cursor: ThreadCursor | null;
 } {
   const body = objectBody(event.content);
   if (
     body?.version !== 1 ||
-    body.direction !== "older" ||
+    body.direction !== direction ||
     typeof body.has_more !== "boolean"
   )
     throw invalid();
@@ -145,13 +155,20 @@ export async function verifyThreadWindows(
       )
     )
       throw invalid();
-    const { cursor } = threadBounds(bound);
+    const newer = filter.direction === "newer";
+    const { cursor } = threadBounds(bound, newer ? "newer" : "older");
+    // A continuation must move past the cursor it was read from.
     if (
       cursor &&
-      filter.until !== undefined &&
-      (cursor.created_at > filter.until ||
-        (cursor.created_at === filter.until &&
-          cursor.id <= (filter.before_id ?? "")))
+      (newer
+        ? filter.since !== undefined &&
+          (cursor.created_at < filter.since ||
+            (cursor.created_at === filter.since &&
+              cursor.id >= (filter.after_id ?? "")))
+        : filter.until !== undefined &&
+          (cursor.created_at > filter.until ||
+            (cursor.created_at === filter.until &&
+              cursor.id <= (filter.before_id ?? ""))))
     )
       throw invalid();
   }

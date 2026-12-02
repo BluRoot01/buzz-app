@@ -176,6 +176,8 @@ const THREAD_FAILED = "This thread didn’t load.";
  * them while an older page loads or has failed. A refresh may replace the
  * rows, and a view over its memory limit or missing its root has dropped them. */
 function countsArrivals(snapshot: ThreadSnapshot) {
+  // Pages read toward the newest reply are not arrivals.
+  if (snapshot.canLoadNewer) return false;
   if (snapshot.direction !== "older")
     return snapshot.status === "ready" && !snapshot.canLoadMore;
   if (snapshot.resumed) return false;
@@ -306,6 +308,37 @@ function openedRoot(
     navigation.target.threadRootId
     ? navigation.target.threadRootId
     : threadRootId;
+}
+/** Where a thread opens oldest first: 0 for never read, its read time for one
+ * read before, or undefined to open at the newest reply. */
+function opensFrom({
+  session,
+  channelId,
+  messageId,
+  navigation,
+  latestRequest,
+  unreadRequest,
+}: Pick<
+  ThreadPanelProps,
+  | "session"
+  | "channelId"
+  | "messageId"
+  | "navigation"
+  | "latestRequest"
+  | "unreadRequest"
+>) {
+  if (
+    latestRequest ||
+    navigation?.traversal ||
+    (navigation &&
+      !(
+        navigation.target.kind === "conversation" &&
+        navigation.target.threadRootId === messageId
+      ))
+  )
+    return undefined;
+  if (unreadRequest) return unreadRequest.readThrough;
+  return session.unread.threadVisited?.(channelId, messageId);
 }
 function RetainedThreadPanel(props: ThreadPanelProps) {
   type Opening = {
@@ -440,6 +473,7 @@ function RetainedThreadPanel(props: ThreadPanelProps) {
           exact,
           openedRoot: openedRoot(navigation, threadRootId),
           reading: true,
+          from: exact ? undefined : opensFrom(props),
         });
         prior?.view.dispose();
         const next = {
@@ -563,6 +597,16 @@ function OwnedThreadPanel({
         exact,
         openedRoot: openedRoot(navigation, threadRootId),
         reading: true,
+        from: exact
+          ? undefined
+          : opensFrom({
+              session,
+              channelId,
+              messageId,
+              navigation,
+              latestRequest,
+              unreadRequest,
+            }),
         ...(subthreadId ? { subthread: true } : {}),
       });
       const cancel = () => {
@@ -1402,6 +1446,7 @@ function ThreadMessages({
     if (
       known &&
       snapshot.direction === "older" &&
+      snapshot.canLoadNewer === undefined &&
       (snapshot.canLoadMore || snapshot.limited) &&
       oldest &&
       (unreadOlder || oldest.createdAt > readThrough)
@@ -1611,7 +1656,9 @@ function ThreadMessages({
   const lastMessage = publicMessageNeighbor(rows, rows.length, -1);
   // With no reply yet, the root is the thread's latest message.
   const rootLatest =
-    !!snapshot.root && (!lastMessage || lastMessage.id === snapshot.root.id);
+    !!snapshot.root &&
+    !snapshot.canLoadNewer &&
+    (!lastMessage || lastMessage.id === snapshot.root.id);
   latestId.current = rootLatest ? snapshot.root?.id : lastMessage?.id;
   const joinsLive =
     !!lastMessage &&
@@ -1795,6 +1842,7 @@ function ThreadMessages({
       olderAnchor.current = undefined;
       remounted.current = undefined;
       lineTop.current = undefined;
+      if (snapshot.canLoadNewer) void view.latest();
       jumpingToLatest.current = false;
       follow.current = true;
     } else if (
@@ -1924,8 +1972,9 @@ function ThreadMessages({
           // follow it again.
           if (!anchor.following)
             follow.current =
+              !snapshot.canLoadNewer &&
               element.scrollHeight - element.clientHeight - element.scrollTop <
-              1;
+                1;
           olderAnchor.current = undefined;
         }
       }
@@ -1984,6 +2033,29 @@ function ThreadMessages({
       )
         element.focus({ preventScroll: true });
     }
+    // A view opened oldest first starts at the root when nothing is older,
+    // or at its first unread reply.
+    if (snapshot.canLoadNewer !== undefined && !positioned.current) {
+      if (!snapshot.canLoadMore) {
+        element.scrollTop = 0;
+        lineTop.current = element.scrollTop;
+      } else if (!line) {
+        const firstReply =
+          listRef.current?.querySelector<HTMLElement>("[data-message-id]");
+        if (firstReply)
+          correctScrollTop(
+            element,
+            firstReply.getBoundingClientRect().top -
+              element.getBoundingClientRect().top -
+              (Number.parseFloat(getComputedStyle(element).scrollPaddingTop) ||
+                0),
+          );
+        lineTop.current = element.scrollTop;
+      }
+      follow.current =
+        !snapshot.canLoadNewer &&
+        element.scrollHeight - element.clientHeight - element.scrollTop < 1;
+    }
     if (follow.current) followEnd(element);
     positioned.current = true;
     if (!routePending) {
@@ -2010,6 +2082,7 @@ function ThreadMessages({
     snapshot.targetStatus,
     snapshot.target,
     snapshot.canLoadMore,
+    snapshot.canLoadNewer,
     snapshot.direction,
     snapshot.root,
     messageId,
@@ -2153,11 +2226,15 @@ function ThreadMessages({
     targetAnchor.current = undefined;
     positioned.current = true;
     follow.current = true;
-    jumpingToLatest.current = true;
     element.focus({ preventScroll: true });
     setShowJumpToLatest(false);
     setNewMessageCount(0);
     restSheet();
+    if (snapshot.canLoadNewer) {
+      void view.latest();
+      return;
+    }
+    jumpingToLatest.current = true;
     element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
     if (jumpTimer.current !== undefined) clearTimeout(jumpTimer.current);
     jumpTimer.current = setTimeout(() => {
@@ -2312,7 +2389,9 @@ function ThreadMessages({
             retry={session.messages.retry}
             onExpandDetails={expandDetails}
             onAutoOpenDetails={openedDetails}
-            latest={!inside && row.id === lastMessage?.id}
+            latest={
+              !inside && !snapshot.canLoadNewer && row.id === lastMessage?.id
+            }
             {...(canSeekVideo ? { onMediaTime: handleMediaTime } : {})}
             {...(onOpenMediaReview && rootId
               ? { onOpenMediaReview: openRootMedia }
@@ -2538,15 +2617,36 @@ function ThreadMessages({
     captureOlderAnchor(element);
     void view.loadMore();
   };
+  const nearBottom = (element: HTMLElement) =>
+    element.scrollHeight - element.clientHeight - element.scrollTop <=
+    Math.max(
+      80,
+      Math.min((element.scrollHeight - element.clientHeight) * 0.2, 2400),
+    );
+  const loadNewer = () => {
+    const element = scroller.current;
+    if (
+      !element ||
+      !positioned.current ||
+      !snapshot.canLoadNewer ||
+      snapshot.status !== "ready" ||
+      !nearBottom(element)
+    )
+      return;
+    void view.loadNewer();
+  };
+  const jumpVisible = showJumpToLatest || !!snapshot.canLoadNewer;
   const selectionNotice =
     selectionFailure && !snapshot.error ? selectionFailure : undefined;
   const showOlderPageStatus =
     snapshot.direction === "older" &&
     snapshot.readKind === "older" &&
     !!snapshot.root;
+  const showNewerPageStatus = snapshot.readKind === "newer" && !!snapshot.root;
   const targetUnavailable =
     snapshot.targetStatus === "unavailable" && !selectionNotice;
-  const historyError = !!snapshot.error && !showOlderPageStatus;
+  const historyError =
+    !!snapshot.error && !showOlderPageStatus && !showNewerPageStatus;
   const focusArchivedHistory = useCallback(() => {
     const history = scroller.current;
     if (
@@ -2620,14 +2720,28 @@ function ThreadMessages({
       !snapshot.seeking &&
       snapshot.direction === "older" &&
       snapshot.status === "ready" &&
-      snapshot.canLoadMore;
-    fillAfterResize.current = eligible ? fill : undefined;
+      snapshot.canLoadMore &&
+      snapshot.canLoadNewer === undefined;
+    const fillNewer = () => {
+      if (!positioned.current || !element.clientHeight) return false;
+      measuredFill.current = [snapshot.root, snapshot.replies];
+      if (!nearBottom(element)) return false;
+      void view.loadNewer();
+      return true;
+    };
+    const newerEligible =
+      !!snapshot.canLoadNewer && snapshot.status === "ready";
+    fillAfterResize.current = eligible
+      ? fill
+      : newerEligible
+        ? fillNewer
+        : undefined;
     if (
-      eligible &&
+      (eligible || newerEligible) &&
       (!measuredFill.current ||
         measuredFill.current[0] !== snapshot.root ||
         measuredFill.current[1] !== snapshot.replies) &&
-      fill()
+      (eligible ? fill() : fillNewer())
     )
       return;
     if (
@@ -2662,7 +2776,7 @@ function ThreadMessages({
         // Projected branches and replies with unavailable roots only mark visible rows.
         // For a full thread, use display order to break same-second ties.
         latestMessageId={
-          snapshot.root && !subthreadId
+          snapshot.root && !subthreadId && !snapshot.canLoadNewer
             ? snapshot.replies.reduce<ChannelMessage | undefined>(
                 (latest, row) =>
                   !latest || compareMessages(row, latest) > 0 ? row : latest,
@@ -2675,7 +2789,7 @@ function ThreadMessages({
       <div
         className={styles.threadHistoryFrame}
         data-thread-history-frame=""
-        data-jump-visible={showJumpToLatest || undefined}
+        data-jump-visible={jumpVisible || undefined}
       >
         <section
           ref={scroller}
@@ -2691,7 +2805,7 @@ function ThreadMessages({
           aria-label="Thread messages"
           aria-busy={positioning}
           data-positioning={positioning || undefined}
-          data-jump-visible={showJumpToLatest || undefined}
+          data-jump-visible={jumpVisible || undefined}
           data-trailing={trailing ? "" : undefined}
           onFocus={(event) => revealSheetFocus(event.target)}
           onScroll={(event) => {
@@ -2739,20 +2853,24 @@ function ThreadMessages({
                 olderAnchor.current.following = true;
               follow.current =
                 bottom &&
+                !snapshot.canLoadNewer &&
                 (!olderAnchor.current || olderAnchor.current.following);
               lineTop.current = undefined;
             }
             setShowJumpToLatest(!bottom);
             if (bottom) setNewMessageCount(0);
             loadOlder();
+            loadNewer();
           }}
           onWheel={(event) => {
             keepReadingPosition();
             if (event.deltaY < 0) loadOlder();
+            else loadNewer();
           }}
           onTouchMove={() => {
             keepReadingPosition();
             loadOlder();
+            loadNewer();
           }}
           onPointerDown={keepReadingPosition}
           onKeyDown={(event) => {
@@ -2775,12 +2893,16 @@ function ThreadMessages({
                 (event.key === " " && event.shiftKey)
               )
                 loadOlder();
+              else if (
+                ["ArrowDown", "PageDown", "End", " "].includes(event.key)
+              )
+                loadNewer();
             }
           }}
           tabIndex={0}
         >
           <JumpToLatestButton
-            visible={showJumpToLatest}
+            visible={jumpVisible}
             newMessageCount={newMessageCount}
             onClick={jumpToLatest}
           />
@@ -2870,6 +2992,17 @@ function ThreadMessages({
                     </li>
                   )}
                   {renderReplies(undefined)}
+                  {showNewerPageStatus && snapshot.error && (
+                    <li className={styles.threadHistoryPageStatus}>
+                      <p role="alert">{snapshot.error}</p>
+                      <Button
+                        type="button"
+                        onClick={() => void view.loadNewer()}
+                      >
+                        Try again
+                      </Button>
+                    </li>
+                  )}
                 </ol>
                 {!preview && !positioning && composerRoot && (
                   <AgentConnectionSetup

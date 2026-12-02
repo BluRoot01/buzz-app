@@ -193,6 +193,8 @@ function messagesHarness(
     listeners: Set<() => void>;
     refresh: ReturnType<typeof vi.fn<() => Promise<void>>>;
     loadMore: ReturnType<typeof vi.fn<() => Promise<void>>>;
+    loadNewer: ReturnType<typeof vi.fn<() => Promise<void>>>;
+    latest: ReturnType<typeof vi.fn<() => Promise<void>>>;
     retarget: ReturnType<typeof vi.fn<ThreadView["retarget"]>>;
     dispose: ReturnType<typeof vi.fn>;
   })[] = [];
@@ -208,6 +210,8 @@ function messagesHarness(
       },
       refresh: vi.fn(async () => {}),
       loadMore: vi.fn(async () => {}),
+      loadNewer: vi.fn(async () => {}),
+      latest: vi.fn(async () => {}),
       retarget: vi.fn<ThreadView["retarget"]>(async () => "selected"),
       dispose: vi.fn(),
       listeners,
@@ -3931,4 +3935,39 @@ it("anchors older pages on a visible top-level reply when an earlier branch is e
   h.snapshot.replies = [olderReply, branchParent, branchChild, topLevel];
   h.render();
   expect(h.element.scrollTop).toBe(800);
+});
+
+it("shows a failed newer page's retry below the replies and retries only loadNewer", () => {
+  const h = messagesHarness();
+  h.snapshot.direction = "older";
+  h.snapshot.canLoadNewer = true;
+  h.snapshot.replies = [{ ...row, id: "first-reply", content: "first reply" }];
+  h.snapshot.status = "error";
+  h.snapshot.readKind = "newer";
+  h.snapshot.error = "offline";
+  const section = h.render();
+  const reply = screen.getByText("first reply").closest("article");
+  if (!reply) throw new Error("Missing reply");
+  const alert = within(section).getByRole("alert");
+  expect(alert).toHaveTextContent("offline");
+  expect(
+    reply.compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  const refreshes = h.view.refresh.mock.calls.length;
+  h.view.loadNewer.mockClear();
+  fireEvent.click(within(section).getByRole("button", { name: "Try again" }));
+  expect(h.view.loadNewer).toHaveBeenCalledOnce();
+  expect(h.view.refresh).toHaveBeenCalledTimes(refreshes);
+});
+
+it("shows Jump to latest while newer pages remain and jumps via view.latest()", () => {
+  const h = messagesHarness();
+  h.snapshot.direction = "older";
+  h.snapshot.canLoadNewer = true;
+  h.snapshot.replies = [{ ...row, id: "first-reply", content: "first reply" }];
+  h.render();
+  const jump = screen.getByRole("button", { name: "Jump to latest" });
+  expect(jump).toBeVisible();
+  fireEvent.click(jump);
+  expect(h.view.latest).toHaveBeenCalledOnce();
 });

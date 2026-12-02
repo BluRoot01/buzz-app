@@ -102,3 +102,48 @@ test("ordinary thread reveals its first content already positioned at the bottom
   expect(first.top).toBeGreaterThan(0);
   expect(Math.abs(first.gap)).toBeLessThanOrEqual(1);
 });
+
+test.describe("oldest-first thread opening", () => {
+  const channel = "00000000-0000-0000-0000-000000000123";
+  test.use({
+    exactMessages: false,
+    productionBroker: true,
+    readState: true,
+    inboxThreadWindow: true,
+    tallMessages: true,
+    channelIds: ["alpha", channel],
+    channelNames: { [channel]: "Window room" },
+    historyCounts: { alpha: 1, [channel]: 0 },
+  });
+  test("never-read thread opens at the root and jumps to latest", async ({
+    page,
+    app,
+  }) => {
+    const { root, replies } = app.inboxWindow;
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await open(page, app);
+    await page.locator(`button[data-channel-id="${channel}"]`).click();
+    const row = page.locator(`[data-message-id="${root.id}"]`);
+    await row.getByText("Inbox strict root").hover();
+    await row.getByRole("button", { name: "Reply" }).click();
+    const history = page.getByRole("region", {
+      name: "Thread messages",
+      exact: true,
+    });
+    await expect(history).not.toHaveAttribute("data-positioning");
+    await expect(
+      history.locator(`[data-message-id="${root.id}"]`),
+    ).toBeInViewport();
+    await expect(
+      history.locator(`[data-message-id="${replies[0].id}"]`),
+    ).toBeVisible();
+    await expect(
+      history.locator(`[data-message-id="${replies.at(-1).id}"]`),
+    ).toHaveCount(0);
+    expect(await history.evaluate((el) => el.scrollTop)).toBe(0);
+    await history.getByRole("button", { name: "Jump to latest" }).click();
+    await expect(
+      history.locator(`[data-message-id="${replies.at(-1).id}"]`),
+    ).toBeInViewport();
+  });
+});

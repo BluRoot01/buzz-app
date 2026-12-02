@@ -63,14 +63,30 @@ async function openPositioned(page, app) {
   }).toPass();
 }
 
-// Upward wheel input at the top requests the remaining older pages, so each
-// step waits for its request and rows.
+// Upward wheel input at the top requests the remaining older pages; a thread
+// never read opens at its root and downward input at the bottom reads newer.
 async function loadHistory(page, app) {
   const element = history(page);
   const expected =
     THREAD_REPLIES - app.inboxWindow.replies.filter(isNested).length;
   const box = await element.boundingBox();
   await page.mouse.move(box.x + box.width - 12, box.y + box.height / 2);
+  if (await element.evaluate((node) => node.scrollTop === 0))
+    for (
+      let before = await element.locator(topLevel).count();
+      before < expected;
+      before = await element.locator(topLevel).count()
+    ) {
+      await element.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+      });
+      await page.mouse.wheel(0, 400);
+      await expect
+        .poll(() => element.locator(topLevel).count(), {
+          message: "newer page rendered",
+        })
+        .toBeGreaterThan(before);
+    }
   let released = app.pending.length;
   for (
     let before = await element.locator(topLevel).count();

@@ -8600,3 +8600,21 @@ it("marking a reply unread follows its thread, for good, unless agents coordinat
   await flush();
   expect(unread.following("room", agents.id)).toBe(false);
 });
+
+it("threadVisited reports 0 when never visited, the read time once visited, and undefined while loading", async () => {
+  const h = setup();
+  h.grant("room");
+  const root = message(h.alice, "room", "root", 10);
+  const reply = message(h.alice, "room", "reply", 20, [
+    ["e", root.id, "", "reply"],
+  ]);
+  h.emit([root, reply]);
+  expect(h.session.unread.threadVisited?.("room", root.id)).toBeUndefined();
+  await h.session.unread.ensure();
+  expect(h.session.unread.threadVisited?.("room", root.id)).toBe(0);
+  await h.session.unread.markThrough(
+    { kind: "thread", channelId: "room", rootId: root.id },
+    reply.id,
+  );
+  expect(h.session.unread.threadVisited?.("room", root.id)).toBe(20);
+});

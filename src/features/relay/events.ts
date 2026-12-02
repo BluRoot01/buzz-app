@@ -44,6 +44,9 @@ export type ReadFilter = Readonly<{
   page?: number;
   feed_types?: readonly string[];
   thread_window?: boolean;
+  /** NIP-CW window order; `newer` continues with `since`/`after_id`. */
+  direction?: "older" | "newer";
+  after_id?: string;
   depth_limit?: number;
   thread_cursor?: number;
   thread_cursor_id?: string;

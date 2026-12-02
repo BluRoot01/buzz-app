@@ -1781,7 +1781,9 @@ export const test = base.extend({
           .slice(0, filter.limit);
       if (filter.thread_window) {
         const channelId = filter["#h"][0],
-          rootId = filter["#e"][0];
+          rootId = filter["#e"][0],
+          newer = filter.direction === "newer",
+          direction = newer ? "newer" : "older";
         const candidates = [
           ...(histories.get(`${community}/${channelId}`) ?? []),
           ...(community === "primary" ? (threadReplies.get(rootId) ?? []) : []),
@@ -1795,13 +1797,20 @@ export const test = base.extend({
               event.tags.some(
                 ([k, v]) => k === "e" && v.toLowerCase() === rootId,
               ) &&
-              (filter.until === undefined ||
-                event.created_at < filter.until ||
-                (event.created_at === filter.until &&
-                  event.id > filter.before_id)),
+              (newer
+                ? filter.since === undefined ||
+                  event.created_at > filter.since ||
+                  (event.created_at === filter.since &&
+                    event.id < filter.after_id)
+                : filter.until === undefined ||
+                  event.created_at < filter.until ||
+                  (event.created_at === filter.until &&
+                    event.id > filter.before_id)),
           )
-          .toSorted(
-            (a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id),
+          .toSorted((a, b) =>
+            newer
+              ? a.created_at - b.created_at || b.id.localeCompare(a.id)
+              : b.created_at - a.created_at || a.id.localeCompare(b.id),
           );
         const page = rows.slice(0, filter.limit),
           last = page.at(-1);
@@ -1811,7 +1820,7 @@ export const test = base.extend({
             JSON.stringify([
               "tw",
               1,
-              "older",
+              direction,
               `${community}.example`,
               viewer,
               channelId,
@@ -1819,9 +1828,13 @@ export const test = base.extend({
               filter.limit,
               filter.depth_limit ?? 100,
               [...new Set(filter.kinds)].sort((a, b) => a - b),
-              filter.until === undefined
-                ? null
-                : [filter.until, filter.before_id],
+              newer
+                ? filter.since === undefined
+                  ? null
+                  : [filter.since, filter.after_id]
+                : filter.until === undefined
+                  ? null
+                  : [filter.until, filter.before_id],
               filter.include_aux ?? false,
             ]),
           )
@@ -1837,7 +1850,7 @@ export const test = base.extend({
             ],
             JSON.stringify({
               version: 1,
-              direction: "older",
+              direction,
               has_more: hasMore,
               next_cursor: hasMore
                 ? { created_at: last.created_at, id: last.id }
