@@ -823,7 +823,6 @@ test("a moved DM draft reopens with its recipients when localStorage writes fail
     page.getByRole("textbox", { name: "Message Person 03", exact: true }),
   ).toHaveText("Keep this DM");
   await page.reload();
-  await startNewMessage(page);
   await expect(
     page.getByRole("textbox", { name: "Message Person 03", exact: true }),
   ).toHaveText("Keep this DM");
