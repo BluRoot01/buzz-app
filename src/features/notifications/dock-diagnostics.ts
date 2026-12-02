@@ -14,29 +14,37 @@ export type DockUnreadReport = Readonly<{
   }>[];
 }>;
 
-/** Keep one write in flight. An unchanged snapshot doesn't touch the disk. */
+/** Keep one write in flight and skip snapshots already saved. */
 export function createDockDiagnosticsPublisher() {
   let latest = "";
+  let saved = "";
   let writing = false;
   const flush = async () => {
     writing = true;
-    let attempted: string;
-    do {
-      attempted = latest;
+    let failed: string | undefined;
+    while (latest !== saved) {
+      const attempted = latest;
       try {
         await invoke("dock_diagnostics_save", {
           report: JSON.parse(attempted),
         });
+        saved = attempted;
+        failed = undefined;
       } catch (error) {
-        console.warn("Could not save Dock badge diagnostics", error);
+        if (failed === attempted && latest === attempted) {
+          console.warn("Could not save Dock badge diagnostics", error);
+          break;
+        }
+        failed = attempted;
+        if (latest === attempted) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
       }
-    } while (latest !== attempted);
+    }
     writing = false;
   };
   return (report: DockUnreadReport) => {
-    const serialized = JSON.stringify(report);
-    if (serialized === latest) return;
-    latest = serialized;
-    if (!writing) void flush();
+    latest = JSON.stringify(report);
+    if (!writing && latest !== saved) void flush();
   };
 }

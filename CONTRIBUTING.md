@@ -109,5 +109,7 @@ On macOS, Buzz writes its current unread contributors to
 running Buzz process before using the file. A ready report lists eligible
 conversation IDs with the same counts and unread marks the Dock uses. It shows
 up to 64 entries, with `total` giving the full number. An inactive or loading
-report has no contributors. The file is local to the current macOS account and
-contains no names or message text.
+report has no contributors. If a write fails twice, the file retains the last
+successful report. The `captured` timestamp gives the time of that write. The
+file is local to the current macOS account and contains no names or message
+text.
