@@ -1082,20 +1082,27 @@ test.describe("startup roster writes", () => {
     // The browser clock stays paused. The regular delayed save cannot run.
     app.removeViewer("alpha");
     await expect
-      .poll(() => page.evaluate(() => window.rosterProbe.commits.at(-1)))
+      .poll(() =>
+        page.evaluate(
+          (count) => window.rosterProbe.commits.slice(count),
+          probe.commits.length,
+        ),
+      )
       .toEqual([
-        {
-          store: "channels",
-          method: "put",
-          channel: "alpha",
-          bytes: expect.any(Number),
-        },
-        {
-          store: "manifest",
-          method: "put",
-          channel: undefined,
-          bytes: expect.any(Number),
-        },
+        [
+          {
+            store: "channels",
+            method: "put",
+            channel: "alpha",
+            bytes: expect.any(Number),
+          },
+          {
+            store: "manifest",
+            method: "put",
+            channel: undefined,
+            bytes: expect.any(Number),
+          },
+        ],
       ]);
     expect(
       (await cached(page)).roster.some(
