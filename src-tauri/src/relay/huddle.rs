@@ -3,11 +3,11 @@
 mod audio;
 mod speech;
 
-use super::{Result, origin, request_url, send, verify_signature};
+use super::{origin, request_url, send, verify_signature, Result};
 use crate::federated_identity::FederatedIdentity;
 use crate::identity::{EventTemplate, IdentityHost};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -996,6 +996,24 @@ mod tests {
         assert!(super::super::channel_writes::creation(&channel_route));
         assert_eq!(channel_route.tags[4], e.tags[4]);
         assert_eq!(channel_route.tags[6..], [["t", "huddle:transcripts"]]);
+        for (transcription, label) in [
+            (Transcription::Off, "huddle:transcription:off"),
+            (Transcription::Room, "huddle:transcription:room"),
+        ] {
+            let event = create(
+                &room,
+                &parent,
+                Some(&TranscriptOrigin {
+                    root: Some(root.clone()),
+                    card: false,
+                    transcription: Some(transcription),
+                }),
+                None,
+            );
+            assert!(super::super::channel_writes::creation(&event));
+            assert_eq!(event.tags[6], ["t", label]);
+            assert_eq!(event.tags[7..], routed.tags[7..]);
+        }
         let card = format!("{}{}", "ef".repeat(16), "01".repeat(16));
         for (root, first, second) in [(Some(root), "ab", "cd"), (None, "ef", "01")] {
             let with_card = create(
@@ -1045,25 +1063,21 @@ mod tests {
             publication_receipt(200, r#"{"event_id":"id","accepted":true}"#, "id", operation),
             Ok(())
         );
-        assert!(
-            publication_receipt(
-                200,
-                r#"{"event_id":"other","accepted":true}"#,
-                "id",
-                operation
-            )
-            .is_err()
-        );
-        assert!(
-            publication_receipt(
-                200,
-                r#"{"event_id":"id","accepted":false,"message":"duplicate"}"#,
-                "id",
-                operation
-            )
-            .unwrap_err()
-            .ends_with(": duplicate")
-        );
+        assert!(publication_receipt(
+            200,
+            r#"{"event_id":"other","accepted":true}"#,
+            "id",
+            operation
+        )
+        .is_err());
+        assert!(publication_receipt(
+            200,
+            r#"{"event_id":"id","accepted":false,"message":"duplicate"}"#,
+            "id",
+            operation
+        )
+        .unwrap_err()
+        .ends_with(": duplicate"));
     }
     /// Seats the agent `owner` holds in a community that would accept any dial,
     /// with `viewer` on the call: the refusal, and whether anything was dialed.
