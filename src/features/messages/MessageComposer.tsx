@@ -4964,6 +4964,16 @@ function Composer({
               </LoadingRegion>
             </div>
           )}
+          {attachments.storageFailed && (
+            <div>
+              <p role="alert">
+                Could not save the draft attachments on this device.
+              </p>
+              <Button type="button" onClick={attachments.store.retrySave}>
+                Retry saving attachments
+              </Button>
+            </div>
+          )}
           {pickStorageFailed && (
             <p role="alert">
               Could not save model and effort for this chat on this device. The

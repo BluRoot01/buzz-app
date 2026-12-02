@@ -10,6 +10,9 @@ import {
 } from "../relay/attachments";
 import { prepareAttachment } from "./prepare-attachment";
 import {
+  draftRetirementCursor,
+  draftWasRetired,
+  parseDraftView,
   readView,
   saveDraftRevision,
   viewRevision,
@@ -31,6 +34,8 @@ export type DraftAttachment = Readonly<{
 }>;
 export type AttachmentDraft = {
   snapshot(): readonly DraftAttachment[];
+  storageFailed(): boolean;
+  retrySave(): void;
   subscribe(listener: () => void): () => void;
   /** Admits the files that fit, in order. A lone file that does not fit throws
    * why; otherwise one sentence per reason names the first files left out
@@ -78,17 +83,17 @@ export function transferAttachmentDraft(
     throw new Error("Attachment upload handoff unavailable");
   const from = handoffs.get(source),
     to = handoffs.get(target);
-  if (movedStorage) {
-    from?.syncSavedFiles();
-    to?.syncSavedFiles();
-  }
   const files = source.snapshot();
-  if (files.every((item) => item.uploaded)) {
+  if (!movedStorage && files.every((item) => item.uploaded)) {
     target.adopt(files);
     source.clear();
     return;
   }
   if (!from || !to) throw new Error("Attachment upload handoff unavailable");
+  if (movedStorage) {
+    from.syncSavedFiles();
+    to.syncSavedFiles();
+  }
   to.receive(from.take());
 }
 
@@ -140,12 +145,12 @@ const uploadedItem = (attachment: UploadedAttachment): DraftAttachment => ({
   ...(attachment.voice ? { voice: attachment.voice } : {}),
 });
 
+function storedAttachments(value: unknown) {
+  return (Array.isArray(value) ? value : []).filter(isUploadedAttachment);
+}
+
 function restoreFiles([scope, key]: SavedFiles) {
-  const saved: unknown = readView(scope, key, []);
-  return (Array.isArray(saved) ? saved : [])
-    .filter(isUploadedAttachment)
-    .slice(0, MAX_ATTACHMENT_FILES)
-    .map(uploadedItem);
+  return storedAttachments(readView(scope, key, []));
 }
 
 /** Tab-local files survive navigation. With `saved`, uploaded files also
@@ -166,37 +171,94 @@ export function attachmentDraft(
   const existing = partition.get(key);
   if (existing) return existing;
   const owners = partition;
-  let items: readonly DraftAttachment[] = saved ? restoreFiles(saved) : [];
+  let items: readonly DraftAttachment[] = saved
+    ? restoreFiles(saved).slice(0, MAX_ATTACHMENT_FILES).map(uploadedItem)
+    : [];
   const listeners = new Set<() => void>();
   let paused = false;
   let active = new Map<string, UploadTask>();
   let pending = new Map<string, Promise<UploadedAttachment>>();
   const uploadedFiles = () =>
     items.flatMap((item) => (item.uploaded ? [item.uploaded] : []));
-  // Save only this store's changes, so a stale window cannot rewrite a clear.
-  let savedFiles = JSON.stringify(uploadedFiles());
+  // Keep this window's last committed set separate from peer additions.
+  let savedFiles = uploadedFiles();
   let filesRevision = saved && viewRevision(...saved);
+  let retirementCursor = saved && draftRetirementCursor(...saved);
   const purgeToken = saved && viewScopePurgeToken(saved[0]);
   let saving: Promise<void> | undefined;
+  let scheduled: string | undefined;
+  let storageFailed = false;
   const save = () => {
     if (!saved) return;
     const files = uploadedFiles();
     const revision = JSON.stringify(files);
-    if (revision === savedFiles) return;
-    savedFiles = revision;
+    if (saving && scheduled === revision) return;
+    scheduled = revision;
     const persist = () => {
-      const savedRevision = files.length ? revision : null;
+      if (revision === JSON.stringify(savedFiles) && !storageFailed) return;
+      const update = (
+        result: "saved" | "changed" | "failed",
+        stored: string | null,
+      ) => {
+        if (result === "saved") {
+          savedFiles = files;
+          filesRevision = stored;
+          retirementCursor = draftRetirementCursor(...saved);
+        }
+        const failed = result !== "saved";
+        if (storageFailed !== failed) {
+          storageFailed = failed;
+          for (const listener of listeners) listener();
+        }
+      };
+      const merge = (base: string | null | undefined) => {
+        const parsed = parseDraftView(base);
+        const records = storedAttachments(
+          parsed && parsed !== "oversized" ? parsed.value : undefined,
+        );
+        const before = new Set(savedFiles.map((file) => JSON.stringify(file)));
+        const after = new Set(files.map((file) => JSON.stringify(file)));
+        const merged = records.filter((file) => {
+          const item = JSON.stringify(file);
+          return !before.has(item) || after.has(item);
+        });
+        const known = new Set(merged.map((file) => JSON.stringify(file)));
+        for (const file of files) {
+          const item = JSON.stringify(file);
+          if (!before.has(item) && !known.has(item)) {
+            merged.push(file);
+            known.add(item);
+          }
+        }
+        if (merged.length <= MAX_ATTACHMENT_FILES)
+          return merged.length ? JSON.stringify(merged) : null;
+      };
+      const next = merge(filesRevision);
+      if (next === undefined) return update("failed", null);
       const result = saveDraftRevision(
         ...saved,
         filesRevision,
-        savedRevision,
+        next,
         purgeToken,
       );
-      const update = (result: "saved" | "changed" | "failed") => {
-        if (result === "saved") filesRevision = savedRevision;
-      };
-      if (result instanceof Promise) return result.then(update);
-      update(result);
+      if (result instanceof Promise)
+        return result.then(async (result) => {
+          if (result !== "changed") return update(result, next);
+          if (
+            viewScopePurgeToken(saved[0]) !== purgeToken ||
+            (typeof filesRevision === "string" &&
+              draftWasRetired(...saved, filesRevision, retirementCursor))
+          )
+            return update("changed", next);
+          const current = viewRevision(...saved);
+          const merged = merge(current);
+          if (merged === undefined) return update("failed", null);
+          update(
+            await saveDraftRevision(...saved, current, merged, purgeToken),
+            merged,
+          );
+        });
+      update(result, next);
     };
     const pending = saving ? saving.then(persist) : persist();
     if (pending) {
@@ -373,6 +435,8 @@ export function attachmentDraft(
   }
   const store = {
     snapshot: () => items,
+    storageFailed: () => storageFailed,
+    retrySave: save,
     subscribe(listener: () => void) {
       owners.set(key, store);
       listeners.add(listener);
@@ -543,7 +607,8 @@ export function attachmentDraft(
   handoffs.set(store, {
     syncSavedFiles() {
       filesRevision = saved && viewRevision(...saved);
-      savedFiles = filesRevision ?? "[]";
+      retirementCursor = saved && draftRetirementCursor(...saved);
+      savedFiles = saved ? restoreFiles(saved) : [];
     },
     take() {
       paused = true;
@@ -599,6 +664,7 @@ export function useAttachmentDraft(
   return {
     store,
     items,
+    storageFailed: useSyncExternalStore(store.subscribe, store.storageFailed),
     blocked: items.some((item) => item.status === "error"),
   };
 }

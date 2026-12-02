@@ -94,6 +94,79 @@ test("a New chat draft survives reload during its IndexedDB save", async ({
 });
 
 storageTest(
+  "two open attachment drafts preserve both uploaded references",
+  async ({ page, context, sourceOrigin }) => {
+    const url = `${sourceOrigin}/attachment-storage-test`;
+    await context.route(url, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+    );
+    await page.goto(url);
+    const saved = async () =>
+      page.evaluate(async () => {
+        const { initializeDraftStorage, readView } = await import(
+          "/src/shared/view-state.ts"
+        );
+        await initializeDraftStorage();
+        return readView("example:viewer", "draft:room:files", []).map(
+          ({ name }) => name,
+        );
+      });
+    const second = await page.evaluateHandle(async () => {
+      const { initializeDraftStorage, subscribeView } = await import(
+        "/src/shared/view-state.ts"
+      );
+      const { attachmentDraft } = await import(
+        "/src/features/messages/attachment-draft.ts"
+      );
+      await initializeDraftStorage();
+      const scope = "example:viewer";
+      const key = "draft:room:files";
+      const first = attachmentDraft(
+        { attachments: {} },
+        "draft:room",
+        "room",
+        false,
+        [scope, key],
+      );
+      const second = attachmentDraft(
+        { attachments: {} },
+        "draft:room",
+        "room",
+        false,
+        [scope, key],
+      );
+      const firstSaved = new Promise((resolve) => {
+        const stop = subscribeView(scope, (changed) => {
+          if (changed === key) {
+            stop();
+            resolve();
+          }
+        });
+      });
+      const file = (name, digit) => ({
+        name,
+        url: `https://example.com/${name}`,
+        type: "text/plain",
+        size: 1,
+        sha256: digit.repeat(64),
+      });
+      first.addUploaded(file("first.txt", "1"));
+      await firstSaved;
+      second.addUploaded(file("second.txt", "2"));
+      return second;
+    });
+    await expect.poll(saved).toEqual(["first.txt", "second.txt"]);
+    // Further local edits must keep the reference supplied by the other window.
+    await second.evaluate((draft) => {
+      draft.remove(draft.snapshot()[0].id);
+    });
+    await expect.poll(saved).toEqual(["first.txt"]);
+    await page.reload();
+    expect(await saved()).toEqual(["first.txt"]);
+  },
+);
+
+storageTest(
   "migrated drafts support transactional edits and deletion across windows",
   async ({ page, context, sourceOrigin }) => {
     const url = `${sourceOrigin}/draft-storage-test`;
