@@ -16,7 +16,7 @@ type ReplyHold = {
   held: boolean;
   /** Where the main composer keeps text typed while held. */
   draftKey?: string | undefined;
-  /** Counts releases. While set, the confirmed target's main composer takes
+  /** Identifies a release. While set, the confirmed target's main composer takes
    * the held text when it mounts, however late its conversation loads. */
   release?: number | undefined;
 };
@@ -32,6 +32,9 @@ type Visit = { held: boolean; release?: { visit: string; count: number } };
 // A page often renders the release with a new workspace tree, so the hold
 // and its release outlive the components that show them.
 const workspaces = new Map<string, Visit>();
+// Each release is a new token, so a composer that carried an earlier release
+// of the same workspace still carries the next one.
+let releases = 0;
 
 /** Holds a workspace's replies. Text typed while held belongs to this
  * workspace `id`, not to the target it shows, until a release confirms one. */
@@ -51,7 +54,7 @@ export function ReplyHold({
   const last = workspaces.get(id);
   let release = last?.release;
   if (last && held !== last.held)
-    release = held ? undefined : { visit, count: (release?.count ?? 0) + 1 };
+    release = held ? undefined : { visit, count: ++releases };
   // A later move was never confirmed.
   else if (release && release.visit !== visit) release = undefined;
   if (!held && !release) workspaces.delete(id);
@@ -92,6 +95,33 @@ export function HeldReplies({ children }: { children: ReactNode }) {
   const { held } = useReplyHold();
   const workspace = useContext(WorkspaceDraft);
   const value = useMemo(() => ({ held, ...workspace }), [held, workspace]);
+  return <ReplyHoldContext value={value}>{children}</ReplyHoldContext>;
+}
+
+/** Gives a composer other than the main one its own draft. It stays held. */
+export function OwnDraft({ children }: { children: ReactNode }) {
+  const { held } = useReplyHold();
+  const value = useMemo(() => ({ held }), [held]);
+  return <ReplyHoldContext value={value}>{children}</ReplyHoldContext>;
+}
+
+/** Leaves released text in its slot until the page shows which composer is
+ * the confirmed target's main one. */
+export function CarryWhen({
+  known,
+  children,
+}: {
+  known: boolean;
+  children: ReactNode;
+}) {
+  const hold = useReplyHold();
+  const value = useMemo(
+    () =>
+      known || hold.release === undefined
+        ? hold
+        : { held: hold.held, draftKey: hold.draftKey },
+    [known, hold],
+  );
   return <ReplyHoldContext value={value}>{children}</ReplyHoldContext>;
 }
 

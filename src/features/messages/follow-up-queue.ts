@@ -138,6 +138,7 @@ function createQueue(session: RelaySession) {
   const publishing = new Set<string>();
   const validating = new Set<string>();
   const requested = new Map<string, (() => void) | undefined>();
+  const holds = new Map<string, number>();
   const acknowledging = new Set<string>();
   let activating = false;
   const emit = () => {
@@ -197,6 +198,7 @@ function createQueue(session: RelaySession) {
     if (current.length) waits.set(channelId, current);
     else waits.delete(channelId);
     return (
+      holds.has(channelId) ||
       current.length > 0 ||
       (session.typing?.snapshot() ?? []).some(
         (entry) =>
@@ -1077,6 +1079,20 @@ function createQueue(session: RelaySession) {
           });
           cancel();
         },
+      };
+    },
+    /** Keeps a chat's queued messages from sending on their own until the
+     * returned release, for a page that has yet to confirm the chat. */
+    hold(channelId: string) {
+      holds.set(channelId, (holds.get(channelId) ?? 0) + 1);
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        const count = (holds.get(channelId) ?? 1) - 1;
+        if (count) holds.set(channelId, count);
+        else holds.delete(channelId);
+        pump();
       };
     },
     sendNow(id: string, beforePublish?: () => void) {

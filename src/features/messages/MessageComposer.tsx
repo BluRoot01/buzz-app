@@ -483,8 +483,14 @@ function TargetComposer({
   // draft. It can mount long after the release, once its thread loads.
   const heldKey = props.submission ? undefined : hold.draftKey;
   const release = !hold.held && heldKey ? hold.release : undefined;
+  // Nothing to carry only if the slot is empty and no mounted composer can
+  // still save an edit to it.
   const [carried, setCarried] = useState(() =>
-    heldKey && viewRevision(props.scope, heldKey) == null ? release : undefined,
+    heldKey &&
+    viewRevision(props.scope, heldKey) == null &&
+    !pendingDraftSaves.has(`${props.scope}:${heldKey}`)
+      ? release
+      : undefined,
   );
   const carrying = release !== undefined && carried !== release;
   // A held composer stays, with its focus, until its text has moved.
@@ -752,6 +758,11 @@ function Composer({
   const startsThread =
     !threadRootId && !solo && channelType !== "dm" && channelType !== "solo";
   const host = fullSession(session);
+  // Follow-ups queued before the hold wait with it.
+  const queueHeld = replyHeld && !submission && !threadRootId && !!host;
+  useLayoutEffect(() => {
+    if (queueHeld && host) return followUpQueue(host).hold(channelId);
+  }, [queueHeld, host, channelId]);
   const agentChoices = inviteAgents || solo;
   const recoveryKey = `${scope}:${draftKey}`;
   const sendPending = useBackgroundSendPending(session, recoveryKey);
@@ -1879,7 +1890,7 @@ function Composer({
     : !!session.attachments;
   const voice = useVoiceCapture(
     attachments.store,
-    !active || editingDisabled || !!editing.target || !canAttach,
+    !active || editingDisabled || !!editing.target || !canAttach || replyHeld,
     refuseAttachment,
   );
   useEffect(() => {
@@ -1918,6 +1929,7 @@ function Composer({
     form,
     active &&
       canAttach &&
+      !replyHeld &&
       !editingDisabled &&
       !editing.target &&
       !voice.capturing,
@@ -1933,6 +1945,13 @@ function Composer({
       return;
     if (editing.target) {
       refuseAttachment("Finish editing before attaching new files.");
+      return;
+    }
+    // A release moves only text, so files wait for the confirmed target.
+    if (sendHeld.current) {
+      refuseAttachment(
+        "Attach files after the page confirms where replies go.",
+      );
       return;
     }
     if (!canAttach) {
@@ -4232,7 +4251,7 @@ function Composer({
             type="button"
             aria-label="Attach files"
             title="Attach files"
-            disabled={editingDisabled || !!editing.target}
+            disabled={editingDisabled || !!editing.target || replyHeld}
             onClick={() => picker.current?.click()}
             icon={<PaperclipIcon size={16} />}
           />
@@ -4749,7 +4768,7 @@ function Composer({
                   {extensions ? (
                     <ComposerTools
                       registry={extensions.tools}
-                      {...(canAttach && !editing.target
+                      {...(canAttach && !editing.target && !replyHeld
                         ? { capture: voiceCommands.capture }
                         : {})}
                       renderLeading={renderLeadingTools}

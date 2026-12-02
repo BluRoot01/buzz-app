@@ -15,6 +15,7 @@ import type { RelayEvent } from "../../features/relay/events";
 import { createOutbox, type OutgoingEvent } from "../../features/relay/outbox";
 import { keypair, signed } from "../../features/relay/testing";
 import { ConversationTab } from "./ConversationTab";
+import { HeldReplies, ReplyHold } from "../../features/messages/reply-hold";
 import type { ConversationTab as Tab } from "./useChannelTabState";
 
 // Exercise the real tab recovery owner and durable outbox without mounting the
@@ -86,19 +87,28 @@ vi.mock("./ChannelBody", () => ({
     );
   },
 }));
-vi.mock("../../features/messages/MessageComposer", () => ({
-  MessageComposer: ({
-    focusRequest,
-    shown,
-  }: {
-    focusRequest?: number;
-    shown?: boolean;
-  }) => (
-    <div data-focus-request={focusRequest} data-shown={shown}>
-      Composer content
-    </div>
-  ),
-}));
+vi.mock("../../features/messages/MessageComposer", async () => {
+  const { useReplyHold } = await vi.importActual<
+    typeof import("../../features/messages/reply-hold")
+  >("../../features/messages/reply-hold");
+  return {
+    MessageComposer: ({
+      focusRequest,
+      shown,
+    }: {
+      focusRequest?: number;
+      shown?: boolean;
+    }) => (
+      <div
+        data-focus-request={focusRequest}
+        data-shown={shown}
+        data-release={useReplyHold().release}
+      >
+        Composer content
+      </div>
+    ),
+  };
+});
 const unreadEvidence = {
   setChannelActive: vi.fn(),
   revision: () => 0,
@@ -599,6 +609,31 @@ it("a conversation tab opens at its message once the reader finds it", () => {
   expect(body).toHaveAttribute("data-holding", "false");
   expect(body).toHaveAttribute("data-target", "post");
   expect(body).toHaveAttribute("data-marks-read", "true");
+});
+
+it("released text waits until the reader shows the channel composer is the target's", () => {
+  const c = openingAt([{ id: "post" }]);
+  const tab = {
+    id: "conversation:beta",
+    kind: "conversation" as const,
+    channelId: "beta",
+    messageId: "post",
+    revealRequest: 1,
+  };
+  const view = (held: boolean) => (
+    <ReplyHold id="sought-target" target="beta" held={held}>
+      <HeldReplies>
+        <ConversationTab {...c.props} tab={tab} />
+      </HeldReplies>
+    </ReplyHold>
+  );
+  const mounted = render(view(true));
+  mounted.rerender(view(false));
+  // A reply would open its thread instead, whose composer takes the text.
+  const composer = screen.getByText("Composer content");
+  expect(composer).not.toHaveAttribute("data-release");
+  c.settle();
+  expect(composer).toHaveAttribute("data-release");
 });
 
 it("a retained conversation tab gives its rows one thread opener that reaches the latest handler", () => {

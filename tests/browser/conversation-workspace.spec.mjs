@@ -778,12 +778,13 @@ test.describe("reply hold", () => {
     page.evaluate((held) => window.fixtureReplyHold(held), held);
   const textbox = (page, name) =>
     page.getByRole("textbox", { name: `Message #${name}`, exact: true });
-  const sendButton = (page) =>
+  const form = (page) =>
     page
       .locator("form[data-message-composer]")
       .filter({ visible: true })
-      .first()
-      .getByRole("button", { name: "Send message" });
+      .first();
+  const sendButton = (page) =>
+    form(page).getByRole("button", { name: "Send message" });
 
   const go = (page, ...targets) =>
     page.evaluate((targets) => {
@@ -818,6 +819,12 @@ test.describe("reply hold", () => {
     await expect(alpha).toHaveJSProperty("value", "");
     await alpha.pressSequentially("Typed while held");
     await expect(sendButton(page)).toBeDisabled();
+    // A release carries only text, so files wait for it.
+    const attach = form(page).getByRole("button", {
+      name: "Attach files",
+      exact: true,
+    });
+    await expect(attach).toBeDisabled();
     await alpha.press("Enter");
     // A thread the page opens beside it is held too.
     await openReplyTab(app, region);
@@ -836,13 +843,17 @@ test.describe("reply hold", () => {
     await expect(alpha.locator("strong")).toHaveText("Saved");
     await expect(alpha).toBeFocused();
     await expect(sendButton(page)).toBeEnabled();
-    // Another hold and release, or a remount, adds nothing twice.
+    await expect(attach).toBeEnabled();
+    // Another hold carries its own text once; a remount adds nothing twice.
     await hold(page, true);
     await expect(alpha).toHaveJSProperty("value", "");
+    await alpha.pressSequentially("Held again");
     await hold(page, false);
+    const twice = `${merged}\n\nHeld again`;
+    await expect(alpha).toHaveJSProperty("value", twice);
     await select(page, { channelId: "beta" });
     await select(page, { channelId: "alpha" });
-    await expect(alpha).toHaveJSProperty("value", merged);
+    await expect(alpha).toHaveJSProperty("value", twice);
     await alpha.press("Enter");
     await expect(region.getByText("Typed while held")).toBeInViewport();
   });

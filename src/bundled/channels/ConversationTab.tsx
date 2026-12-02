@@ -28,6 +28,7 @@ import { SoloColumn } from "../../features/solo/SoloPresentation";
 import { rootOfTab, type ConversationTab as Tab } from "./useChannelTabState";
 import { ComposerScopeProvider } from "../../features/messages/composer-overlay";
 import { LayerReader } from "../../features/messages/LayerReader";
+import { CarryWhen } from "../../features/messages/reply-hold";
 import type { PageNavigation } from "../../features/navigation/service";
 import styles from "./ChannelTabs.module.css";
 
@@ -246,12 +247,16 @@ export function ConversationTab({
                   }
                   marksRead={opening?.markRead !== false}
                 />
-                <ConversationComposer
-                  // Shown follows the tab, not whether showing it visits the chat.
-                  shown={active}
-                  onSend={setSent}
-                  {...(focusRequest ? { focusRequest } : {})}
-                />
+                {/* A sought reply opens its thread, whose composer takes
+                    released text instead. */}
+                <CarryWhen known={!target || inTimeline !== undefined}>
+                  <ConversationComposer
+                    // Shown follows the tab, not whether showing it visits the chat.
+                    shown={active}
+                    onSend={setSent}
+                    {...(focusRequest ? { focusRequest } : {})}
+                  />
+                </CarryWhen>
               </SoloColumn>
             )}
           </ComposerScopeProvider>

@@ -45,6 +45,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import {
   type ComponentType,
+  type ReactNode,
   useEffect,
   useLayoutEffect,
   useState,
@@ -85,6 +86,7 @@ import { AgentsContext } from "../agents/react";
 import type { Agents, Models } from "../agents/service";
 import { MessageComposer, type MessageComposerProps } from "./MessageComposer";
 import { ThreadPanel } from "./ThreadPanel";
+import { HeldReplies, ReplyHold } from "./reply-hold";
 import { publishOutgoing, type OutgoingMessage } from "./outgoing-message";
 import { MessageMarkdown } from "./MessageMarkdown";
 import { InlineChip } from "../../shared/design-system/ui/InlineChip";
@@ -504,6 +506,20 @@ function mount(
   };
   bindChoices();
   let presented = true;
+  // A page workspace that holds replies, once a test sets it.
+  let held: boolean | undefined;
+  const holding = (node: ReactNode) =>
+    held === undefined ? (
+      node
+    ) : (
+      <ReplyHold
+        id="page-task"
+        held={held}
+        target={`${props.channelId}:${props.threadRootId ?? ""}`}
+      >
+        <HeldReplies>{node}</HeldReplies>
+      </ReplyHold>
+    );
   const tree = () => (
     <AgentsContext.Provider value={agents}>
       <ConversationPresentation value={presented}>
@@ -545,7 +561,7 @@ function mount(
               active
             />
           ) : (
-            <MessageComposer {...props} />
+            holding(<MessageComposer {...props} />)
           )}
         </div>
       </ConversationPresentation>
@@ -562,6 +578,15 @@ function mount(
     messages,
     present(active: boolean) {
       presented = active;
+      view.rerender(tree());
+    },
+    /** Holds or releases replies, moving the target in the same render. */
+    holdReplies(
+      next: boolean,
+      target: Partial<Pick<MessageComposerProps, "threadRootId">> = {},
+    ) {
+      held = next;
+      props = { ...props, ...target };
       view.rerender(tree());
     },
     /** A fresh composer for the same chat, as after navigating away and back. */
@@ -737,6 +762,15 @@ it("keeps a slash command draft when its handler refuses", async () => {
   );
   expect(h.input()).toHaveValue("/leave");
   expect(h.messages.send).not.toHaveBeenCalled();
+});
+
+it("carries a held edit not yet saved to the target confirmed in the same render", () => {
+  const c = mount();
+  c.holdReplies(true);
+  fillComposer(c.input(), "Quick words");
+  c.holdReplies(false, { threadRootId: "root" });
+  expect(c.input()).toHaveAccessibleName("Reply to thread");
+  expect(c.input()).toHaveProperty("value", "Quick words");
 });
 
 it("publishes typing for text edits but not caret-driven token expansion", () => {

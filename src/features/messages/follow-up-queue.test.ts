@@ -127,6 +127,22 @@ it("waits for existing work, survives lost evidence, and permits Send now", () =
   expect(entry.publish).toHaveBeenCalledOnce();
 });
 
+it("keeps a held chat's queued message until every hold ends", () => {
+  const h = fixture(),
+    entry = h.entry("next");
+  h.work("previous", "working");
+  h.queue.submit(entry);
+  const first = h.queue.hold("chat"),
+    second = h.queue.hold("chat");
+  h.work("previous", "done");
+  expect(entry.publish).not.toHaveBeenCalled();
+  first();
+  first();
+  expect(entry.publish).not.toHaveBeenCalled();
+  second();
+  expect(entry.publish).toHaveBeenCalledOnce();
+});
+
 it("uses explicit remote completion, never a stale unknown state", () => {
   const h = fixture(),
     entry = h.entry("next");

@@ -592,7 +592,7 @@ export type ConversationWorkspaceProps = {
   /** While true, the workspace shows as usual and its composers take typing,
    * but nothing in it sends: Send is disabled, and Enter, commands, edits and
    * queued follow-ups wait. Its messages offer no Send to channel, and its
-   * composers publish no typing. Set it while the page confirms `target`; set the
+   * composers publish no typing and take no files or voice notes. Set it while the page confirms `target`; set the
    * confirmed `target` in the same render that clears it. The main composer
    * keeps text typed while held for this `id` only, apart from any target's
    * draft. Clearing the hold adds that text to the confirmed target's draft,
