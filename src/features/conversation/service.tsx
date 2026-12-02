@@ -25,6 +25,8 @@ import type {
   AttachmentRenderer,
   CodeBlockRenderer,
   ComposerTool,
+  ComposerSendMenu,
+  ComposerSendMenuEntry,
   ComposerAccessory,
   ComposerCompletion,
   ComposerAnnotator,
@@ -51,6 +53,8 @@ import {
   type ImageViewerProps,
 } from "../messages/ImageViewer";
 import type { RelaySession } from "../relay/session";
+import type { SchedulingQueue } from "../messages/scheduling-contract";
+import { createSchedulingQueue } from "../messages/scheduling-queue";
 import {
   ChannelMembersDialog,
   type ChannelMembersDialogProps,
@@ -119,6 +123,10 @@ export type Conversation = {
   registerIdentityMark(mark: IdentityMark): void;
   /** Lets a plugin keep messages a composer is about to publish; see `SendGate`. */
   registerSendGate(gate: SendGate): void;
+  /** Adds an owned control beside Send in ordinary conversation composers. */
+  registerSendMenu?(menu: ComposerSendMenu): void;
+  /** Returns this activation's queue only for the current supported session. */
+  scheduling?(session: RelaySession): SchedulingQueue | undefined;
   /** Publishes a message a send gate kept, as the same event the composer
    * would have sent, and resolves to its event id. It doesn't repeat the
    * composer's checks. Rejects when the session can't send it. */
@@ -244,6 +252,12 @@ export class ConversationService extends Service implements Conversation {
   private readonly identityMarkEntries;
   readonly sendGates;
   private readonly sendGateEntries;
+  readonly sendMenus;
+  private readonly sendMenuEntries;
+  private readonly schedulingOwners = new WeakMap<
+    Context["fiber"],
+    { lifetime: AbortSignal; queues: WeakMap<RelaySession, SchedulingQueue> }
+  >();
   private readonly tabEntries;
   private readonly workspaceEntries;
   readonly chatMenus;
@@ -318,6 +332,12 @@ export class ConversationService extends Service implements Conversation {
     this.sendGates = {
       snapshot: sendGates.snapshot,
       subscribe: sendGates.subscribe,
+    };
+    const sendMenus = createContributions<ComposerSendMenuEntry>(ctx);
+    this.sendMenuEntries = sendMenus;
+    this.sendMenus = {
+      snapshot: sendMenus.snapshot,
+      subscribe: sendMenus.subscribe,
     };
     const tabs = createContributions<{
       id: string;
@@ -438,6 +458,80 @@ export class ConversationService extends Service implements Conversation {
     )
       throw new Error("A send gate needs an id and hold function");
     this.sendGateEntries.register(this.ctx, value);
+  }
+  registerSendMenu(value: ComposerSendMenu) {
+    if (
+      !value ||
+      !/^[a-z0-9][a-z0-9._-]*$/.test(value.id) ||
+      typeof value.component !== "function" ||
+      (value.order !== undefined && !Number.isFinite(value.order))
+    )
+      throw new Error("A composer Send menu needs an id and component");
+    const owner = this.ctx;
+    this.sendMenuEntries.register(owner, {
+      ...value,
+      queue: (session) => this.schedulingFor(owner, session),
+    });
+  }
+  scheduling(session: RelaySession) {
+    return this.schedulingFor(this.ctx, session);
+  }
+  private schedulingFor(ctx: Context, session: RelaySession) {
+    const owner = ctx.pluginOwner;
+    const relay = ctx.root.reflect.get("relay");
+    const service = session.scheduledMessages;
+    const status = ctx.root.pluginStatus;
+    if (!owner || !relay || !service) return undefined;
+    const current = () => {
+      const ready = relay.snapshot();
+      return (
+        ready.status === "ready" &&
+        !ready.cached &&
+        ready.session === session &&
+        !session.lifetimeSignal?.aborted &&
+        status.isActive(owner.id, owner.revision)
+      );
+    };
+    if (!current()) return undefined;
+    const fiber = ctx.fiber;
+    if (fiber.uid === null) return undefined;
+    let activation = this.schedulingOwners.get(fiber);
+    if (!activation) {
+      const controller = new AbortController();
+      activation = { lifetime: controller.signal, queues: new WeakMap() };
+      this.schedulingOwners.set(fiber, activation);
+      ctx.effect(() => () => {
+        controller.abort();
+        this.schedulingOwners.delete(fiber);
+      });
+    }
+    if (activation.lifetime.aborted) return undefined;
+    const { queues } = activation;
+    const existing = queues.get(session);
+    if (existing) return existing;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([
+      activation.lifetime,
+      controller.signal,
+      ...(session.lifetimeSignal ? [session.lifetimeSignal] : []),
+    ]);
+    const invalidate = () => {
+      if (!current()) controller.abort();
+    };
+    const stopRelay = relay.subscribe(invalidate);
+    const stopOwner = status.subscribe(invalidate);
+    signal.addEventListener(
+      "abort",
+      () => {
+        queues.delete(session);
+        stopRelay();
+        stopOwner();
+      },
+      { once: true },
+    );
+    const queue = createSchedulingQueue(session, service, this, signal);
+    queues.set(session, queue);
+    return queue;
   }
   publish(session: RelaySession, message: OutgoingMessage) {
     return publishOutgoing(session, message);

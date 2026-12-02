@@ -78,6 +78,14 @@ export type {
 export type { PanelSplit } from "../features/panels/usePanelSplit";
 export type { MarkdownProps } from "../features/messages/PluginMarkdown";
 export type { ImageViewerProps } from "../features/messages/ImageViewer";
+export type {
+  ScheduledSubmitResult,
+  ScheduledQueueRef,
+  ScheduledQueueRow,
+  ScheduledRecovery,
+  ScheduledEditorProps,
+  SchedulingQueue,
+} from "../features/messages/scheduling-contract";
 export type { Conversation } from "../features/conversation/service";
 export type { ChannelMembersDialogProps } from "../bundled/channels/ChannelMembersDialog";
 export type {
@@ -111,6 +119,8 @@ export type {
   ComposerAnnotatorProps,
   ComposerReplacement,
   ComposerAccessory,
+  ComposerSendMenu,
+  ComposerSendMenuProps,
   ComposerAccessoryProps,
   ComposerResource,
   ComposerCaptureProps,

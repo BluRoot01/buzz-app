@@ -164,7 +164,7 @@ export function createScheduledMessages(
     );
   }
   function pendingDraft(draft: ScheduledDraftRevision) {
-    return writes().some((write) => {
+    return writes().find((write) => {
       const source = write.draft;
       return (
         sameDraft(source, draft) ||
@@ -429,19 +429,22 @@ export function createScheduledMessages(
           accepted.delete(writeKey(write));
         }
     },
-    async dismissWrite(write: PreparedWrite) {
+    async dismissWrite(write: PreparedWrite, signal?: AbortSignal) {
       return settle(write, (saved) => {
+        signal?.throwIfAborted();
         if (saved.refused) forget(saved);
       });
     },
-    retryWrite(write: PreparedWrite) {
+    retryWrite(write: PreparedWrite, signal?: AbortSignal) {
+      signal?.throwIfAborted();
       const saved = currentPacket(write);
       if (!saved || saved.refused)
         throw new Error("This scheduling operation has been resolved.");
       return replay(saved, true);
     },
+    pendingDraftWrite: pendingDraft,
     hasPendingDraft(draft: ScheduledDraftRevision) {
-      return pendingDraft(draft);
+      return !!pendingDraft(draft);
     },
     async withImmediateDraft<T>(
       draft: ScheduledDraftRevision,
@@ -520,7 +523,13 @@ export function createScheduledMessages(
       );
       await replay(prepared.write, false, prepared.existing);
     },
-    async update(id: string, revision: string, input: ScheduledInput) {
+    async update(
+      id: string,
+      revision: string,
+      input: ScheduledInput,
+      signal?: AbortSignal,
+    ) {
+      signal?.throwIfAborted();
       const previous = current(id, revision);
       const tags = previous.tags.map((tag) => [...tag]);
       let template: Template = { kind: 9, content: previous.content, tags };
@@ -561,6 +570,8 @@ export function createScheduledMessages(
         };
       }
       const prepared = await withWriteLock(id, async () => {
+        signal?.throwIfAborted();
+        current(id, revision);
         const pending = writes();
         const saved = pending.find(
           (write) =>
@@ -578,6 +589,8 @@ export function createScheduledMessages(
         if (pending.length >= 356)
           throw new Error("Resolve pending scheduling changes to edit again.");
         const event = await signed(input, template);
+        signal?.throwIfAborted();
+        current(id, revision);
         const write = {
           action: "update",
           id,
@@ -589,7 +602,8 @@ export function createScheduledMessages(
       });
       await replay(prepared.write, false, prepared.existing);
     },
-    async cancel(id: string, revision: string) {
+    async cancel(id: string, revision: string, signal?: AbortSignal) {
+      signal?.throwIfAborted();
       current(id, revision);
       await mutation({ action: "cancel", id, revision: Number(revision) });
       changed();

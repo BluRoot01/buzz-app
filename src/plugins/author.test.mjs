@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
-test("generated author package exposes shared messages, captured-read Undo, host, identity names, agent sessions, decisions, page navigation metadata, and composer send gates", async () => {
+test("generated author package exposes shared messages, captured-read Undo, host, identity names, agent sessions, decisions, page navigation metadata, and composer delivery controls", async () => {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const dir = await mkdtemp(join(tmpdir(), "buzz-author-consumer-"));
   const env = {
@@ -33,7 +33,7 @@ test("generated author package exposes shared messages, captured-read Undo, host
       join(dir, "consumer.ts"),
       `
 import { createElement } from "react";
-import type { Context, DocumentEditorProps, DocumentEditorHandle, DocumentEditorSelection, ChannelMembersDialogProps, ChannelGeneralAccessProps, GeneralAccessPolicy, MemberChange, Delivery, HarnessConversation, McpHandler, StandaloneTurn, TurnResult, DecisionResult, Host, HostRequestOnceOptions, AddedTool, AddedToolContext, AddedToolReply, BuzzClient, Media, HostByteUpload, HostByteRequest, HostByteResponse, HostSavedBytes, PluginManifest, NamingPolicy, PagePreviewProps, PageSidebarProps, SidebarSectionContribution, SidebarSections, SidebarRowContribution, SidebarRows, ReadMutationResult, UnreadCapability, Backdrops, PluginUi, OutgoingMessage, SendGate, Seen, Notices } from "@buzz/author";
+import type { Context, DocumentEditorProps, DocumentEditorHandle, DocumentEditorSelection, ChannelMembersDialogProps, ChannelGeneralAccessProps, GeneralAccessPolicy, MemberChange, Delivery, HarnessConversation, McpHandler, StandaloneTurn, TurnResult, DecisionResult, Host, HostRequestOnceOptions, AddedTool, AddedToolContext, AddedToolReply, BuzzClient, Media, HostByteUpload, HostByteRequest, HostByteResponse, HostSavedBytes, PluginManifest, NamingPolicy, PagePreviewProps, PageSidebarProps, SidebarSectionContribution, SidebarSections, SidebarRowContribution, SidebarRows, ReadMutationResult, UnreadCapability, Backdrops, PluginUi, OutgoingMessage, SendGate, ComposerSendMenu, ComposerSendMenuProps, ScheduledEditorProps, ScheduledSubmitResult, ScheduledQueueRef, ScheduledQueueRow, ScheduledRecovery, SchedulingQueue, Seen, Notices } from "@buzz/author";
 export const manifest: PluginManifest = {
   id: "example.plugin", name: "Example", apiVersion: 1,
   host: {
@@ -69,6 +69,30 @@ export function apply(ctx: Context) {
   createElement(ctx.conversation.ui.MembersDialog, picker);
   const gate: SendGate = { id: "later", hold: (message: OutgoingMessage) => message.text === "Later" };
   ctx.conversation.registerSendGate(gate);
+  const queue: SchedulingQueue | undefined = ctx.conversation.scheduling?.(relaySession);
+  const signal = new AbortController().signal;
+  if (queue) void queue.list(signal).then((rows: readonly ScheduledQueueRow[]) => {
+    const item: ScheduledQueueRef | undefined = rows[0];
+    if (!item) return;
+    const editor: ScheduledEditorProps = {
+      item, onNeedsTime() {}, onSaved() {}, onError(message) { void message; }, onBusyChange() {},
+    };
+    createElement(queue.Editor, editor);
+    for (const recovery of queue.recovery()) {
+      const state: ScheduledRecovery["state"] = recovery.state;
+      void [state, recovery.openTarget?.scope.viewer];
+    }
+  });
+  const menu: ComposerSendMenu = {
+    id: "delivery",
+    component({ canSchedule, schedule }: ComposerSendMenuProps) {
+      return createElement("button", { disabled: !canSchedule, type: "button", onClick: () => {
+        const result: Promise<ScheduledSubmitResult> | undefined = schedule?.(Date.now() + 60000);
+        void result;
+      } }, "Schedule");
+    },
+  };
+  ctx.conversation.registerSendMenu?.(menu);
   const held: OutgoingMessage = { channelId: "record", text: "Later", recipients: [], references: [], attachments: [], picks: {} };
   const sent: Promise<string> = ctx.conversation.publish(ctx.relay.snapshot().session, held);
   void sent;

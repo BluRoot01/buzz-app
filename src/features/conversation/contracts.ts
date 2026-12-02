@@ -5,6 +5,10 @@ import type { VoiceRecording } from "../relay/voice-media";
 import type { Attachment, ChannelMessage } from "../relay/contracts";
 import type { RelaySession } from "../relay/session";
 import type { ComposerSession } from "../messages/composer-session";
+import type {
+  ScheduledSubmitResult,
+  SchedulingQueue,
+} from "../messages/scheduling-contract";
 import type { OutgoingMessage } from "../messages/outgoing-message";
 
 /**
@@ -330,7 +334,23 @@ export type ConversationExtensions = Readonly<{
   codeBlocks?: ContributionReader<CodeBlockRenderer>;
   annotators?: ContributionReader<ComposerAnnotator>;
   sendGates?: ContributionReader<SendGate>;
+  sendMenus?: ContributionReader<ComposerSendMenuEntry>;
 }>;
+/** An optional control beside the host's primary Send button. */
+export type ComposerSendMenu = Readonly<{
+  id: string;
+  order?: number;
+  component: ComponentType<ComposerSendMenuProps>;
+}>;
+/** The queue and draft-bound scheduling command are present on supported relays. */
+export type ComposerSendMenuProps = Readonly<{
+  queue?: SchedulingQueue;
+  canSchedule: boolean;
+  schedule?: (sendAt: number) => Promise<ScheduledSubmitResult>;
+}>;
+export type ComposerSendMenuEntry = ComposerSendMenu &
+  Readonly<{ queue(session: RelaySession): SchedulingQueue | undefined }>;
+
 /** Decides whether a message a conversation composer is about to publish
  * goes out now. The host asks gates in contribution-key order, after the
  * composer's own prompts and uploads; the first gate that answers true or

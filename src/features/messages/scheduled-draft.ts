@@ -101,7 +101,9 @@ function withDestinationLock<T>(
 export async function restoreScheduledMessage(
   session: RelaySession,
   item: ScheduledMessage,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const event = session.scheduledMessages?.event(item.id, item.revision);
   if (!event)
     throw new Error("Refresh Scheduled before changing this message.");
@@ -115,6 +117,9 @@ export async function restoreScheduledMessage(
   );
   if (keys.length) await session.profiles.ensure(keys);
   session.lifetimeSignal?.throwIfAborted();
+  signal?.throwIfAborted();
+  if (session.scheduledMessages?.event(item.id, item.revision).id !== event.id)
+    throw new Error("Refresh Scheduled before changing this message.");
   const tags = event.tags.filter(([name]) => name === "imeta");
   const files: UploadedAttachment[] = tags.map((tag) => {
     const data = Object.fromEntries(
@@ -224,6 +229,7 @@ export async function restoreScheduledMessage(
     dmAgent,
     event,
     canMoveFiles,
+    destination: item.destination,
     thread: threadReference(event),
   };
 }
@@ -231,8 +237,9 @@ export async function restoreScheduledMessage(
 export async function prepareScheduledMove(
   session: RelaySession,
   item: ScheduledMessage,
+  signal?: AbortSignal,
 ) {
-  const restored = await restoreScheduledMessage(session, item);
+  const restored = await restoreScheduledMessage(session, item, signal);
   if (!restored.canMoveFiles)
     throw new Error(
       "This message contains attachment details drafts cannot preserve. It is still scheduled.",
@@ -281,6 +288,8 @@ export async function prepareScheduledMove(
   };
   return withDestinationLock(session, draftKey, async () => {
     session.lifetimeSignal?.throwIfAborted();
+    signal?.throwIfAborted();
+    session.scheduledMessages?.event(item.id, item.revision);
     const key = draftMoveKey(draftKey);
     let existing = readMove(session, key);
     if (
@@ -410,8 +419,10 @@ export async function discardStaleMove(
   session: RelaySession,
   move: Transfer,
   current: ScheduledMessage,
+  signal?: AbortSignal,
 ) {
   await withDestinationLock(session, move.draftKey, async () => {
+    signal?.throwIfAborted();
     const key = draftMoveKey(move.draftKey);
     const saved = readMove(session, key);
     if (

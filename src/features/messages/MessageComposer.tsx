@@ -1,3 +1,5 @@
+import { ComposerSendMenus } from "../conversation/ComposerSendMenus";
+import type { ScheduledSubmitResult } from "./scheduling-contract";
 import type { ScheduledDraftRevision } from "../relay/scheduled-messages";
 import {
   flushPendingDraft,
@@ -3209,12 +3211,33 @@ function Composer({
     }
     return { recipients, references };
   }
-  async function send(human = false, scheduledAt?: number) {
+  function scheduleDraftRevision(caption: string | null | undefined) {
+    const files = session.scheduledMessages?.withImmediateDraft
+      ? attachments.store.knownFileRevision()
+      : viewRevision(scope, `${draftKey}:files`);
+    if (files === undefined || caption === undefined) return undefined;
+    return { key: draftKey, revision: caption, files };
+  }
+  async function send(
+    human = false,
+    scheduledAt?: number,
+    scheduling?: {
+      active: () => boolean;
+      reason?: string;
+      draft?: Extract<ScheduledSubmitResult, { status: "accepted" }>["draft"];
+    },
+  ) {
+    const scheduleLive = () => !scheduling || scheduling.active();
+    const reportSendError = (reason?: string) => {
+      if (scheduling && reason) scheduling.reason = reason;
+      if (scheduleLive()) setError(reason);
+    };
+    if (!scheduleLive()) return;
     if (
       scheduledAt !== undefined &&
       (editing.target || submission || valueRef.current.forward)
     ) {
-      setError("Finish the current action before scheduling a message.");
+      reportSendError("Finish the current action before scheduling a message.");
       return false;
     }
     if (
@@ -3237,7 +3260,7 @@ function Composer({
         !valueRef.current.chatCards?.length
       ) {
         if (editing.target.attachments.length) {
-          setError(
+          reportSendError(
             "Keep attachment links unchanged. To remove this message, use Delete message.",
           );
           return;
@@ -3284,7 +3307,7 @@ function Composer({
       const wait = new AbortController();
       sendAttempt.current = wait;
       setSending(true);
-      setError(undefined);
+      reportSendError(undefined);
       let outcomes:
         | PromiseSettledResult<PendingRefusal | undefined>[]
         | undefined;
@@ -3308,7 +3331,13 @@ function Composer({
           if (live.current) setSending(false);
         }
       }
-      if (wait.signal.aborted || !live.current || !permitted.current) return;
+      if (
+        wait.signal.aborted ||
+        !live.current ||
+        !permitted.current ||
+        !scheduleLive()
+      )
+        return;
       // A chip this send waited on that returned to prose would go out as a
       // name that notifies no one, after the user saw it held. Keep the
       // draft and say why, so the user can fix it (a recipient over the cap)
@@ -3325,7 +3354,7 @@ function Composer({
             return names.length ? [`${names.join(", ")} ${says}.`] : [];
           },
         );
-        setError(
+        reportSendError(
           [
             ...why,
             needsRecipient && !sendRecipients().length
@@ -3338,7 +3367,7 @@ function Composer({
     }
     const recipientsNow = sendRecipients();
     if (needsRecipient && !recipientsNow.length) {
-      setError(recipientHint);
+      reportSendError(recipientHint);
       return;
     }
     // Tags further in the text join the toolbar's agents; together they
@@ -3347,7 +3376,7 @@ function Composer({
       routing &&
       recipientsNow.filter((person) => !referenced(person.pubkey)).length > 32
     ) {
-      setError("Choose at most 32 recipients");
+      reportSendError("Choose at most 32 recipients");
       return;
     }
     // Named conversations require text unless their owner explicitly permits files alone.
@@ -3382,7 +3411,7 @@ function Composer({
     const picksNow = choicesNow?.source ?? committedPicks.current;
     if (pickReadFailed) return;
     if (pendingPickSaves.current || awaitingPickCommit.current) {
-      setError(
+      reportSendError(
         "Model and effort choices are still saving. Try sending again shortly.",
       );
       return;
@@ -3402,20 +3431,14 @@ function Composer({
           },
         ))
     ) {
-      setError(
+      reportSendError(
         choicesNow?.error ??
           "Saved model and effort choices are still loading. Try sending again shortly.",
       );
       return;
     }
     const savedRevision = revision.current;
-    const scheduledDraft = () => {
-      const files = session.scheduledMessages?.withImmediateDraft
-        ? attachments.store.knownFileRevision()
-        : viewRevision(scope, `${draftKey}:files`);
-      if (files === undefined || savedRevision === undefined) return undefined;
-      return { key: draftKey, revision: savedRevision, files };
-    };
+    const scheduledDraft = () => scheduleDraftRevision(savedRevision);
     let submittedSchedule: ReturnType<typeof scheduledDraft>;
     const schedulableDraft = scheduledDraft();
     if (
@@ -3424,7 +3447,7 @@ function Composer({
       schedulableDraft &&
       session.scheduledMessages?.hasPendingDraft?.(schedulableDraft)
     ) {
-      setError(
+      reportSendError(
         "Check or retry this message in Scheduled before sending the same draft.",
       );
       return;
@@ -3504,7 +3527,7 @@ function Composer({
             caret.current = undefined;
             input.current?.reset(next);
             input.current?.focus();
-            setError(undefined);
+            reportSendError(undefined);
             automaticTag.current = undefined;
             seedClosed.current = false;
             return;
@@ -3597,7 +3620,7 @@ function Composer({
         const old = lookup instanceof Promise ? await lookup : lookup;
         if (old.length) {
           setSending(true);
-          setError(undefined);
+          reportSendError(undefined);
           const decision = await oldAgents.ask(
             old,
             attempt.signal,
@@ -3638,7 +3661,7 @@ function Composer({
           });
           if (bring.length && channel.channelType !== "dm") {
             setSending(true);
-            setError(undefined);
+            reportSendError(undefined);
             const brought = await bringing.prepare(
               bring,
               attempt.signal,
@@ -3660,7 +3683,7 @@ function Composer({
             recipients = recipients.filter((key) => !references.includes(key));
           } else if (missing.length) {
             setSending(true);
-            setError(undefined);
+            reportSendError(undefined);
             const decision = await nonmembers.prepare(
               missing,
               attempt.signal,
@@ -3675,6 +3698,7 @@ function Composer({
       if (restoredReferences.length)
         references = [...new Set([...references, ...restoredReferences])];
       attempt.signal.throwIfAborted();
+      if (!scheduleLive()) return;
       if (attachments.store.snapshot().some((item) => item.status === "error"))
         return;
       if (
@@ -3724,8 +3748,9 @@ function Composer({
       const linkedChats = chatLinkIds(content, channels());
       if (linkedChats.length) {
         setSending(true);
-        setError(undefined);
+        reportSendError(undefined);
         const current = () =>
+          scheduleLive() &&
           permitted.current &&
           valueRef.current === captured &&
           viewRevision(scope, draftKey) === savedRevision &&
@@ -3869,6 +3894,11 @@ function Composer({
         validated = false,
       ) => {
         if (scheduledAt !== undefined) {
+          if (!scheduleLive())
+            throw new DOMException(
+              "This composer is no longer active.",
+              "AbortError",
+            );
           if (!session.scheduledMessages)
             throw new Error("Scheduled delivery is unavailable");
           const scheduler = session.scheduledMessages;
@@ -3896,6 +3926,7 @@ function Composer({
                 draft: submittedSchedule,
               },
               () =>
+                scheduleLive() &&
                 !attempt.signal.aborted &&
                 valueRef.current === captured &&
                 sameAttachmentSelection(
@@ -4004,6 +4035,7 @@ function Composer({
               attempt.signal,
             );
             attempt.signal.throwIfAborted();
+            if (!scheduleLive()) return;
             // The detached owner receives the revision captured for this send.
             const current = viewRevision(scope, draftKey);
             if (current !== savedRevision) {
@@ -4141,8 +4173,12 @@ function Composer({
         return Promise.resolve(result).then(complete);
       }
       function complete(id: string | undefined) {
-        if (scheduledAt !== undefined && live.current)
+        if (!scheduling && scheduledAt !== undefined && live.current)
           setScheduledNotice(scheduledAt);
+        if (scheduling) scheduling.draft = "recovery-needed";
+        // A journaled write belongs to its relay session. A stopped placement
+        // can still retire the exact source, without refocusing or navigating.
+        if (submittedSchedule && host?.lifetimeSignal?.aborted) return true;
         const sourceChanged =
           submittedSchedule &&
           (viewRevision(scope, draftKey) !== savedRevision ||
@@ -4157,11 +4193,12 @@ function Composer({
               capturedAttachments,
             ))
         ) {
+          if (scheduling) scheduling.draft = "newer-kept";
           if (submittedSchedule && sourceChanged) {
-            retireMountedSchedule(submittedSchedule);
+            if (live.current) retireMountedSchedule(submittedSchedule);
             session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
           }
-          if (live.current)
+          if (!scheduling && live.current)
             notify("Message scheduled. Your newer draft was kept.", "success");
           return true;
         }
@@ -4182,9 +4219,10 @@ function Composer({
               "Your message was scheduled. Retry clearing its saved draft in Scheduled.",
             );
           if (result === "changed") {
-            retireMountedSchedule(submittedSchedule);
+            if (scheduling) scheduling.draft = "newer-kept";
+            if (live.current) retireMountedSchedule(submittedSchedule);
             session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
-            if (live.current)
+            if (!scheduling && live.current)
               notify(
                 "Message scheduled. Your newer draft was kept.",
                 "success",
@@ -4202,13 +4240,20 @@ function Composer({
               "Your message was scheduled. Retry clearing its saved draft in Scheduled.",
             );
           if (caption === "changed") {
-            retireMountedSchedule(submittedSchedule);
+            if (scheduling) scheduling.draft = "newer-kept";
+            if (live.current) retireMountedSchedule(submittedSchedule);
             session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
-            if (live.current)
+            if (!scheduling && live.current)
               notify(
                 "Message scheduled. Your newer draft was kept.",
                 "success",
               );
+            return true;
+          }
+          if (scheduling) scheduling.draft = "retired";
+          if (!scheduleLive() || attempt.signal.aborted || !live.current) {
+            if (live.current) retireMountedSchedule(submittedSchedule);
+            session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
             return true;
           }
           retiredByOwner = true;
@@ -4265,7 +4310,7 @@ function Composer({
             followUp.text.length,
             followUp.text.length,
           );
-        setError(undefined);
+        reportSendError(undefined);
         autoTagged.current = draftKey;
         automaticTag.current = followUp.recipients.length
           ? JSON.stringify(followUp)
@@ -4285,7 +4330,8 @@ function Composer({
           viewRevision(scope, draftKey) !== savedRevision
         )
           session.scheduledMessages?.acknowledgeCreate?.(submittedSchedule);
-        if (scheduledAt !== undefined) notify("Message scheduled", "success");
+        if (!scheduling && scheduledAt !== undefined)
+          notify("Message scheduled", "success");
         return true;
       }
       if (
@@ -4312,7 +4358,9 @@ function Composer({
       return result instanceof Promise ? await result : result;
     } catch (reason) {
       if (live.current && !attempt.signal.aborted)
-        setError(reason instanceof Error ? reason.message : String(reason));
+        reportSendError(
+          reason instanceof Error ? reason.message : String(reason),
+        );
       return false;
     } finally {
       admission.current = false;
@@ -4360,6 +4408,140 @@ function Composer({
       ((!!submission && !submission.allowAttachmentOnly) ||
         (!attachments.items.length && !gifs?.length)) &&
       !(editing.target && requestDeletion && session.outbox?.supports(5)));
+  const sendMenuPlacement =
+    presented && !editing.target && !submission && !value.forward;
+  const sendMenuPosition = useMemo(
+    () => ({ session, scope, draftKey, replyParentId, mediaTargetUrl }),
+    [session, scope, draftKey, replyParentId, mediaTargetUrl],
+  );
+  const sendMenuCommand = useRef<{
+    position: typeof sendMenuPosition;
+    canSchedule: boolean;
+    run(sendAt: number, active: () => boolean): Promise<ScheduledSubmitResult>;
+  }>(null);
+  // The callback given to the contribution may outlive a render or reply target.
+  useLayoutEffect(() => {
+    sendMenuCommand.current = sendMenuPlacement
+      ? {
+          position: sendMenuPosition,
+          canSchedule: !sendDisabled,
+          async run(sendAt, active) {
+            const scheduling: NonNullable<Parameters<typeof send>[2]> = {
+              active,
+            };
+            if (
+              !Number.isFinite(sendAt) ||
+              Math.floor(sendAt / 1000) <= Math.floor(Date.now() / 1000) ||
+              sendAt > Date.now() + 120 * 86_400_000
+            ) {
+              const reason = "Choose a future time within 120 days.";
+              setError(reason);
+              return { status: "blocked", reason };
+            }
+            await send(true, sendAt, scheduling);
+            if (scheduling.draft)
+              return { status: "accepted", draft: scheduling.draft };
+            if (!active()) return { status: "inactive" };
+            return scheduling.reason
+              ? { status: "blocked", reason: scheduling.reason }
+              : { status: "blocked" };
+          },
+        }
+      : null;
+    return () => {
+      sendMenuCommand.current = null;
+    };
+  });
+  async function scheduleFromMenu(
+    sendAt: number,
+    owned: () => boolean,
+  ): Promise<ScheduledSubmitResult> {
+    const active = () =>
+      owned() &&
+      live.current &&
+      permitted.current &&
+      !valueRef.current.forward &&
+      sendMenuCommand.current?.position === sendMenuPosition;
+    const command = sendMenuCommand.current;
+    if (!active() || !command) return { status: "inactive" };
+    if (!command.canSchedule) return { status: "blocked" };
+    return command.run(sendAt, active);
+  }
+  const scheduler = session.scheduledMessages;
+  const subscribeScheduledDraft = useCallback(
+    (listener: () => void) => {
+      if (!scheduler?.pendingDraftWrite) return () => {};
+      const stopQueue = scheduler.subscribe(listener);
+      const stopView = subscribeView(
+        scope,
+        listener,
+        (key) =>
+          key === draftKey ||
+          key === `${draftKey}:files` ||
+          key.startsWith("scheduled-write:"),
+      );
+      return () => {
+        stopQueue();
+        stopView();
+      };
+    },
+    [scheduler, scope, draftKey],
+  );
+  const pendingScheduleId = useSyncExternalStore(
+    subscribeScheduledDraft,
+    () => {
+      if (!scheduler?.pendingDraftWrite || !sendMenuPlacement || dirty.current)
+        return undefined;
+      const source = scheduleDraftRevision(revision.current);
+      if (!source || viewRevision(scope, draftKey) !== source.revision)
+        return undefined;
+      return scheduler.pendingDraftWrite(source)?.event.id;
+    },
+  );
+  const [retryingSchedule, setRetryingSchedule] = useState(false);
+  const retryingScheduleRef = useRef(false);
+  async function retrySchedule() {
+    if (
+      !scheduler ||
+      !permitted.current ||
+      retryingScheduleRef.current ||
+      sendAttempt.current ||
+      admission.current ||
+      !pendingScheduleId
+    )
+      return;
+    const flushed = flushDraft();
+    const source = scheduleDraftRevision(revision.current);
+    if (
+      flushed === "changed" ||
+      flushed === "failed" ||
+      !source ||
+      viewRevision(scope, draftKey) !== source.revision ||
+      viewRevision(scope, `${draftKey}:files`) !== source.files
+    )
+      return;
+    const pending = scheduler.pendingDraftWrite(source);
+    if (!pending || pending.event.id !== pendingScheduleId) return;
+    retryingScheduleRef.current = true;
+    setRetryingSchedule(true);
+    try {
+      await scheduler.retryWrite(pending);
+      if (live.current && permitted.current) {
+        setError(undefined);
+        notify("Scheduling change saved.", "success");
+      }
+    } catch (cause) {
+      if (live.current && permitted.current)
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not retry scheduling.",
+        );
+    } finally {
+      retryingScheduleRef.current = false;
+      if (live.current) setRetryingSchedule(false);
+    }
+  }
   const sendButton = submission?.scheduledEdit ? (
     <Button type="submit" variant="prominent" size="sm" disabled={sendDisabled}>
       Save changes
@@ -5153,6 +5335,14 @@ function Composer({
               ) : (
                 sendButton
               )}
+              {host && sendMenuPlacement && extensions?.sendMenus && (
+                <ComposerSendMenus
+                  registry={extensions.sendMenus}
+                  session={host}
+                  canSchedule={!sendDisabled}
+                  schedule={scheduleFromMenu}
+                />
+              )}
               {scheduleOpen && (
                 <ScheduleMessageDialog
                   close={() => setScheduleOpen(false)}
@@ -5177,6 +5367,16 @@ function Composer({
           )}
           {(error || editing.error) && (
             <p role="alert">{error ?? editing.error}</p>
+          )}
+          {pendingScheduleId && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={disabled || sending || admitting || retryingSchedule}
+              onClick={() => void retrySchedule()}
+            >
+              {retryingSchedule ? "Retrying scheduling…" : "Retry scheduling"}
+            </Button>
           )}
           {stickyPicks && (pickReadPending || pickReadFailed) && (
             <div className={pickReadFailed ? undefined : "sr-only"}>
