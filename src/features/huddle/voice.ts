@@ -59,7 +59,6 @@ export function createHuddleVoices(
       | undefined,
     transcription: "off" | "room" | undefined,
   ): Seat {
-    const callSession = session;
     const id = crypto.randomUUID();
     const callSession = session;
     const remoteCall = huddles.voiceAgent?.() === agent.pubkey;
