@@ -734,6 +734,7 @@ export function NewMessage({
         selected={recipients}
         labels={named}
         disabled={locked}
+        pending={movingDraft}
         onChange={(people) => void change(people)}
         initiallyOpen={!addressing}
         onComplete={focusComposer}

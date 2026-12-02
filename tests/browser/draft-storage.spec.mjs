@@ -56,6 +56,34 @@ test("a composer draft survives reload when localStorage is full", async ({
   );
 });
 
+test("a composer can retry after IndexedDB fails to open", async ({
+  page,
+  app,
+}) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("draft-open-failed")) return;
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name, ...args) {
+      if (name !== "buzz-drafts-v1") return open.call(this, name, ...args);
+      IDBFactory.prototype.open = open;
+      sessionStorage.setItem("draft-open-failed", "true");
+      throw new Error("IndexedDB temporarily unavailable");
+    };
+  });
+  await open(page, app);
+  const composer = alphaComposer(page);
+  await composer.fill("Save this after storage reconnects");
+  const retry = page.getByRole("button", { name: "Retry draft save" });
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await open(page, app);
+  await expect(composer).toHaveJSProperty(
+    "value",
+    "Save this after storage reconnects",
+  );
+});
+
 test("a New chat draft survives reload during its IndexedDB save", async ({
   page,
   app,
@@ -101,16 +129,14 @@ storageTest(
       route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
     );
     await page.goto(url);
-    const saved = async () =>
-      page.evaluate(async () => {
+    const saved = async (key = "draft:room:files") =>
+      page.evaluate(async (key) => {
         const { initializeDraftStorage, readView } = await import(
           "/src/shared/view-state.ts"
         );
         await initializeDraftStorage();
-        return readView("example:viewer", "draft:room:files", []).map(
-          ({ name }) => name,
-        );
-      });
+        return readView("example:viewer", key, []).map(({ name }) => name);
+      }, key);
     const second = await page.evaluateHandle(async () => {
       const { initializeDraftStorage, subscribeView } = await import(
         "/src/shared/view-state.ts"
@@ -156,13 +182,38 @@ storageTest(
       return second;
     });
     await expect.poll(saved).toEqual(["first.txt", "second.txt"]);
-    // Further local edits must keep the reference supplied by the other window.
-    await second.evaluate((draft) => {
-      draft.remove(draft.snapshot()[0].id);
+    // Moving and then editing the draft keeps the reference supplied by the
+    // other window, even though the source's in-memory list omits it.
+    const destination = "draft:target:files";
+    await second.evaluate(async (source) => {
+      const { moveDraftViews } = await import("/src/shared/view-state.ts");
+      const { attachmentDraft, transferAttachmentDraft } = await import(
+        "/src/features/messages/attachment-draft.ts"
+      );
+      const scope = "example:viewer";
+      const target = attachmentDraft(
+        { attachments: {} },
+        "draft:target",
+        "target",
+        false,
+        [scope, "draft:target:files"],
+      );
+      const moved = await moveDraftViews(
+        scope,
+        "draft:room",
+        "draft:target",
+        {},
+      );
+      if (!moved) throw new Error("Draft did not move");
+      transferAttachmentDraft(source, target, true);
+      target.remove(
+        target.snapshot().find((item) => item.uploaded?.name === "second.txt")
+          .id,
+      );
     });
-    await expect.poll(saved).toEqual(["first.txt"]);
+    await expect.poll(() => saved(destination)).toEqual(["first.txt"]);
     await page.reload();
-    expect(await saved()).toEqual(["first.txt"]);
+    expect(await saved(destination)).toEqual(["first.txt"]);
   },
 );
 
@@ -324,5 +375,53 @@ storageTest(
     await peer.reload();
     expect(await read(peer)).toBeNull();
     await peer.close();
+  },
+);
+
+storageTest(
+  "a failed IndexedDB purge still forgets the community’s browser storage",
+  async ({ page, context, sourceOrigin }) => {
+    const url = `${sourceOrigin}/draft-purge-test`;
+    await context.route(url, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+    );
+    await page.goto(url);
+    const outcome = await page.evaluate(async () => {
+      const {
+        clearViewScope,
+        conflictDraftKey,
+        initializeDraftStorage,
+        writeView,
+      } = await import("/src/shared/view-state.ts");
+      const scope = "example:viewer";
+      await initializeDraftStorage();
+      writeView(scope, "selected", "room");
+      const handoff = `${conflictDraftKey(scope, "draft:room")}.pending`;
+      sessionStorage.setItem(handoff, "uncommitted");
+      const transaction = IDBDatabase.prototype.transaction;
+      IDBDatabase.prototype.transaction = () => {
+        throw new Error("IndexedDB purge unavailable");
+      };
+      try {
+        const reported = await clearViewScope(scope).then(
+          () => "",
+          (error) => error.message,
+        );
+        return {
+          reported,
+          selection: localStorage.getItem(
+            'buzz-view.v1:["example:viewer","selected"]',
+          ),
+          handoff: sessionStorage.getItem(handoff),
+        };
+      } finally {
+        IDBDatabase.prototype.transaction = transaction;
+      }
+    });
+    expect(outcome).toEqual({
+      reported: "IndexedDB purge unavailable",
+      selection: null,
+      handoff: null,
+    });
   },
 );

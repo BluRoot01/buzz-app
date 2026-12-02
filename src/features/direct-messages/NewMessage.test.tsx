@@ -42,6 +42,7 @@ import {
 import type { RelaySession } from "../relay/session";
 import { NewMessage } from "./NewMessage";
 import { readView, writeView } from "../../shared/view-state";
+import * as viewState from "../../shared/view-state";
 import { mentionDraft } from "../messages/mention-draft";
 import { createAgentChoices } from "../agents/choices";
 import type { LocalAgentsSnapshot } from "../agents/local";
@@ -1490,6 +1491,40 @@ it("finds and completes a managed agent by its own name when its profile name di
     await screen.findByRole("button", { name: "Remove Person 2" }),
   ).toBeVisible();
   expect(recipient()).toHaveValue("");
+});
+
+it("keeps focus in To and pauses recipient edits until a draft move finishes", async () => {
+  const t = setup();
+  t.mount();
+  await t.user.click(await screen.findByRole("option", { name: "Person 1" }));
+  await t.user.type(screen.getByRole("textbox"), "Move this draft");
+  let finish = (_saved: boolean) => {};
+  const result = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  const move = vi
+    .spyOn(viewState, "moveDraftViews")
+    .mockReturnValueOnce(result);
+  try {
+    const to = screen.getByRole("combobox", { name: "Message recipients" });
+    await t.user.click(to);
+    await t.user.click(await screen.findByRole("option", { name: "Person 3" }));
+    expect(to).toHaveFocus();
+    expect(to).toHaveAttribute("readonly");
+    const remove = screen.getByRole("button", { name: "Remove Person 1" });
+    expect(remove).toHaveAttribute("aria-disabled", "true");
+    await act(async () => {
+      finish(true);
+    });
+    expect(to).toHaveFocus();
+    expect(to).not.toHaveAttribute("readonly");
+    expect(
+      screen.getByRole("button", { name: "Remove Person 3" }),
+    ).toBeVisible();
+  } finally {
+    finish(false);
+    move.mockRestore();
+  }
 });
 
 it("removes once for pointerdown plus click, then Backspace; effects outlive chips", async () => {

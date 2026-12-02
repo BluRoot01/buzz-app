@@ -12,6 +12,7 @@ import { prepareAttachment } from "./prepare-attachment";
 import {
   draftRetirementCursor,
   draftWasRetired,
+  initializeDraftStorage,
   parseDraftView,
   readView,
   saveDraftRevision,
@@ -69,7 +70,7 @@ const handoffs = new WeakMap<
   {
     syncSavedFiles(): void;
     take(): DraftWork;
-    receive(work: DraftWork): void;
+    receive(work: DraftWork, movedStorage: boolean): void;
   }
 >();
 
@@ -94,7 +95,7 @@ export function transferAttachmentDraft(
     from.syncSavedFiles();
     to.syncSavedFiles();
   }
-  to.receive(from.take());
+  to.receive(from.take(), movedStorage);
 }
 
 const drafts = new WeakMap<ComposerSession, Map<string, AttachmentDraft>>();
@@ -184,7 +185,7 @@ export function attachmentDraft(
   let savedFiles = uploadedFiles();
   let filesRevision = saved && viewRevision(...saved);
   let retirementCursor = saved && draftRetirementCursor(...saved);
-  const purgeToken = saved && viewScopePurgeToken(saved[0]);
+  let purgeToken = saved && viewScopePurgeToken(saved[0]);
   let saving: Promise<void> | undefined;
   let scheduled: string | undefined;
   let storageFailed = false;
@@ -436,7 +437,18 @@ export function attachmentDraft(
   const store = {
     snapshot: () => items,
     storageFailed: () => storageFailed,
-    retrySave: save,
+    retrySave() {
+      if (!saved || purgeToken !== undefined) {
+        save();
+        return;
+      }
+      void Promise.resolve(initializeDraftStorage()).then(() => {
+        purgeToken = viewScopePurgeToken(saved[0]);
+        filesRevision = viewRevision(...saved);
+        retirementCursor = draftRetirementCursor(...saved);
+        save();
+      });
+    },
     subscribe(listener: () => void) {
       owners.set(key, store);
       listeners.add(listener);
@@ -608,7 +620,7 @@ export function attachmentDraft(
     syncSavedFiles() {
       filesRevision = saved && viewRevision(...saved);
       retirementCursor = saved && draftRetirementCursor(...saved);
-      savedFiles = saved ? restoreFiles(saved) : [];
+      savedFiles = [];
     },
     take() {
       paused = true;
@@ -619,9 +631,24 @@ export function attachmentDraft(
       emit();
       return work;
     },
-    receive(work) {
+    receive(work, movedStorage) {
       paused = false;
       items = work.items;
+      if (movedStorage && saved) {
+        const durable = restoreFiles(saved);
+        const urls = new Set(uploadedFiles().map((file) => file.url));
+        const peers = durable.filter((file) => !urls.has(file.url));
+        items = [
+          ...items,
+          ...peers
+            .slice(0, Math.max(0, MAX_ATTACHMENT_FILES - items.length))
+            .map(uploadedItem),
+        ];
+        const shown = new Set(
+          uploadedFiles().map((file) => JSON.stringify(file)),
+        );
+        savedFiles = durable.filter((file) => shown.has(JSON.stringify(file)));
+      }
       active = work.active;
       pending = work.pending;
       for (const task of active.values()) {

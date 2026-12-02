@@ -62,6 +62,7 @@ export function RecipientPicker({
   selected,
   labels,
   disabled,
+  pending = false,
   excludedPubkeys = noExclusions,
   initiallyOpen = true,
   searchOnly = false,
@@ -81,6 +82,7 @@ export function RecipientPicker({
   /** `selected` as shown: named by their current verified names. */
   labels: readonly VerifiedPerson<Recipient>[];
   disabled: boolean;
+  pending?: boolean;
   excludedPubkeys?: readonly string[];
   /** Share dialogs keep the people list closed until the To field is used. */
   initiallyOpen?: boolean;
@@ -379,7 +381,7 @@ export function RecipientPicker({
       if (person) choose(person);
     }
   };
-  const visible = open && !disabled && (!searchOnly || !!needle);
+  const visible = open && !disabled && !pending && (!searchOnly || !!needle);
   const listed = visible && !atLimit;
   const channelsOnly = channelOptions.length > 0 && needle.startsWith("#");
   const highlight = useSearchHighlight({
@@ -423,6 +425,7 @@ export function RecipientPicker({
   function choose(person: Recipient) {
     if (
       disabled ||
+      pending ||
       selection.current.length >= maxRecipients ||
       person.pubkey === session.viewer ||
       excludedPubkeys.includes(person.pubkey) ||
@@ -450,6 +453,7 @@ export function RecipientPicker({
   function remove(pubkey: string, point?: { x: number; y: number }) {
     if (
       disabled ||
+      pending ||
       !selection.current.some((person) => person.pubkey === pubkey)
     )
       return;
@@ -555,6 +559,7 @@ export function RecipientPicker({
                 type="button"
                 className={styles.remove}
                 aria-label={`Remove ${label(person)}`}
+                aria-disabled={pending || undefined}
                 disabled={disabled}
                 ref={(element) => {
                   if (element) controls.current.set(person.pubkey, element);
@@ -610,7 +615,7 @@ export function RecipientPicker({
             }
             value={query}
             disabled={disabled}
-            readOnly={atLimit}
+            readOnly={atLimit || pending}
             autoComplete="off"
             autoCorrect="off"
             autoCapitalize="off"
@@ -625,6 +630,7 @@ export function RecipientPicker({
             onKeyDown={(event) => {
               // The picker's own keys, Backspace and Escape, skip these too.
               if (
+                pending ||
                 event.nativeEvent.isComposing ||
                 event.nativeEvent.keyCode === 229 ||
                 event.metaKey ||
