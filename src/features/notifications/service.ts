@@ -47,7 +47,8 @@ export type NotificationDockBadge = Readonly<{
   id: string;
   count(allows: (target: OpenTarget) => boolean): number;
   subscribe(listener: () => void): () => void;
-  /** Lower wins when more than one plugin contributes a count. */
+  /** A host-shipped owner wins; otherwise exactly one external owner is eligible.
+   * Within that owner, lower wins when it contributes more than one count. */
   order?: number;
 }>;
 export interface Notifications {
