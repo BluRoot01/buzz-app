@@ -95,7 +95,7 @@ it("leads with the latest message and how many more came from its one chat", () 
   ).toBe(true);
   expect(screen.getByRole("link", { name: /rebase/ })).toBeVisible();
   expect(view.container).toHaveTextContent("Rebase on main first");
-  expect(view.container).toHaveTextContent("+1");
+  expect(screen.getByText("+1", { exact: true })).toBeVisible();
   expect(view.container).not.toHaveTextContent("Relayed for");
   expect(view.container).not.toHaveTextContent("other chats");
 });
@@ -138,7 +138,7 @@ it("names the one chat once, not on each line inside", () => {
   ).toBeVisible();
   expect(view.container).toHaveTextContent(/^ZFrom#rebase/);
   expect(view.container).not.toHaveTextContent("Zerk");
-  expect(view.container).not.toHaveTextContent("+1");
+  expect(screen.queryByText("+1", { exact: true })).toBeNull();
   view.rerender(
     <RelayedRunPreview
       run={{
