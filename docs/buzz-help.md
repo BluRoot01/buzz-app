@@ -169,6 +169,8 @@ if that desktop app is up and running.
   you aren't working in follows a draft edited, sent or cleared elsewhere. If
   that could lose your work, **This draft changed elsewhere** offers **Keep my
   draft** or **Load saved draft**.
+  A new direct message keeps a draft for each set of recipients, listed in
+  **Drafts & sent** until you send it. **New DM** starts an empty one.
 - **File downloads.** In the desktop app, a file card
   that downloads when chosen saves to Downloads once and then opens that copy;
   right-click it to **Show in Finder** (or **Show in folder**) or **Download
