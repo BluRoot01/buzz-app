@@ -1,10 +1,17 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+
 export type RetirementHistory = [number, ...string[]];
 export type DraftRecord = {
   scope: string;
   key: string;
   revision: string | null;
   history?: RetirementHistory;
+  importedDigest?: string;
 };
+
+export const revisionDigest = (revision: string) =>
+  bytesToHex(sha256(utf8ToBytes(revision)));
 
 const viewPrefix = "buzz-view.v1:";
 const retirementPrefix = "buzz-ret.v1:";
@@ -76,8 +83,11 @@ function legacyDrafts() {
       isStoredDraft(coordinate[1])
     ) {
       const record = get(coordinate[0], coordinate[1]);
-      if (prefix === viewPrefix) record.revision = raw;
-      else {
+      if (prefix === viewPrefix) {
+        record.revision = raw;
+        if (!isDraftAddress(record.key) && !record.key.endsWith(":files"))
+          record.importedDigest = revisionDigest(raw);
+      } else {
         try {
           const history: unknown = JSON.parse(raw);
           if (
@@ -242,8 +252,14 @@ export function createDraftStorage(
       void refresh(data[0], data[1] ?? undefined).catch(() => {});
   }
 
+  const readAll = () =>
+    transaction<DraftRecord[]>("readonly", (drafts, done) => {
+      const request = drafts.getAll();
+      request.onsuccess = () => done(request.result);
+    });
+
   if (channel) channel.onmessage = ({ data }) => observeChange(data);
-  else
+  else {
     window.addEventListener("storage", (event) => {
       if (event.key !== draftChangeKey || event.newValue === null) return;
       try {
@@ -253,6 +269,23 @@ export function createDraftStorage(
         // Storage can become unavailable while a window closes.
       }
     });
+    // The fallback signal can fail at quota. A foreground window can still
+    // catch up directly with IndexedDB, including drafts it has never seen.
+    window.addEventListener("focus", () => {
+      if (!ready) return;
+      void readAll()
+        .then((records) => {
+          const affected = new Set(scopes.keys());
+          scopes.clear();
+          for (const record of records) {
+            apply(record);
+            affected.add(record.scope);
+          }
+          for (const scope of affected) notify(scope);
+        })
+        .catch(() => {});
+    });
+  }
 
   function signalChange(scope: string, key?: string) {
     if (channel) {
@@ -281,10 +314,7 @@ export function createDraftStorage(
 
   return {
     get ready() {
-      ready ??= transaction<DraftRecord[]>("readonly", (drafts, done) => {
-        const request = drafts.getAll();
-        request.onsuccess = () => done(request.result);
-      }).then(
+      ready ??= readAll().then(
         (records) => {
           for (const record of records) apply(record);
         },

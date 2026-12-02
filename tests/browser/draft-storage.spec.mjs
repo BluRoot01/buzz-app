@@ -153,8 +153,140 @@ test("open windows receive draft updates without BroadcastChannel", async ({
   await peer.close();
 });
 
+test("focusing a window refreshes drafts when the storage signal cannot fit", async ({
+  page,
+  app,
+  context,
+}) => {
+  await context.addInitScript(() => {
+    Object.defineProperty(window, "BroadcastChannel", { value: undefined });
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && key === "buzz-draft-change.v1")
+        throw new DOMException("Quota exhausted", "QuotaExceededError");
+      return setItem.call(this, key, value);
+    };
+  });
+  await open(page, app);
+  const peer = await context.newPage();
+  await open(peer, app);
+  await alphaComposer(page).fill("Saved without a storage signal");
+  await page.getByRole("button", { name: "Beta", exact: true }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Alpha", exact: true }).click();
+  await expect(alphaComposer(page)).toHaveJSProperty(
+    "value",
+    "Saved without a storage signal",
+  );
+  await peer.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(alphaComposer(peer)).toHaveJSProperty(
+    "value",
+    "Saved without a storage signal",
+  );
+  await peer.close();
+});
+
+test("a late legacy draft is offered separately from the saved draft", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  const composer = alphaComposer(page);
+  await composer.fill("The updated window's draft");
+  await page.getByRole("button", { name: "Beta", exact: true }).click();
+  await page.getByRole("button", { name: "Alpha", exact: true }).click();
+  await open(page, app);
+  await expect(composer).toHaveJSProperty(
+    "value",
+    "The updated window's draft",
+  );
+  await page.evaluate(async () => {
+    const scope = await new Promise((resolve) => {
+      const opening = indexedDB.open("buzz-drafts-v1");
+      opening.onsuccess = () => {
+        const db = opening.result;
+        const request = db.transaction("drafts").objectStore("drafts").getAll();
+        request.onsuccess = () => {
+          resolve(
+            request.result.find(({ key }) => key === "draft:alpha").scope,
+          );
+          db.close();
+        };
+      };
+    });
+    localStorage.setItem(
+      `buzz-view.v1:${JSON.stringify([scope, "draft:alpha"])}`,
+      JSON.stringify({ text: "The older window's last edit", recipients: [] }),
+    );
+  });
+  await open(page, app);
+  await expect(composer).toHaveJSProperty(
+    "value",
+    "The older window's last edit",
+  );
+  await page.getByRole("button", { name: "Load saved draft" }).click();
+  await expect(composer).toHaveJSProperty(
+    "value",
+    "The updated window's draft",
+  );
+  await open(page, app);
+  await expect(composer).toHaveJSProperty(
+    "value",
+    "The updated window's draft",
+  );
+});
+
 test.describe("Conversation draft recovery", () => {
   test.use({ productionBroker: true });
+  test("retrying an attachment save restores the text after storage reconnects", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const composer = alphaComposer(page);
+    await composer.fill("Recover the saved caption");
+    await page.getByRole("button", { name: "Beta", exact: true }).click();
+    await page.getByRole("button", { name: "Alpha", exact: true }).click();
+    await open(page, app);
+    await expect(composer).toHaveJSProperty(
+      "value",
+      "Recover the saved caption",
+    );
+    await page.addInitScript(() => {
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (name, ...args) {
+        if (name !== "buzz-drafts-v1") return open.call(this, name, ...args);
+        IDBFactory.prototype.open = open;
+        throw new Error("IndexedDB temporarily unavailable");
+      };
+    });
+    await open(page, app);
+    await expect(composer).toHaveJSProperty("value", "");
+    await page.route("**/api/relay/**/upload", (route) => {
+      const sha256 = "a".repeat(64);
+      return route.fulfill({
+        json: {
+          url: `/media/${sha256}.txt`,
+          name: "notes.txt",
+          type: "text/plain",
+          size: 5,
+          sha256,
+        },
+      });
+    });
+    await page.getByLabel("Choose attachments").setInputFiles({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("notes"),
+    });
+    await page
+      .getByRole("button", { name: "Retry saving attachments" })
+      .click();
+    await expect(composer).toHaveJSProperty(
+      "value",
+      "Recover the saved caption",
+    );
+  });
   test("returning to a conversation during send cleanup restores the composer when it finishes", async ({
     page,
     app,
@@ -1121,15 +1253,15 @@ storageTest(
     expect(await read(peer)).toBeNull();
     expect(
       await peer.evaluate(async () => {
-        const { conflictDraftKey, viewRevision } = await import(
-          "/src/shared/view-state.ts"
-        );
+        const { conflictDraftKey, readLegacyDraftConflict, viewRevision } =
+          await import("/src/shared/view-state.ts");
         const scope = "example:viewer";
         const dmKey = `direct-message:draft:${"b".repeat(64)}`;
         return {
           conflict: sessionStorage.getItem(
             conflictDraftKey(scope, "draft:room"),
           ),
+          legacyConflict: readLegacyDraftConflict(scope, "draft:room")?.raw,
           retiredDraft: viewRevision(scope, dmKey),
           retiredConflict: sessionStorage.getItem(
             conflictDraftKey(scope, dmKey),
@@ -1138,6 +1270,7 @@ storageTest(
       }),
     ).toEqual({
       conflict: expect.stringContaining(pending),
+      legacyConflict: undefined,
       retiredDraft: null,
       retiredConflict: null,
     });

@@ -141,6 +141,7 @@ import {
 import type { RelaySession } from "../relay/session";
 import {
   conflictDraftKey,
+  readLegacyDraftConflict,
   readUnpromotedDraftConflict,
   initializeDraftStorage,
   draftRetirementCursor,
@@ -735,8 +736,12 @@ function Composer({
     if (submission?.recoveredDraft || accepted || purge.current === undefined)
       return;
     try {
-      const backup = readUnpromotedDraftConflict(conflictKey);
-      const raw = backup?.raw ?? sessionStorage.getItem(conflictKey);
+      const pending = readUnpromotedDraftConflict(conflictKey);
+      const savedConflict = pending?.raw ?? sessionStorage.getItem(conflictKey);
+      const backup = savedConflict
+        ? pending
+        : readLegacyDraftConflict(scope, draftKey);
+      const raw = savedConflict ?? backup?.raw;
       if (!raw) return;
       const retire = backup?.retire;
       const split = raw.indexOf("\n");
@@ -2153,7 +2158,24 @@ function Composer({
       traceDraft(scope, draftKey, "reconcile", diagnosticEditor);
       if (submission || editing.target || writing.current) return;
       const currentPurgeToken = viewScopePurgeToken(scope);
-      if (purge.current === undefined) return;
+      const current = viewRevision(scope, draftKey);
+      if (purge.current === undefined) {
+        if (currentPurgeToken === undefined || current === undefined) return;
+        purge.current = currentPurgeToken;
+        savedCursor.current = draftRetirementCursor(scope, draftKey);
+        if (dirty.current) {
+          revision.current = current;
+          if (
+            current !== null &&
+            current !== JSON.stringify(valueRef.current)
+          ) {
+            setStorageFailed(false);
+            cancelDraftSave();
+            reportConflict();
+          }
+        } else loadSaved(current);
+        return;
+      }
       if (
         currentPurgeToken !== undefined &&
         currentPurgeToken !== purge.current
@@ -2166,7 +2188,6 @@ function Composer({
         // The recovered revision can precede attachment adoption. The explicit
         // recovery notification below reconciles the mounted owner afterward.
         if (recoveryFor(session).get(recoveryKey) === accepted) return;
-        const current = viewRevision(scope, draftKey);
         if (current !== undefined) {
           setAccepted(undefined);
           // The retirement transaction can settle before React renders the
@@ -2177,7 +2198,6 @@ function Composer({
         }
         return;
       }
-      const current = viewRevision(scope, draftKey);
       if (current === undefined) return;
       if (visibleDraftWasRetired(current, deletedRevision)) {
         loadSaved(current);

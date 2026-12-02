@@ -1,5 +1,3 @@
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { traceDraft } from "./draft-diagnostics";
 import {
   createDraftStorage,
@@ -10,6 +8,7 @@ import {
   NEW_MESSAGE_DRAFT_FOR,
   NEW_MESSAGE_DRAFT,
   newMessageDraftRecipients,
+  revisionDigest,
   type DraftRecord,
   type RetirementHistory,
 } from "./draft-storage";
@@ -68,6 +67,7 @@ export function initializeDraftStorage() {
       draftsLoaded = true;
       await restoreAcceptedDrafts();
       await restoreDraftHandoffs();
+      for (const scope of viewListeners.keys()) changed(scope);
     },
     () => {
       // The next explicit attempt can reopen IndexedDB without using localStorage.
@@ -665,6 +665,39 @@ export function readUnpromotedDraftConflict(conflictKey: string) {
   };
 }
 
+/** An older open tab may have saved again since migration. Offer its text
+ * as a conflict so it cannot silently replace an IndexedDB revision. */
+export function readLegacyDraftConflict(scope: string, key: string) {
+  if (
+    !draftStorage ||
+    !isStoredDraft(key) ||
+    isDraftAddress(key) ||
+    key.endsWith(":files")
+  )
+    return;
+  const storageKey = `buzz-view.v1:${JSON.stringify([scope, key])}`;
+  const legacy = localStorage.getItem(storageKey);
+  const purge = viewScopePurgeToken(scope);
+  if (
+    legacy === null ||
+    purge === undefined ||
+    purge !== localStorage.getItem(viewScopePurgeKey(scope)) ||
+    legacy === viewRevision(scope, key) ||
+    revisionDigest(legacy) ===
+      draftStorage.record(scope, key)?.importedDigest ||
+    draftWasRetired(scope, key, legacy, 0)
+  )
+    return;
+  const cursor = draftRetirementCursor(scope, key);
+  return {
+    raw: `${JSON.stringify([purge, cursor])}\n${legacy}`,
+    retire() {
+      if (localStorage.getItem(storageKey) === legacy)
+        localStorage.removeItem(storageKey);
+    },
+  };
+}
+
 export function stageDraftHandoff(
   scope: string,
   key: string,
@@ -929,9 +962,6 @@ export function draftRetirementCursor(scope: string, key: string) {
     return undefined;
   }
 }
-
-const revisionDigest = (revision: string) =>
-  bytesToHex(sha256(utf8ToBytes(revision)));
 
 export function draftWasRetired(
   scope: string,
