@@ -194,6 +194,17 @@ export function attachmentDraft(
   let scheduled: string | undefined;
   let retireHandoff: (() => void) | undefined;
   let storageFailed = false;
+  function releaseIdleOwner() {
+    // A reopened composer must still see removals while storage catches up.
+    if (
+      !listeners.size &&
+      !items.length &&
+      !saving &&
+      !storageFailed &&
+      owners.get(key) === store
+    )
+      owners.delete(key);
+  }
   const merge = (
     base: string | null | undefined,
     files: readonly UploadedAttachment[],
@@ -300,7 +311,10 @@ export function attachmentDraft(
     const pending = saving ? saving.then(persist) : persist();
     if (pending) {
       const tracked = pending.finally(() => {
-        if (saving === tracked) saving = undefined;
+        if (saving === tracked) {
+          saving = undefined;
+          releaseIdleOwner();
+        }
       });
       saving = tracked;
     }
@@ -496,7 +510,7 @@ export function attachmentDraft(
         listeners.delete(listener);
         if (!listeners.size) {
           cancelActive(false);
-          if (!items.length && owners.get(key) === store) owners.delete(key);
+          releaseIdleOwner();
         }
       };
     },

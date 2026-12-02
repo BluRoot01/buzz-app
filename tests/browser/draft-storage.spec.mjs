@@ -602,7 +602,7 @@ for (const mode of ["removal", "addition", "concurrent addition"])
         route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
       );
       await page.goto(url);
-      await page.evaluate(async (mode) => {
+      const reopened = await page.evaluate(async (mode) => {
         const removal = mode === "removal";
         const { initializeDraftStorage, saveDraftRevision } = await import(
           "/src/shared/view-state.ts"
@@ -628,27 +628,34 @@ for (const mode of ["removal", "addition", "concurrent addition"])
             JSON.stringify([file]),
             null,
           );
-        const draft = attachmentDraft(
-          { attachments: {} },
-          "draft:room",
-          "room",
-          false,
-          [scope, key],
-        );
+        const session = { attachments: {} };
+        const openDraft = () =>
+          attachmentDraft(session, "draft:room", "room", false, [scope, key]);
+        const draft = openDraft();
+        const stop = draft.subscribe(() => {});
         const put = IDBObjectStore.prototype.put;
         const interrupted = new Promise((resolve) => {
           IDBObjectStore.prototype.put = function (record, ...args) {
             const request = put.call(this, record, ...args);
             if (record.key === key) {
               IDBObjectStore.prototype.put = put;
-              this.transaction.onabort = resolve;
-              this.transaction.abort();
+              const transaction = this.transaction;
+              const abort = transaction.onabort;
+              transaction.onabort = (event) => {
+                abort.call(transaction, event);
+                resolve();
+              };
+              transaction.abort();
             }
             return request;
           };
         });
         if (removal) draft.remove(draft.snapshot()[0].id);
         else draft.addUploaded(file);
+        stop();
+        const reopened = openDraft()
+          .snapshot()
+          .map(({ file }) => file.name);
         await interrupted;
         if (mode === "concurrent addition") {
           await saveDraftRevision(
@@ -665,7 +672,9 @@ for (const mode of ["removal", "addition", "concurrent addition"])
             null,
           );
         }
+        return reopened;
       }, mode);
+      if (mode === "removal") expect(reopened).toEqual([]);
       await page.reload();
       expect(
         await page.evaluate(async () => {
