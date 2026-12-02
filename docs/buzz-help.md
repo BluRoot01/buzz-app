@@ -109,6 +109,9 @@ if that desktop app is up and running.
     checks.
   - **Plugins**: **Manage plugins**, plus each plugin's own page (Builderlab,
     Attention, Claude, GitHub, Focus and so on).
+    Owners delete an archived hosted community on the web: in Builderlab,
+    open **Communities → Archived**, open the community's menu and pick
+    **Delete on the web**.
 
 ## Getting started
 
