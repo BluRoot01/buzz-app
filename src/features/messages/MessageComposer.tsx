@@ -3384,19 +3384,24 @@ function Composer({
       return;
     }
     const beforeFlush = valueRef.current;
-    const flush = flushDraft();
-    const flushed = flush instanceof Promise ? await flush : flush;
-    if (submissionSave.current) await submissionSave.current;
-    const latestDraft = refreshDraftView(scope, draftKey);
-    if (latestDraft) {
-      try {
-        await latestDraft;
-      } catch {
-        setStorageFailed(true);
-        return;
-      }
+    const attempt = new AbortController();
+    sendAttempt.current = attempt;
+    let flushed: DraftSaveResult | undefined;
+    try {
+      const flush = flushDraft();
+      flushed = flush instanceof Promise ? await flush : flush;
+      if (submissionSave.current) await submissionSave.current;
+      const latestDraft = refreshDraftView(scope, draftKey);
+      if (latestDraft) await latestDraft;
+    } catch {
+      if (live.current && !attempt.signal.aborted) setStorageFailed(true);
+      return;
+    } finally {
+      if (sendAttempt.current === attempt) sendAttempt.current = null;
     }
     if (
+      attempt.signal.aborted ||
+      !live.current ||
       valueRef.current !== beforeFlush ||
       !permitted.current ||
       admission.current ||
@@ -3445,7 +3450,6 @@ function Composer({
     const savedRevision = revision.current;
     const retirementCursor = draftRetirementCursor(scope, draftKey);
     let retiredByOwner = false;
-    const attempt = new AbortController();
     sendAttempt.current = attempt;
     const captured = valueRef.current;
     const explicit =

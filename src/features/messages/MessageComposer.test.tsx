@@ -1,3 +1,4 @@
+import * as viewState from "../../shared/view-state";
 // @vitest-environment jsdom
 import { createNavigationController } from "../navigation/controller";
 import { createMemoryHistory } from "../navigation/history";
@@ -11611,6 +11612,24 @@ it.each(["close", "escape"])(
     expect(h.messages.send).not.toHaveBeenCalled();
   },
 );
+
+it("does not send after the composer closes during a draft storage read", async () => {
+  const h = mount();
+  h.fill("Keep this draft");
+  let release = () => {};
+  const read = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const refresh = vi.spyOn(viewState, "refreshDraftView").mockReturnValue(read);
+  try {
+    fireEvent.submit(screen.getByRole("form"));
+    h.unmount();
+    await act(async () => release());
+    expect(h.messages.send).not.toHaveBeenCalled();
+  } finally {
+    refresh.mockRestore();
+  }
+});
 
 it.each(["retry", "unmount", "retarget", "disabled", "suspended"])(
   "waits for confirmed addition and handles %s without duplicate sends",
