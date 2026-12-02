@@ -53,6 +53,7 @@ export const test = base.extend({
   // Whether the first inline thread introduces itself; journeys skip it.
   threadIntro: [false, { option: true }],
   profilePicture: ["", { option: true }],
+  profileName: ["Fixture Reader", { option: true }],
   // The viewer profile's `tz`. The empty opt-out keeps launch from sharing the
   // browser's zone into it; null leaves the key out so launch shares one.
   profileTimeZone: ["", { option: true }],
@@ -165,6 +166,7 @@ export const test = base.extend({
       threadPlacement,
       threadIntro,
       profilePicture,
+      profileName,
       profileTimeZone,
       readState,
       threadUnread,
@@ -297,7 +299,7 @@ export const test = base.extend({
           0,
           [],
           JSON.stringify({
-            name: "Fixture Reader",
+            name: profileName,
             picture: profilePicture,
             ...(profileTimeZone === null ? {} : { tz: profileTimeZone }),
           }),

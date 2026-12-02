@@ -23,7 +23,7 @@ import messageStyles from "../Messages.module.css";
 import styles from "./SplitTimeline.module.css";
 
 /** Vertical room between two human messages before any agent spacing. */
-const GAP_BASE = 28;
+const GAP_BASE = 40;
 /** Distance from a group's top to its first message's avatar centre. */
 const FIRST_LINE = 18;
 /** Clear space kept between two agent groups in the rail. */
@@ -160,6 +160,9 @@ export function SplitTimeline({
   const canvas = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const [geometry, setGeometry] = useState({ left: 0, rail: 0, width: 0, top: 0 });
+  const [batchOffsets, setBatchOffsets] = useState<Record<string, number[]>>(
+    {},
+  );
 
   const measure = useCallback(() => {
     const root = canvas.current;
@@ -173,6 +176,22 @@ export function SplitTimeline({
         element.getBoundingClientRect().height,
       );
     const next = place(segments, (id) => heights.get(id) ?? 0);
+    const offsets: Record<string, number[]> = {};
+    for (const group of root.querySelectorAll<HTMLElement>(
+      "[data-split-group]",
+    ))
+      offsets[group.dataset.splitMeasure ?? ""] = [
+        ...group.querySelectorAll<HTMLElement>("[data-split-batch]"),
+      ].map((batch) => {
+        const message = batch.querySelector("[data-message-id]") ?? batch;
+        return (
+          message.getBoundingClientRect().top -
+          group.getBoundingClientRect().top
+        );
+      });
+    setBatchOffsets((current) =>
+      JSON.stringify(current) === JSON.stringify(offsets) ? current : offsets,
+    );
     setLayout((current) => (sameLayout(current, next) ? current : next));
     const leftColumn = root.querySelector<HTMLElement>("[data-split-left]");
     const railColumn = root.querySelector<HTMLElement>("[data-split-rail]");
@@ -250,41 +269,57 @@ export function SplitTimeline({
   let previousHuman: TimelineRow | undefined;
   let gapSincePrevious = false;
 
+  const startX = geometry.left + 52;
+  const spineX = geometry.rail - 16;
   const lines = segments.flatMap((item) => {
     if (item.kind !== "gap" || layout.tops[item.id] === undefined) return [];
     const top = (layout.tops[item.id] ?? 0) + geometry.top;
     const anchor = (layout.anchors[item.id] ?? 0) + geometry.top;
-    const first = top + FIRST_LINE;
-    const bottom = top + (layout.heights[item.id] ?? 0) - FIRST_LINE;
-    const startX = geometry.left + 56;
-    const railX = geometry.rail - 10;
-    const bend = Math.min(48, (railX - startX) / 3);
-    const visibleCount = item.batches.reduce(
-      (count, batch) => count + visibleRows(batch, expanded).shown.length,
-      0,
+    const nodes = (batchOffsets[item.id] ?? [0]).map(
+      (offset) => top + offset + FIRST_LINE,
     );
+    const first = nodes[0] ?? top + FIRST_LINE;
+    const last = nodes.at(-1) ?? first;
+    const drop = first - anchor;
+    const radius = Math.min(10, Math.abs(drop) / 2);
+    const tail = spineX + 12;
+    // A rounded elbow: along the gap, down the spine, into the first message.
+    const link =
+      Math.abs(drop) < 1
+        ? `M ${startX} ${anchor} H ${tail}`
+        : `M ${startX} ${anchor} H ${spineX - radius} Q ${spineX} ${anchor} ${spineX} ${anchor + Math.sign(drop) * radius} V ${first - Math.sign(drop) * radius} Q ${spineX} ${first} ${spineX + radius} ${first} H ${tail}`;
     return [
-      <circle
-        key={`${item.id}:dot`}
-        cx={startX}
-        cy={anchor}
-        r={2.5}
-        className={styles.dot}
-      />,
       <path
         key={`${item.id}:link`}
-        d={`M ${startX} ${anchor} L ${railX - bend} ${anchor} C ${railX - bend / 3} ${anchor}, ${railX - bend / 3} ${first}, ${railX} ${first} L ${railX + 6} ${first}`}
+        d={link}
         className={styles.link}
+        stroke={`url(#split-fade)`}
       />,
-      ...(visibleCount > 1 || item.batches.length > 1
+      ...(nodes.length > 1
         ? [
             <path
-              key={`${item.id}:group`}
-              d={`M ${railX} ${first} L ${railX} ${Math.max(first, bottom)}`}
-              className={styles.link}
+              key={`${item.id}:spine`}
+              d={`M ${spineX} ${first} V ${last}`}
+              className={styles.spine}
             />,
+            ...nodes.slice(1).map((y, index) => (
+              <path
+                key={`${item.id}:tick:${index}`}
+                d={`M ${spineX} ${y} H ${tail}`}
+                className={styles.spine}
+              />
+            )),
           ]
         : []),
+      ...nodes.map((y, index) => (
+        <circle
+          key={`${item.id}:node:${index}`}
+          cx={tail}
+          cy={y}
+          r={2.5}
+          className={styles.node}
+        />
+      )),
     ];
   });
 
@@ -398,18 +433,6 @@ export function SplitTimeline({
                         className={styles.batch}
                         data-split-batch=""
                       >
-                        {hidden > 0 && (
-                          <button
-                            type="button"
-                            data-buzz-ui=""
-                            className={styles.more}
-                            onClick={() => toggle(batch.id)}
-                          >
-                            {hidden === 1
-                              ? "Show 1 earlier update"
-                              : `Show ${hidden} earlier updates`}
-                          </button>
-                        )}
                         {shown.map((message, index) => (
                           <Fragment key={message.id}>
                             {row(message, {
@@ -430,14 +453,27 @@ export function SplitTimeline({
                             })}
                           </Fragment>
                         ))}
-                        {expanded.has(batch.id) && (
+                        {hidden > 0 && (
                           <button
                             type="button"
                             data-buzz-ui=""
                             className={styles.more}
                             onClick={() => toggle(batch.id)}
                           >
-                            Hide earlier updates
+                            {hidden === 1
+                              ? "1 working step"
+                              : `${hidden} working steps`}
+                          </button>
+                        )}
+                        {expanded.has(batch.id) &&
+                          batch.rows.length > 1 && (
+                          <button
+                            type="button"
+                            data-buzz-ui=""
+                            className={styles.more}
+                            onClick={() => toggle(batch.id)}
+                          >
+                            Hide working steps
                           </button>
                         )}
                       </div>
@@ -453,6 +489,19 @@ export function SplitTimeline({
             height={layout.height + 2 * geometry.top}
             aria-hidden="true"
           >
+            <defs>
+              <linearGradient
+                id="split-fade"
+                gradientUnits="userSpaceOnUse"
+                x1={startX}
+                x2={startX + 160}
+                y1={0}
+                y2={0}
+              >
+                <stop offset="0" className={styles.fadeStart} />
+                <stop offset="1" className={styles.fadeEnd} />
+              </linearGradient>
+            </defs>
             {lines}
           </svg>
         </div>
@@ -461,16 +510,16 @@ export function SplitTimeline({
   );
 }
 
-/** A batch that ends in a details message shows only that message until
- * the reader asks for the updates before it. */
+/** Working steps (agent-audience updates) stay folded, as the inline
+ * timeline folds them. A batch that ends in a details message shows only
+ * that message until the reader asks for what came before it. */
 function visibleRows(batch: Batch, expanded: ReadonlySet<string>) {
   const last = batch.rows.at(-1);
-  if (
-    !last ||
-    last.audience !== "details" ||
-    batch.rows.length < 2 ||
-    expanded.has(batch.id)
-  )
-    return { shown: batch.rows, hidden: 0 };
-  return { shown: [last], hidden: batch.rows.length - 1 };
+  if (!last || expanded.has(batch.id)) return { shown: batch.rows, hidden: 0 };
+  let shown =
+    last.audience === "details"
+      ? [last]
+      : batch.rows.filter((row) => row.audience !== "agents");
+  if (!shown.length) shown = [last];
+  return { shown, hidden: batch.rows.length - shown.length };
 }

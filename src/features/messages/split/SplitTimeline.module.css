@@ -52,7 +52,7 @@
 
 .more {
   display: block;
-  margin: var(--space-1) 0 var(--space-1) var(--space-2);
+  margin: 0 0 var(--space-1) calc(var(--space-12, 3rem) - var(--space-2));
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-control, 6px);
   color: var(--text-metadata);
@@ -73,14 +73,28 @@
   overflow: visible;
 }
 
-.link {
+.link,
+.spine {
   fill: none;
-  stroke: var(--border-standard);
-  stroke-width: 1;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-
-.dot {
-  fill: var(--border-standard);
+.spine {
+  stroke: color-mix(in srgb, var(--text-metadata) 40%, transparent);
+}
+.fadeStart {
+  stop-color: var(--text-metadata);
+  stop-opacity: 0;
+}
+.fadeEnd {
+  stop-color: var(--text-metadata);
+  stop-opacity: 0.4;
+}
+.node {
+  fill: var(--surface-panel, Canvas);
+  stroke: color-mix(in srgb, var(--text-metadata) 55%, transparent);
+  stroke-width: 1.5;
 }
 
 /* The rail reads quieter than the conversation. */
