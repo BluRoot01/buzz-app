@@ -105,9 +105,12 @@ counts show `99+`; zero, invalid output, callback failure, disable, or removal
 falls back to the ordinary unread dot. The host owns permission, validation,
 ordered native writes, notification gates, and teardown. The host calls
 `count(allows)` after subscribing, when the plugin signals a change, and when
-notification gates change; apply `allows(target)` to each conversation before
-aggregating. The plugin owns and documents what its number means. Windows, Linux,
-and browsers accept the contribution but show no shell badge.
+notification gates change. Counts are scoped to the current viewer and selected
+community session, so Buzz also re-asks on viewer, community-session, relay
+readiness, and channel-access changes. Derive the count from current accessible
+session state, and apply `allows(target)` to each conversation before aggregating.
+The plugin owns and documents what its number means. Windows, Linux, and browsers
+accept the contribution but show no shell badge.
 
 Agent tool names match `/^[a-z][a-z0-9_]{0,63}$/` and are unique across plugins; prefix them with your plugin. Changing a tool's name, description or schema restarts some agent sessions. `addInstructions` text is sent on every turn, so keep it short.
 

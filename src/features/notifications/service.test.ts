@@ -847,6 +847,25 @@ it("recomputes the Dock count when the viewer changes without a plugin callback"
   t.service.selectViewer("b".repeat(64));
   expect(setBadgeCount).toHaveBeenLastCalledWith(0);
 });
+it("recomputes the selected session's Dock count without a plugin callback", async () => {
+  const t = setup();
+  const setBadgeCount = vi.spyOn(t.service.indicator, "setBadgeCount");
+  let count = 4;
+  t.install({
+    inject: ["notifications"],
+    apply(ctx) {
+      ctx.notifications.dockBadge({
+        id: "session-unread",
+        count: () => count,
+        subscribe: () => () => {},
+      });
+    },
+  });
+  await vi.waitFor(() => expect(setBadgeCount).toHaveBeenLastCalledWith(4));
+  count = 0;
+  t.service.revalidateDockBadge();
+  expect(setBadgeCount).toHaveBeenLastCalledWith(0);
+});
 it("keeps the host dot when Dock badge subscription setup fails", async () => {
   const t = setup();
   const setBadgeCount = vi.spyOn(t.service.indicator, "setBadgeCount");

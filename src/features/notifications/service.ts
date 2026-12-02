@@ -45,6 +45,7 @@ export type NotificationGate = Readonly<{
 /** Replaces the Dock dot with one bounded attention count while positive. */
 export type NotificationDockBadge = Readonly<{
   id: string;
+  /** Count for the current viewer and selected community session. */
   count(allows: (target: OpenTarget) => boolean): number;
   subscribe(listener: () => void): () => void;
   /** A host-shipped owner wins; otherwise exactly one external owner is eligible.
@@ -435,6 +436,10 @@ export class NotificationsService extends Service implements Notifications {
     )
       throw new Error("A notification gate needs an id and allows()");
     return this.gates.register(this.ctx, gate);
+  }
+  /** Re-read the selected session's contribution without a plugin callback. */
+  revalidateDockBadge() {
+    this.refreshDockBadge();
   }
   dockBadge(badge: NotificationDockBadge) {
     if (
