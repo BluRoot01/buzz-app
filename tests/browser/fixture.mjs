@@ -2818,11 +2818,11 @@ export const test = base.extend({
             "1",
           );
         }, viewer);
-      // Every test viewer counts as someone from the earlier sidebar, so the
-      // sidebar tour (and its full cards and grip tip) stays away unless a
-      // journey opts in.
+      // The sidebar tour and grip tip stay away unless a journey opts in, so
+      // test viewers see the new sidebar as a new account does. Every page in
+      // the context gets this, including ones a journey opens itself.
       if (!sidebarTour)
-        await page.addInitScript((viewer) => {
+        await context.addInitScript((viewer) => {
           for (const key of [
             "buzz.channels/sidebar-tour-workspaces-1",
             "buzz.channels/sidebar-grip-tip",
