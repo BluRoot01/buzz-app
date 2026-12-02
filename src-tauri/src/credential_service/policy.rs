@@ -167,3 +167,59 @@ fn authority(url: &Url) -> Option<String> {
         _ => host,
     })
 }
+
+/// A service auth event may be signed only for an explicitly configured HTTPS
+/// origin and a fully specified POST, body hash, nonce, and fresh timestamp.
+/// Configuration is owned by the desktop process; callers cannot supply it.
+pub(super) fn service_request(
+    kind: u16,
+    tags: &[Vec<String>],
+    content: &str,
+    created_at: u64,
+    now: u64,
+    configured: &str,
+) -> bool {
+    if kind != 27235
+        || !content.is_empty()
+        || created_at.abs_diff(now) > PROOF_WINDOW
+        || tags.len() != 4
+        || tags.iter().any(|tag| tag.len() != 2)
+    {
+        return false;
+    }
+    let Some(target) = only(tags, "u") else {
+        return false;
+    };
+    let Ok(url) = Url::parse(target) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return false;
+    }
+    let permitted = configured.split(',').any(|candidate| {
+        let Ok(allowed) = Url::parse(candidate.trim()) else {
+            return false;
+        };
+        allowed.scheme() == "https"
+            && allowed.username().is_empty()
+            && allowed.password().is_none()
+            && allowed.path() == "/"
+            && allowed.query().is_none()
+            && allowed.fragment().is_none()
+            && origin(target) == origin(allowed.as_str())
+    });
+    let hex = |name| {
+        only(tags, name).is_some_and(|value| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    };
+    permitted && only(tags, "method") == Some("POST") && hex("payload") && hex("nonce")
+}

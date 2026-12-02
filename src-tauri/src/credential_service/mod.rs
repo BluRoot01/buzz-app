@@ -651,7 +651,24 @@ fn permitted(event: &Unsigned, relay: &str) -> Result<(), Failure> {
         relay,
     ) {
         policy::Verdict::Sign => Ok(()),
-        policy::Verdict::Deny(reason) => Err(Failure::new("denied", &reason)),
+        policy::Verdict::Deny(reason) => {
+            // The origin list is embedded at build time, so an agent cannot
+            // alter it by relaunching the signed desktop with a new environment.
+            // Never sign opaque digests.
+            let configured = option_env!("BUZZ_TRUSTED_SERVICE_ORIGINS").unwrap_or_default();
+            if policy::service_request(
+                event.kind,
+                &event.tags,
+                &event.content,
+                event.created_at,
+                unix_now()?,
+                configured,
+            ) {
+                Ok(())
+            } else {
+                Err(Failure::new("denied", &reason))
+            }
+        }
     }
 }
 

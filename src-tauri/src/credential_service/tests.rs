@@ -1188,3 +1188,82 @@ fn a_launch_token_reaches_no_child_the_app_spawns() {
 }
 
 mod pairing;
+
+#[test]
+fn external_service_signing_requires_explicit_origin_and_exact_proof() {
+    use super::policy::service_request;
+    let t = |name: &str, value: String| vec![name.to_owned(), value];
+    let tags = vec![
+        t("u", "https://crm.example/v1/channel/workspace".into()),
+        t("method", "POST".into()),
+        t("payload", "a".repeat(64)),
+        t("nonce", "b".repeat(64)),
+    ];
+    let check = |tags: &[Vec<String>], allowed: &str, at| {
+        service_request(27235, tags, "", at, 1000, allowed)
+    };
+    assert!(!check(&tags, "", 1000));
+    assert!(check(&tags, "https://crm.example", 1000));
+    assert!(!check(&tags, "https://other.example", 1000));
+    assert!(!check(&tags, "https://crm.example", 1061));
+    let mut duplicate = tags.clone();
+    duplicate[3] = t("u", "https://crm.example/v1/other".into());
+    assert!(!check(&duplicate, "https://crm.example", 1000));
+    assert!(!service_request(
+        27235,
+        &tags,
+        "not empty",
+        1000,
+        1000,
+        "https://crm.example"
+    ));
+}
+
+#[tokio::test]
+#[ignore = "build with BUZZ_TRUSTED_SERVICE_ORIGINS=https://service.example"]
+async fn configured_service_request_is_signed_by_the_bound_agent() {
+    assert_eq!(
+        option_env!("BUZZ_TRUSTED_SERVICE_ORIGINS"),
+        Some("https://service.example")
+    );
+    let first = fixture();
+    let second = fixture();
+    let (_first_issued, first_token) = bound(&first).await;
+    let (_second_issued, second_token) = bound(&second).await;
+    let input = json!({"kind":27235, "created_at":now(), "content":"", "tags":[
+        ["u", "https://service.example/v1/workspace"], ["method", "POST"],
+        ["payload", "a".repeat(64)], ["nonce", "b".repeat(64)]]})
+    .to_string();
+    for (fixture, token) in [(&first, &first_token), (&second, &second_token)] {
+        let reply = ask(fixture, token, "sign_event", &[&input]).await;
+        assert_eq!(reply.0, StatusCode::OK);
+        let event: nostr::event::Event =
+            serde_json::from_str(reply.1["result"].as_str().unwrap()).unwrap();
+        event.verify().unwrap();
+        assert_eq!(event.pubkey.to_hex(), fixture.agent.pubkey);
+    }
+    let wrong = input.replace("https://service.example/", "https://other.example/");
+    assert_eq!(
+        error(&ask(&first, &first_token, "sign_event", &[&wrong]).await),
+        (StatusCode::FORBIDDEN, "denied")
+    );
+}
+
+#[test]
+#[ignore = "run a default build with BUZZ_TRUSTED_SERVICE_ORIGINS set only at runtime"]
+fn runtime_environment_cannot_enable_external_signing() {
+    assert_eq!(option_env!("BUZZ_TRUSTED_SERVICE_ORIGINS"), None);
+    assert_eq!(
+        std::env::var("BUZZ_TRUSTED_SERVICE_ORIGINS").unwrap(),
+        "https://service.example"
+    );
+    let event = Unsigned::parse(
+        &json!({"kind":27235, "created_at":now(), "content":"", "tags":[
+        ["u", "https://service.example/v1/workspace"], ["method", "POST"],
+        ["payload", "a".repeat(64)], ["nonce", "b".repeat(64)]]})
+        .to_string(),
+        "ignored",
+    )
+    .unwrap();
+    assert!(permitted(&event, RELAY).is_err());
+}

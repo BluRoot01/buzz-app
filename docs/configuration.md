@@ -299,3 +299,19 @@ Every field is optional. `backup` takes a failure kind from
 `src/features/identity/backup-failure.ts`. Use a throwaway key: the value is
 plain text in your environment. Builds always define it empty, so packaged apps
 never use it.
+
+### External service request signing
+
+By default local agent credentials cannot sign HTTP authorization for another
+origin. A distributor may opt in specific HTTPS origins at build time using
+`BUZZ_TRUSTED_SERVICE_ORIGINS`, a comma-separated list of origins without paths.
+The list is embedded in the signed desktop executable; changing launch or agent
+environment variables cannot change it. Configure only services trusted to
+receive signed agent requests. This is a desktop-wide build setting.
+
+For these origins the credential provider accepts only a fresh NIP-98 event with
+an empty content field and exactly the URL, POST method, body SHA-256 and random
+nonce tags. This does not grant access to the destination: the service must
+verify the signature, enforce replay protection, and authorize the signed agent
+against its own resources. The credential provider never exports the key and
+continues to deny other external signing requests.
