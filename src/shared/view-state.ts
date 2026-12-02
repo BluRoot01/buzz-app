@@ -532,7 +532,7 @@ export function stageDraftHandoff(
   scope: string,
   key: string,
   expected: DraftBaseline | undefined,
-  revision: string,
+  revision: string | null,
   purge: string | null | undefined,
   cursor: number | undefined,
 ) {
@@ -574,7 +574,7 @@ async function restoreDraftHandoffs() {
       if (raw === null) continue;
       let scope: string,
         key: string,
-        revision: string,
+        revision: string | null,
         cursor: number | undefined;
       let purge: string | null, expected: DraftBaseline;
       try {
@@ -590,7 +590,7 @@ async function restoreDraftHandoffs() {
         typeof scope === "string" &&
         typeof key === "string" &&
         isStoredDraft(key) &&
-        typeof revision === "string" &&
+        (revision === null || typeof revision === "string") &&
         (expected === null ||
           typeof expected === "string" ||
           (Array.isArray(expected) &&
@@ -598,7 +598,8 @@ async function restoreDraftHandoffs() {
               (value) => value === null || typeof value === "string",
             ))) &&
         viewScopePurgeToken(scope) === purge &&
-        !draftWasRetired(scope, key, revision, cursor ?? undefined)
+        (revision === null ||
+          !draftWasRetired(scope, key, revision, cursor ?? undefined))
       ) {
         const result = await changeDraft(
           scope,
@@ -611,8 +612,12 @@ async function restoreDraftHandoffs() {
             cursor: cursor ?? undefined,
           },
         );
+        const attachmentEdit = key.endsWith(":files");
+        if (result === "failed" && attachmentEdit) continue;
         if (
           result !== "saved" &&
+          revision !== null &&
+          !attachmentEdit &&
           viewScopePurgeToken(scope) === purge &&
           !draftWasRetired(scope, key, revision, cursor ?? undefined)
         )

@@ -16,6 +16,7 @@ import {
   parseDraftView,
   readView,
   saveDraftRevision,
+  stageDraftHandoff,
   viewRevision,
   viewScopePurgeToken,
 } from "../../shared/view-state";
@@ -187,24 +188,83 @@ export function attachmentDraft(
   let retirementCursor = saved && draftRetirementCursor(...saved);
   let purgeToken = saved && viewScopePurgeToken(saved[0]);
   let saving: Promise<void> | undefined;
+  let savingRevision: string | null | undefined;
   let scheduled: string | undefined;
+  let retireHandoff: (() => void) | undefined;
   let storageFailed = false;
+  const merge = (
+    base: string | null | undefined,
+    files: readonly UploadedAttachment[],
+  ) => {
+    const parsed = parseDraftView(base);
+    const records = storedAttachments(
+      parsed && parsed !== "oversized" ? parsed.value : undefined,
+    );
+    const before = new Set(savedFiles.map((file) => JSON.stringify(file)));
+    const after = new Set(files.map((file) => JSON.stringify(file)));
+    const merged = records.filter((file) => {
+      const item = JSON.stringify(file);
+      return !before.has(item) || after.has(item);
+    });
+    const known = new Set(merged.map((file) => JSON.stringify(file)));
+    for (const file of files) {
+      const item = JSON.stringify(file);
+      if (!before.has(item) && !known.has(item)) {
+        merged.push(file);
+        known.add(item);
+      }
+    }
+    if (merged.length <= MAX_ATTACHMENT_FILES)
+      return merged.length ? JSON.stringify(merged) : null;
+  };
+  const stageLatest = () => {
+    if (!saved || filesRevision === undefined) return;
+    const next = merge(filesRevision, uploadedFiles());
+    if (next === undefined) return;
+    retireHandoff =
+      stageDraftHandoff(
+        ...saved,
+        savingRevision === undefined
+          ? filesRevision
+          : [filesRevision, savingRevision],
+        next,
+        purgeToken,
+        retirementCursor,
+      ) ?? retireHandoff;
+  };
   const save = () => {
     if (!saved) return;
-    const files = uploadedFiles();
-    const revision = JSON.stringify(files);
-    if (saving && scheduled === revision) return;
+    const revision = JSON.stringify(uploadedFiles());
+    if (
+      saving
+        ? scheduled === revision
+        : revision === JSON.stringify(savedFiles) && !storageFailed
+    )
+      return;
     scheduled = revision;
+    // Uploaded descriptors and removals can outlive the composer while their
+    // IndexedDB transaction is queued. Stage the latest visible revision now.
+    if (saving) stageLatest();
     const persist = () => {
-      if (revision === JSON.stringify(savedFiles) && !storageFailed) return;
+      let files = uploadedFiles();
+      if (
+        JSON.stringify(files) === JSON.stringify(savedFiles) &&
+        !storageFailed
+      )
+        return;
       const update = (
         result: "saved" | "changed" | "failed",
         stored: string | null,
       ) => {
+        savingRevision = undefined;
         if (result === "saved") {
           savedFiles = files;
           filesRevision = stored;
           retirementCursor = draftRetirementCursor(...saved);
+          if (JSON.stringify(files) === JSON.stringify(uploadedFiles())) {
+            retireHandoff?.();
+            retireHandoff = undefined;
+          } else stageLatest();
         }
         const failed = result !== "saved";
         if (storageFailed !== failed) {
@@ -212,52 +272,41 @@ export function attachmentDraft(
           for (const listener of listeners) listener();
         }
       };
-      const merge = (base: string | null | undefined) => {
-        const parsed = parseDraftView(base);
-        const records = storedAttachments(
-          parsed && parsed !== "oversized" ? parsed.value : undefined,
-        );
-        const before = new Set(savedFiles.map((file) => JSON.stringify(file)));
-        const after = new Set(files.map((file) => JSON.stringify(file)));
-        const merged = records.filter((file) => {
-          const item = JSON.stringify(file);
-          return !before.has(item) || after.has(item);
-        });
-        const known = new Set(merged.map((file) => JSON.stringify(file)));
-        for (const file of files) {
-          const item = JSON.stringify(file);
-          if (!before.has(item) && !known.has(item)) {
-            merged.push(file);
-            known.add(item);
-          }
-        }
-        if (merged.length <= MAX_ATTACHMENT_FILES)
-          return merged.length ? JSON.stringify(merged) : null;
+      const write = (next: string | null) => {
+        savingRevision = next;
+        stageLatest();
+        return saveDraftRevision(...saved, filesRevision, next, purgeToken);
       };
-      const next = merge(filesRevision);
+      const next = merge(filesRevision, files);
       if (next === undefined) return update("failed", null);
-      const result = saveDraftRevision(
-        ...saved,
-        filesRevision,
-        next,
-        purgeToken,
-      );
+      const result = write(next);
       if (result instanceof Promise)
         return result.then(async (result) => {
           if (result !== "changed") return update(result, next);
-          if (
-            viewScopePurgeToken(saved[0]) !== purgeToken ||
-            (typeof filesRevision === "string" &&
-              draftWasRetired(...saved, filesRevision, retirementCursor))
-          )
+          if (viewScopePurgeToken(saved[0]) !== purgeToken)
             return update("changed", next);
           const current = viewRevision(...saved);
-          const merged = merge(current);
+          if (
+            typeof filesRevision === "string" &&
+            draftWasRetired(...saved, filesRevision, retirementCursor)
+          ) {
+            const retired = new Set(
+              savedFiles.map((file) => JSON.stringify(file)),
+            );
+            items = items.filter(
+              (item) =>
+                !item.uploaded || !retired.has(JSON.stringify(item.uploaded)),
+            );
+            files = uploadedFiles();
+            savedFiles = [];
+            announce();
+          }
+          filesRevision = current;
+          retirementCursor = draftRetirementCursor(...saved);
+          savingRevision = undefined;
+          const merged = merge(current, files);
           if (merged === undefined) return update("failed", null);
-          update(
-            await saveDraftRevision(...saved, current, merged, purgeToken),
-            merged,
-          );
+          update(await write(merged), merged);
         });
       update(result, next);
     };
@@ -270,12 +319,15 @@ export function attachmentDraft(
     }
   };
   let count = items.length;
-  const emit = () => {
+  const announce = () => {
     for (const listener of listeners) listener();
-    save();
     if (items.length === count) return;
     count = items.length;
     for (const listener of countListeners.get(session) ?? []) listener();
+  };
+  const emit = () => {
+    announce();
+    save();
   };
   const replace = (id: string, change: Partial<DraftAttachment>) => {
     items = items.map((item) =>
@@ -618,6 +670,8 @@ export function attachmentDraft(
   };
   handoffs.set(store, {
     syncSavedFiles() {
+      retireHandoff?.();
+      retireHandoff = undefined;
       filesRevision = saved && viewRevision(...saved);
       retirementCursor = saved && draftRetirementCursor(...saved);
       savedFiles = [];

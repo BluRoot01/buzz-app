@@ -1319,6 +1319,7 @@ function Composer({
     save(): DraftSave;
   }>(null);
   const draftSaveInFlight = useRef<Promise<DraftSaveResult>>(undefined);
+  const activeDraftRevision = useRef<string>(undefined);
   const submissionSave = useRef<Promise<DraftSaveResult>>(undefined);
   const submissionWrites = useRef(new Set<{ revision: string }>());
   const cancelDraftSave = useCallback(() => {
@@ -1338,28 +1339,24 @@ function Composer({
       (conflictDraft.current ? "changed" : undefined)
     );
   }, [cancelDraftSave, flushConflict]);
-  useLayoutEffect(() => {
-    if (!presented) flushDraft();
-  }, [presented, flushDraft]);
-  const flushBeforeUnload = useEffectEvent(() => {
-    const draft = valueRef.current;
-    const writes = [...submissionWrites.current];
-    const latest = writes.at(-1);
+  const flushWithHandoff = useEffectEvent(() => {
+    const writes = [...submissionWrites.current].map((write) => write.revision);
+    const active = activeDraftRevision.current;
+    if (active !== undefined) writes.push(active);
+    const baseline = revision.current;
+    const next = JSON.stringify(valueRef.current);
     const retireHandoff =
       !accepted &&
       !editing.target &&
       !conflictDraft.current &&
-      (latest ||
-        (!submission &&
-          dirty.current &&
-          (pendingDraftSave.current || draftSaveInFlight.current)))
+      (submission ? unsavedDraft.current : dirty.current)
         ? stageDraftHandoff(
             scope,
             draftKey,
-            latest && revision.current !== undefined
-              ? [revision.current, ...writes.map((write) => write.revision)]
-              : revision.current,
-            latest?.revision ?? JSON.stringify(draft),
+            writes.length && baseline !== undefined
+              ? [baseline, ...writes]
+              : baseline,
+            next,
             purge.current,
             savedCursor.current,
           )
@@ -1367,22 +1364,26 @@ function Composer({
     const saved = flushDraft();
     if (saved instanceof Promise && retireHandoff)
       void saved.then((result) => {
-        if (result === "saved") retireHandoff();
+        if (result === "saved" && viewRevision(scope, draftKey) === next)
+          retireHandoff();
       });
   });
   useLayoutEffect(() => {
+    if (!presented) flushWithHandoff();
+  }, [presented]);
+  useLayoutEffect(() => {
     const unregister = registerDraftSave(recoveryKey, flushDraft);
     const hide = () => {
-      if (document.visibilityState === "hidden") flushDraft();
+      if (document.visibilityState === "hidden") flushWithHandoff();
     };
-    const unload = () => flushBeforeUnload();
+    const unload = () => flushWithHandoff();
     document.addEventListener("visibilitychange", hide);
     window.addEventListener("pagehide", unload);
     return () => {
       document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("pagehide", unload);
       unregister();
-      flushDraft();
+      flushWithHandoff();
     };
   }, [flushDraft, recoveryKey]);
 
@@ -1569,7 +1570,12 @@ function Composer({
       return result;
     }
 
-    return result instanceof Promise ? result.then(finish) : finish(result);
+    if (!(result instanceof Promise)) return finish(result);
+    activeDraftRevision.current = serialized;
+    return result.then((outcome) => {
+      activeDraftRevision.current = undefined;
+      return finish(outcome);
+    });
   }
   const [error, setError] = useState<string>();
   const [pasteTooLong, setPasteTooLong] = useState(false);

@@ -1,6 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 import { test as storageTest } from "./source-fixture.mjs";
-import { newChat } from "./navigation.mjs";
+import { newChat, openPage } from "./navigation.mjs";
 import { open } from "./timeline.mjs";
 
 const alphaComposer = (page) =>
@@ -53,6 +53,39 @@ test("a composer draft survives reload when localStorage is full", async ({
   await expect(composer).toHaveJSProperty(
     "value",
     "A draft saved with a full local store",
+  );
+});
+
+test("a conversation draft survives an interrupted save after switching chats", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (record, ...args) {
+      const request = put.call(this, record, ...args);
+      if (record.revision?.includes("Keep across navigation")) {
+        IDBObjectStore.prototype.put = put;
+        this.transaction.abort();
+        window.draftSaveInterrupted = true;
+      }
+      return request;
+    };
+  });
+  const beta = page.getByRole("button", { name: "Beta", exact: true });
+  await beta.waitFor();
+  await alphaComposer(page).fill("Keep across navigation");
+  await beta.click();
+  await expect
+    .poll(() => page.evaluate(() => window.draftSaveInterrupted))
+    .toBe(true);
+  await page.reload();
+  await openPage(page, "Messages");
+  await page.getByRole("button", { name: "Alpha", exact: true }).click();
+  await expect(alphaComposer(page)).toHaveJSProperty(
+    "value",
+    "Keep across navigation",
   );
 });
 
@@ -185,7 +218,7 @@ storageTest(
     // Moving and then editing the draft keeps the reference supplied by the
     // other window, even though the source's in-memory list omits it.
     const destination = "draft:target:files";
-    await second.evaluate(async (source) => {
+    const target = await second.evaluateHandle(async (source) => {
       const { moveDraftViews } = await import("/src/shared/view-state.ts");
       const { attachmentDraft, transferAttachmentDraft } = await import(
         "/src/features/messages/attachment-draft.ts"
@@ -210,10 +243,23 @@ storageTest(
         target.snapshot().find((item) => item.uploaded?.name === "second.txt")
           .id,
       );
+      return target;
     });
     await expect.poll(() => saved(destination)).toEqual(["first.txt"]);
+    await target.evaluate(async (draft) => {
+      const { clearView } = await import("/src/shared/view-state.ts");
+      await clearView("example:viewer", "draft:target:files");
+      draft.addUploaded({
+        name: "new.txt",
+        url: "https://example.com/new.txt",
+        type: "text/plain",
+        size: 1,
+        sha256: "3".repeat(64),
+      });
+    });
+    await expect.poll(() => saved(destination)).toEqual(["new.txt"]);
     await page.reload();
-    expect(await saved(destination)).toEqual(["first.txt"]);
+    expect(await saved(destination)).toEqual(["new.txt"]);
   },
 );
 
@@ -422,6 +468,143 @@ storageTest(
       reported: "IndexedDB purge unavailable",
       selection: null,
       handoff: null,
+    });
+  },
+);
+
+for (const removal of [true, false])
+  storageTest(
+    `an attachment ${removal ? "removal" : "addition"} survives an aborted save and reload`,
+    async ({ page, context, sourceOrigin }) => {
+      const url = `${sourceOrigin}/attachment-handoff-test`;
+      await context.route(url, (route) =>
+        route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+      );
+      await page.goto(url);
+      await page.evaluate(async (removal) => {
+        const { initializeDraftStorage, saveDraftRevision } = await import(
+          "/src/shared/view-state.ts"
+        );
+        const { attachmentDraft } = await import(
+          "/src/features/messages/attachment-draft.ts"
+        );
+        await initializeDraftStorage();
+        const scope = "example:viewer";
+        const key = "draft:room:files";
+        const file = {
+          name: "draft.txt",
+          url: "https://example.com/draft.txt",
+          type: "text/plain",
+          size: 1,
+          sha256: "1".repeat(64),
+        };
+        if (removal)
+          await saveDraftRevision(
+            scope,
+            key,
+            null,
+            JSON.stringify([file]),
+            null,
+          );
+        const draft = attachmentDraft(
+          { attachments: {} },
+          "draft:room",
+          "room",
+          false,
+          [scope, key],
+        );
+        const put = IDBObjectStore.prototype.put;
+        const interrupted = new Promise((resolve) => {
+          IDBObjectStore.prototype.put = function (record, ...args) {
+            const request = put.call(this, record, ...args);
+            if (record.key === key) {
+              IDBObjectStore.prototype.put = put;
+              this.transaction.onabort = resolve;
+              this.transaction.abort();
+            }
+            return request;
+          };
+        });
+        if (removal) draft.remove(draft.snapshot()[0].id);
+        else draft.addUploaded(file);
+        await interrupted;
+      }, removal);
+      await page.reload();
+      expect(
+        await page.evaluate(async () => {
+          const { initializeDraftStorage, readView } = await import(
+            "/src/shared/view-state.ts"
+          );
+          await initializeDraftStorage();
+          return readView("example:viewer", "draft:room:files", []).map(
+            ({ name }) => name,
+          );
+        }),
+      ).toEqual(removal ? [] : ["draft.txt"]);
+    },
+  );
+
+storageTest(
+  "retains confirmation metadata through an erase failure and reopens a closed database",
+  async ({ page, context, sourceOrigin }) => {
+    const url = `${sourceOrigin}/draft-close-test`;
+    await context.route(url, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+    );
+    await page.goto(url);
+    const outcome = await page.evaluate(async () => {
+      const {
+        clearView,
+        initializeDraftStorage,
+        readView,
+        writeView,
+        saveDraftRevision,
+      } = await import("/src/shared/view-state.ts");
+      let db;
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (name, ...args) {
+        const request = open.call(this, name, ...args);
+        if (name === "buzz-drafts-v1")
+          request.addEventListener("success", () => {
+            db = request.result;
+          });
+        return request;
+      };
+      const scope = "example:viewer";
+      const key = "direct-message:new-draft";
+      const marker = "direct-message:pending";
+      const original = '"Already delivered"';
+      try {
+        await initializeDraftStorage();
+        await saveDraftRevision(scope, key, null, original, null);
+        writeView(scope, marker, "confirmed");
+        db.close();
+        const reported = await clearView(scope, key, marker).then(
+          () => false,
+          () => true,
+        );
+        const kept = readView(scope, marker, null);
+        const retry = await clearView(scope, key, marker).then(
+          () => true,
+          () => false,
+        );
+        return {
+          reported,
+          kept,
+          retry,
+          draft: readView(scope, key, null),
+          marker: readView(scope, marker, null),
+        };
+      } finally {
+        IDBFactory.prototype.open = open;
+      }
+    });
+    expect(outcome).toEqual({
+      reported: true,
+      kept: "confirmed",
+      retry: true,
+      draft: null,
+      marker: null,
     });
   },
 );
