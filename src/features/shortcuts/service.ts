@@ -9,6 +9,7 @@ import {
   createContributions,
   type Contribution,
 } from "../../plugins/contributions";
+import { pluginCallerActive } from "../../plugins/status";
 import {
   inEditable,
   isBindingList,
@@ -22,15 +23,20 @@ export type { KeyBinding, NormalizedShortcut, Shortcut } from "./bindings";
 type HostShortcutDefinition = Shortcut & {
   /** Keyboard-only eligibility; programmatic host actions still use when(). */
   whenKeyboard?: ((event: KeyboardEvent) => boolean) | undefined;
+  /** A recovery chord, such as Settings or Reload, that plugin keymap scopes
+   * never see, so a broken plugin can't lock people out of it. */
+  protectFromScopes?: boolean | undefined;
 };
 export type RegisteredShortcut = Contribution<NormalizedShortcut>;
 /** Host-only: a field matches it itself, so it is listed in Settings but never reserved or run. */
 export type HostShortcut = NormalizedShortcut &
   Pick<HostShortcutDefinition, "whenKeyboard"> &
-  Readonly<{ local: boolean }>;
+  Readonly<{ local: boolean; protectFromScopes: boolean }>;
 /** Keymap scope handler pushed onto `ctx.shortcuts.pushScope`. Return `true`
  * (or call `event.preventDefault()`) to consume the key before lower scopes,
- * target handlers, and normal shortcut dispatch run. */
+ * target handlers, and normal shortcut dispatch run. Scopes never see keys
+ * while a modal dialog is open, keys typed into a password field, or Buzz's
+ * recovery chords such as Settings and Reload. */
 // biome-ignore lint/suspicious/noConfusingVoidType: allows preventDefault-only handlers with void return type
 export type KeymapScopeHandler = (event: KeyboardEvent) => boolean | void;
 export type Shortcuts = {
@@ -62,6 +68,13 @@ export function markHostKeyEvent(event: Event) {
 }
 
 const MODAL = 'dialog[open], [aria-modal="true"]';
+const SECRET_INPUT = 'input[type="password"]';
+type Scope = {
+  handler: KeymapScopeHandler;
+  ctx: Context;
+  /** False once removed, so a dispatch already under way skips it. */
+  active: boolean;
+};
 function eligibleIn(
   shortcut: Shortcut,
   editable: boolean,
@@ -95,10 +108,7 @@ export class ShortcutsService extends Service implements Shortcuts {
   private readonly contributions;
   private readonly hostBindings = new Map<string, HostShortcut>();
   private readonly hostListeners = new Set<() => void>();
-  private readonly scopes: Array<{
-    handler: KeymapScopeHandler;
-    owner?: Readonly<{ id: string; revision: string }> | undefined;
-  }> = [];
+  private readonly scopes: Scope[] = [];
   private hostReady: readonly HostShortcut[] = Object.freeze([]);
   constructor(
     ctx: Context,
@@ -118,6 +128,24 @@ export class ShortcutsService extends Service implements Shortcuts {
       const override = overrides?.resolve(key);
       return isBindingList(override) ? override : shortcut.binding;
     };
+    // Scopes run in capture phase, before any dialog or field sees the key,
+    // so Buzz keeps modals, secret entry and its recovery chords to itself.
+    const scopesMayHandle = (event: KeyboardEvent) => {
+      const path = event.composedPath();
+      if (
+        modalState(host?.document) ||
+        path.some((target) => (target as Element).matches?.(MODAL)) ||
+        (path[0] as Element | undefined)?.matches?.(SECRET_INPUT)
+      )
+        return false;
+      for (const shortcut of this.hostBindings.values())
+        if (
+          shortcut.protectFromScopes &&
+          matches(bindingsFor(shortcut, shortcut.id), event, apple)
+        )
+          return false;
+      return true;
+    };
     const dispatchScopes = (event: KeyboardEvent) => {
       if (
         this.scopes.length === 0 ||
@@ -125,27 +153,23 @@ export class ShortcutsService extends Service implements Shortcuts {
         event.defaultPrevented ||
         event.isComposing ||
         event.keyCode === 229 ||
-        event.getModifierState("AltGraph")
+        event.getModifierState("AltGraph") ||
+        !scopesMayHandle(event)
       )
         return;
-      const status = ctx.reflect.get("pluginStatus");
+      const consume = () => {
+        event.preventDefault();
+        event.stopPropagation();
+      };
       for (const entry of [...this.scopes].reverse()) {
-        if (!this.scopes.includes(entry)) continue;
-        if (
-          entry.owner &&
-          status &&
-          !status.isActive(entry.owner.id, entry.owner.revision)
-        )
-          continue;
+        if (!entry.active || !pluginCallerActive(entry.ctx)) continue;
         try {
-          const handled = entry.handler(event);
-          if (handled === true || event.defaultPrevented) {
-            event.preventDefault();
-            event.stopPropagation();
-            return;
-          }
+          if (entry.handler(event) === true || event.defaultPrevented)
+            return consume();
         } catch (error) {
           console.error("Keymap scope handler failed", error);
+          // It claimed the key before it threw: lower scopes don't get it.
+          if (event.defaultPrevented) return consume();
         }
       }
     };
@@ -222,6 +246,7 @@ export class ShortcutsService extends Service implements Shortcuts {
         host?.removeEventListener("keydown", dispatchScopes, true);
         host?.removeEventListener("keydown", dispatch);
         host?.removeEventListener(TERMINAL_KEY_EVENT, terminalKey);
+        for (const scope of this.scopes) scope.active = false;
         this.scopes.length = 0;
         this.hostBindings.clear();
         this.publishHost();
@@ -236,17 +261,19 @@ export class ShortcutsService extends Service implements Shortcuts {
     this.contributions.register(this.ctx, normalizeShortcut(shortcut));
   }
   pushScope(handler: KeymapScopeHandler): () => void {
-    const entry = { handler, owner: this.ctx.pluginOwner };
-    this.scopes.push(entry);
-    const remove = () => {
-      const index = this.scopes.indexOf(entry);
-      if (index !== -1) this.scopes.splice(index, 1);
-    };
-    const stopEffect = this.ctx.effect(() => remove);
-    return () => {
-      remove();
-      stopEffect();
-    };
+    const entry: Scope = { handler, ctx: this.ctx, active: false };
+    // Pushes inside the effect, so a stopped context throws before the stack
+    // changes, as contributions register.
+    const dispose = this.ctx.effect(() => {
+      entry.active = true;
+      this.scopes.push(entry);
+      return () => {
+        entry.active = false;
+        const index = this.scopes.indexOf(entry);
+        if (index !== -1) this.scopes.splice(index, 1);
+      };
+    });
+    return () => void dispose();
   }
   /** Host composition only; not part of the injected plugin contract. */
   registerHost(shortcut: HostShortcutDefinition, { local = false } = {}) {
@@ -254,6 +281,7 @@ export class ShortcutsService extends Service implements Shortcuts {
       ...normalizeShortcut(shortcut),
       local,
       whenKeyboard: shortcut.whenKeyboard,
+      protectFromScopes: shortcut.protectFromScopes === true,
     });
     if (this.hostBindings.has(entry.id))
       throw new Error(`Host shortcut already registered: ${entry.id}`);

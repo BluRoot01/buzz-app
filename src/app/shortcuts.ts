@@ -128,6 +128,7 @@ export function registerAppShortcuts(
       id: "settings",
       title: "Open Settings",
       binding: { key: ",", mod: true },
+      protectFromScopes: true,
       order: HOST_SHORTCUT_ORDER.settings,
       allowInEditable: true,
       when: () =>
@@ -184,6 +185,7 @@ export function registerAppShortcuts(
       title: "Reload Buzz",
       binding: { key: "r", mod: true },
       order: HOST_SHORTCUT_ORDER.reload,
+      protectFromScopes: true,
       allowInEditable: true,
       allowInModal: true,
       run: reload,
@@ -194,6 +196,7 @@ export function registerAppShortcuts(
       title: "Reload Buzz and restart agents",
       binding: { key: "r", mod: true, shift: true },
       order: HOST_SHORTCUT_ORDER.restart,
+      protectFromScopes: true,
       allowInEditable: true,
       allowInModal: true,
       run: () => window.location.reload(),
@@ -208,6 +211,7 @@ export function registerAppShortcuts(
         title: "Close tab",
         binding: { key: "w", mod: true },
         order: HOST_SHORTCUT_ORDER.close,
+        protectFromScopes: true,
         allowInEditable: true,
         // xterm hands keys to this dispatcher before writing PTY bytes. Keep
         // Ctrl+W as shell word deletion in both the terminal tab and drawer.
@@ -257,7 +261,7 @@ export function registerAppShortcuts(
   window.addEventListener("buzz:open-settings", settings);
   remove.push(() => window.removeEventListener("buzz:open-settings", settings));
   if (commands) {
-    remove.push(...registerHostCommands(commands, openSettings, ready));
+    remove.push(...registerHostCommands(commands, openSettings));
   }
   return () => {
     for (const dispose of remove) dispose();
@@ -268,14 +272,12 @@ export function registerAppShortcuts(
 function registerHostCommands(
   commands: CommandsService,
   openSettings: () => void,
-  ready: boolean,
 ) {
   return [
     commands.registerHost({
       id: "settings.open",
       title: "Open Settings",
       forPlugins: true,
-      when: () => ready,
       run: openSettings,
     }),
     commands.registerHost({
@@ -331,6 +333,8 @@ function registerHostCommands(
       id: "pane.close",
       title: "Close active pane or tab",
       forPlugins: true,
+      // As the Close tab shortcut: a terminal keeps its own tab.
+      when: () => !document.activeElement?.closest(".xterm"),
       run: () => {
         window.dispatchEvent(
           new Event("buzz:close-active-tab", { cancelable: true }),

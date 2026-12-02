@@ -1,3 +1,5 @@
+import type { Context } from "@deepseek-ai/cordis";
+
 // Contribution services observe readiness without access to plugin management.
 declare module "@deepseek-ai/cordis" {
   interface Context {
@@ -19,4 +21,16 @@ declare module "@deepseek-ai/cordis" {
     };
   }
 }
-export {};
+
+/**
+ * Whether a service call from `ctx` may act: host code (no plugin owner), or a
+ * plugin whose revision is active now. A handle a plugin kept after it
+ * stopped, reloaded or while it is still starting is not active. Without a
+ * plugin runtime there is no active plugin, so plugin callers are refused.
+ */
+export function pluginCallerActive(ctx: Context): boolean {
+  const owner = ctx.pluginOwner;
+  if (!owner) return true;
+  const status = ctx.reflect.get("pluginStatus");
+  return !!status?.isActive(owner.id, owner.revision);
+}

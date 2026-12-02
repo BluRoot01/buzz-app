@@ -16,12 +16,19 @@ export function activeModal(document: Document) {
     .at(-1);
 }
 
-/** Unified modal gate shared by shortcuts and commands. */
+/**
+ * The modal gate shared by shortcuts, commands and keymap scopes. Any open
+ * dialog counts, including one animating closed or inside a hidden subtree,
+ * so keys stay blocked until it is gone. Only the topmost available modal can
+ * be the current navigation visit, and not while a menu or popover over it
+ * holds the interaction.
+ */
 export function modalState(document: Document | undefined): ModalState {
-  if (!document) return false;
+  if (!document?.querySelector('dialog[open], [aria-modal="true"]'))
+    return false;
   const modal = activeModal(document);
-  if (!modal) return false;
-  return modal.matches("[data-navigation-visit]") && !behindActiveOverlay(modal)
+  return modal?.matches("[data-navigation-visit]") &&
+    !behindActiveOverlay(modal)
     ? "visit"
     : true;
 }

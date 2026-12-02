@@ -2,15 +2,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Context } from "@deepseek-ai/cordis";
 import { UiContextService } from "./ui-context";
+import { pluginHarness } from "./plugin-testing";
 
 const roots: Context[] = [];
 
 function setup() {
   const root = new Context();
   roots.push(root);
+  const plugin = pluginHarness(root, ["uiContext"]);
   const service = new UiContextService(root);
-  return { root, service };
+  return { root, service, plugin };
 }
+
+const openModal = () => {
+  const dialog = document.createElement("div");
+  dialog.setAttribute("aria-modal", "true");
+  document.body.append(dialog);
+  return dialog;
+};
 
 afterEach(async () => {
   document.body.innerHTML = "";
@@ -83,21 +92,12 @@ describe("UiContextService", () => {
   });
 
   it("notifies subscribers on state changes and cleans up when a plugin stops", async () => {
-    const { root } = setup();
+    const { plugin } = setup();
     const listener = vi.fn();
-    const fork = root
-      .extend({ pluginOwner: { id: "example.vim", revision: "one" } })
-      .plugin({
-        inject: ["uiContext"],
-        apply(ctx) {
-          ctx.uiContext.subscribe(listener);
-        },
-      });
-    await fork.await();
+    const ctx = await plugin.start();
+    ctx.uiContext.subscribe(listener);
 
-    const dialog = document.createElement("div");
-    dialog.setAttribute("aria-modal", "true");
-    document.body.append(dialog);
+    const dialog = openModal();
     await flushMutations();
     expect(listener).toHaveBeenCalledTimes(1);
 
@@ -108,10 +108,36 @@ describe("UiContextService", () => {
     expect(listener).toHaveBeenCalledTimes(1);
 
     // Stopping the plugin unsubscribes automatically.
-    await fork.dispose();
+    await plugin.stop();
     dialog.remove();
     await flushMutations();
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("adds nothing for a kept handle that subscribes after its plugin stopped or reloaded", async () => {
+    const { plugin } = setup();
+    const r1 = await plugin.start("one");
+    const kept = r1.uiContext;
+    const r2 = await plugin.start("two");
+    const current = vi.fn();
+    r2.uiContext.subscribe(current);
+    // r1 stopped when r2 started: its context can't register anything.
+    const stale = vi.fn();
+    expect(() => kept.subscribe(stale)).toThrow();
+
+    const dialog = openModal();
+    await flushMutations();
+    expect(current).toHaveBeenCalledTimes(1);
+    expect(stale).not.toHaveBeenCalled();
+
+    await plugin.stop();
+    expect(() => r2.uiContext.subscribe(stale)).toThrow();
+    dialog.remove();
+    await flushMutations();
+    openModal();
+    await flushMutations();
+    expect(stale).not.toHaveBeenCalled();
+    expect(current).toHaveBeenCalledTimes(1);
   });
 
   it("still notifies subscribers after an eager snapshot() read and isolates throwing listeners", async () => {
@@ -124,9 +150,7 @@ describe("UiContextService", () => {
     service.subscribe(broken);
     service.subscribe(healthy);
 
-    const dialog = document.createElement("div");
-    dialog.setAttribute("aria-modal", "true");
-    document.body.append(dialog);
+    openModal();
     // Reading snapshot() before MutationObserver fires must not swallow the notification.
     expect(service.snapshot().modalOpen).toBe(true);
     await flushMutations();

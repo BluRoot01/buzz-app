@@ -315,27 +315,35 @@ export function openSelectedMessageActions(): boolean {
   return event.defaultPrevented;
 }
 
-function threadSummaryButton(row: HTMLElement) {
-  return [
-    ...row.querySelectorAll<HTMLButtonElement>("button[data-thread-summary]"),
-  ].find((button) => button.closest(ROW) === row && !button.disabled);
+/** What a rendered row does to open its thread, keyed by its focus target.
+ * The row registers it when it mounts, so it is there before the row's action
+ * bar renders, unlike the bar's Reply button. */
+export type RowThread = Readonly<{
+  /** Undefined when the row has no thread to open or start now. */
+  open(): (() => void) | undefined;
+}>;
+const rowThreads = new WeakMap<HTMLElement, RowThread>();
+
+export function registerRowThread(target: HTMLElement, thread: RowThread) {
+  rowThreads.set(target, thread);
+  return () => {
+    if (rowThreads.get(target) === thread) rowThreads.delete(target);
+  };
+}
+
+function selectedThread() {
+  const selected = selectedMessage();
+  return selected && rowThreads.get(focusTarget(selected.element))?.open();
 }
 
 export function canOpenSelectedMessageThread(): boolean {
-  const selected = selectedMessage();
-  if (!selected) return false;
-  return !!(
-    threadSummaryButton(selected.element) ?? replyTrigger(selected.element)
-  );
+  return !!selectedThread();
 }
 
-/** Open the selected message's thread (existing replies or Reply control). */
+/** Open the selected message's thread, or start one, as its row would. */
 export function openSelectedMessageThread(): boolean {
-  const selected = selectedMessage();
-  if (!selected) return false;
-  const trigger =
-    threadSummaryButton(selected.element) ?? replyTrigger(selected.element);
-  if (!trigger) return false;
-  trigger.click();
+  const open = selectedThread();
+  if (!open) return false;
+  open();
   return true;
 }

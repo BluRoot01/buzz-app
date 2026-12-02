@@ -636,3 +636,117 @@ it("keeps a plugin's keymap scope inactive until its async apply finishes", asyn
     await root.fiber.dispose();
   }
 });
+
+it("keeps open modals, password fields and recovery chords from keymap scopes", async () => {
+  const b = browser(),
+    root = new Context(),
+    scope = vi.fn(() => true),
+    reload = vi.fn();
+  const runtime = new PluginRuntime(root, async () => ({
+    inject: ["shortcuts"],
+    apply(ctx) {
+      ctx.shortcuts.pushScope(scope);
+    },
+  }));
+  const service = new ShortcutsService(root, b.host);
+  service.registerHost({
+    id: "app-reload",
+    title: "Reload Buzz",
+    binding: { key: "r", mod: true },
+    allowInEditable: true,
+    allowInModal: true,
+    protectFromScopes: true,
+    run: reload,
+  });
+  const plain = { metaKey: false };
+  const element = (selector: string) => ({
+    matches: (candidate: string) => candidate === selector,
+  });
+  try {
+    runtime.reconcile([plugin("vim")]);
+    await vi.waitFor(() =>
+      expect(b.key("j", plain).defaultPrevented).toBe(true),
+    );
+    scope.mockClear();
+
+    // The nsec import field is a password input, not a modal.
+    b.key("n", plain, [element('input[type="password"]')]);
+    // Escape inside an open dialog belongs to the dialog.
+    const inDialog = b.key("Escape", plain, [
+      element("button"),
+      element('dialog[open], [aria-modal="true"]'),
+    ]);
+    expect(inDialog.defaultPrevented).toBe(false);
+    // Any open modal, even with focus outside it.
+    b.modal(true);
+    expect(b.key("j", plain).defaultPrevented).toBe(false);
+    b.modal(false);
+    // Recovery chords always reach Buzz.
+    expect(b.key("r").defaultPrevented).toBe(true);
+    expect(reload).toHaveBeenCalledOnce();
+
+    expect(scope).not.toHaveBeenCalled();
+    expect(b.key("j", plain).defaultPrevented).toBe(true);
+  } finally {
+    await root.fiber.dispose();
+  }
+});
+
+it("adds no scope for a kept handle after its plugin stops, even when it returns at the same revision", async () => {
+  const b = browser(),
+    root = new Context(),
+    ghost = vi.fn(() => true);
+  let kept: Context["shortcuts"] | undefined;
+  const runtime = new PluginRuntime(root, async () => ({
+    inject: ["shortcuts"],
+    apply(ctx) {
+      kept ??= ctx.shortcuts;
+    },
+  }));
+  new ShortcutsService(root, b.host);
+  const active = () => root.pluginStatus.isActive("vim", "one");
+  try {
+    runtime.reconcile([plugin("vim")]);
+    await vi.waitFor(() => expect(active()).toBe(true));
+    runtime.reconcile([]);
+    await vi.waitFor(() => expect(active()).toBe(false));
+    expect(() => kept?.pushScope(ghost)).toThrow();
+
+    runtime.reconcile([plugin("vim")]);
+    await vi.waitFor(() => expect(active()).toBe(true));
+    expect(b.key("j", { metaKey: false }).defaultPrevented).toBe(false);
+    expect(ghost).not.toHaveBeenCalled();
+  } finally {
+    await root.fiber.dispose();
+  }
+});
+
+it("treats a scope that claims a key and then throws as having handled it", async () => {
+  const b = browser(),
+    root = new Context(),
+    lower = vi.fn(() => false);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const runtime = new PluginRuntime(root, async () => ({
+    inject: ["shortcuts"],
+    apply(ctx) {
+      ctx.shortcuts.pushScope(lower);
+      ctx.shortcuts.pushScope((event) => {
+        event.preventDefault();
+        throw new Error("boom");
+      });
+    },
+  }));
+  new ShortcutsService(root, b.host);
+  try {
+    runtime.reconcile([plugin("vim")]);
+    await vi.waitFor(() =>
+      expect(root.pluginStatus.isActive("vim", "one")).toBe(true),
+    );
+    expect(b.key("j", { metaKey: false }).defaultPrevented).toBe(true);
+    expect(lower).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
+  } finally {
+    error.mockRestore();
+    await root.fiber.dispose();
+  }
+});

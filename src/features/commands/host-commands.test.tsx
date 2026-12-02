@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Context } from "@deepseek-ai/cordis";
-import { PluginRuntime } from "../../plugins/runtime";
 import { CommandsService } from "./service";
+import { pluginHarness } from "./plugin-testing";
 import { ShortcutsService } from "../shortcuts/service";
 import { registerAppShortcuts } from "../../app/shortcuts";
 import { createAppearance } from "../../shared/theme/service";
 import {
   registerMessageList,
+  registerRowThread,
   selectedMessage,
 } from "../messages/message-selection";
 import type { ChannelMessage } from "../relay/contracts";
@@ -27,10 +28,10 @@ function message(id: string): ChannelMessage {
   } as unknown as ChannelMessage;
 }
 
-function setup() {
+async function setup() {
   const root = new Context();
   roots.push(root);
-  new PluginRuntime(root, async () => ({ apply() {} }));
+  const plugin = pluginHarness(root, ["commands", "shortcuts"]);
   const shortcuts = new ShortcutsService(root);
   const commands = new CommandsService(root);
   const appearance = createAppearance();
@@ -48,9 +49,7 @@ function setup() {
     disposeShortcuts();
     appearance.dispose();
   });
-  const pluginCtx = root.extend({
-    pluginOwner: { id: "example.vim", revision: "one" },
-  });
+  const pluginCtx = await plugin.start();
   return { root, commands, pluginCtx, openSettings };
 }
 
@@ -61,8 +60,8 @@ afterEach(async () => {
 });
 
 describe("host commands", () => {
-  it("exposes settings, sidebar, conversation, pane, and message commands to plugins", () => {
-    const { pluginCtx, openSettings } = setup();
+  it("exposes settings, sidebar, conversation, pane, and message commands to plugins", async () => {
+    const { pluginCtx, openSettings } = await setup();
 
     expect(pluginCtx.commands.run("settings.open")).toBe(true);
     expect(openSettings).toHaveBeenCalledTimes(1);
@@ -105,10 +104,21 @@ describe("host commands", () => {
     );
     expect(pluginCtx.commands.run("pane.close")).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
+
+    // A terminal keeps its own tab, as with the Close tab shortcut.
+    const terminal = document.createElement("div");
+    terminal.className = "xterm";
+    const input = document.createElement("textarea");
+    terminal.append(input);
+    document.body.append(terminal);
+    input.focus();
+    expect(pluginCtx.commands.canRun("pane.close")).toBe(false);
+    expect(pluginCtx.commands.run("pane.close")).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("drives message navigation, actions, and thread opening without exposing DOM handles", () => {
-    const { root, pluginCtx } = setup();
+  it("drives message navigation, actions, and thread opening without exposing DOM handles", async () => {
+    const { root, pluginCtx } = await setup();
     const list = document.createElement("div");
     const rows = [message("m1"), message("m2"), message("m3")];
     const openedActions = vi.fn();
@@ -125,12 +135,11 @@ describe("host commands", () => {
           openedActions(row.id);
         }
       });
-      if (row.id === "m2") {
-        const summary = document.createElement("button");
-        summary.dataset.threadSummary = "";
-        summary.addEventListener("click", () => openedThread(row.id));
-        box.append(summary);
-      }
+      // Only m2 can open a thread, through its row's registered action.
+      if (row.id === "m2")
+        cleanups.push(
+          registerRowThread(box, { open: () => () => openedThread(row.id) }),
+        );
       el.append(box);
       list.append(el);
     }
@@ -153,6 +162,7 @@ describe("host commands", () => {
 
     expect(pluginCtx.commands.run("message.focusLast")).toBe(true);
     expect(selectedMessage()?.row.id).toBe("m3");
+    expect(pluginCtx.commands.canRun("message.openThread")).toBe(false);
 
     expect(pluginCtx.commands.run("message.focusPrev")).toBe(true);
     expect(selectedMessage()?.row.id).toBe("m2");

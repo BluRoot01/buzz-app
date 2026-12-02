@@ -54,7 +54,11 @@ import { ToastProvider } from "../../shared/design-system/ui/Toast";
 import { ConversationPresentation } from "../conversation/ConversationPresentation";
 import { MessageRow } from "./MessageRow";
 import { MessageContextMenus } from "./MessageActionBar";
-import { selectMessage } from "./message-selection";
+import {
+  openSelectedMessageThread,
+  registerMessageList,
+  selectMessage,
+} from "./message-selection";
 import { ReplySummary } from "./ReplySummary";
 import { setClockPreference } from "../../shared/clock-preference";
 import {
@@ -1992,6 +1996,42 @@ it.each(["sending", "failed"] as const)(
 );
 
 // These contracts belong to the rendered row, rather than a shallow ThreadPanel fixture.
+it("opens a selected message's thread before its action bar renders", () => {
+  const onOpenThread = vi.fn();
+  // No replies, so no thread summary: only the action bar's Reply starts one.
+  const fresh = { ...row, replyCount: 0 };
+  const { container } = renderMessage({
+    row: fresh,
+    onOpenThread,
+    startsThreads: true,
+  });
+  const unregister = registerMessageList(container, {
+    row: (id) => (id === fresh.id ? fresh : undefined),
+    newest: () => row.id,
+    canEdit: () => false,
+    edit: () => {},
+    canDelete: () => false,
+    remove: () => {},
+    canMarkUnread: () => false,
+    markUnread: () => {},
+    composer: () => null,
+    canQuote: () => false,
+    quote: () => false,
+  });
+  try {
+    const rowElement = container.querySelector<HTMLElement>(
+      `[data-message-id="${row.id}"]`,
+    );
+    if (!rowElement) throw new Error("expected message row");
+    // Straight after selection, as message.focusLast then openThread runs.
+    selectMessage(rowElement);
+    expect(openSelectedMessageThread()).toBe(true);
+    expect(onOpenThread).toHaveBeenCalledWith(row.id, row.id, "reply");
+  } finally {
+    unregister();
+    cleanup();
+  }
+});
 function renderMessage(
   patch: Partial<import("./MessageRow").MessageRowProps> = {},
 ) {

@@ -6,6 +6,7 @@ import {
   hasOpenSuggestion,
   observeOverlays,
 } from "../../shared/design-system/overlayLayer";
+import { pluginCallerActive } from "../../plugins/status";
 
 export type ActivePane = "main" | "side" | "sidebar" | "other";
 
@@ -59,9 +60,11 @@ function sameSnapshot(a: UiContextSnapshot, b: UiContextSnapshot) {
   );
 }
 
+type Subscriber = Readonly<{ listener: () => void; ctx: Context }>;
+
 export class UiContextService extends Service implements UiContext {
   private readonly host: Window | undefined;
-  private readonly listeners = new Set<() => void>();
+  private readonly listeners = new Set<Subscriber>();
   private readonly state: {
     current: UiContextSnapshot;
     notified: UiContextSnapshot;
@@ -105,9 +108,11 @@ export class UiContextService extends Service implements UiContext {
     if (!sameSnapshot(this.state.current, next)) this.state.current = next;
     if (sameSnapshot(this.state.notified, next)) return;
     this.state.notified = this.state.current;
-    for (const listener of [...this.listeners]) {
+    for (const subscriber of [...this.listeners]) {
+      // A plugin that is starting, stopping or reloading hears nothing.
+      if (!pluginCallerActive(subscriber.ctx)) continue;
       try {
-        listener();
+        subscriber.listener();
       } catch (error) {
         console.error("UI context listener failed", error);
       }
@@ -147,31 +152,29 @@ export class UiContextService extends Service implements UiContext {
     this.state.stopObserving = undefined;
   }
 
-  snapshot = (): UiContextSnapshot => {
+  snapshot(): UiContextSnapshot {
     const next = readSnapshot(this.host?.document);
     if (!sameSnapshot(this.state.current, next)) this.state.current = next;
     return this.state.current;
-  };
+  }
 
   subscribe(listener: () => void): () => void {
-    this.listeners.add(listener);
-    if (this.listeners.size === 1) {
-      const snap = readSnapshot(this.host?.document);
-      this.state.current = snap;
-      this.state.notified = snap;
-      this.attach();
-    }
-    let active = true;
-    const dispose = () => {
-      if (!active) return;
-      active = false;
-      this.listeners.delete(listener);
-      this.detachIfUnused();
-    };
-    const stopEffect = this.ctx.effect(() => dispose);
-    return () => {
-      dispose();
-      stopEffect();
-    };
+    const subscriber: Subscriber = Object.freeze({ listener, ctx: this.ctx });
+    // Registers inside the effect, so a stopped context throws before any
+    // listener or observer is added.
+    const dispose = this.ctx.effect(() => {
+      this.listeners.add(subscriber);
+      if (this.listeners.size === 1) {
+        const snap = readSnapshot(this.host?.document);
+        this.state.current = snap;
+        this.state.notified = snap;
+        this.attach();
+      }
+      return () => {
+        this.listeners.delete(subscriber);
+        this.detachIfUnused();
+      };
+    });
+    return () => void dispose();
   }
 }

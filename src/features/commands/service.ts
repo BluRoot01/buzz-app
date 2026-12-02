@@ -1,9 +1,12 @@
 // FOUNDATION: Host command registry with unified modal/eligibility gating.
 import { Service, type Context } from "@deepseek-ai/cordis";
 import {
+  hasOpenMenu,
+  hasOpenSuggestion,
   modalState,
   type ModalState,
 } from "../../shared/design-system/overlayLayer";
+import { pluginCallerActive } from "../../plugins/status";
 
 export type CommandId = string;
 
@@ -12,7 +15,8 @@ export type CommandDefinition = Readonly<{
   title: string;
   run: () => void | Promise<void>;
   when?: (() => boolean) | undefined;
-  /** May run while a modal dialog is open. */
+  /** May run while a modal dialog is open, and, for plugins, while a popup
+   * menu or composer suggestion list is open. */
   allowInModal?: boolean | undefined;
   /** May run while a navigation-visit dialog is the topmost modal. */
   allowInVisit?: boolean | undefined;
@@ -27,11 +31,13 @@ export type HostCommandDefinition = CommandDefinition &
 
 export type Commands = Readonly<{
   /** Run a Buzz command by id if it is registered and eligible now.
-   * Returns true when the command ran. Plugins can reach only public commands. */
+   * Returns true when the command ran. Plugins reach only public commands,
+   * only while active, and not while a modal, popup menu or composer
+   * suggestion list owns the keyboard. */
   run(id: CommandId): boolean;
   /** Whether a Buzz command is registered and eligible to run now. */
   canRun(id: CommandId): boolean;
-  /** Public command ids currently registered. */
+  /** Public command ids currently registered; empty for an inactive plugin. */
   ids(): readonly CommandId[];
 }>;
 
@@ -43,13 +49,19 @@ declare module "@deepseek-ai/cordis" {
 
 type StoredCommand = CommandDefinition & Readonly<{ forPlugins: boolean }>;
 
-function commandEligible(command: StoredCommand, modal: ModalState) {
+function commandEligible(
+  command: StoredCommand,
+  modal: ModalState,
+  /** A plugin caller: popup menus and suggestion lists keep their keys. */
+  overlay: boolean,
+) {
   if (
     modal &&
     !command.allowInModal &&
     !(modal === "visit" && command.allowInVisit)
   )
     return false;
+  if (overlay && !command.allowInModal) return false;
   try {
     return !command.when || command.when();
   } catch (error) {
@@ -86,28 +98,35 @@ export class CommandsService extends Service implements Commands {
   }
 
   private lookup(id: CommandId): StoredCommand | undefined {
+    if (!pluginCallerActive(this.ctx)) return undefined;
     const command = this.hostCommands.get(id);
     if (!command) return undefined;
     if (this.ctx.pluginOwner && !command.forPlugins) return undefined;
     return command;
   }
 
+  private eligible(command: StoredCommand) {
+    const document = this.host?.document;
+    const overlay =
+      !!this.ctx.pluginOwner &&
+      (hasOpenMenu(document) || hasOpenSuggestion(document));
+    return commandEligible(command, modalState(document), overlay);
+  }
+
   canRun(id: CommandId): boolean {
     const command = this.lookup(id);
-    if (!command) return false;
-    return commandEligible(command, modalState(this.host?.document));
+    return !!command && this.eligible(command);
   }
 
   run(id: CommandId): boolean {
     const command = this.lookup(id);
-    if (!command) return false;
-    if (!commandEligible(command, modalState(this.host?.document)))
-      return false;
+    if (!command || !this.eligible(command)) return false;
     invokeCommand(command);
     return true;
   }
 
   ids(): readonly CommandId[] {
+    if (!pluginCallerActive(this.ctx)) return Object.freeze([]);
     const plugin = !!this.ctx.pluginOwner;
     return Object.freeze(
       [...this.hostCommands.values()]
@@ -118,6 +137,8 @@ export class CommandsService extends Service implements Commands {
 
   /** Host composition only; not part of the injected plugin contract. */
   registerHost(command: HostCommandDefinition): () => void {
+    if (this.ctx.pluginOwner)
+      throw new Error("Only Buzz can register host commands");
     if (!command.id) throw new Error("Command id must be non-empty");
     if (this.hostCommands.has(command.id))
       throw new Error(`Host command already registered: ${command.id}`);

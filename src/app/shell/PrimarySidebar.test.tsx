@@ -2104,10 +2104,7 @@ it("focuses an existing Solo draft directly when new.chat runs via commands", as
   try {
     const input = screen.getByRole("textbox", { name: "Solo draft" });
     expect(document.activeElement).not.toBe(input);
-    const pluginCtx = root.extend({
-      pluginOwner: { id: "example.vim", revision: "one" },
-    });
-    expect(pluginCtx.commands.ids()).toEqual(
+    expect(commands.ids()).toEqual(
       expect.arrayContaining([
         "new.chat",
         "new.channel",
@@ -2115,7 +2112,7 @@ it("focuses an existing Solo draft directly when new.chat runs via commands", as
         "new.workspace",
       ]),
     );
-    expect(pluginCtx.commands.run("new.chat")).toBe(true);
+    expect(commands.run("new.chat")).toBe(true);
     expect(document.activeElement).toBe(input);
   } finally {
     view.unmount();
