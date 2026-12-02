@@ -2088,14 +2088,26 @@ async function post(
   // Refuse an overlong message before uploading its files.
   checkLength(args.audience as "everyone" | "details" | "agents", body);
   // Uploads come after every refusal; their links name no one.
-  const mentions = await tools.mentions(channel, body, list(args.mentions));
+  // One deadline bounds every relay read the recipients need, so a stalled
+  // relay delays a send once, not once per read.
+  const deadline = archiveDeadline();
+  const mentions = await tools.mentions(
+    channel,
+    body,
+    list(args.mentions),
+    deadline,
+  );
   // The runner suppresses every relay event authored by this agent. A post
   // receipt must not suggest that a self-mention scheduled another session.
   if (mentions.includes(tools.client.pubkey))
     throw new Error(
       "Self-mentions do not wake your other sessions. Nothing was posted. Use self_handoff with channel, text, and thread outside a Solo chat.",
     );
-  const warning = await tools.unarchived(mentions, "Nothing was posted.");
+  const warning = await tools.unarchived(
+    mentions,
+    "Nothing was posted.",
+    deadline,
+  );
   const files = await tools.attach(paths);
   const content = `${body}${files.links}`;
   const template: Template = {
@@ -2744,15 +2756,23 @@ class Tools {
     };
   }
 
+  /** The standalone host's relay key lookup, made once per call however
+   * many reads need it. */
+  private relayAuthorLookup() {
+    const { relayAuthorLookup } = this.client;
+    return relayAuthorLookup && this.once("relay-author", relayAuthorLookup);
+  }
+
   /** The relay's key: rejects when it can't be learned now, or by
    * `deadline`; undefined when the relay has none. */
   async relayKey(deadline?: number): Promise<string | undefined> {
-    const { relayAuthor, relayAuthorLookup } = this.client;
-    if (relayAuthor !== undefined || !relayAuthorLookup) return relayAuthor;
-    if (deadline === undefined) return relayAuthorLookup();
+    const { relayAuthor } = this.client;
+    const lookup = this.relayAuthorLookup();
+    if (relayAuthor !== undefined || !lookup) return relayAuthor;
+    if (deadline === undefined) return lookup;
     const found = await within(
       deadline,
-      relayAuthorLookup().then((key) => ({ key })),
+      lookup.then((key) => ({ key })),
       undefined,
     );
     if (!found) throw new Error("The relay's key took too long");
@@ -2766,7 +2786,7 @@ class Tools {
    * gives neither can't tell; a relay with no self key archives no one. */
   async archivedIdentities(
     deadline: number,
-    lookup = this.client.relayAuthorLookup?.(),
+    lookup = this.relayAuthorLookup(),
   ): Promise<ReadonlySet<string> | undefined> {
     const client = this.client;
     if (!lookup && !("signingAuthority" in client)) return undefined;
@@ -2822,9 +2842,12 @@ class Tools {
 
   /** Fails, naming them, when the relay archived any of `people`; otherwise
    * "", or a warning line when the archive list can't be read. */
-  async unarchived(people: readonly string[], outcome: string) {
+  async unarchived(
+    people: readonly string[],
+    outcome: string,
+    deadline = archiveDeadline(),
+  ) {
     if (!people.length) return "";
-    const deadline = archiveDeadline();
     const archived = await this.archivedIdentities(deadline);
     if (!archived)
       return `\n${ARCHIVE_UNREAD}, so archived identities were not checked.`;
@@ -2954,7 +2977,7 @@ class Tools {
    * weight: lower wins when people share a name. A relay-verified name
    * outranks a name someone gave their own profile, so a profile cannot take
    * a verified person's name. */
-  async aliases(pubkeys: readonly string[]) {
+  async aliases(pubkeys: readonly string[], deadline = archiveDeadline()) {
     const wanted = [...new Set(pubkeys)];
     const aliases = new Map<string, Map<string, number>>();
     const add = (pubkey: string, name: unknown, weight: number) => {
@@ -2973,11 +2996,10 @@ class Tools {
       add(event.pubkey, profile.display_name, NAME_WEIGHT.displayName);
       add(event.pubkey, profile.name, NAME_WEIGHT.name);
     }
-    const { names: verifiedNames } = await this.verifiedNamesBy(
-      relayAuthorityOf(this.client.relayAuthor),
+    for (const [pubkey, verified] of await this.verifiedNames(
       wanted,
-    );
-    for (const [pubkey, verified] of verifiedNames) {
+      deadline,
+    )) {
       add(pubkey, verified.displayName, NAME_WEIGHT.verifiedDisplayName);
       add(pubkey, verified.username, NAME_WEIGHT.verifiedUsername);
       add(pubkey, verified.fullName, NAME_WEIGHT.verifiedFullName);
@@ -3099,6 +3121,7 @@ class Tools {
     channel: string,
     content: string,
     explicit: readonly string[],
+    deadline = archiveDeadline(),
   ) {
     const keys = new Set(explicit.map(pubkey));
     for (const match of content.matchAll(/nostr:(npub1[02-9ac-hj-np-z]{58})/g))
@@ -3106,20 +3129,28 @@ class Tools {
     const prose = content
       .replace(/^```[\s\S]*?^```/gm, " ")
       .replace(/`[^`\n]*`/g, " ");
-    if (!prose.includes("@") && !keys.size) return [];
+    // Only an @ that starts a word can name someone, so an email address or
+    // a URL reads no names.
+    const tags = [...prose.matchAll(/(^|\s)@/g)];
+    if (!tags.length && !keys.size) return [];
     const members = await this.members(channel);
-    if (prose.includes("@")) {
-      const byName = await this.aliases(members.map((member) => member.pubkey));
+    if (tags.length) {
+      const byName = await this.aliases(
+        members.map((member) => member.pubkey),
+        deadline,
+      );
       const longest = [...byName.keys()].sort((a, b) => b.length - a.length);
       const unknown: string[] = [];
-      for (const match of prose.matchAll(/(^|\s)@/g)) {
+      for (const match of tags) {
         const rest = prose
           .slice((match.index ?? 0) + match[0].length)
           .toLowerCase();
         const name = longest.find(
           (candidate) =>
             rest.startsWith(candidate) &&
-            /^($|[\s,;.!?:)\]}])/.test(rest.slice(candidate.length)),
+            /^($|[\s,;!?:)\]}]|\.(?![a-z0-9_-]))/.test(
+              rest.slice(candidate.length),
+            ),
         );
         const found = name ? bestNamed(byName.get(name)) : [];
         if (found.length === 1) keys.add(found[0] as string);

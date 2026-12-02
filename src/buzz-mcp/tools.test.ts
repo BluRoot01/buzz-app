@@ -795,6 +795,18 @@ it("tags a member by the names the relay verified, ahead of names people gave th
       ["p", alice],
     ]);
   }
+  // A period ends a sentence but continues a handle.
+  await callTool(tagged, context, "send", {
+    audience: "everyone",
+    text: "Ask @asmith.",
+  });
+  expect(published.at(-1)?.tags).toContainEqual(["p", alice]);
+  await expect(
+    callTool(tagged, context, "send", {
+      audience: "everyone",
+      text: "Ask @asmith.lee",
+    }),
+  ).rejects.toThrow("No single channel member is @asmith.lee");
   for (const name of ["forged", "bobby", "bad"])
     await expect(
       callTool(tagged, context, "send", {
@@ -811,9 +823,9 @@ it("tags a member by the names the relay verified, ahead of names people gave th
   expect(published.at(-1)?.tags).toContainEqual(["p", bob]);
 });
 
-it("prints the verified handle a key lookup finds when the host learns the relay's key lazily", async () => {
+it("mentions people by the handle a key lookup returns when the host learns the relay's key lazily", async () => {
   const relay = keypair();
-  const { client } = fake([
+  const { client, published } = fake([
     members,
     profile(alice, "Alice Canonical"),
     // Bob, who has no verified username, displays Alice's handle.
@@ -836,10 +848,116 @@ it("prints the verified handle a key lookup finds when the host learns the relay
       }),
     ),
   ]);
-  const lazy = { ...client, relayAuthorLookup: async () => relay.pubkey };
+  const relayAuthorLookup = vi.fn(async () => relay.pubkey);
+  const lazy = { ...client, relayAuthorLookup };
   expect(await callTool(lazy, {}, "users", { ids: [alice, bob] })).toBe(
     [`${alice} "Alice Canonical" @asmith`, `${bob} "asmith"`].join("\n"),
   );
+  const context = { channel: "chan", root };
+  const sent = async (args: Record<string, unknown>) => {
+    await callTool(lazy, context, "send", { audience: "everyone", ...args });
+    const last = published.at(-1);
+    return {
+      content: last?.content,
+      to: last?.tags.filter((t) => t[0] === "p").map((t) => t[1]),
+    };
+  };
+  relayAuthorLookup.mockClear();
+  expect(
+    await sent({ text: "@asmith please look", mentions: [alice] }),
+  ).toEqual({ content: "@asmith please look", to: [alice] });
+  // Verified names and the archive check share one lookup of the relay's key.
+  expect(relayAuthorLookup).toHaveBeenCalledOnce();
+  // An @ inside a word, as in an email address, names nobody and reads no
+  // verified names.
+  vi.mocked(client.query).mockClear();
+  expect(
+    await sent({ text: "mail alice@example.test", mentions: [alice] }),
+  ).toEqual({ content: "mail alice@example.test", to: [alice] });
+  expect(
+    vi
+      .mocked(client.query)
+      .mock.calls.flatMap(([filters]) => filters)
+      .some((filter) => (filter.kinds as number[]).includes(30382)),
+  ).toBe(false);
+  expect(await sent({ text: "@asmith please look" })).toEqual({
+    content: "@asmith please look",
+    to: [alice],
+  });
+  expect(
+    await sent({ text: "@asmith and Bob, please look", mentions: [bob] }),
+  ).toEqual({ content: "@asmith and Bob, please look", to: [bob, alice] });
+});
+
+it("sends with the names people gave themselves when the relay's key or verified names never arrive", async () => {
+  vi.useFakeTimers();
+  try {
+    const { client, published } = fake(community);
+    const never = () => new Promise<never>(() => {});
+    const query = client.query;
+    const stops: AbortSignal[] = [];
+    for (const stalled of [
+      { ...client, relayAuthorLookup: never },
+      {
+        ...client,
+        relayAuthorLookup: async () => keypair().pubkey,
+        query: vi.fn(
+          (filters: readonly Filter[], options?: { signal?: AbortSignal }) => {
+            if (!(filters[0]?.kinds as number[] | undefined)?.includes(30382))
+              return query(filters);
+            if (options?.signal) stops.push(options.signal);
+            return never();
+          },
+        ),
+      },
+    ]) {
+      let settled = false;
+      const sent = callTool(stalled, { channel: "chan", root }, "send", {
+        audience: "everyone",
+        text: "@Bob hi",
+      }).finally(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(stops.some((stop) => stop.aborted)).toBe(false);
+      expect(settled).toBe(false);
+      // Names and the archive check share one deadline, not one each: the
+      // send ends just past it, not a second five seconds later.
+      await vi.advanceTimersByTimeAsync(2);
+      expect(settled).toBe(true);
+      expect(await sent).toMatch(/^sent /);
+      expect(published.at(-1)?.tags).toContainEqual(["p", bob]);
+    }
+    // The stalled verified read is stopped at the deadline, not left open.
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.aborted).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("still refuses an archived recipient when the relay's key takes part of the send's deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const client = archivedPeople();
+    const slow = {
+      ...client,
+      relayAuthorLookup: () =>
+        new Promise<string>((resolve) =>
+          setTimeout(() => resolve(client.signingAuthority), 2_000),
+        ),
+    };
+    const sent = callTool(slow, { channel: "chan", root }, "send", {
+      audience: "everyone",
+      text: "@Bob hi",
+    });
+    const refused = expect(sent).rejects.toThrow("is archived");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await refused;
+    expect(client.publish).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("replies to a message inside a thread at the thread's root, and posts a file's text and attachments", async () => {
