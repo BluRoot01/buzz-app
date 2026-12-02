@@ -32,7 +32,7 @@
 .body {
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-1);
+  padding: var(--space-2) var(--space-1) var(--space-1);
 }
 /* Each group fills down a column, then the next, balanced to end level, so
    it reads like an index and the drop line stays horizontal. When the window
@@ -47,17 +47,19 @@
 .list > li {
   break-inside: avoid;
 }
-/* Pinned plugins and the rest read as two groups without headings. The divider
-   takes one row's height, line centered, so every column ends level. */
-.divider {
+/* "Pinned" names the first group; a line closes it. Together they take one
+   row's height, so every column still ends level. */
+.pinnedLabel {
+  @apply text-body-sm;
   display: flex;
-  height: var(--size-row);
+  height: calc(var(--size-row) - 2 * var(--space-1) - 1px);
   align-items: center;
+  padding-inline: var(--space-2);
+  color: var(--text-subtle);
 }
-.divider::before {
-  flex: 1;
+.divider {
+  margin-block: var(--space-1);
   border-top: 1px solid var(--border-standard);
-  content: "";
 }
 .row {
   position: relative;

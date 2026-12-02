@@ -335,9 +335,14 @@ export function AllPlugins({
             >
               {(pinned.length > 0 || rest.length > 0) && (
                 // One list that fills down each column: the pins lead the
-                // first column, a divider sits under them in that column only,
-                // and the rest flow on A–Z.
+                // first column under a label, a divider sits under them in
+                // that column only, and the rest flow on A–Z.
                 <ul className={styles.list} aria-label="Your plugins">
+                  {pinned.length > 0 && rest.length > 0 && (
+                    <li className={styles.pinnedLabel} aria-hidden="true">
+                      Pinned
+                    </li>
+                  )}
                   {pinned.map((plugin, index) => (
                     <li key={plugin.key}>{row(plugin, index)}</li>
                   ))}
