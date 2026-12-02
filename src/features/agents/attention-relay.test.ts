@@ -991,7 +991,7 @@ it("runs Find at once when a roster change lets a lost agent back in", async () 
   members = ["b".repeat(64)];
   roster();
   await vi.waitFor(() => expect(attention.lost()).toBe(true));
-  // Its owner lets it back in (NIP-AT Lost access: Find runs at once).
+  // Its owner lets it back in (NIP-AP Lost access: Find runs at once).
   members = [agent];
   roster();
   await vi.waitFor(() => expect(attention.lost()).toBe(false), {
