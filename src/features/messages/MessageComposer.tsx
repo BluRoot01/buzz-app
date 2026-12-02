@@ -780,6 +780,11 @@ function Composer({
       ? { draft: conflictOnOpen.draft, saved: conflictOnOpen }
       : undefined,
   );
+  const stagedTextHandoff = useRef<() => void>(undefined);
+  const retireTextHandoff = useCallback(() => {
+    stagedTextHandoff.current?.();
+    stagedTextHandoff.current = undefined;
+  }, []);
   const flushConflict = useCallback(() => {
     const pending = conflictDraft.current;
     if (!pending || pending.draft === pending.saved?.draft) return;
@@ -803,10 +808,11 @@ function Composer({
         `${JSON.stringify([purge.current, cursor])}\n${raw}`,
       );
       pending.saved = { draft: pending.draft, revision: raw, cursor };
+      retireTextHandoff();
     } catch {
       // Keep the edit available in the mounted editor if storage fails.
     }
-  }, [conflictKey, draftKey, scope]);
+  }, [conflictKey, draftKey, scope, retireTextHandoff]);
   function forgetConflict() {
     if (!conflictDraft.current) return;
     conflictDraft.current = undefined;
@@ -1361,11 +1367,15 @@ function Composer({
             savedCursor.current,
           )
         : undefined;
+    if (retireHandoff) stagedTextHandoff.current = retireHandoff;
     const saved = flushDraft();
     if (saved instanceof Promise && retireHandoff)
       void saved.then((result) => {
-        if (result === "saved" && viewRevision(scope, draftKey) === next)
+        if (result === "saved" && viewRevision(scope, draftKey) === next) {
           retireHandoff();
+          if (stagedTextHandoff.current === retireHandoff)
+            stagedTextHandoff.current = undefined;
+        }
       });
   });
   useLayoutEffect(() => {
@@ -1418,6 +1428,7 @@ function Composer({
       const result = writeDraftView(scope, draftKey, next, purge.current);
       const update = (saved: boolean) => {
         unsavedDraft.current = !saved;
+        if (saved) retireTextHandoff();
         setStorageFailed(!saved);
         submission.unsaved?.(
           unsavedDraft.current || unsavedPicks.current.size > 0,
@@ -1549,6 +1560,7 @@ function Composer({
         draftAtRevision.current = next;
         savedCursor.current = draftRetirementCursor(scope, draftKey);
         if (next === valueRef.current) {
+          retireTextHandoff();
           forgetConflict();
           // Typing may continue while the transaction is pending.
           dirty.current = false;
@@ -2053,6 +2065,7 @@ function Composer({
       next = mentionDraft("");
     }
     cancelDraftSave();
+    retireTextHandoff();
     forgetConflict();
     revision.current = raw;
     draftAtRevision.current = next;
