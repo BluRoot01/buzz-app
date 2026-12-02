@@ -1080,13 +1080,14 @@ export const fitsMessageBudget = (content: string) =>
  * name that Edit keeps as text in a body that chat shows with chips loses its
  * mention when the edit is saved. A name that Edit links in a body that chat
  * shows as text keeps its mention, and chat shows the link syntax, as it does
- * on main. */
+ * on main. `scan` is the caller's scan of `row.content`, if it made one. */
 export function rendersAsText(
   row: Parameters<typeof protectInlineContent>[0],
   profiles: ReadonlyMap<string, Profile> | undefined,
   agents: typeof emptyReferenceDirectory.agents,
+  scan?: Parameters<typeof preparedMarkdown>[2],
 ) {
-  const prepared = preparedMarkdown(row.content);
+  const prepared = preparedMarkdown(row.content, undefined, scan);
   if (prepared.kind === "plain") return true;
   const { content } = protectInlineContent(
     row,

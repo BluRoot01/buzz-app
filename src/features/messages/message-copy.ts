@@ -15,7 +15,7 @@ export function messageCopyText(
   if (content.length <= MAX_MARKDOWN_LENGTH) {
     const scan = scanMarkdown(content);
     // Chat shows a body past the limits as its text, with no chips.
-    if (!scan.tooDeep && !rendersAsText(row, profiles, agents ?? [])) {
+    if (!scan.tooDeep && !rendersAsText(row, profiles, agents ?? [], scan)) {
       const ranges: { start: number; end: number }[] = [];
       const pending = [scan.tree];
       while (pending.length) {

@@ -111,11 +111,15 @@ export const plainProseTree = (content: string) => ({
 
 /** Pure, immutable Markdown work; `preparedMarkdown` keeps recent results.
  * `scanned` receives the prepared content's scan when one was made.
+ * `contentScan` is a scan of `content` that the caller already made, used in
+ * place of a new one: the scan cache keeps no large scan, so a second scan of
+ * a large body parses it again.
  * GFM-only extra nesting (autolinks, tables, strikethrough, footnotes) is
  * enforced at GFM parse/render time under the same `MAX_MARKDOWN_DEPTH` cap. */
 export function prepareMarkdown(
   content: string,
   scanned?: (scan: ReturnType<typeof scanMarkdown>) => void,
+  contentScan?: ReturnType<typeof scanMarkdown>,
 ): PreparedMarkdown {
   if (content.length > MAX_MARKDOWN_LENGTH)
     return Object.freeze({ kind: "plain", content });
@@ -128,7 +132,7 @@ export function prepareMarkdown(
       spoilerDelimiters: Object.freeze([]),
     });
 
-  let scan = scanMarkdown(content);
+  let scan = contentScan ?? scanMarkdown(content);
   if (scan.tooDeep) return Object.freeze({ kind: "plain", content });
 
   const normalizationLiterals = literalRanges(scan.tree, false);
@@ -189,4 +193,6 @@ const preparedBodies = recentResults<PreparedMarkdown>(
 export const preparedMarkdown = (
   content: string,
   scanned?: Parameters<typeof prepareMarkdown>[1],
-) => preparedBodies(content, () => prepareMarkdown(content, scanned));
+  contentScan?: Parameters<typeof prepareMarkdown>[2],
+) =>
+  preparedBodies(content, () => prepareMarkdown(content, scanned, contentScan));

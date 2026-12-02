@@ -1,4 +1,5 @@
-import { assert, describe, expect, it } from "vitest";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { assert, describe, expect, it, vi } from "vitest";
 import { shareMessageRows } from "../relay/row-identity";
 import { foldMessages } from "../relay/fold";
 import { profileTarget } from "../profiles/target";
@@ -25,6 +26,14 @@ function firstRow(events: EventData[]) {
   return row;
 }
 const profiles = new Map([[person, { id: person, name: "Sam" }]]);
+vi.mock("mdast-util-from-markdown", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("mdast-util-from-markdown")>();
+  return { ...actual, fromMarkdown: vi.fn(actual.fromMarkdown) };
+});
+/** How many times the text was parsed since the last clear. */
+const parses = (text: string) =>
+  vi.mocked(fromMarkdown).mock.calls.filter(([value]) => value === text).length;
 /** A GFM table of `columns × (rows + 1)` cells once rows are padded. */
 const table = (columns: number, rows: number) =>
   `|${"h|".repeat(columns)}\n|${"-|".repeat(columns)}\n${"|x|\n".repeat(rows)}`;
@@ -129,6 +138,31 @@ describe("message edit round trips", () => {
         ? content.replace("@Sam", `[@Sam](${profileTarget(person)})`)
         : content,
     );
+  });
+  it("parses a body past the scan cache's entry limit once", () => {
+    // The scan cache keeps no scan this large, so each scan parses again.
+    const content = `Hello @Sam\n\n${"a *b* c\n".repeat(9_000)}`;
+    const tags = [
+      ["h", "room"],
+      ["p", person],
+    ];
+    const row = firstRow([{ ...original, content, tags }]);
+    vi.mocked(fromMarkdown).mockClear();
+    expect(messageEditText(row, profiles)).toContain(
+      `[@Sam](${profileTarget(person)})`,
+    );
+    expect(parses(content)).toBe(1);
+  });
+  it("parses the source and the shown body once each", () => {
+    // Projection takes the attachment out of the shown body.
+    const content = `Hello @Sam\n\n${"a *b* d\n".repeat(9_000)}\n![photo](https://example.com/photo.png)`;
+    const row = firstRow([{ ...original, content }]);
+    assert(row.sourceContent === content && row.content !== content);
+    vi.mocked(fromMarkdown).mockClear();
+    expect(messageEditText(row, profiles)).toContain(
+      `[@Sam](${profileTarget(person)})`,
+    );
+    expect([parses(content), parses(row.content)]).toEqual([1, 1]);
   });
   it("starts from the latest edit rather than the original body", () => {
     const edit = {

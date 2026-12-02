@@ -40,7 +40,16 @@ export function messageEditText(
   // Past the parse limits, the scan has no tree to find code in. Chat shows
   // such a body as its text, and also one with GFM nested too deep or tables
   // over the cell budget, so its names stay text.
-  if (scan.tooDeep || rendersAsText(row, profiles, agents)) return content;
+  if (
+    scan.tooDeep ||
+    rendersAsText(
+      row,
+      profiles,
+      agents,
+      content === row.content ? scan : undefined,
+    )
+  )
+    return content;
   const ranges = literalRanges(scan.tree, true);
   let offset = 0;
   let next = 0;

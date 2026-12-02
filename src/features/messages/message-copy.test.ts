@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { expect, it, vi } from "vitest";
 import type { ChannelMessage } from "../relay/contracts";
 import { deepLinkStep } from "../navigation/deep-links";
 import { profileTarget } from "../profiles/target";
@@ -17,6 +18,14 @@ const row: ChannelMessage = {
   createdAt: 1,
 };
 const profiles = new Map([[person, { name: "Morgan" }]]);
+vi.mock("mdast-util-from-markdown", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("mdast-util-from-markdown")>();
+  return { ...actual, fromMarkdown: vi.fn(actual.fromMarkdown) };
+});
+/** How many times the text was parsed since the last clear. */
+const parses = (text: string) =>
+  vi.mocked(fromMarkdown).mock.calls.filter(([value]) => value === text).length;
 /** A GFM table of `columns × (rows + 1)` cells once rows are padded. */
 const table = (columns: number, rows: number) =>
   `|${"h|".repeat(columns)}\n|${"-|".repeat(columns)}\n${"|x|\n".repeat(rows)}`;
@@ -139,4 +148,14 @@ it("does not create links for pending, failed, unavailable or malformed targets"
     ).toBeUndefined();
   expect(messageCopyLink(row, undefined)).toBeUndefined();
   expect(messageCopyLink(row, "invalid")).toBeUndefined();
+});
+
+it("parses a body past the scan cache's entry limit once", () => {
+  // The scan cache keeps no scan this large, so each scan parses again.
+  const content = `Hello @Morgan\n\n${"a *b* c\n".repeat(9_000)}`;
+  vi.mocked(fromMarkdown).mockClear();
+  expect(messageCopyText({ ...row, content }, profiles, [])).toContain(
+    `[@Morgan](${profileTarget(person)})`,
+  );
+  expect(parses(content)).toBe(1);
 });
