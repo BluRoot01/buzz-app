@@ -163,7 +163,8 @@ function OpenSheet({
   close(focus?: boolean): void;
   children: ReactNode;
 }) {
-  const frame = useRef<HTMLDivElement>(null);
+  const scrim = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const dismiss = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -173,40 +174,23 @@ function OpenSheet({
   useLayoutEffect(() => {
     dismiss.current?.focus({ preventScroll: true });
   }, []);
-  useLayoutEffect(() => {
-    if (present) return;
-    // CSS owns the interruptible transition; presence only keeps the sheet
-    // mounted until its exit finishes.
-    const animations = frame.current?.getAnimations({ subtree: true }) ?? [];
-    let current = true;
-    void Promise.all(
-      animations.map((animation) => animation.finished.catch(() => {})),
-    ).then(() => {
-      if (current) remove?.();
-    });
-    return () => {
-      current = false;
-    };
-  }, [present, remove]);
+  useSheetMotion(panel, scrim, present, remove);
   return (
-    <div
-      ref={frame}
-      className={styles.sheetLayer}
-      data-leaving={!present || undefined}
-    >
+    <div className={styles.sheetLayer} inert={!present}>
       {/* Blurs the list behind, so the sheet reads as the one thing open.
           Clicking it closes the sheet, as clicking outside a popover does. */}
       <div
+        ref={scrim}
         className={styles.sheetScrim}
         aria-hidden="true"
         onClick={() => close()}
       />
       <div
+        ref={panel}
         className={styles.sectionSheet}
         role="dialog"
         aria-label={title}
         data-sidebar-sheet=""
-        inert={!present}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.defaultPrevented) return;
           event.preventDefault();
@@ -264,4 +248,97 @@ function OpenSheet({
       </div>
     </div>
   );
+}
+
+/** Motion tokens, read where the sheet paints so scaled themes agree. */
+function token(element: Element, name: string, fallback: string) {
+  return getComputedStyle(element).getPropertyValue(name).trim() || fallback;
+}
+const milliseconds = (value: string) =>
+  value.endsWith("ms")
+    ? Number.parseFloat(value)
+    : Number.parseFloat(value) * 1000;
+/** Reduced motion and keyboard navigation skip the motion, as the composer's
+ * sheet does. */
+const immediate = () =>
+  window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ||
+  document.documentElement.hasAttribute("data-keyboard-navigation");
+
+/**
+ * Rises from the sidebar's foot as the scrim fades in, and sinks back as it
+ * fades out before presence removes the sheet. Each move starts from what is
+ * painted, so a close during the rise, or a reopen during the sink, turns
+ * around in place. Scripted rather than CSS transitions, so the sink plays
+ * whatever the style timing, and the rise starts on the first painted frame.
+ */
+function useSheetMotion(
+  panel: RefObject<HTMLElement | null>,
+  scrim: RefObject<HTMLElement | null>,
+  present: boolean,
+  remove: (() => void) | null | undefined,
+) {
+  const running = useRef<Animation[]>([]);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    const sheet = panel.current;
+    const blur = scrim.current;
+    const entering = !mounted.current;
+    mounted.current = true;
+    if (!sheet || !blur) {
+      if (!present) remove?.();
+      return;
+    }
+    // Where the sheet is painted now, before the previous move is cancelled.
+    const from = entering
+      ? { transform: "translateY(100%)", opacity: "0" }
+      : {
+          transform: getComputedStyle(sheet).transform,
+          opacity: getComputedStyle(blur).opacity,
+        };
+    for (const animation of running.current) animation.cancel();
+    running.current = [];
+    if (immediate() || typeof sheet.animate !== "function") {
+      if (!present) remove?.();
+      return;
+    }
+    const options: KeyframeAnimationOptions = present
+      ? {
+          duration: milliseconds(token(sheet, "--duration-glide", "400ms")),
+          easing: token(
+            sheet,
+            "--easing-enter",
+            "cubic-bezier(0.23, 1, 0.32, 1)",
+          ),
+        }
+      : {
+          duration: milliseconds(token(sheet, "--duration-settle", "220ms")),
+          easing: token(
+            sheet,
+            "--easing-settle",
+            "cubic-bezier(0.645, 0.045, 0.355, 1)",
+          ),
+          fill: "forwards",
+        };
+    const to = present
+      ? { transform: "none", opacity: "1" }
+      : { transform: "translateY(100%)", opacity: "0" };
+    running.current = [
+      sheet.animate(
+        [{ transform: from.transform }, { transform: to.transform }],
+        options,
+      ),
+      blur.animate([{ opacity: from.opacity }, { opacity: to.opacity }], {
+        ...options,
+        // The scrim settles with the sheet but never overshoots its fade.
+        easing: "linear",
+      }),
+    ];
+    if (present) return;
+    const finishing = running.current;
+    void Promise.all(finishing.map((animation) => animation.finished)).then(
+      () => remove?.(),
+      // A reopen cancelled the sink; the sheet stays.
+      () => {},
+    );
+  }, [panel, scrim, present, remove]);
 }
