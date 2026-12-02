@@ -113,6 +113,11 @@ export function confirmedSoloModelPicks(
   return confirmed.get(scope)?.picks.get(key);
 }
 
+/** A failed read leaves no copy: the next mount must read before Send. */
+export function dropSoloModelPicks(scope: string, key: string) {
+  confirmed.get(scope)?.picks.delete(key);
+}
+
 /** Tests replace saved storage without change notifications. */
 export function forgetSoloModelPicks() {
   for (const scope of [...confirmed.keys()]) forgetScope(scope);

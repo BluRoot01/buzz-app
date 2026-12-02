@@ -8,6 +8,7 @@ import {
   confirmedSoloModelPicks,
   parseSoloModelPicks,
   readSoloModelPicks,
+  dropSoloModelPicks,
   rememberSoloModelPicks,
   type SavedSoloModelPicks,
   updateSoloModelPicks,
@@ -1029,6 +1030,14 @@ function Composer({
   const pendingPickSaves = useRef(0);
   const [pickStorageFailed, setPickStorageFailed] = useState(false);
   const pickReadRequest = useRef(0);
+  // Picks shown from a copy before this mount's read confirms them. A peer's
+  // change notification can arrive after its write commits, so Send waits for
+  // the read and refuses a copy whose version changed. Resolves to the read's
+  // version, or undefined when the read failed or was replaced.
+  const unconfirmedPicks = useRef<
+    | { version: string | null; read: Promise<string | null | undefined> }
+    | undefined
+  >(undefined);
   const applyPicks = useCallback(
     ({ revision, version }: SavedSoloModelPicks) => {
       const unchanged =
@@ -1059,18 +1068,33 @@ function Composer({
       const confirmed = reuse
         ? confirmedSoloModelPicks(scope, stickyPicksKey)
         : undefined;
-      if (confirmed) applyPicks(confirmed);
-      else {
+      const read = readSoloModelPicks(scope, stickyPicksKey);
+      const current = () => live.current && request === pickReadRequest.current;
+      if (confirmed) {
+        applyPicks(confirmed);
+        unconfirmedPicks.current = {
+          version: confirmed.version,
+          read: read.then(
+            (saved) => (current() ? saved.version : undefined),
+            () => undefined,
+          ),
+        };
+      } else {
+        unconfirmedPicks.current = undefined;
         picksRevision.current = undefined;
         setPickReadPending(true);
       }
       try {
-        const saved = await readSoloModelPicks(scope, stickyPicksKey);
-        if (!live.current || request !== pickReadRequest.current) return;
+        const saved = await read;
+        if (!current()) return;
+        unconfirmedPicks.current = undefined;
         applyPicks(saved);
         rememberSoloModelPicks(scope, stickyPicksKey, saved);
       } catch {
-        if (live.current && request === pickReadRequest.current) {
+        if (current()) {
+          unconfirmedPicks.current = undefined;
+          dropSoloModelPicks(scope, stickyPicksKey);
+          picksRevision.current = undefined;
           setPickReadFailed(true);
           setPickReadPending(false);
         }
@@ -3287,6 +3311,38 @@ function Composer({
               ? `${recipientHint}.`
               : `Send again to send ${prose.length > 1 ? "them" : "it"} as text.`,
           ].join(" "),
+        );
+        return;
+      }
+    }
+    const shown = unconfirmedPicks.current;
+    if (stickyPicks && shown) {
+      const wait = new AbortController();
+      sendAttempt.current = wait;
+      setSending(true);
+      setError(undefined);
+      let version: string | null | undefined;
+      try {
+        version = await Promise.race([
+          shown.read,
+          new Promise<undefined>((resolve) => {
+            wait.signal.addEventListener("abort", () => resolve(undefined), {
+              once: true,
+            });
+          }),
+        ]);
+      } finally {
+        if (sendAttempt.current === wait) {
+          sendAttempt.current = null;
+          if (live.current) setSending(false);
+        }
+      }
+      if (wait.signal.aborted || !live.current || !permitted.current) return;
+      // A failed or replaced read shows its own state and holds Send.
+      if (version === undefined) return;
+      if (version !== shown.version) {
+        setError(
+          "Saved model and effort choices changed. Check them and send again.",
         );
         return;
       }

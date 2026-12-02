@@ -6046,16 +6046,101 @@ it("reuses confirmed Solo choices across remounts until they change", async () =
   await waitFor(() => expect(modelButton()).toHaveTextContent("Deep"));
 
   // The reread after that save is the copy the next remount reuses.
+  // Send waits for the background reread to confirm the copy's version.
   remounted.unmount();
-  holdReads();
+  const confirming = holdReads();
   const next = mountChat();
   expect(busy(next)).toBeNull();
   await write(next, "Changed here");
   await send(next);
+  expect(next.messages.send).not.toHaveBeenCalled();
+  await release(confirming);
   await waitFor(() => expect(next.messages.send).toHaveBeenCalledOnce());
   expect(next.messages.send.mock.calls[0]?.at(-1)).toEqual({
     [first.pubkey]: { model: "deep" },
   });
+});
+
+it("confirms a reused Solo choice before Send and drops it after a failed read", async () => {
+  const transact = modelStorage.transactModelPicks;
+  let held: ReturnType<typeof deferred<void>> | undefined;
+  let failing = false;
+  const storage = vi
+    .spyOn(modelStorage, "transactModelPicks")
+    .mockImplementation((...args) => {
+      const run = () =>
+        failing
+          ? Promise.reject(new Error("Saved choices are unreadable"))
+          : transact(...args);
+      return held ? held.promise.then(run) : run();
+    });
+  onTestFinished(() => storage.mockRestore());
+  const holdReads = () => {
+    held = deferred<void>();
+    return held;
+  };
+  const release = async (reads: ReturnType<typeof deferred<void>>) => {
+    held = undefined;
+    await act(async () => reads.resolve());
+  };
+  const busy = (h: ReturnType<typeof mount>) =>
+    h
+      .input()
+      .closest("form")
+      ?.querySelector('.buzz-loading-region[aria-busy="true"]');
+  writeView("scope", "solo:model-picks:channel", {
+    [first.pubkey]: { model: "deep", type: "test/agent" },
+  });
+  const { mountChat, write, openPicker, modelButton, send } =
+    soloModelPreferenceHarness();
+  const cold = mountChat();
+  await choicesLoaded();
+  cold.unmount();
+
+  // Another window's write has committed, but its notification has not come.
+  localStorage.setItem(
+    `buzz-view.v1:${JSON.stringify(["scope", "solo:model-picks:channel"])}`,
+    JSON.stringify({ [first.pubkey]: { model: "fast", type: "test/agent" } }),
+  );
+  const reads = holdReads();
+  const warm = mountChat();
+  expect(busy(warm)).toBeNull();
+  await write(warm, "Warm");
+  await send(warm);
+  expect(warm.messages.send).not.toHaveBeenCalled();
+  await release(reads);
+  expect(
+    await screen.findByText(
+      "Saved model and effort choices changed. Check them and send again.",
+    ),
+  ).toBeInTheDocument();
+  expect(warm.messages.send).not.toHaveBeenCalled();
+  await openPicker(warm);
+  expect(modelButton()).toHaveTextContent("Fast");
+  await warm.user.keyboard("{Escape}");
+  await send(warm);
+  await waitFor(() => expect(warm.messages.send).toHaveBeenCalledOnce());
+  expect(warm.messages.send.mock.calls[0]?.at(-1)).toEqual({
+    [first.pubkey]: { model: "fast" },
+  });
+  warm.unmount();
+
+  // A failed reread leaves no copy, so the next mount holds Send for its read.
+  failing = true;
+  const failed = mountChat();
+  expect(busy(failed)).toBeNull();
+  expect(
+    await screen.findByRole("button", { name: "Retry saved choices" }),
+  ).toBeInTheDocument();
+  failed.unmount();
+  failing = false;
+  const retry = holdReads();
+  const after = mountChat();
+  await write(after, "After failure");
+  expect(busy(after)).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+  await release(retry);
+  await choicesLoaded();
 });
 
 it.each(["readable", "unreadable"])(
