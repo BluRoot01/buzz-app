@@ -248,6 +248,8 @@
     "updater:allow-install",
     "core:resources:allow-close",
     "allow-update-restart",
+    "allow-update-channels",
+    "allow-update-channel-check",
     "core:window:allow-close",
     "core:window:allow-is-focused",
     "core:window:allow-start-dragging",

@@ -3,6 +3,8 @@ mod archive;
 #[cfg(test)]
 mod build_resources;
 mod federated_identity;
+mod update_channel_config;
+mod update_channels;
 use archive::relay_archive;
 mod browser;
 #[cfg(target_os = "macos")]
@@ -973,6 +975,8 @@ fn commands<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Sen
         terminal_close,
         terminal_close_owner,
         update_restart,
+        update_channels::update_channels,
+        update_channels::update_channel_check,
         sign_out::sign_out,
         sign_out::sign_out_wipe_refusal
     ]
@@ -1150,7 +1154,10 @@ pub fn run() {
                 app.path()
                     .app_cache_dir()
                     .map(|path| path.join("upload-spools"))
-                    .map_err(|_| "Media preparation could not access temporary storage".to_owned()),
+                    .map_err(|error| {
+                        eprintln!("Media preparation could not access temporary storage: {error}");
+                        "Media preparation could not access temporary storage".to_owned()
+                    }),
             ));
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -1308,6 +1315,7 @@ pub fn run() {
     };
     builder
         .manage(clipboard::Clipboard::default())
+        .manage(update_channels::compiled_config())
         .manage(mesh_compute::identity(identity.clone()))
         .manage(MeshHost::default())
         .manage(keep_awake::KeepAwake::default())

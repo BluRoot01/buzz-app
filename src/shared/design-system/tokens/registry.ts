@@ -529,6 +529,13 @@ export const ROLE_GROUPS: RoleGroup[] = [
         use: "Quiet recessed reading panes, including global search previews.",
         status: "core",
       },
+      {
+        token: "--surface-preview-paper",
+        variable: "--surface-preview-paper",
+        pointsAt: "neutral-1 light / neutral-2 dark",
+        use: "Paper within a document thumbnail.",
+        status: "core",
+      },
     ],
   },
   {
@@ -610,6 +617,20 @@ export const ROLE_GROUPS: RoleGroup[] = [
         pointsAt: "dark-mode accent link ink in both modes",
         use: "Readable accent numerals on surface-dock-count.",
         status: "core",
+      },
+      {
+        token: "bg-surface-corner-count",
+        variable: "--surface-corner-count",
+        pointsAt: "accent 9",
+        use: "Strong accent corner count capsules on sidebar identity tiles; pair with text-corner-count.",
+        status: "proposed",
+      },
+      {
+        token: "text-corner-count",
+        variable: "--text-corner-count",
+        pointsAt: "accent contrast",
+        use: "Numerals on surface-corner-count.",
+        status: "proposed",
       },
       {
         token: "bg-surface-row-selected-detail",
@@ -1889,6 +1910,16 @@ export const TYPE_ROLES: TypeRole[] = [
     tracking: "0.0025em",
     weight: "500",
     use: "Compact controls and row labels.",
+    status: "core",
+  },
+  {
+    token: "text-card-title",
+    pointsAt: "body/label-small with compact line spacing",
+    size: "14px",
+    lineHeight: "18px",
+    tracking: "0.0025em",
+    weight: "500",
+    use: "Titles below card previews.",
     status: "core",
   },
   {
