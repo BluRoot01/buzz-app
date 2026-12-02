@@ -283,7 +283,8 @@ function ChooserItems({ items }: { items: () => ReactNode }) {
   return items();
 }
 
-/** Incoming conversation activity over existing stores; no reads or capture. */
+/** Incoming conversation activity over existing stores. It reads only the
+ * missing profiles of the people it names; no capture. */
 export function TypingIndicator({
   session,
   channelId,
@@ -386,15 +387,18 @@ export function TypingIndicator({
       !details.has(entry.pubkey) &&
       !replaced.has(entry.pubkey),
   );
-  // A typer need not have a loaded message here, so their profile may not be loaded.
-  const unloaded = [...new Set([...agents, ...humans.map((e) => e.pubkey)])]
+  // A typer need not have a loaded message here. Read the profiles of the
+  // people named as a live want, so a fleet seeing one pulse staggers its reads.
+  const unloaded = [
+    ...new Set([...agents, ...humans.slice(0, 2).map((e) => e.pubkey)]),
+  ]
     .filter((pubkey) => !profiles.has(pubkey))
     .sort()
     .join(":");
   useEffect(() => {
     if (unloaded)
       void session.profiles
-        .ensure(unloaded.split(":"), "background")
+        .ensure(unloaded.split(":"), "background", { live: true })
         .catch(() => {});
   }, [session, unloaded]);
   const name = (pubkey: string) =>

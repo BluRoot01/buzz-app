@@ -1448,17 +1448,18 @@ it("updates the open chooser when only an agent's activity changes", async () =>
   expect(within(dialog).getByText("Reading", { exact: true })).toBeVisible();
 });
 
-it("names a typer whose profile was not loaded once it arrives", async () => {
+it("reads only the named typers' missing profiles, as a live want", async () => {
   const f = fixture();
-  const stranger = "f".repeat(64);
-  const profiles = f.session.profiles.snapshot() as Map<
-    string,
-    { name: string }
-  >;
-  f.ensure.mockImplementation(async () => {
-    profiles.set(stranger, { name: "Fern" });
-  });
-  f.update([{ pubkey: stranger, channelId: "channel" }]);
+  const [fern, gus, ivy] = ["1", "2", "3"].map((c) => c.repeat(64));
+  f.ensure.mockImplementation(async () =>
+    f.publishProfile(fern ?? "", { name: "Fern" }),
+  );
+  f.update(
+    [fern, gus, ivy, human].map((pubkey = "") => ({
+      pubkey,
+      channelId: "channel",
+    })),
+  );
   render(
     <TypingIndicator
       session={f.session}
@@ -1466,7 +1467,14 @@ it("names a typer whose profile was not loaded once it arrives", async () => {
       audience="humans"
     />,
   );
-  expect(f.ensure).toHaveBeenCalledWith([stranger], "background");
-  f.update([{ pubkey: stranger, channelId: "channel" }]);
-  expect(screen.getByRole("status")).toHaveTextContent("Fern is typing");
+  expect(f.ensure).toHaveBeenNthCalledWith(1, [fern, gus], "background", {
+    live: true,
+  });
+  expect(await screen.findByRole("status")).toHaveTextContent(
+    /^Fern, 2222222222 and 2 others are typing$/,
+  );
+  // The unnamed third typer is only counted, so it is never read.
+  expect(f.ensure.mock.calls.flatMap(([ids]) => ids as string[])).not.toContain(
+    ivy,
+  );
 });

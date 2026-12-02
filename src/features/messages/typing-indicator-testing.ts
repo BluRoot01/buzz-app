@@ -24,7 +24,7 @@ export function fixture() {
       listeners.delete(listener);
     };
   };
-  const profiles = new Map([
+  let profiles: ReadonlyMap<string, object> = new Map([
     [agent, { name: "Agent" }],
     [human, { name: "Human" }],
     [
@@ -54,6 +54,12 @@ export function fixture() {
   return {
     session,
     ensure,
+    publishProfile(pubkey: string, profile: object) {
+      act(() => {
+        profiles = new Map([...profiles, [pubkey, profile]]);
+        for (const listener of listeners) listener();
+      });
+    },
     update(entries: readonly TypingEntry[], patch: Partial<Snapshot> = {}) {
       act(() => {
         typing = entries;
