@@ -19,6 +19,7 @@ import {
   readView,
   saveDraftRevision,
   stageDraftHandoff,
+  subscribeView,
   viewRevision,
   viewScopePurgeToken,
 } from "../../shared/view-state";
@@ -196,6 +197,7 @@ export function attachmentDraft(
   let scheduled: string | undefined;
   let retireHandoff: (() => void) | undefined;
   let storageFailed = false;
+  let stopWatchingStorage: (() => void) | undefined;
   function releaseIdleOwner() {
     // A reopened composer must still see removals while storage catches up.
     if (
@@ -503,6 +505,24 @@ export function attachmentDraft(
     pump();
     releaseIdleOwner();
   }
+  function recoverSavedFiles() {
+    if (!saved || purgeToken !== undefined) return;
+    const token = viewScopePurgeToken(saved[0]);
+    const revision = viewRevision(...saved);
+    if (token === undefined || revision === undefined) return;
+    purgeToken = token;
+    filesRevision = revision;
+    retirementCursor = draftRetirementCursor(...saved);
+    savedFiles = restoreFiles(saved);
+    const urls = new Set(uploadedFiles().map((file) => file.url));
+    items = [
+      ...savedFiles.filter((file) => !urls.has(file.url)).map(uploadedItem),
+      ...items,
+    ];
+    stopWatchingStorage?.();
+    stopWatchingStorage = undefined;
+    emit();
+  }
   const store: AttachmentDraft = {
     snapshot: () => items,
     storageFailed: () => storageFailed,
@@ -518,20 +538,27 @@ export function attachmentDraft(
         save();
         return;
       }
-      void Promise.resolve(initializeDraftStorage()).then(() => {
-        purgeToken = viewScopePurgeToken(saved[0]);
-        filesRevision = viewRevision(...saved);
-        retirementCursor = draftRetirementCursor(...saved);
-        save();
-      });
+      void Promise.resolve(initializeDraftStorage()).then(recoverSavedFiles);
     },
     subscribe(listener: () => void) {
       owners.set(key, store);
       listeners.add(listener);
-      if (listeners.size === 1) store.resume();
+      if (listeners.size === 1) {
+        if (saved && purgeToken === undefined) {
+          stopWatchingStorage = subscribeView(
+            saved[0],
+            recoverSavedFiles,
+            saved[1],
+          );
+          recoverSavedFiles();
+        }
+        store.resume();
+      }
       return () => {
         listeners.delete(listener);
         if (!listeners.size) {
+          stopWatchingStorage?.();
+          stopWatchingStorage = undefined;
           cancelActive(false);
           releaseIdleOwner();
         }
@@ -639,6 +666,10 @@ export function attachmentDraft(
     async prepareForSend(signal: AbortSignal) {
       paused = false;
       if (!items.length) return [];
+      if (items.length > MAX_ATTACHMENT_FILES)
+        throw new Error(
+          `Attach at most ${MAX_ATTACHMENT_FILES} files per message.`,
+        );
       const uploaded: UploadedAttachment[] = [];
       try {
         for (const item of items) {

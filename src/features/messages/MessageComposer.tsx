@@ -157,7 +157,6 @@ import {
   stageAcceptedDraft,
   stageDraftHandoff,
   retireDraftRevision,
-  writeDraftView,
   subscribeView,
 } from "../../shared/view-state";
 import styles from "./Messages.module.css";
@@ -1358,7 +1357,6 @@ function Composer({
   }>(null);
   const draftSaveInFlight = useRef<Promise<DraftSaveResult>>(undefined);
   const activeDraftRevision = useRef<string>(undefined);
-  const submissionSave = useRef<Promise<DraftSaveResult>>(undefined);
   const submissionWrites = useRef(new Set<{ revision: string }>());
   const cancelDraftSave = useCallback(() => {
     const pending = pendingDraftSave.current;
@@ -1373,7 +1371,6 @@ function Composer({
     return (
       result ??
       draftSaveInFlight.current ??
-      submissionSave.current ??
       (conflictDraft.current ? "changed" : undefined)
     );
   }, [cancelDraftSave, flushConflict]);
@@ -1456,51 +1453,10 @@ function Composer({
     updateDraft(next);
     if (source === "prefill" || editing.target) return;
 
-    if (submission && !conflictDraft.current) {
-      edited.current = true;
-      // Submission recovery checks the durable prompt before restoring a
-      // rejected send. It must see newer edits made in another window.
-      const result = writeDraftView(scope, draftKey, next, purge.current);
-      const update = (saved: boolean) => {
-        unsavedDraft.current = !saved;
-        if (saved) {
-          retireTextHandoff();
-          retireInheritedHandoff?.();
-        }
-        setStorageFailed(!saved);
-        submission.unsaved?.(
-          unsavedDraft.current || unsavedPicks.current.size > 0,
-        );
-      };
-      if (result instanceof Promise) {
-        const write = { revision: JSON.stringify(next) };
-        submissionWrites.current.add(write);
-        if (!submissionSave.current) {
-          unsavedDraft.current = true;
-          submission.unsaved?.(true);
-        }
-        const save = result.then((saved) => {
-          submissionWrites.current.delete(write);
-          if (saved) {
-            revision.current = write.revision;
-            savedCursor.current = draftRetirementCursor(scope, draftKey);
-          }
-          if (submissionSave.current === save) {
-            submissionSave.current = undefined;
-            update(saved);
-          }
-          return saved ? "saved" : "failed";
-        });
-        submissionSave.current = save;
-      } else {
-        if (result) {
-          revision.current = JSON.stringify(next);
-          savedCursor.current = draftRetirementCursor(scope, draftKey);
-        }
-        update(result);
-      }
+    if (submission) {
+      unsavedDraft.current = true;
+      submission.unsaved?.(true);
       submission.onDraftChange?.(next);
-      return;
     }
     cancelDraftSave();
     dirty.current = true;
@@ -1508,7 +1464,15 @@ function Composer({
     if (conflictDraft.current) conflictDraft.current.draft = next;
     else if (conflict && !accepted) reportConflict(next);
     if (conflict || conflictDraft.current || accepted) return;
-    if (source === "editor")
+    if (submission) {
+      // Keep every queued revision eligible for reload recovery until it settles.
+      const write = { revision: JSON.stringify(next) };
+      submissionWrites.current.add(write);
+      const result = persist(next);
+      if (result instanceof Promise)
+        void result.finally(() => submissionWrites.current.delete(write));
+      else submissionWrites.current.delete(write);
+    } else if (source === "editor")
       pendingDraftSave.current = {
         timer: setTimeout(flushDraft, 300),
         draft: next,
@@ -2261,22 +2225,49 @@ function Composer({
       submission.recoveredDraft ||
       submission.locked ||
       conflictDraft.current ||
-      edited.current ||
-      sendAttempt.current ||
-      viewScopePurgeToken(scope) !== purge.current
+      writing.current ||
+      sendAttempt.current
     )
       return;
+    const token = viewScopePurgeToken(scope);
     const current = viewRevision(scope, draftKey);
-    if (current !== undefined && current !== revision.current)
+    if (token === undefined || current === undefined) return;
+    if (purge.current === undefined) {
+      purge.current = token;
+      savedCursor.current = draftRetirementCursor(scope, draftKey);
+      if (dirty.current) {
+        revision.current = current;
+        if (current !== null && current !== JSON.stringify(valueRef.current)) {
+          setStorageFailed(false);
+          reportConflict();
+        } else void persist(valueRef.current);
+        return;
+      }
+      // Preserve an unsaved initial prefill when storage has no saved prompt.
+      if (current === null) {
+        revision.current = current;
+        return;
+      }
+    }
+    const previous = revision.current;
+    if (
+      purge.current === token &&
+      current !== previous &&
+      (!edited.current ||
+        (!dirty.current &&
+          previous != null &&
+          draftWasRetired(scope, draftKey, previous, savedCursor.current)))
+    )
       loadSaved(current);
   });
   const isSubmission = !!submission;
+  const submissionLocked = submission?.locked;
   useEffect(() => {
-    if (!isSubmission) return;
+    if (!isSubmission || submissionLocked) return;
     const stop = subscribeView(scope, () => reconcileSubmission(), draftKey);
     reconcileSubmission();
     return stop;
-  }, [scope, draftKey, isSubmission]);
+  }, [scope, draftKey, isSubmission, submissionLocked]);
   useEffect(() => {
     if (submission) return;
     const stop = subscribeView(
@@ -3586,7 +3577,6 @@ function Composer({
     try {
       const flush = flushDraft();
       flushed = flush instanceof Promise ? await flush : flush;
-      if (submissionSave.current) await submissionSave.current;
       const latestDraft = refreshDraftView(scope, draftKey);
       if (latestDraft) await latestDraft;
     } catch {

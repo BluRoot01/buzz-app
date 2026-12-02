@@ -758,6 +758,160 @@ test("a composer can retry after IndexedDB fails to open", async ({
   );
 });
 
+test.describe("New chat draft recovery", () => {
+  test.use({
+    channelWriteKinds: [9, 9000, 9007, 30315],
+    soloAgentNames: ["Owned Honey"],
+  });
+
+  const savedRevision = (page, key) =>
+    page.evaluate(
+      (key) =>
+        new Promise((resolve, reject) => {
+          const opening = indexedDB.open("buzz-drafts-v1");
+          opening.onerror = () => reject(opening.error);
+          opening.onsuccess = () => {
+            const db = opening.result;
+            const read = db
+              .transaction("drafts")
+              .objectStore("drafts")
+              .getAll();
+            read.onsuccess = () => {
+              resolve(
+                read.result.find((record) => record.key === key)?.revision,
+              );
+              db.close();
+            };
+          };
+        }),
+      key,
+    );
+
+  test("an edit in a reopened New chat does not overwrite an unacknowledged save", async ({
+    page,
+    app,
+  }) => {
+    await page.goto(app.origin);
+    await newChat(page);
+    const prompt = page.getByRole("textbox", { name: "Message your agents" });
+    await prompt.fill("Previously saved prompt");
+    await expect
+      .poll(() => savedRevision(page, "solo:new-draft"))
+      .toContain("Previously saved prompt");
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (record, ...args) {
+        const request = put.call(this, record, ...args);
+        if (
+          record.key === "solo:new-draft" &&
+          record.revision?.includes("Edit from the first visit")
+        ) {
+          IDBObjectStore.prototype.put = put;
+          const { transaction } = this;
+          const complete = transaction.oncomplete;
+          transaction.oncomplete = (event) => {
+            window.finishSoloSave = () => complete.call(transaction, event);
+          };
+        }
+        return request;
+      };
+    });
+    await prompt.fill("Edit from the first visit");
+    await expect
+      .poll(() => page.evaluate(() => typeof window.finishSoloSave))
+      .toBe("function");
+    await openPage(page, "Activity");
+    await expect(prompt).toHaveCount(0);
+    await newChat(page);
+    await expect(prompt).toHaveText("Previously saved prompt");
+    await prompt.fill("Edit from the second visit");
+    const useSaved = page.getByRole("button", { name: "Load saved draft" });
+    try {
+      await expect(useSaved).toBeVisible();
+      await useSaved.click();
+      await expect(prompt).toHaveText("Edit from the first visit");
+    } finally {
+      await page.evaluate(() => window.finishSoloSave());
+    }
+  });
+
+  test("reconnecting storage restores both the saved New chat prompt and attachment", async ({
+    page,
+    app,
+  }) => {
+    await page.route("**/api/relay/primary/session", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        json: { ...(await response.json()), attachmentUploads: true },
+      });
+    });
+    let uploading;
+    await page.route("**/api/relay/**/upload", (route) => {
+      const sha256 = (uploading === "saved.txt" ? "a" : "b").repeat(64);
+      return route.fulfill({
+        json: {
+          url: `/media/${sha256}.txt`,
+          name: uploading,
+          type: "text/plain",
+          size: Buffer.byteLength(uploading),
+          sha256,
+        },
+      });
+    });
+    const attach = (name) => {
+      uploading = name;
+      return page.getByLabel("Choose attachments").setInputFiles({
+        name,
+        mimeType: "text/plain",
+        buffer: Buffer.from(name),
+      });
+    };
+    await page.goto(app.origin);
+    await newChat(page);
+    const prompt = page.getByRole("textbox", { name: "Message your agents" });
+    await prompt.fill("Restore the saved prompt");
+    await attach("saved.txt");
+    const saved = page.getByRole("button", { name: "Remove saved.txt" });
+    await expect
+      .poll(() => savedRevision(page, "solo:new-draft:files"))
+      .toContain("saved.txt");
+    await page.reload();
+    await newChat(page);
+    await expect(saved).toBeVisible();
+    await expect(prompt).toHaveText("Restore the saved prompt");
+    await page.addInitScript(() => {
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (name, ...args) {
+        if (name !== "buzz-drafts-v1") return open.call(this, name, ...args);
+        IDBFactory.prototype.open = open;
+        throw new Error("IndexedDB temporarily unavailable");
+      };
+    });
+    await page.reload();
+    await newChat(page);
+    await expect(prompt).toHaveText("");
+    await expect(saved).toHaveCount(0);
+    await attach("new.txt");
+    await page
+      .getByRole("button", { name: "Retry saving attachments" })
+      .click();
+    await Promise.all([
+      expect(prompt).toHaveText("Restore the saved prompt"),
+      expect(saved).toBeVisible(),
+      expect(
+        page.getByRole("button", { name: "Remove new.txt" }),
+      ).toBeVisible(),
+    ]);
+    await expect
+      .poll(async () =>
+        JSON.parse(
+          (await savedRevision(page, "solo:new-draft:files")) ?? "[]",
+        ).map(({ name }) => name),
+      )
+      .toEqual(["saved.txt", "new.txt"]);
+  });
+});
+
 test.describe("New chat send cleanup", () => {
   test.use({
     channelWriteKinds: [9, 9000, 9007, 30315],
