@@ -100,8 +100,8 @@ export function sortPinsByLabel(
 }
 
 /** Adds pins where they fall A–Z: before the first shown pin that sorts after
- * each one, else after the last shown pin. Pins people have dragged keep
- * their order; an untouched list stays A–Z. */
+ * each one, else after the last shown pin; pins without a page go last. Pins
+ * people have dragged keep their order; an untouched list stays A–Z. */
 export function addPinsByLabel(
   pins: readonly string[],
   ids: readonly string[],
@@ -112,6 +112,11 @@ export function addPinsByLabel(
   const next = [...pins];
   for (const id of ids) {
     if (next.includes(id)) continue;
+    // Without a page there is no label to place it by.
+    if (!labels.has(id)) {
+      next.push(id);
+      continue;
+    }
     const after = next.findIndex(
       (pin) => labels.has(pin) && compare(pin, id) > 0,
     );

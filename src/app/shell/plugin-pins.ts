@@ -51,8 +51,9 @@ export function useSavedPluginPins() {
 const ON_KEY = "plugin-pins-on";
 
 /** Pins every plugin in `on` that wasn't on last time, adding them to `pins`,
- * the pins shown now, with `add` (after them by default). The first call only
- * records what is on. */
+ * the pins shown now, with `add` (after them by default). A plugin waits
+ * until it has `started`, so its page is there to place it by. The first
+ * call only records what is on. */
 export function pinPluginsTurnedOn(
   on: readonly string[],
   pins: readonly string[],
@@ -60,16 +61,19 @@ export function pinPluginsTurnedOn(
     pins: readonly string[],
     ids: readonly string[],
   ) => readonly string[] = (pins, ids) => [...pins, ...ids],
+  started: (id: string) => boolean = () => true,
 ) {
   let value: unknown = null;
   try {
     value = JSON.parse(viewRevision(SCOPE, ON_KEY) ?? "null");
   } catch {}
   const seen = parse(value);
+  let next = on;
   if (seen) {
     const before = new Set(seen);
-    const added = on.filter((id) => !before.has(id) && !pins.includes(id));
+    next = on.filter((id) => before.has(id) || started(id));
+    const added = next.filter((id) => !before.has(id) && !pins.includes(id));
     if (added.length) savePluginPins(add(pins, added));
   }
-  if (seen?.join() !== on.join()) writeView(SCOPE, ON_KEY, on);
+  if (seen?.join() !== next.join()) writeView(SCOPE, ON_KEY, next);
 }

@@ -30,7 +30,7 @@ export function usePluginNavigation({
   selected: string;
   onSelect: (key: string) => void;
 }) {
-  const { configuration } = useSyncExternalStore(
+  const { configuration, activation } = useSyncExternalStore(
     plugins.subscribe,
     plugins.snapshot,
   );
@@ -71,8 +71,12 @@ export function usePluginNavigation({
         .sort(),
       pins,
       (pins, ids) => addPinsByLabel(pins, ids, sidebarPages),
+      (id) => {
+        const status = activation[id]?.status;
+        return status === "active" || status === "failed";
+      },
     );
-  }, [catalog, pins, ready, sidebarPages]);
+  }, [catalog, activation, pins, ready, sidebarPages]);
 
   const entries = useMemo((): readonly AllPluginsEntry[] => {
     const pinned = new Map((pins ?? []).map((id, index) => [id, index]));

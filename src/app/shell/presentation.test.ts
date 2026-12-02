@@ -275,6 +275,10 @@ describe("plugin pins", () => {
         pages,
       ),
     ).toEqual(["buzz.inbox", "buzz.reminders", "gone.plugin"]);
+    // A new pin without a page has no label to place it by, so it goes last.
+    expect(
+      addPinsByLabel(["buzz.inbox", "buzz.reminders"], ["new.plugin"], pages),
+    ).toEqual(["buzz.inbox", "buzz.reminders", "new.plugin"]);
   });
 
   test("A–Z sorts pins by label and keeps pins without a page last", () => {

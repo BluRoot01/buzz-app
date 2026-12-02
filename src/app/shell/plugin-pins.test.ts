@@ -44,3 +44,14 @@ test("turning a plugin on pins it after the pins shown, once", () => {
   pinPluginsTurnedOn(["buzz.inbox", "fixture.clock"], ["buzz.inbox"]);
   expect(savedPluginPins()).toEqual(["buzz.inbox", "fixture.clock"]);
 });
+
+test("a plugin turned on waits to be pinned until it has started", () => {
+  const shown = ["buzz.inbox"];
+  pinPluginsTurnedOn(["buzz.inbox"], shown);
+
+  const on = ["buzz.inbox", "fixture.clock"];
+  pinPluginsTurnedOn(on, shown, undefined, () => false);
+  expect(savedPluginPins()).toBeUndefined();
+  pinPluginsTurnedOn(on, shown, undefined, () => true);
+  expect(savedPluginPins()).toEqual(["buzz.inbox", "fixture.clock"]);
+});
