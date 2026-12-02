@@ -161,7 +161,8 @@ Check `ctx.conversation.workspaceSlots?.replyHold === true` before passing
 `replyHold` to `ui.Workspace`. Use it while your page confirms that `target` is
 still the right destination, for example after opening from a saved copy. The
 workspace shows as usual and its composers take typing, but nothing in it
-sends until you clear the hold. Clear it once you confirm the target, with the
+sends until you clear the hold: no messages, no Send to channel and no typing
+indicator. Clear it once you confirm the target, with the
 confirmed `target` in the same render if it changed. Text typed in the main
 composer while held belongs to the workspace `id`, not to a conversation. On
 release, the host adds it to the confirmed target's draft, after any saved

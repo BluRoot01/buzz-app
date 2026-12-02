@@ -122,6 +122,7 @@ import {
 } from "./MessageManagement";
 import { MessageActionBar } from "./MessageActionBar";
 import { useForwardMessage } from "./ForwardMessage";
+import { useReplyHold } from "./reply-hold";
 import {
   FlagIcon,
   ListBulletsIcon,
@@ -645,6 +646,7 @@ function MessageRowContent({
   }, []);
   const active = useConversationPresentation();
   const forward = useForwardMessage();
+  const replyHeld = useReplyHold().held;
   const [reporting, setReporting] = useState<"open" | "sent">();
   const registeredActions = useSyncExternalStore(
     extensions?.actions?.subscribe ?? noSubscribe,
@@ -1094,6 +1096,7 @@ function MessageRowContent({
       }
       onSendToChannel={
         session &&
+        !replyHeld &&
         listed &&
         !archived &&
         !readOnly &&

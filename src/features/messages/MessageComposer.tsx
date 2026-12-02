@@ -1780,7 +1780,13 @@ function Composer({
     session.typing?.send,
     channelId,
     threadRootId,
-    active && !editingDisabled && !editing.target && !submission && !cached,
+    // A held workspace tells no one it is typing until its target is confirmed.
+    active &&
+      !replyHeld &&
+      !editingDisabled &&
+      !editing.target &&
+      !submission &&
+      !cached,
   );
   // The editor's placeholder is text, so a channel's own placeholder is drawn
   // over it with its sidebar icon; DMs, threads and edits keep their text.

@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { clearView, readView, writeView } from "../../shared/view-state";
 import {
   composerSchema,
@@ -57,13 +57,16 @@ export function ReplyHold({
   if (!held && !release) workspaces.delete(id);
   else if (held !== last?.held || release !== last?.release)
     workspaces.set(id, { held, ...(release ? { release } : {}) });
+  // Every message row reads the hold, so its value changes only with it.
+  const hold = useMemo(() => ({ held }), [held]);
+  const count = release?.count;
+  const draft = useMemo(
+    () => ({ draftKey: `reply-hold:${id}`, release: count }),
+    [id, count],
+  );
   return (
-    <ReplyHoldContext value={{ held }}>
-      <WorkspaceDraft
-        value={{ draftKey: `reply-hold:${id}`, release: release?.count }}
-      >
-        {children}
-      </WorkspaceDraft>
+    <ReplyHoldContext value={hold}>
+      <WorkspaceDraft value={draft}>{children}</WorkspaceDraft>
     </ReplyHoldContext>
   );
 }
@@ -77,22 +80,19 @@ export function StillHeld({
   children: ReactNode;
 }) {
   const hold = useReplyHold();
-  return (
-    <ReplyHoldContext value={active ? { ...hold, held: true } : hold}>
-      {children}
-    </ReplyHoldContext>
+  const value = useMemo(
+    () => (active ? { ...hold, held: true } : hold),
+    [active, hold],
   );
+  return <ReplyHoldContext value={value}>{children}</ReplyHoldContext>;
 }
 
 /** Marks the workspace's main composer, the one that keeps held text. */
 export function HeldReplies({ children }: { children: ReactNode }) {
   const { held } = useReplyHold();
   const workspace = useContext(WorkspaceDraft);
-  return (
-    <ReplyHoldContext value={{ held, ...workspace }}>
-      {children}
-    </ReplyHoldContext>
-  );
+  const value = useMemo(() => ({ held, ...workspace }), [held, workspace]);
+  return <ReplyHoldContext value={value}>{children}</ReplyHoldContext>;
 }
 
 const untouched = (draft: MentionDraft) =>

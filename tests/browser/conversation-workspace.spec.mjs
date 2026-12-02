@@ -1,5 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 import { anchor, expectAnchor, open, settle, wheel } from "./timeline.mjs";
+import { hoverMessage } from "./message-actions.mjs";
 
 test.use({
   pluginFixtures: true,
@@ -997,5 +998,56 @@ test.describe("reply hold", () => {
     await select(page, { channelId: "alpha" });
     await select(page, { channelId: "beta", threadId: to.id });
     await expect(reply).toHaveJSProperty("value", "B saved\n\nMoving words");
+  });
+  test("a held thread publishes no typing and offers no Send to channel until release", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const root = app.histories
+      .get("primary/alpha")
+      .find((row) => row.content === "Thread root 0");
+    const mine = app.reply(root.id, true);
+    const reply = page.getByRole("textbox", {
+      name: "Reply to thread",
+      exact: true,
+    });
+    const row = page.locator(`[data-message-id="${mine.id}"]`).last();
+    const sendToChannel = page.getByRole("menuitem", {
+      name: "Send to channel",
+      exact: true,
+    });
+    const menu = async () => {
+      await hoverMessage(row);
+      await row
+        .getByRole("button", { name: "More message actions", exact: true })
+        .click();
+      await expect(
+        page.getByRole("menuitem", { name: "Copy message", exact: true }),
+      ).toBeVisible();
+    };
+    const sent = () =>
+      app.report.publications.filter(({ event }) => event.kind === 9).length;
+    const before = sent();
+
+    await select(page, { channelId: "alpha", threadId: root.id, hold: true });
+    await reply.pressSequentially("Held words");
+    await menu();
+    await expect(sendToChannel).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await reply.press("Enter");
+    // Opening the menu and pressing Enter outlast the typing broadcast.
+    expect(app.report.typingPublications).toEqual([]);
+    expect(sent()).toBe(before);
+
+    await hold(page, false);
+    await expect(reply).toHaveJSProperty("value", "Held words");
+    await reply.pressSequentially(" now");
+    await expect
+      .poll(() => app.report.typingPublications.length)
+      .toBeGreaterThan(0);
+    await menu();
+    await sendToChannel.click();
+    await expect.poll(sent).toBe(before + 1);
   });
 });
