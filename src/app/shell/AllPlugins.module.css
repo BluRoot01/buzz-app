@@ -3,8 +3,19 @@
 /* The popup has no padding of its own: search stays put above the list,
    which scrolls within the space the popover was given. */
 .frame {
+  /* One sidebar-width column per --plugin-columns, never wider. */
+  --plugin-column-gap: var(--space-1);
   display: flex;
-  max-height: var(--available-height);
+  width: calc(
+    var(--plugin-columns) *
+    var(--size-navigator) +
+    (var(--plugin-columns) - 1) *
+    var(--plugin-column-gap) +
+    2 *
+    var(--space-1)
+  );
+  max-width: 100%;
+  max-height: min(var(--available-height), 32rem);
   flex-direction: column;
 }
 /* "Your plugins" and the pin sort share one centered row above the list. */
@@ -23,12 +34,18 @@
   overflow-y: auto;
   padding: var(--space-1);
 }
+/* Each group fills down a column, then the next, balanced to end level, so
+   it reads like an index and the drop line stays horizontal. When the window
+   is too narrow for every column, fewer, full-width ones fit instead. */
 .list {
-  display: flex;
-  flex-direction: column;
+  columns: var(--size-navigator) var(--plugin-columns);
+  column-gap: var(--plugin-column-gap);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.list > li {
+  break-inside: avoid;
 }
 /* Pinned plugins and the rest read as two groups without headings. */
 .list[data-after-pinned] {

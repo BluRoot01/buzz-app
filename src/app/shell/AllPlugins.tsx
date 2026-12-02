@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
@@ -46,6 +47,14 @@ export type { AllPluginsEntry, AllPluginsProps } from "./all-plugins";
 
 /** Search earns its place once your own plugins no longer fit at a glance. */
 export const ALL_PLUGINS_SEARCH_THRESHOLD = 20;
+
+/** The long list spreads into columns as it grows: two from the point search
+ * appears, three at twice that. A filtered list is short, so it stays in one.
+ * Columns drop on their own when the window can't fit them. */
+export function pluginColumns(count: number, searching: boolean) {
+  if (searching || count < ALL_PLUGINS_SEARCH_THRESHOLD) return 1;
+  return count < ALL_PLUGINS_SEARCH_THRESHOLD * 2 ? 2 : 3;
+}
 
 const byLabel = (a: AllPluginsEntry, b: AllPluginsEntry) =>
   a.label.localeCompare(b.label, undefined, { sensitivity: "base" }) ||
@@ -246,6 +255,7 @@ export function AllPlugins({
         }
       />
       <PopoverPopup
+        size="fit"
         padding="none"
         side="right"
         align="start"
@@ -256,7 +266,14 @@ export function AllPlugins({
             : true
         }
       >
-        <div className={styles.frame}>
+        <div
+          className={styles.frame}
+          style={
+            {
+              "--plugin-columns": pluginColumns(plugins.length, searching),
+            } as CSSProperties
+          }
+        >
           <div className={styles.header}>
             <PopoverTitle size="sm">Your plugins</PopoverTitle>
             <Select

@@ -3011,6 +3011,9 @@
   .buzz-popover-popup[data-size="wide"] {
     width: 24rem;
   }
+  .buzz-popover-popup[data-size="fit"] {
+    width: max-content;
+  }
   .buzz-popover-popup[data-padding="list"] .navigation-item {
     border-radius: var(--floating-inner-radius);
   }
