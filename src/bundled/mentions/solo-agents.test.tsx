@@ -680,16 +680,19 @@ it("installs addressed exact keys before the cap and keeps toggle order until re
       : [...recipients, person];
     view.rerender(picker());
   });
+  // StrictMode runs the snapshot's render-time update twice.
   const picker = () => (
-    <MentionPicker
-      session={session}
-      scope="test"
-      channelId="parent"
-      disabled={false}
-      inviteAgents
-      audience={{ recipients, named: false, only: vi.fn(), toggle }}
-      select={() => true}
-    />
+    <StrictMode>
+      <MentionPicker
+        session={session}
+        scope="test"
+        channelId="parent"
+        disabled={false}
+        inviteAgents
+        audience={{ recipients, named: false, only: vi.fn(), toggle }}
+        select={() => true}
+      />
+    </StrictMode>
   );
   const view = render(picker());
   const open = () =>

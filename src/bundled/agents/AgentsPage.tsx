@@ -2776,8 +2776,11 @@ function TeamEditor({
         !listed.some((item) => item.pubkey === agent.pubkey),
     ),
   ];
-  // Members when the editor opened list first; checking one moves no row.
-  const membersAtOpen = new Set(useCheckedAtOpen(members, ""));
+  // Members when the editor opened, or a revert last applied, list first;
+  // checking one moves no row.
+  const membersAtOpen = new Set(
+    useCheckedAtOpen(members, String(opened?.revision ?? "")),
+  );
   const ordered = splitChecked(
     choices,
     membersAtOpen,

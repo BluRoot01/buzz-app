@@ -990,7 +990,7 @@ it("sends each person a message with one uploaded copy of the agent", async () =
   expect(
     screen.queryByRole("button", { name: "Done" }),
   ).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(
     await screen.findByText("Sent Ada to Bea and Cy."),
   ).toBeInTheDocument();
@@ -1026,7 +1026,7 @@ it("sends each person a message with one uploaded copy of the agent", async () =
   // Everyone was reached, so the window is ready to close.
   expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
   expect(
-    screen.queryByRole("region", { name: /^Sending to/ }),
+    screen.queryByRole("region", { name: "Chosen" }),
   ).not.toBeInTheDocument();
 });
 
@@ -1039,20 +1039,23 @@ it("keeps who it couldn't reach, then confirms their message instead of resendin
   share(session);
   await user.click(await choice("Bea"));
   await user.click(await choice("Cy"));
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Couldn’t send to Cy. Not delivered.",
   );
   expect(screen.getByText("Sent Ada to Bea.")).toBeInTheDocument();
+  // Who it couldn't reach is listed first again, still chosen.
+  const chosen = screen.getByRole("region", { name: "Chosen" });
   expect(
-    screen.getByRole("button", { name: "Cy", pressed: true }),
+    within(chosen).getByRole("button", { name: "Cy", pressed: true }),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole("button", { name: "Bea", pressed: false }),
-  ).toBeInTheDocument();
+    within(chosen).queryByRole("button", { name: "Bea" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Send to 1" })).toBeVisible();
   // The relay may still have it, so trying again waits on the same message.
   directMessages.delivered.mockResolvedValue(undefined);
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByText("Sent Ada to Cy.")).toBeInTheDocument();
   expect(messages.send).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -1070,14 +1073,14 @@ it("lists who it sends to first once the search changes, and moves no row on a p
     screen.getByRole("button", { name: "Cy", pressed: true }),
   ).toBeInTheDocument();
   expect(
-    screen.queryByRole("region", { name: /^Sending to/ }),
+    screen.queryByRole("region", { name: "Chosen" }),
   ).not.toBeInTheDocument();
   // A search shows only what matches, chosen or not.
   await user.type(field, "Bea");
   await choice("Bea");
   expect(screen.queryByRole("button", { name: "Cy" })).not.toBeInTheDocument();
   await user.clear(field);
-  const chosen = await screen.findByRole("region", { name: "Sending to · 1" });
+  const chosen = await screen.findByRole("region", { name: "Chosen" });
   await user.click(
     within(chosen).getByRole("button", { name: "Cy", pressed: true }),
   );
@@ -1094,12 +1097,12 @@ it("sends to the rest when one upload fails, and reuses the next upload", async 
   share(session);
   await user.click(await choice("Bea"));
   await user.click(await choice("Cy"));
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Couldn’t send to Bea. Upload refused.",
   );
   expect(screen.getByText("Sent Ada to Cy.")).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByText("Sent Ada to Bea.")).toBeInTheDocument();
   expect(attachments.upload).toHaveBeenCalledTimes(2);
   expect(messages.send.mock.calls.map(([to]) => to)).toEqual(["dm-c", "dm-b"]);
@@ -1116,7 +1119,7 @@ it("confirms an unconfirmed message after a reload rather than sending it again"
   directMessages.delivered.mockRejectedValueOnce(new Error("Offline"));
   share(session);
   await user.click(await choice("Bea"));
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Couldn’t send to Bea. Offline.",
   );
@@ -1124,7 +1127,7 @@ it("confirms an unconfirmed message after a reload rather than sending it again"
   // A reload keeps only what the outbox saved, under a new session.
   share({ ...session, scope: "reloaded" } as RelaySession);
   await user.click(await choice("Bea"));
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByText("Sent Ada to Bea.")).toBeInTheDocument();
   expect(messages.send).toHaveBeenCalledOnce();
   expect(attachments.upload).toHaveBeenCalledOnce();
@@ -1142,7 +1145,7 @@ it("sends anew once a failed message is removed from the outbox", async () => {
   directMessages.delivered.mockRejectedValueOnce(new Error("Refused"));
   share(session);
   await user.click(await choice("Bea"));
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Couldn’t send to Bea. Refused.",
   );
@@ -1152,7 +1155,7 @@ it("sends anew once a failed message is removed from the outbox", async () => {
   assert.exists(sent);
   sent.delivery = "failed";
   await outbox.dismiss("sent-dm-b");
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByText("Sent Ada to Bea.")).toBeInTheDocument();
   expect(messages.send).toHaveBeenCalledTimes(2);
   expect(directMessages.delivered).toHaveBeenLastCalledWith(
@@ -1168,11 +1171,11 @@ it("keeps a delivered message for confirming when the outbox can't let it go", a
   outbox.acknowledge.mockRejectedValueOnce(new Error("Storage is full"));
   share(session);
   await user.click(await choice("Bea"));
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Couldn’t send to Bea. Storage is full.",
   );
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByText("Sent Ada to Bea.")).toBeInTheDocument();
   expect(messages.send).toHaveBeenCalledOnce();
 });
@@ -1183,7 +1186,7 @@ it("sends an edited agent anew rather than confirming an earlier copy", async ()
   directMessages.delivered.mockRejectedValueOnce(new Error("Offline"));
   const first = share(session);
   await user.click(await choice("Bea"));
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Couldn’t send to Bea. Offline.",
   );
@@ -1192,7 +1195,7 @@ it("sends an edited agent anew rather than confirming an earlier copy", async ()
     config: { instructions: "Review small pull requests.", model: "echo-1" },
   });
   await user.click(await choice("Bea"));
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByText("Sent Ada to Bea.")).toBeInTheDocument();
   expect(messages.send).toHaveBeenCalledTimes(2);
   expect(attachments.upload).toHaveBeenCalledTimes(2);
@@ -1223,7 +1226,7 @@ it("posts to a channel the viewer belongs to, and never offers agents", async ()
       screen.queryByRole("button", { name: "Bea" }),
     ).not.toBeInTheDocument(),
   );
-  await user.click(screen.getByRole("button", { name: "Send" }));
+  await user.click(screen.getByRole("button", { name: /^Send to \d/ }));
   expect(await screen.findByText("Sent Ada to #design.")).toBeInTheDocument();
   // A channel gets one message in it, not a direct message to each member.
   expect(directMessages.open).not.toHaveBeenCalled();

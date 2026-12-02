@@ -28,6 +28,7 @@ export function AgentShareRecipients({
   session,
   query,
   chosen,
+  sends,
   disabled,
   inputRef,
   onQueryChange,
@@ -36,6 +37,8 @@ export function AgentShareRecipients({
   session: RelaySession;
   query: string;
   chosen: readonly ShareTarget[];
+  /** Finished sends; each lists who is still chosen first again. */
+  sends: number;
   disabled: boolean;
   inputRef: Ref<HTMLElement>;
   onQueryChange(query: string): void;
@@ -48,9 +51,9 @@ export function AgentShareRecipients({
   );
   const picked = new Set(chosen.map((target) => target.id));
   const needle = query.trim().toLowerCase().replace(/^#/, "");
-  // Browsing lists who was chosen at opening, or when the search last
-  // changed, first; a pick moves no row. A search shows only what matches.
-  const atOpen = useCheckedAtOpen(chosen, needle);
+  // Browsing lists who was chosen at opening, or when the search or a send
+  // last changed, first; a pick moves no row. A search shows only matches.
+  const atOpen = useCheckedAtOpen(chosen, `${sends}:${needle}`);
   const first = needle ? [] : atOpen;
   const listedFirst = new Set(first.map((target) => target.id));
   const people: ShareTarget[] = directory.people
@@ -134,7 +137,8 @@ export function AgentShareRecipients({
         maxLength={256}
       />
       <div className={`${styles.results} buzz-thin-scrollbar`}>
-        {group(`Sending to · ${chosen.length}`, first)}
+        {/* Its rows stay put as picks change, so it names no count; Send does. */}
+        {group("Chosen", first)}
         {group("People", people)}
         {group("Channels", channels)}
         {directory.loading && !people.length ? (
