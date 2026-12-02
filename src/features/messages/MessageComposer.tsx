@@ -649,10 +649,11 @@ function Composer({
   const disabled = requestedDisabled || readOnly;
   const [sending, setSending] = useState(false);
   const sendAttempt = useRef<AbortController | null>(null);
+  const submissionDisabled = submission?.disabled;
   useLayoutEffect(() => () => sendAttempt.current?.abort(), []);
   useLayoutEffect(() => {
-    if (disabled || !active) sendAttempt.current?.abort();
-  }, [disabled, active]);
+    if (disabled || !active || submissionDisabled) sendAttempt.current?.abort();
+  }, [disabled, active, submissionDisabled]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retargeting invalidates an in-flight send, not the root-keyed draft.
   useLayoutEffect(
     () => () => sendAttempt.current?.abort(),
@@ -3392,7 +3393,7 @@ function Composer({
       accepted ||
       conflict ||
       admission.current ||
-      submission?.disabled ||
+      submissionDisabled ||
       (!submission && (input.current?.readOnly || input.current?.disabled)) ||
       attachments.blocked ||
       sendPending ||
@@ -3496,6 +3497,7 @@ function Composer({
       return;
     }
     const beforeFlush = valueRef.current;
+    const capturedAttachments = attachments.store.snapshot();
     const attempt = new AbortController();
     sendAttempt.current = attempt;
     let flushed: DraftSaveResult | undefined;
@@ -3515,6 +3517,10 @@ function Composer({
       attempt.signal.aborted ||
       !live.current ||
       valueRef.current !== beforeFlush ||
+      !sameAttachmentSelection(
+        attachments.store.snapshot(),
+        capturedAttachments,
+      ) ||
       !permitted.current ||
       admission.current ||
       sendAttempt.current
@@ -3578,7 +3584,6 @@ function Composer({
             .map((person) => person.pubkey)
         : undefined;
     const capturedRecipients = routing ? recipientsNow : captured.recipients;
-    const capturedAttachments = attachments.store.snapshot();
     // Mention resolution can update recipients before their picker commits.
     // Capture only a snapshot validated for the saved choices being sent.
     const capturedPicks = picksNow.picks;
@@ -5007,7 +5012,7 @@ function Composer({
                   (!!editing.target && (editing.locked || editDisabled)) ||
                   admitting ||
                   sending ||
-                  submission?.disabled ||
+                  submissionDisabled ||
                   (!editing.target && forwarded.blocked) ||
                   (!editing.target && attachments.blocked) ||
                   (!draft.trim() &&

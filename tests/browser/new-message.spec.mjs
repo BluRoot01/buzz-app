@@ -25,7 +25,11 @@ const test = base.extend({
   installOnlyRecommendations: [[], { scope: "worker" }],
   compiledApp: [buildApp, { scope: "worker" }],
   directorySize: [35, { option: true }],
-  app: async ({ compiledApp, page, context, directorySize }, use) => {
+  channelCreation: [false, { option: true }],
+  app: async (
+    { compiledApp, page, context, directorySize, channelCreation },
+    use,
+  ) => {
     const key = generateSecretKey(),
       relay = generateSecretKey();
     const viewer = getPublicKey(key),
@@ -94,7 +98,7 @@ const test = base.extend({
       communityAliases: fixtureAliases,
       identity: () => key,
       agentLibrary: () => ({ definitions: [], identities: [] }),
-      authority: async () => ({ relayAuthor: author }),
+      authority: async () => ({ relayAuthor: author, channelCreation }),
       socketFactory: socket.factory,
       upstreamFetch: async (url, init) => {
         let body = init?.body ? JSON.parse(init.body) : undefined;
@@ -646,6 +650,7 @@ test("empty compose, keyboard selection, pagination, removal effects, retry, the
     name: "Message Avery Chen",
     exact: true,
   });
+  await expect(composer).toBeEditable();
   await input.press("Tab");
   await expect(composer).toBeFocused();
   await expect(picker).toHaveCount(0);
@@ -818,6 +823,103 @@ test("New Message can choose a recipient after IndexedDB fails to open", async (
   await expect(composer).toBeEditable();
   await page.reload();
   await expect(composer).toBeEditable();
+});
+
+test.describe("Send while checking saved draft", () => {
+  test.use({ channelCreation: true });
+  for (const change of ["recipients", "attachments"]) {
+    test(`a pending New Message send requires confirmation after changing ${change}`, async ({
+      page,
+      app,
+    }) => {
+      await open(page, app);
+      await page
+        .getByRole("option", { name: "Avery Chen", exact: true })
+        .click();
+      const composer = page.getByRole("textbox", {
+        name: "Message Avery Chen",
+        exact: true,
+      });
+      const send = page.getByRole("button", {
+        name: "Send message",
+        exact: true,
+      });
+      const query = page.getByRole("combobox", { name: "Message recipients" });
+      await composer.fill("Please review this draft");
+      const remove = page.getByRole("button", { name: "Remove original.txt" });
+      if (change === "attachments") {
+        const buffer = Buffer.from("Original selection");
+        const sha256 = "a".repeat(64);
+        await page.route(/\/api\/relay(?:\/[^/]+)?\/upload$/, (route) =>
+          route.fulfill({
+            json: {
+              url: `/media/${sha256}.txt`,
+              type: "text/plain",
+              size: buffer.length,
+              sha256,
+            },
+          }),
+        );
+        await page.getByLabel("Choose attachments").setInputFiles({
+          name: "original.txt",
+          mimeType: "text/plain",
+          buffer,
+        });
+        await expect(page.getByText(/Ready$/)).toBeVisible();
+      }
+      await expect(send).toBeEnabled();
+      await page.evaluate(() => {
+        const get = IDBObjectStore.prototype.get;
+        IDBObjectStore.prototype.get = function (key) {
+          const request = get.call(this, key);
+          const transaction = this.transaction;
+          if (
+            transaction.mode === "readonly" &&
+            Array.isArray(key) &&
+            key[1].startsWith("direct-message:draft:") &&
+            !key[1].endsWith(":files")
+          ) {
+            IDBObjectStore.prototype.get = get;
+            const complete = transaction.oncomplete;
+            transaction.oncomplete = (event) => {
+              window.releaseDraftRead = () => complete.call(transaction, event);
+            };
+          }
+          return request;
+        };
+      });
+      await send.click();
+      await expect
+        .poll(() => page.evaluate(() => !!window.releaseDraftRead))
+        .toBe(true);
+      if (change === "recipients") {
+        await query.fill("Person 03");
+        await expect(send).toBeDisabled();
+      } else {
+        await page
+          .getByRole("button", { name: "Preview original.txt" })
+          .hover();
+        await remove.click();
+        await expect(remove).toHaveCount(0);
+      }
+      await page.evaluate(async () => {
+        window.releaseDraftRead();
+        await new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        );
+      });
+      expect(app.commands).toHaveLength(0);
+      await expect(composer).toHaveText("Please review this draft");
+      if (change === "recipients") await query.fill("");
+      await send.click();
+      await expect.poll(() => app.commands.length).toBe(1);
+      await expect(
+        page
+          .getByRole("region", { name: "Channel message history" })
+          .getByText("Please review this draft", { exact: true }),
+      ).toBeVisible();
+    });
+  }
 });
 
 test("a moved DM draft reopens with its recipients when localStorage writes fail", async ({
