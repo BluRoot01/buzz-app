@@ -4001,11 +4001,10 @@ function Composer({
       seedClosed.current = false;
       const latest = threadSeed ?? (seedsFromWindow ? windowSeed() : undefined);
       if (latest) seedApplied.current = seedKey(latest);
-      if (id)
-        onSend?.(
-          id,
-          startsWorkingThread ? { workingThread: true } : undefined,
-        );
+      if (id) {
+        if (startsWorkingThread) onSend?.(id, { workingThread: true });
+        else onSend?.(id);
+      }
       finishDraft(pending);
     } catch (reason) {
       if (live.current && !attempt.signal.aborted)
