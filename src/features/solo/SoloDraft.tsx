@@ -35,6 +35,8 @@ import type { RelaySession } from "../relay/session";
 import { ownedSoloAgents } from "../relay/solo-admins";
 import {
   readView,
+  draftRetirementCursor,
+  retireDraftRevision,
   saveDraftRevision,
   viewScopePurgeToken,
   writeView,
@@ -340,15 +342,21 @@ export function SoloDraft({
     }, [projectKey, settingsKey]);
   }, [scope, draftKey, projectId]);
   const prompt = useRef<HTMLDivElement>(null);
+  const composerReady = !agentIntent || preparedAgent === agentIntent;
   useEffect(() => {
-    if (!focusRequest) return;
+    if (
+      !composerReady ||
+      !focusRequest ||
+      (typeof focusRequest !== "number" && focusRequest.aborted)
+    )
+      return;
     const input = prompt.current?.querySelector<
       HTMLTextAreaElement | ComposerInputElement
     >('textarea, [contenteditable="true"]');
     input?.focus();
     // A returning draft resumes at its end, not before its first tag.
     input?.setSelectionRange(input.value.length, input.value.length);
-  }, [focusRequest]);
+  }, [composerReady, focusRequest]);
   // The remount replaces the editor; one that had the caret keeps it.
   const [restored, setRestored] = useState({ count: 0, focus: false });
   // Whether the composer holds text or model choices it has not saved.
@@ -430,6 +438,10 @@ export function SoloDraft({
     const text = composerMarkdown(draft);
     if (submitting.current || !text.trim() || !available) return;
     submitting.current = true;
+    const promptKey = `${draftKey}:new-draft`;
+    const sentRevision = viewRevision(scope, promptKey);
+    const sentCursor = draftRetirementCursor(scope, promptKey);
+    const purge = viewScopePurgeToken(scope);
     setBusy(true);
     setError(undefined);
     const tagged = [
@@ -712,7 +724,16 @@ export function SoloDraft({
       writeView(scope, `${draftKey}:settings`, null);
       // A linked draft is reused for its source: clear it to absent so the
       // next start from that source seeds its link again.
-      await writeDraftView(scope, `${draftKey}:new-draft`, source ? null : "");
+      const retired = await retireDraftRevision(
+        scope,
+        promptKey,
+        sentRevision,
+        JSON.stringify(source ? null : ""),
+        sentCursor,
+        purge,
+      );
+      if (retired === "failed")
+        notify("Could not clear the sent prompt from New chat.", "error");
       writeView(scope, `${draftKey}:new-draft:agents`, null);
       writeView(scope, `${draftKey}:new-project`, null);
       let savedChatPicks = !Object.keys(retainedPicks).length;
@@ -765,8 +786,12 @@ export function SoloDraft({
       void ready.catch((reason: unknown) => {
         if (!(reason instanceof ChatNotStarted)) return;
         if (startKey) writeView(scope, startKey, null);
+        const why = /[.!?]$/.test(reason.message)
+          ? reason.message
+          : `${reason.message}.`;
         let restoring = false;
         let restored = false;
+        let blockedByNewerPrompt = false;
         let prepared: { before: string | null; written: string } | undefined;
         const restore = async () => {
           if (restoring || restored) return;
@@ -813,6 +838,7 @@ export function SoloDraft({
               publishModelPicks(scope);
               // Text can change while IDB commits. Keep that newer work, undoing only
               // this attempt's model restoration while we still own the scope lock.
+              const expected = viewRevision(scope, promptKey);
               const blank = saved.blank && blankWith(saved.before);
               const undoPrepared = async () => {
                 if (!prepared) return;
@@ -837,13 +863,30 @@ export function SoloDraft({
               if (!blank) await undoPrepared();
               // The text first: when it can't be saved, an open New chat may hold
               // unsaved text of its own, so nothing else is given back.
-              const returned =
-                blank &&
-                (await writeDraftView(scope, `${draftKey}:new-draft`, draft));
-              if (blank && !returned) {
+              const result = blank
+                ? await saveDraftRevision(
+                    scope,
+                    promptKey,
+                    expected,
+                    JSON.stringify(draft),
+                    purge,
+                  )
+                : undefined;
+              if (result === "failed") {
                 await undoPrepared();
                 failedPromptWrite = true;
                 throw new Error("The recovered prompt could not be saved.");
+              }
+              if (result === "changed") blockedByNewerPrompt = true;
+              const returned = result === "saved";
+              if (!returned && blockedByNewerPrompt) {
+                await undoPrepared();
+                onFailed?.(
+                  channelId,
+                  `Couldn't start "${name}": ${why} New chat has a newer draft. Retry to restore your message.`,
+                  restore,
+                );
+                return;
               }
               await writeDraftView(scope, `draft:${channelId}`, null);
               clearAttachmentDraft(session, `${scope}:draft:${channelId}`);
@@ -884,9 +927,6 @@ export function SoloDraft({
                 ).adopt(attached);
                 for (const chat of open()) chat.restored();
               }
-              const why = /[.!?]$/.test(reason.message)
-                ? reason.message
-                : `${reason.message}.`;
               const earlier = restoredPrompts.get(returnedTo);
               const outcome = returned
                 ? missing.length
@@ -1049,7 +1089,7 @@ export function SoloDraft({
         />
       }
     >
-      {!agentIntent || preparedAgent === agentIntent ? (
+      {composerReady ? (
         composer
       ) : preparedAgent === null ? (
         <div>

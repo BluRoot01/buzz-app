@@ -607,6 +607,53 @@ it.each([true, false])(
     }
   },
 );
+it("keeps both prompts when a newer draft is saved during refused-start recovery", async () => {
+  const test = setup();
+  const onStarted = vi.fn();
+  const onFailed = vi.fn();
+  const user = userEvent.setup();
+  const refuse = refusedStart(test);
+  writeView("test", "solo:new-draft", taggedDraft("First prompt"));
+  const view = (
+    <SoloDraft
+      session={test.session}
+      scope="test"
+      onStarted={onStarted}
+      onFailed={onFailed}
+    />
+  );
+  const first = render(view);
+  await user.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(onStarted).toHaveBeenCalledOnce());
+  first.unmount();
+  render(view);
+  const saveDraft = viewState.saveDraftRevision;
+  const save = vi
+    .spyOn(viewState, "saveDraftRevision")
+    .mockImplementationOnce((...args) => {
+      writeView("test", "solo:new-draft", taggedDraft("Newer prompt"));
+      return saveDraft(...args);
+    });
+  try {
+    await refuse();
+    await waitFor(() => expect(onFailed).toHaveBeenCalledOnce());
+    const retry = onFailed.mock.calls[0]?.[2];
+    expect(retry).toEqual(expect.any(Function));
+    await act(async () => {
+      await retry();
+    });
+    expect(screen.getByRole("textbox")).toHaveTextContent("Newer prompt");
+    expect(onFailed.mock.lastCall?.[2]).toBe(retry);
+    await act(async () => {
+      writeView("test", "solo:new-draft", "");
+      await retry();
+    });
+    expect(screen.getByRole("textbox")).toHaveTextContent("First prompt");
+  } finally {
+    save.mockRestore();
+  }
+});
+
 it("a prompt that can't be saved back leaves an open New chat as it is", async () => {
   const test = setup(),
     onStarted = vi.fn(),
@@ -1560,6 +1607,61 @@ it("a new Solo chat starts with the default lifetime unless its settings chose a
   expect(f.channelWrites.create.mock.calls[1]?.[2]).toBeUndefined();
 });
 
+it("cancels New chat Send if the toolbar audience changes while checking storage", async () => {
+  const test = setup();
+  const user = userEvent.setup();
+  const started = vi.fn();
+  render(
+    <SoloDraft
+      session={test.session}
+      scope="test"
+      extensions={withPill}
+      onStarted={started}
+    />,
+  );
+  const input = screen.getByRole("textbox");
+  await user.type(input, "Check the audience");
+  await waitFor(() => expect(sendingTo("Member agent")).toBeInTheDocument());
+  let release = () => {};
+  const stored = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const refresh = vi
+    .spyOn(viewState, "refreshDraftView")
+    .mockReturnValueOnce(stored);
+  try {
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await user.click(
+      screen.getByRole("button", { name: "Send to Outside agent" }),
+    );
+    await act(async () => {
+      release();
+    });
+    expect(started).not.toHaveBeenCalled();
+    expect(input).toHaveTextContent("Check the audience");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(started).toHaveBeenCalledOnce());
+    expect(test.messages.send).toHaveBeenCalledWith(
+      started.mock.calls[0]?.[0],
+      "Check the audience",
+      ["b".repeat(64)],
+    );
+  } finally {
+    release();
+    refresh.mockRestore();
+  }
+});
+
+it("loads a previous New chat edit that finishes saving after the editor reopens", () => {
+  const test = setup();
+  render(<SoloDraft session={test.session} scope="test" onStarted={vi.fn()} />);
+  expect(screen.getByRole("textbox")).not.toHaveTextContent("Late draft");
+  act(() => {
+    writeView("test", "solo:new-draft", taggedDraft("Late draft"));
+  });
+  expect(screen.getByRole("textbox")).toHaveTextContent("Late draft");
+});
+
 it("a named agent route replaces an empty draft's saved pill and sends to that agent", async () => {
   const f = setup();
   const user = userEvent.setup();
@@ -1592,10 +1694,24 @@ it("a named agent route replaces an empty draft's saved pill and sends to that a
   // The agent is never inserted into the text.
   expect(input).not.toHaveTextContent("@");
   await user.type(input, "Hello");
+  const revision = viewState.viewRevision("me-route-agent", "solo:new-draft");
+  assert(typeof revision === "string");
+  const cursor = viewState.draftRetirementCursor(
+    "me-route-agent",
+    "solo:new-draft",
+  );
   await user.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(started).toHaveBeenCalledOnce());
   const [id] = started.mock.calls[0] ?? [];
   expect(f.messages.send).toHaveBeenCalledExactlyOnceWith(id, "Hello", [agent]);
+  expect(
+    viewState.draftWasRetired(
+      "me-route-agent",
+      "solo:new-draft",
+      revision,
+      cursor,
+    ),
+  ).toBe(true);
 });
 
 it("a named agent replaces a saved new-chat draft that holds only another agent's tag", async () => {

@@ -141,6 +141,7 @@ import {
 import type { RelaySession } from "../relay/session";
 import {
   conflictDraftKey,
+  initializeDraftStorage,
   draftRetirementCursor,
   draftWasRetired,
   parseDraftView,
@@ -713,7 +714,8 @@ function Composer({
     return pending;
   });
   const [initialRevision] = useState(() => viewRevision(scope, draftKey));
-  const [purgeToken] = useState(() => viewScopePurgeToken(scope));
+  const [initialPurge] = useState(() => viewScopePurgeToken(scope));
+  const purge = useRef(initialPurge);
   const revision = useRef(initialRevision);
   const [initialCursor] = useState(() =>
     draftRetirementCursor(scope, draftKey),
@@ -725,7 +727,7 @@ function Composer({
     [scope, draftKey],
   );
   const [conflictOnOpen] = useState(() => {
-    if (submission?.recoveredDraft || accepted || purgeToken === undefined)
+    if (submission?.recoveredDraft || accepted || purge.current === undefined)
       return;
     try {
       const raw = sessionStorage.getItem(conflictKey);
@@ -737,7 +739,7 @@ function Composer({
       const cursor = typeof savedCursor === "number" ? savedCursor : undefined;
       if (
         savedRevision === initialRevision ||
-        savedPurgeToken !== purgeToken ||
+        savedPurgeToken !== purge.current ||
         draftWasRetired(scope, draftKey, savedRevision, cursor)
       )
         return { stale: raw };
@@ -781,7 +783,10 @@ function Composer({
   const flushConflict = useCallback(() => {
     const pending = conflictDraft.current;
     if (!pending || pending.draft === pending.saved?.draft) return;
-    if (purgeToken === undefined || viewScopePurgeToken(scope) !== purgeToken)
+    if (
+      purge.current === undefined ||
+      viewScopePurgeToken(scope) !== purge.current
+    )
       return;
     try {
       const saved =
@@ -795,13 +800,13 @@ function Composer({
           : savedCursor.current;
       sessionStorage.setItem(
         conflictKey,
-        `${JSON.stringify([purgeToken, cursor])}\n${raw}`,
+        `${JSON.stringify([purge.current, cursor])}\n${raw}`,
       );
       pending.saved = { draft: pending.draft, revision: raw, cursor };
     } catch {
       // Keep the edit available in the mounted editor if storage fails.
     }
-  }, [conflictKey, draftKey, purgeToken, scope]);
+  }, [conflictKey, draftKey, scope]);
   function forgetConflict() {
     if (!conflictDraft.current) return;
     conflictDraft.current = undefined;
@@ -1355,7 +1360,7 @@ function Composer({
               ? [revision.current, ...writes.map((write) => write.revision)]
               : revision.current,
             latest?.revision ?? JSON.stringify(draft),
-            purgeToken,
+            purge.current,
             savedCursor.current,
           )
         : undefined;
@@ -1406,11 +1411,13 @@ function Composer({
     if (source === "prefill" || editing.target) return;
 
     if (submission && !conflictDraft.current) {
+      edited.current = true;
       // Submission recovery checks the durable prompt before restoring a
       // rejected send. It must see newer edits made in another window.
-      const result = writeDraftView(scope, draftKey, next, purgeToken);
+      const result = writeDraftView(scope, draftKey, next, purge.current);
       const update = (saved: boolean) => {
         unsavedDraft.current = !saved;
+        setStorageFailed(!saved);
         submission.unsaved?.(
           unsavedDraft.current || unsavedPicks.current.size > 0,
         );
@@ -1435,7 +1442,13 @@ function Composer({
           return saved ? "saved" : "failed";
         });
         submissionSave.current = save;
-      } else update(result);
+      } else {
+        if (result) {
+          revision.current = JSON.stringify(next);
+          savedCursor.current = draftRetirementCursor(scope, draftKey);
+        }
+        update(result);
+      }
       submission.onDraftChange?.(next);
       return;
     }
@@ -1485,7 +1498,7 @@ function Composer({
     acceptedDraft?: AcceptedDraft,
   ): DraftSave {
     const token = viewScopePurgeToken(scope);
-    if (token !== undefined && token !== purgeToken) return "changed";
+    if (token !== undefined && token !== purge.current) return "changed";
     const serialized = JSON.stringify(next);
     diagnose("persist", expected, viewRevision(scope, draftKey), serialized);
     writing.current = true;
@@ -1509,9 +1522,15 @@ function Composer({
             expected,
             serialized,
             acceptedDraft.retirementCursor,
-            purgeToken,
+            purge.current,
           )
-        : saveDraftRevision(scope, draftKey, expected, serialized, purgeToken);
+        : saveDraftRevision(
+            scope,
+            draftKey,
+            expected,
+            serialized,
+            purge.current,
+          );
 
     function finish(result: DraftSaveResult): DraftSaveResult {
       writing.current = false;
@@ -1532,6 +1551,10 @@ function Composer({
           forgetConflict();
           // Typing may continue while the transaction is pending.
           dirty.current = false;
+          if (submission) {
+            unsavedDraft.current = false;
+            submission.unsaved?.(unsavedPicks.current.size > 0);
+          }
         }
       }
       if (result === "changed" && next === valueRef.current && dirty.current)
@@ -1635,6 +1658,7 @@ function Composer({
     writeView(scope, pillKey, people?.length ? people : null);
   };
   const choose = (people: readonly MentionRecipient[]) => {
+    sendAttempt.current?.abort();
     seededRoute.current = undefined;
     setReplacedKey(undefined);
     setRouted(people);
@@ -1643,6 +1667,7 @@ function Composer({
   // The viewer emptied the toolbar while other tags address the draft. Saved
   // as an empty pick, so the draft reopens without those agents.
   const setAside = () => {
+    sendAttempt.current?.abort();
     seededRoute.current = undefined;
     setRouted([]);
     writeView(scope, pillKey, []);
@@ -2028,6 +2053,10 @@ function Composer({
     savedCursor.current = draftRetirementCursor(scope, draftKey);
     dirty.current = false;
     edited.current = false;
+    if (submission && unsavedDraft.current) {
+      unsavedDraft.current = false;
+      submission.unsaved?.(unsavedPicks.current.size > 0);
+    }
     valueRef.current = next;
     updateDraft(next);
     input.current?.reset(next);
@@ -2067,7 +2096,11 @@ function Composer({
       traceDraft(scope, draftKey, "reconcile", diagnosticEditor);
       if (submission || editing.target || writing.current) return;
       const currentPurgeToken = viewScopePurgeToken(scope);
-      if (currentPurgeToken !== undefined && currentPurgeToken !== purgeToken) {
+      if (purge.current === undefined) return;
+      if (
+        currentPurgeToken !== undefined &&
+        currentPurgeToken !== purge.current
+      ) {
         setAccepted(undefined);
         loadSaved(null);
         return;
@@ -2145,6 +2178,28 @@ function Composer({
   const editingDraft = !!editing.target;
   const deferredRecovery = useRef<RecoveredSend | undefined>(undefined);
   const wasEditing = useRef(false);
+  const reconcileSubmission = useEffectEvent(() => {
+    if (
+      !submission ||
+      submission.recoveredDraft ||
+      submission.locked ||
+      conflictDraft.current ||
+      edited.current ||
+      sendAttempt.current ||
+      viewScopePurgeToken(scope) !== purge.current
+    )
+      return;
+    const current = viewRevision(scope, draftKey);
+    if (current !== undefined && current !== revision.current)
+      loadSaved(current);
+  });
+  const isSubmission = !!submission;
+  useEffect(() => {
+    if (!isSubmission) return;
+    const stop = subscribeView(scope, () => reconcileSubmission(), draftKey);
+    reconcileSubmission();
+    return stop;
+  }, [scope, draftKey, isSubmission]);
   useEffect(() => {
     if (submission) return;
     const stop = subscribeView(
@@ -2197,6 +2252,29 @@ function Composer({
     }
     return stop;
   }, [session, recoveryKey, scope, draftKey]);
+  async function retryDraftSave() {
+    if (purge.current === undefined || revision.current === undefined) {
+      await initializeDraftStorage();
+      if (!live.current) return;
+      const token = viewScopePurgeToken(scope);
+      const saved = viewRevision(scope, draftKey);
+      if (
+        token === undefined ||
+        saved === undefined ||
+        (purge.current !== undefined && purge.current !== token)
+      )
+        return;
+      purge.current = token;
+      savedCursor.current = draftRetirementCursor(scope, draftKey);
+      if (saved !== null && saved !== JSON.stringify(valueRef.current)) {
+        setStorageFailed(false);
+        reportConflict();
+        return;
+      }
+      revision.current = saved;
+    }
+    void persist(valueRef.current);
+  }
   function resolveDraft(keep: boolean) {
     cancelDraftSave();
     const current = viewRevision(scope, draftKey);
@@ -3422,14 +3500,16 @@ function Composer({
       sendAttempt.current
     )
       return;
-    if (!submission) {
-      const current = viewRevision(scope, draftKey);
-      diagnose("send-start", revision.current, current);
-      if (flushed === "changed" || current !== revision.current) {
-        diagnose("send-start-conflict", revision.current, current);
-        reportConflict();
-        return;
-      }
+    const current = viewRevision(scope, draftKey);
+    if (current === undefined || (submission && unsavedDraft.current)) {
+      setStorageFailed(true);
+      return;
+    }
+    diagnose("send-start", revision.current, current);
+    if (flushed === "changed" || current !== revision.current) {
+      diagnose("send-start-conflict", revision.current, current);
+      reportConflict();
+      return;
     }
     const choicesNow = resolvedPicks.current;
     const picksNow = choicesNow?.source ?? committedPicks.current;
@@ -4051,7 +4131,7 @@ function Composer({
                 draftKey,
                 current,
                 capturedRevision,
-                purgeToken,
+                purge.current,
               )) !== "saved"
             )
               return false;
@@ -5003,7 +5083,7 @@ function Composer({
                   </Button>
                 </>
               ) : (
-                <Button type="button" onClick={() => persist(valueRef.current)}>
+                <Button type="button" onClick={() => void retryDraftSave()}>
                   Retry draft save
                 </Button>
               )}
