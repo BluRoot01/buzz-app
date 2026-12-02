@@ -43,20 +43,6 @@
 .row[data-dragging] {
   opacity: 0.4;
 }
-/* Where a dragged pin will land: the sidebar cards' landing line, a straight
-   bar with round ends along the row's top edge. */
-.row[data-drop-target]::before {
-  content: "";
-  position: absolute;
-  z-index: 1;
-  inset-inline: var(--space-2);
-  top: 0;
-  height: var(--size-drop-line);
-  border-radius: var(--radius-pill);
-  background: var(--border-drop-line);
-  transform: translateY(-50%);
-  pointer-events: none;
-}
 .actions {
   display: inline-flex;
   min-height: var(--size-row);

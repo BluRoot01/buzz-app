@@ -1239,8 +1239,8 @@
   );
   --border-prominent: var(--neutral-8);
   /* Where a dragged item will land: one weight and color for every list, card
-     and tab. Mid-grey, so the line marks the spot without shouting. */
-  --border-drop-line: var(--border-prominent);
+     and tab, in the focus ink so the spot reads at a glance. */
+  --border-drop-line: var(--border-focus);
   --border-focus: var(--neutral-12);
   --border-danger: var(--red-9);
   --border-warning: var(--amber-11);
@@ -1431,8 +1431,8 @@
   );
   --border-prominent: var(--neutral-8);
   /* Where a dragged item will land: one weight and color for every list, card
-     and tab. Mid-grey, so the line marks the spot without shouting. */
-  --border-drop-line: var(--border-prominent);
+     and tab, in the focus ink so the spot reads at a glance. */
+  --border-drop-line: var(--border-focus);
   --border-focus: var(--neutral-12);
   --border-danger: var(--red-9);
   --border-warning: var(--amber-9);

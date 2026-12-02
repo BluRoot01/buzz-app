@@ -7,6 +7,7 @@ import {
   ALL_PLUGINS_SEARCH_THRESHOLD,
   AllPlugins,
   arrangePlugins,
+  resolvePluginDrop,
   type AllPluginsEntry,
 } from "./AllPlugins";
 
@@ -73,9 +74,9 @@ it("shows search only once there are enough plugins to need it", async () => {
   cleanup();
 
   setup([...few, entry("extra")]);
-  const { user } = await openPopover();
+  const { user, popup } = await openPopover();
   await user.type(screen.getByRole("searchbox"), "nothing");
-  expect(screen.getByRole("status")).toHaveTextContent(
+  expect(within(popup).getByRole("status")).toHaveTextContent(
     "No plugins match “nothing”.",
   );
 });
@@ -130,4 +131,35 @@ it("offers A–Z or custom order for pinned plugins under Your plugins", async (
   );
   await user.click(await screen.findByRole("option", { name: "A–Z" }));
   expect(props.onSortChange).toHaveBeenCalledWith("alphabetical");
+});
+
+it("resolves drags between pinned and unpinned plugins", () => {
+  const plugins = [
+    entry("agents", { pinned: true }),
+    entry("bestie", { pinned: true }),
+    entry("docs"),
+    entry("workflows"),
+  ];
+  // Below the last pin: the line shows on its bottom edge.
+  expect(resolvePluginDrop(plugins, "agents", "bestie", "after")).toEqual({
+    pins: ["bestie", "agents"],
+    line: { key: "bestie", edge: "after" },
+  });
+  // An unpinned plugin dropped among the pins is pinned there.
+  expect(resolvePluginDrop(plugins, "docs", "agents", "before")).toEqual({
+    pins: ["docs", "agents", "bestie"],
+    line: { key: "agents", edge: "before" },
+  });
+  // A pin dropped among the rest is unpinned; the line marks its A–Z spot.
+  expect(resolvePluginDrop(plugins, "bestie", "workflows", "after")).toEqual({
+    unpin: "bestie",
+    line: { key: "docs", edge: "before" },
+  });
+  // Moves that change nothing show no line.
+  expect(resolvePluginDrop(plugins, "agents", "bestie", "before")).toBe(
+    undefined,
+  );
+  expect(resolvePluginDrop(plugins, "docs", "workflows", "before")).toBe(
+    undefined,
+  );
 });

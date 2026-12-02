@@ -1068,7 +1068,7 @@ export const ROLE_GROUPS: RoleGroup[] = [
       {
         token: "border-drop-line",
         variable: "--border-drop-line",
-        pointsAt: "border-prominent light / border-prominent dark",
+        pointsAt: "border-focus light / border-focus dark",
         use: "Where a dragged item will land, in lists, cards and tabs. Drawn size-drop-line thick with pill ends.",
         status: "core",
       },

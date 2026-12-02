@@ -2,6 +2,38 @@
 @import "./tab-drag.css";
 
 @layer components {
+  /* DropLine: one landing line for every list, card and tab drag. */
+  .buzz-drop-line {
+    position: absolute;
+    z-index: 1;
+    border-radius: var(--radius-pill);
+    background: var(--border-drop-line);
+    pointer-events: none;
+  }
+  .buzz-drop-line[data-orientation="horizontal"] {
+    inset-inline: var(--space-2);
+    height: var(--size-drop-line);
+  }
+  .buzz-drop-line[data-orientation="horizontal"][data-edge="before"] {
+    top: 0;
+    transform: translateY(-50%);
+  }
+  .buzz-drop-line[data-orientation="horizontal"][data-edge="after"] {
+    bottom: 0;
+    transform: translateY(50%);
+  }
+  .buzz-drop-line[data-orientation="vertical"] {
+    inset-block: var(--space-2);
+    width: var(--size-drop-line);
+  }
+  .buzz-drop-line[data-orientation="vertical"][data-edge="before"] {
+    inset-inline-start: 0;
+    transform: translateX(-50%);
+  }
+  .buzz-drop-line[data-orientation="vertical"][data-edge="after"] {
+    inset-inline-end: 0;
+    transform: translateX(50%);
+  }
   .buzz-loading-region {
     position: relative;
     min-width: 0;

@@ -16,6 +16,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import type { DragMoveEvent } from "@dnd-kit/core";
 import {
   ArrowsDownUpIcon,
   GripVerticalIcon,
@@ -24,6 +25,7 @@ import {
   CaretRightIcon,
   PuzzleIcon,
 } from "../../shared/design-system/icons/index";
+import { DropLine } from "../../shared/design-system/ui/DropLine";
 import { IconButton } from "../../shared/design-system/ui/IconButton";
 import {
   NavigationCard,
@@ -73,6 +75,42 @@ function moveKey(keys: readonly string[], from: string, to: string) {
   return next;
 }
 
+type Edge = "before" | "after";
+/** What dropping a dragged plugin does, and where its line shows. */
+export type PluginDrop =
+  | { pins: readonly string[]; line: { key: string; edge: Edge } }
+  | { unpin: string; line: { key: string; edge: Edge } };
+
+/** Resolve a drag over one row. Landing among the pinned plugins pins it at
+ * that spot; landing among the rest unpins it, and the line shows where it
+ * will sit A–Z. Undefined when the drop would change nothing. */
+export function resolvePluginDrop(
+  plugins: readonly AllPluginsEntry[],
+  active: string,
+  over: string,
+  edge: Edge,
+): PluginDrop | undefined {
+  const { pinned, rest } = arrangePlugins(plugins);
+  const dragged = plugins.find((plugin) => plugin.key === active);
+  if (!dragged || active === over) return undefined;
+  const order = pinned.map(({ key }) => key);
+  if (order.includes(over)) {
+    const without = order.filter((key) => key !== active);
+    const next = [...without];
+    next.splice(without.indexOf(over) + (edge === "after" ? 1 : 0), 0, active);
+    if (dragged.pinned && next.every((key, index) => key === order[index]))
+      return undefined;
+    return { pins: next, line: { key: over, edge } };
+  }
+  if (!dragged.pinned) return undefined;
+  const after = rest.find((plugin) => byLabel(dragged, plugin) < 0);
+  const last = rest.at(-1);
+  const line = after
+    ? { key: after.key, edge: "before" as const }
+    : last && { key: last.key, edge: "after" as const };
+  return line && { unpin: active, line };
+}
+
 /** Up and Down move between plugins, as in other navigation popovers. */
 function moveFocus(event: KeyboardEvent<HTMLElement>) {
   if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
@@ -109,6 +147,9 @@ export function AllPlugins({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [dragging, setDragging] = useState<string>();
+  const [drop, setDrop] = useState<PluginDrop>();
+  // A drag released over the row it started on still clicks that row.
+  const dragged = useRef(false);
   const opened = useRef(false);
   const searchable = plugins.length >= ALL_PLUGINS_SEARCH_THRESHOLD;
   const searching = searchable && query.trim() !== "";
@@ -130,7 +171,27 @@ export function AllPlugins({
     },
     [pinnedOrder, onPinnedOrderChange],
   );
+  const track = ({ active, over, activatorEvent, delta }: DragMoveEvent) => {
+    if (!over || !(activatorEvent instanceof PointerEvent)) {
+      setDrop(undefined);
+      return;
+    }
+    const y = activatorEvent.clientY + delta.y;
+    const edge = y < over.rect.top + over.rect.height / 2 ? "before" : "after";
+    setDrop(
+      resolvePluginDrop(plugins, String(active.id), String(over.id), edge),
+    );
+  };
+  const endDrag = () => {
+    setDragging(undefined);
+    setDrop(undefined);
+    dragged.current = true;
+    setTimeout(() => {
+      dragged.current = false;
+    });
+  };
   const openPlugin = (key: string) => {
+    if (dragged.current) return;
     opened.current = true;
     setOpen(false);
     onOpen(key);
@@ -139,6 +200,8 @@ export function AllPlugins({
     <PluginRow
       key={plugin.key}
       plugin={plugin}
+      draggable={!searching}
+      dropEdge={drop?.line.key === plugin.key ? drop.line.edge : undefined}
       move={
         plugin.pinned && !searching && pinned.length > 1
           ? {
@@ -238,55 +301,58 @@ export function AllPlugins({
           )}
           {/* biome-ignore lint/a11y/noStaticElementInteractions: arrow keys move between the rows' own buttons */}
           <div className={styles.body} onKeyDown={moveFocus}>
-            {pinned.length > 0 && (
-              <DndContext
-                sensors={sensors}
-                collisionDetection={closestCenter}
-                accessibility={{ container: document.body }}
-                onDragStart={({ active }) => setDragging(String(active.id))}
-                onDragCancel={() => setDragging(undefined)}
-                onDragEnd={({ active, over }) => {
-                  setDragging(undefined);
-                  if (over && over.id !== active.id)
-                    reorder(String(active.id), String(over.id));
-                }}
-              >
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              accessibility={{ container: document.body }}
+              onDragStart={({ active }) => setDragging(String(active.id))}
+              onDragMove={track}
+              onDragCancel={endDrag}
+              onDragEnd={() => {
+                const result = drop;
+                endDrag();
+                if (!result) return;
+                if ("unpin" in result) onPinnedChange(result.unpin, false);
+                else onPinnedOrderChange(result.pins);
+              }}
+            >
+              {pinned.length > 0 && (
                 <ul className={styles.list} aria-label="Pinned">
                   {pinned.map((plugin, index) => (
                     <li key={plugin.key}>{row(plugin, index)}</li>
                   ))}
                 </ul>
-                {createPortal(
-                  // The popover is transformed, which would anchor a fixed
-                  // preview to it, so the preview sits on the body.
-                  <DragOverlay
-                    dropAnimation={null}
-                    style={{ zIndex: "var(--layer-tooltip)" }}
-                  >
-                    {draggingPlugin && (
-                      <div className={styles.dragOverlay}>
-                        <span className={styles.icon} aria-hidden="true">
-                          {draggingPlugin.icon}
-                        </span>
-                        <span>{draggingPlugin.label}</span>
-                      </div>
-                    )}
-                  </DragOverlay>,
-                  document.body,
-                )}
-              </DndContext>
-            )}
-            {rest.length > 0 && (
-              <ul
-                className={styles.list}
-                data-after-pinned={pinned.length > 0 || undefined}
-                aria-label={pinned.length > 0 ? "Other plugins" : undefined}
-              >
-                {rest.map((plugin, index) => (
-                  <li key={plugin.key}>{row(plugin, index)}</li>
-                ))}
-              </ul>
-            )}
+              )}
+              {rest.length > 0 && (
+                <ul
+                  className={styles.list}
+                  data-after-pinned={pinned.length > 0 || undefined}
+                  aria-label={pinned.length > 0 ? "Other plugins" : undefined}
+                >
+                  {rest.map((plugin, index) => (
+                    <li key={plugin.key}>{row(plugin, index)}</li>
+                  ))}
+                </ul>
+              )}
+              {createPortal(
+                // The popover is transformed, which would anchor a fixed
+                // preview to it, so the preview sits on the body.
+                <DragOverlay
+                  dropAnimation={null}
+                  style={{ zIndex: "var(--layer-tooltip)" }}
+                >
+                  {draggingPlugin && (
+                    <div className={styles.dragOverlay}>
+                      <span className={styles.icon} aria-hidden="true">
+                        {draggingPlugin.icon}
+                      </span>
+                      <span>{draggingPlugin.label}</span>
+                    </div>
+                  )}
+                </DragOverlay>,
+                document.body,
+              )}
+            </DndContext>
             {pinned.length === 0 && rest.length === 0 && (
               <p className={`${styles.empty} text-body-sm`} role="status">
                 {searching
@@ -303,12 +369,19 @@ export function AllPlugins({
 
 function PluginRow({
   plugin,
+  draggable,
+  dropEdge,
   move,
   onOpen,
   onPinnedChange,
 }: {
   plugin: AllPluginsEntry;
-  /** Present for a pinned row that can move. */
+  /** Any row can be dragged by its body: into the pinned plugins to pin it,
+   * or out of them to unpin it. */
+  draggable: boolean;
+  /** The edge a drag would land at, when it lands beside this row. */
+  dropEdge: "before" | "after" | undefined;
+  /** Present for a pinned row that can move with the arrow keys. */
   move:
     | {
         previous: string | undefined;
@@ -319,8 +392,8 @@ function PluginRow({
   onOpen: (key: string) => void;
   onPinnedChange: AllPluginsProps["onPinnedChange"];
 }) {
-  const drag = useDraggable({ id: plugin.key, disabled: !move });
-  const drop = useDroppable({ id: plugin.key, disabled: !move });
+  const drag = useDraggable({ id: plugin.key, disabled: !draggable });
+  const drop = useDroppable({ id: plugin.key, disabled: !draggable });
   const { setNodeRef: setDragRef } = drag;
   const { setNodeRef: setDropRef } = drop;
   const node = useCallback(
@@ -332,19 +405,19 @@ function PluginRow({
   );
   return (
     <div
-      ref={move ? node : undefined}
+      ref={draggable ? node : undefined}
+      // Pointer drag from anywhere on the row; the handle's arrow keys are the
+      // keyboard path.
+      {...(draggable ? drag.listeners : {})}
       className={styles.row}
       data-dragging={drag.isDragging || undefined}
-      data-drop-target={(drop.isOver && !drag.isDragging) || undefined}
     >
+      {dropEdge && <DropLine edge={dropEdge} />}
       <NavigationCard>
         <span className={styles.grip}>
           {move ? (
             <IconButton
               ref={drag.setActivatorNodeRef}
-              // Pointer drag only; the button keeps its own semantics and the
-              // arrow keys below are its keyboard path.
-              {...drag.listeners}
               aria-label={`Reorder ${plugin.label}`}
               title="Drag, or use the arrow keys, to reorder"
               size="sm"
