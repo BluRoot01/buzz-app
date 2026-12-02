@@ -3944,7 +3944,7 @@ export class AgentsService extends Service implements Agents {
         }),
         // Key order, so activation or re-enable order never moves a tab.
         this.avatarSourceContributions.subscribe(() => {
-          this.sortedAvatarSources = Object.freeze(
+          this.sortedAvatarSources = freezeArray(
             [...this.avatarSourceContributions.snapshot()].sort((a, b) =>
               a.key < b.key ? -1 : a.key > b.key ? 1 : 0,
             ),
