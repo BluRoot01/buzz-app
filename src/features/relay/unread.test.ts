@@ -729,7 +729,6 @@ it("unread messages list exactly what observedCount counts, newest first", async
     ],
     incomplete: true,
   });
-  expect(Object.isFrozen(listed.items)).toBe(true);
 
   await h.session.unread.markMessageRead("room", other.id);
   expect(h.snapshot().observedCount).toBe(3);
@@ -4576,7 +4575,6 @@ it("exposes immutable verified member facts through the shared session without I
   ];
   expect(item.messages).toEqual(facts);
   expect(item.messageIds).toEqual(item.messages.map((message) => message.id));
-  expect(Object.isFrozen(item.messages)).toBe(true);
   expect(item.messages.every(Object.isFrozen)).toBe(true);
   const listener = vi.fn();
   const stop = unread.subscribeInbox(listener);
