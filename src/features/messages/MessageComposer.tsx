@@ -856,6 +856,7 @@ function Composer({
   const edited = useRef(!!reopenedConflict);
   const writing = useRef(false);
   const [conflict, setConflict] = useState(!!reopenedConflict);
+  const [resolvingConflict, setResolvingConflict] = useState(false);
   // A shown conflict protects the text until the user resolves it, whatever
   // the draft's saved state was when it was raised.
   function reportConflict(draft = valueRef.current) {
@@ -1577,7 +1578,7 @@ function Composer({
       else
         setConflict((alreadyConflicted) =>
           result === "saved"
-            ? false
+            ? !!conflictDraft.current
             : alreadyConflicted || result === "changed",
         );
       setStorageFailed(result === "failed");
@@ -2297,6 +2298,7 @@ function Composer({
     void persist(valueRef.current);
   }
   function resolveDraft(keep: boolean) {
+    if (draftSaveInFlight.current) return;
     cancelDraftSave();
     const current = viewRevision(scope, draftKey);
     diagnose(keep ? "keep" : "use-saved", revision.current, current);
@@ -2306,7 +2308,11 @@ function Composer({
     }
     if (keep && !visibleDraftWasRetired(current)) {
       dirty.current = true;
-      persist(valueRef.current, current);
+      const saved = persist(valueRef.current, current);
+      if (saved instanceof Promise) {
+        setResolvingConflict(true);
+        void saved.finally(() => setResolvingConflict(false));
+      }
     } else loadSaved(current);
   }
   function finishDraft(pending: AcceptedDraft) {
@@ -5105,10 +5111,18 @@ function Composer({
                 </Button>
               ) : conflict ? (
                 <>
-                  <Button type="button" onClick={() => resolveDraft(false)}>
+                  <Button
+                    type="button"
+                    disabled={resolvingConflict}
+                    onClick={() => resolveDraft(false)}
+                  >
                     Load saved draft
                   </Button>
-                  <Button type="button" onClick={() => resolveDraft(true)}>
+                  <Button
+                    type="button"
+                    disabled={resolvingConflict}
+                    onClick={() => resolveDraft(true)}
+                  >
                     Keep my draft
                   </Button>
                 </>

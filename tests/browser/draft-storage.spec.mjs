@@ -164,6 +164,55 @@ test("a successful retry retires older text staged before an interrupted save", 
   ).toHaveCount(0);
 });
 
+test("the draft conflict choices wait for a pending Keep my draft save", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  const composer = alphaComposer(page);
+  await composer.fill("Shared draft");
+  const peer = await page.context().newPage();
+  await open(peer, app);
+  await expect(alphaComposer(peer)).toHaveJSProperty("value", "Shared draft");
+  await peer.close();
+  await page.evaluate((scope) => {
+    const key = `buzz-draft-conflict.v1:${JSON.stringify([scope, "draft:alpha"])}`;
+    sessionStorage.setItem(
+      key,
+      `[null,0]\n${JSON.stringify({ text: "My draft", recipients: [] })}`,
+    );
+  }, `https://primary.example:${app.viewer}`);
+  await open(page, app);
+  await expect(composer).toHaveJSProperty("value", "My draft");
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (record, ...args) {
+      const request = put.call(this, record, ...args);
+      if (record.revision?.includes("My draft")) {
+        IDBObjectStore.prototype.put = put;
+        const transaction = this.transaction;
+        const complete = transaction.oncomplete;
+        transaction.oncomplete = (event) => {
+          window.releaseKeptDraft = () => complete.call(transaction, event);
+        };
+      }
+      return request;
+    };
+  });
+  const keep = page.getByRole("button", { name: "Keep my draft" });
+  const load = page.getByRole("button", { name: "Load saved draft" });
+  await keep.click();
+  await expect
+    .poll(() => page.evaluate(() => !!window.releaseKeptDraft))
+    .toBe(true);
+  await expect(load).toBeDisabled();
+  await expect(keep).toBeDisabled();
+  await page.evaluate(() => window.releaseKeptDraft());
+  await expect(load).toHaveCount(0);
+  await open(page, app);
+  await expect(composer).toHaveJSProperty("value", "My draft");
+});
+
 test("a composer can retry after IndexedDB fails to open", async ({
   page,
   app,
