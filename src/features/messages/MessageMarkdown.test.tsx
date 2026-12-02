@@ -478,6 +478,18 @@ second
       "a[^1]\n\n[^1]: > ~~b~~",
       `${"> ".repeat(150)}x`,
       `${"> ".repeat(50)}x`,
+      // GFM makes a link of a literal autolink, also of an email: one level
+      // more than CommonMark.
+      `${"> ".repeat(97)}www.example.com`,
+      `${"> ".repeat(98)}www.example.com`,
+      `${"> ".repeat(98)}HTTPS://example.com`,
+      `${"> ".repeat(98)}a@example.com`,
+      `${"> ".repeat(98)}www\\.example.com`,
+      `${"> ".repeat(98)}a&commat;example.com`,
+      `${"> ".repeat(98)}x`,
+      // The link takes the backtick, so the code span's text becomes
+      // emphasis: two levels more than CommonMark.
+      `${"> ".repeat(97)}www.example.com/\`a *b **c** d* \``,
     ]) {
       const body = `${content}\n\n**marker**`;
       expect(fitsMessageBudget(body)).toBe(

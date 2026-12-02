@@ -282,7 +282,7 @@ const GFM_BLOCKS: Options = {
 const RESOLVES_STRIKETHROUGH = new Set(["paragraph", "heading", "tableCell"]);
 /** Where GFM can start a literal autolink, which holds all text to the next
  * space, backticks too. */
-const AUTOLINK_LITERAL = /www\.|https?:\/\//i;
+export const AUTOLINK_LITERAL = /www\.|https?:\/\//i;
 
 /** The source of a block, with the code spans in it as `x`, because a `~` in
  * code cannot close strikethrough. GFM reads a backtick in a literal autolink

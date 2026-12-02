@@ -507,16 +507,28 @@ it("binds a preview only once it comes near the screen", () => {
 });
 
 it("shares its conversation's preparation and flattens the bound body once", () => {
-  const body =
-    "once **hey** @tomb, see `code` and [a link](https://example.org)";
-  const text = messagePreview(body);
-  preparedMarkdown(body);
-  const parse = vi.mocked(fromMarkdown);
-  parse.mockClear();
-  const view = preview(body, { mentions: [tomb] }, { text });
-  expect(chips(view)).toEqual(["tomb"]);
-  expect(view).toHaveTextContent(text.replace("@", ""));
-  expect(parse).toHaveBeenCalledTimes(1);
+  // A URL can hold a literal autolink, which GFM nests one level deeper, so
+  // the verdict then also parses GFM once. A second preview parses nothing.
+  for (const [link, parses] of [
+    ["/relative", 1],
+    ["https://example.org", 2],
+  ] as const) {
+    const body = `once **hey** @tomb, see \`code\` and [a link](${link})`;
+    const text = messagePreview(body);
+    preparedMarkdown(body);
+    const parse = vi.mocked(fromMarkdown);
+    parse.mockClear();
+    const view = preview(body, { mentions: [tomb] }, { text });
+    expect(chips(view)).toEqual(["tomb"]);
+    expect(view).toHaveTextContent(text.replace("@", ""));
+    expect(parse).toHaveBeenCalledTimes(parses);
+    cleanup();
+    parse.mockClear();
+    expect(chips(preview(body, { mentions: [tomb] }, { text }))).toEqual([
+      "tomb",
+    ]);
+    expect(parse).not.toHaveBeenCalled();
+  }
 });
 
 it.each([

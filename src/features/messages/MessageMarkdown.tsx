@@ -44,6 +44,7 @@ import {
   remarkCachedTree,
   remarkSingletonGfm,
 } from "../markdown/parse-cache";
+import { AUTOLINK_LITERAL } from "../markdown/parse-cost";
 import { InlineText } from "../conversation/InlineText";
 import type { ChannelMessage, Profile } from "../relay/contracts";
 import {
@@ -1014,13 +1015,21 @@ function renderPlainFallback(
 }
 
 /** GFM builds a table only on a delimiter row, which has a `-` and a `|` or,
- * with no pipes, a `:`. A footnote definition needs `[^`, and strikethrough a
- * `~`. Without them, GFM's tree is CommonMark's with at most a literal
- * autolink added, one level. */
+ * with no pipes, a `:`. A footnote definition needs `[^`, strikethrough a
+ * `~`, and a literal autolink `www.`, `http://`, `https://` or, for an email,
+ * an `@`. GFM also finds a literal autolink in text that an escape or a
+ * character reference makes, such as `www\.` or `&commat;`. Without these,
+ * GFM nests no deeper than CommonMark. With a literal autolink, GFM can nest
+ * more than one level deeper: the link can take a backtick, and then text
+ * that was code can become emphasis. */
 const mayNestOrTabulate = (content: string) =>
   (content.includes("-") && (content.includes("|") || content.includes(":"))) ||
   content.includes("[^") ||
-  content.includes("~");
+  content.includes("~") ||
+  content.includes("@") ||
+  content.includes("\\") ||
+  content.includes("&") ||
+  AUTOLINK_LITERAL.test(content);
 
 // A verdict keeps its key, the protected body: ~1M characters (~2 MB) in
 // all, enough for the largest body that protection can make.
