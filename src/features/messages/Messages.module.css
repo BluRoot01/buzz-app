@@ -2351,6 +2351,10 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
    payload, which media stretches to the row's width. The last of each takes
    the same name, and the last name in tree order wins, so the hook meets the
    box that ends the row, at the avatar's height.
+   Several files, and a grid of images, fill their box from the start and can
+   leave its end empty. A reply on the start side meets its hook at that end,
+   so there the last file or tile takes the name too. A reply on the end side
+   meets its hook at the start, where the box and its content begin together.
    A relayed line has no avatar for the hook to turn at, so its open body is
    left out and the row shows only the line, open or closed. */
 :where(.replyItem)
@@ -2371,6 +2375,18 @@ html[data-keyboard-navigation] .replyBranchCollapse:focus-visible {
   )
   > :is([data-link-previews], .messageAttachments)
   > :last-child,
+:where(.replyItem)
+  .messageContent
+  > .messagePayload:not(
+    [data-message-activity] *,
+    .messageBubble *,
+    .audienceRow *,
+    .relayedRow *,
+    [data-viewer-message] *
+  )
+  > .messageAttachments
+  > :last-child
+  :is(.fileGroup > :last-child, .imageGrid > :last-child),
 :where(.replyItem)
   .audienceEntry:not(:has(> .audienceTime, > .audiencePanel))
   > .audienceLine:not([data-message-activity] *, .messageBubble *),

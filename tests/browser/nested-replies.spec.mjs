@@ -400,15 +400,20 @@ async function hookFor(row) {
     const avatar = node
       .querySelector('[class*="messageAvatar"], [class*="audienceAvatar"]')
       .getBoundingClientRect();
-    // What the reply shows at its avatar's height: the last preview or
-    // attachment under its bubble, or else the bubble.
-    const edge = (
-      [
-        ...node.querySelectorAll(
-          "[data-link-previews] > *, [data-message-attachments] > *",
-        ),
-      ].at(-1) ?? item.querySelector('[class*="messageBubble"]')
-    )?.getBoundingClientRect();
+    const center = (avatar.top + avatar.bottom) / 2;
+    // What the reply paints at its avatar's height: its bubble, or a photo or
+    // file under it. These are the painted boxes themselves, not the boxes
+    // that lay them out, which can be wider and end beside empty space.
+    const painted = [
+      ...item.querySelectorAll(
+        '[class*="messageBubble"], [data-message-attachments] a',
+      ),
+    ]
+      .filter((element) => element.closest("li") === item)
+      .map((element) => element.getBoundingClientRect())
+      .filter(
+        (rect) => rect.width > 0 && rect.top <= center && rect.bottom >= center,
+      );
     const left = box.left + parseFloat(line.left);
     const top = box.top + parseFloat(line.top);
     return {
@@ -418,12 +423,13 @@ async function hookFor(row) {
       right: left + parseFloat(line.width),
       bottom: top + parseFloat(line.height),
       itemBottom: box.bottom,
-      edge: edge && { left: edge.left, right: edge.right },
-      avatar: {
-        left: avatar.left,
-        right: avatar.right,
-        center: (avatar.top + avatar.bottom) / 2,
-      },
+      edge: painted.length
+        ? {
+            left: Math.min(...painted.map((rect) => rect.left)),
+            right: Math.max(...painted.map((rect) => rect.right)),
+          }
+        : undefined,
+      avatar: { left: avatar.left, right: avatar.right, center },
     };
   });
 }
@@ -532,7 +538,8 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
     [],
     viewer.created_at + day,
   );
-  // A photo is narrower than the row its payload fills.
+  // A photo is narrower than the row its payload fills. The tag carries the
+  // served image's size, so the photo is that narrow before it decodes too.
   const viewerPhoto = post(
     "Peer photo on the other side",
     false,
@@ -542,10 +549,21 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
         "imeta",
         "url https://primary.example/media/photo.png",
         "m image/png",
-        "dim 360x240",
+        "dim 564x1002",
       ],
     ],
     viewer.created_at + day + 600,
+  );
+  const viewerFiles = post(
+    "Peer files on the other side",
+    false,
+    viewer.id,
+    ["one", "two"].map((name) => [
+      "imeta",
+      `url https://primary.example/media/${name}.pdf`,
+      "m application/pdf",
+    ]),
+    viewer.created_at + day + 1200,
   );
   const viewerReply = post(
     "Viewer reply",
@@ -728,6 +746,25 @@ test("branch hooks reach each reply at its avatar's height across sides and row 
     await row(reply).scrollIntoViewIfNeeded();
     expectHookOnAvatar(await hookFor(row(reply)), side);
   }
+
+  // In a wide thread several files take a line each and are narrower than the
+  // row their group fills. The hook stops beside the last file, not beside
+  // the empty end of the row.
+  await page.setViewportSize({ width: 1900, height: 1600 });
+  const files = row(viewerFiles);
+  await files.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      files.locator("[data-message-attachments]").evaluate((list) => {
+        const last = [...list.querySelectorAll("a")].at(-1);
+        return (
+          list.getBoundingClientRect().right -
+          last.getBoundingClientRect().right
+        );
+      }),
+    )
+    .toBeGreaterThan(50);
+  expectHookBesideReply(await hookFor(files), "right");
 });
 
 // A collapsed branch summary reads as the same quiet caption as the channel
