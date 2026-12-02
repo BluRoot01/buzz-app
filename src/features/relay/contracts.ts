@@ -164,6 +164,9 @@ export type ChannelMessage = Readonly<{
   /** Signed `thread-title` tag on a top-level message: the signer's claim
    * that it is only its thread's title. Display metadata, not authority. */
   threadTitle?: true;
+  /** Prototype: signed `working-thread` tag on a top-level message. It starts
+   * a working thread, shown beside the conversation rather than in it. */
+  workingThread?: true;
   /** Signed `buzz:request` tag: the agent's claim of the triggering message
    * this update belongs to, separate from its flattened reply link. */
   request?: string;

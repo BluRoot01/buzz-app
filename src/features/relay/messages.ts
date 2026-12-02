@@ -25,6 +25,7 @@ import { safeMessageUrl } from "./message-content";
 import type { EventData } from "./events";
 import type { Outbox, OutboxRecovery } from "./outbox";
 import { signedMessageTokenTags } from "../messages/message-tokens";
+import { startedWorkingThreadTags } from "./working-thread";
 import type { AgentInvocationIntent } from "../agents/session-admission";
 import { PIN_KIND, UNPIN_KIND } from "./pins";
 import type { RelaySession } from "./session";
@@ -504,6 +505,7 @@ export function createMessages(
             ...emojiTags(content),
             ...message.tags,
             ...signedMessageTokenTags(),
+            ...startedWorkingThreadTags(),
           ],
         },
         ...(recovery ? [recovery] : []),
