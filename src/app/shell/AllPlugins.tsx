@@ -48,15 +48,17 @@ export type { AllPluginsEntry, AllPluginsProps } from "./all-plugins";
 /** Search earns its place once your own plugins no longer fit at a glance. */
 export const ALL_PLUGINS_SEARCH_THRESHOLD = 20;
 
-/** The long list spreads into columns as it grows, about 15 plugins to a
- * column, up to four, starting where search appears. A filtered list is short,
- * so it stays in one. Columns drop on their own when the window can't fit them.
- */
-const PLUGINS_PER_COLUMN = 15;
+/** The long list spreads into columns as it grows: two from the point search
+ * appears, then one more at each multiple of that, up to four for a very long
+ * list. A filtered list is short, so it stays in one. Columns drop on their
+ * own when the window can't fit them. */
 const MAX_PLUGIN_COLUMNS = 4;
 export function pluginColumns(count: number, searching: boolean) {
-  if (searching || count < ALL_PLUGINS_SEARCH_THRESHOLD) return 1;
-  return Math.min(MAX_PLUGIN_COLUMNS, Math.ceil(count / PLUGINS_PER_COLUMN));
+  if (searching) return 1;
+  return Math.min(
+    MAX_PLUGIN_COLUMNS,
+    Math.floor(count / ALL_PLUGINS_SEARCH_THRESHOLD) + 1,
+  );
 }
 
 const byLabel = (a: AllPluginsEntry, b: AllPluginsEntry) =>
