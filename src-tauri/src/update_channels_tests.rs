@@ -60,18 +60,22 @@ async fn explicit_selected_feed_check_can_download_an_older_signed_release() {
                 let mut response = Response::builder();
                 let body = match path {
                     "/artifact" => Bytes::from_static(b"test"),
-                    "/stable" | "/equal" | "/beta" | "/mismatched" => {
+                    "/stable" | "/equal" | "/beta" | "/unverified" | "/mismatched" => {
                         let version = match path {
                             "/stable" => "2.0.0",
                             "/equal" => "2.1.0",
                             "/beta" => "3.0.0",
+                            "/unverified" => "2.0.1",
                             _ => "1.9.0",
                         };
                         response = response.header("content-type", "application/json");
-                        Bytes::from(
-                            json!({ "version": version, "url": download_url, "signature": signature })
-                                .to_string(),
-                        )
+                        let mut manifest = json!({
+                            "version": version, "url": download_url, "signature": signature,
+                        });
+                        if matches!(path, "/stable" | "/mismatched") {
+                            manifest["preservesCalendarTimerHistory"] = true.into();
+                        }
+                        Bytes::from(manifest.to_string())
                     }
                     _ => {
                         response = response.status(404);
@@ -93,6 +97,7 @@ async fn explicit_selected_feed_check_can_download_an_older_signed_release() {
         { "id": "stable", "label": "Stable", "endpoint": stable },
         { "id": "equal", "label": "Equal", "endpoint": format!("{origin}/equal") },
         { "id": "beta", "label": "Beta", "endpoint": format!("{origin}/beta") },
+        { "id": "unverified", "label": "Unverified", "endpoint": format!("{origin}/unverified") },
         { "id": "mismatched", "label": "Mismatched", "endpoint": format!("{origin}/mismatched") },
     ]);
     let config = super::parse(Some(&channels.to_string()), Some(&stable), true).unwrap();
@@ -151,6 +156,10 @@ async fn explicit_selected_feed_check_can_download_an_older_signed_release() {
     );
     assert_eq!(check("stable", false).unwrap(), Value::Null);
     assert_eq!(check("equal", true).unwrap(), Value::Null);
+    assert_eq!(
+        check("unverified", true).unwrap(),
+        json!({ "blocked": true, "version": "2.0.1" })
+    );
     let newer = check("beta", false).unwrap();
     assert_eq!(newer["version"], "3.0.0");
     assert_eq!(newer["isOlder"], false);
@@ -179,6 +188,7 @@ async fn explicit_selected_feed_check_can_download_an_older_signed_release() {
             "/stable",
             "/stable",
             "/equal",
+            "/unverified",
             "/beta",
             "/stable",
             "/artifact",

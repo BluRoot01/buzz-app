@@ -58,8 +58,8 @@ install, or restart. Use **Check for updates**, or wait for the next hourly chec
 The choice is unavailable during download or installation. Checks already in
 flight cannot offer an update from the old channel after a switch.
 
-An explicit **Check for updates** can offer the selected channel's current
-release if its version differs from the running version. Buzz identifies an
+An explicit **Check for updates** can offer a different version from the
+selected channel. Buzz identifies an
 older version before the user chooses to install it, and verifies the package
 with the updater signing key. Automatic checks and fixed-feed builds offer
 only newer releases. When publishing a Beta build, follow the
@@ -67,11 +67,11 @@ only newer releases. When publishing a Beta build, follow the
 An unsupported or unreadable saved choice pauses checks until the user selects
 a supported channel. A failed save keeps the previous choice and shows an error.
 
-Stable builds that only support interval timers skip daily and weekly
-Attention runs. Before installing an older version, Buzz prepares existing
-calendar timer history so the older build can save agent settings safely.
-Calendar timer settings, run counts, and wake history are available when you
-return to a build that supports them.
+Older builds that only support interval timers can lose calendar timer wake
+history when they save an agent record. Buzz offers an older release only when
+the feed has a top-level JSON field `"preservesCalendarTimerHistory": true`.
+Set it only for a verified release that preserves this history on ordinary
+saves. Older releases without confirmation stay unavailable for installation.
 
 ## Previews
 

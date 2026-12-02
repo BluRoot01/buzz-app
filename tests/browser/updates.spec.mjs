@@ -114,6 +114,7 @@ async function nativeUpdater(
               });
             const result = window.checkResults.shift();
             if (typeof result === "string") throw new Error(result);
+            if (result?.blocked) return result;
             return result
               ? {
                   rid: ++nextResource,
@@ -215,12 +216,16 @@ test("the channel picker retires the old update action and restores its saved ch
     .toEqual(["stable"]);
 });
 
-test("a manual check on Stable offers an older release for explicit installation", async ({
+test("a manual check on Stable waits for a compatible older release before offering installation", async ({
   page,
   app,
 }, info) => {
   await nativeUpdater(page, {
-    checkResults: [null, { version: "0.9.0", isOlder: true }],
+    checkResults: [
+      null,
+      { version: "0.8.0", blocked: true },
+      { version: "0.9.0", isOlder: true },
+    ],
     channels: {
       default: "beta",
       channels: [
@@ -233,6 +238,16 @@ test("a manual check on Stable offers an older release for explicit installation
   await page.getByRole("combobox", { name: "Update channel" }).click();
   await page.getByRole("option", { name: "Stable", exact: true }).click();
   await button(page, "Check for updates").click();
+  await expect(status).toContainText(
+    "version 0.8.0 will keep your Attention history",
+  );
+  await expect(button(page, "Install older version")).toHaveCount(0);
+  await page
+    .getByRole("region", { name: "Software updates", exact: true })
+    .screenshot({
+      path: info.outputPath("older-stable-withheld.png"),
+    });
+  await button(page, "Check again").click();
   await expect(status).toHaveText("Downloading update…");
   await page.evaluate(() => window.finishDownload());
   await expect(status).toHaveText(
@@ -243,6 +258,7 @@ test("a manual check on Stable offers an older release for explicit installation
   expect(await commands(page)).toEqual([
     "update_channel_check",
     "update_channel_check",
+    "update_channel_check",
     "plugin:updater|download",
   ]);
   await closeSettings(page);
@@ -250,9 +266,11 @@ test("a manual check on Stable offers an older release for explicit installation
     page,
     "Install older version 0.9.0. Buzz will restart.",
   );
-  await page.setViewportSize({ width: 760, height: 800 });
-  await expect(action).toBeInViewport({ ratio: 1 });
-  await expect(action).toHaveText("Install older version 0.9.0");
+  for (const width of [760, 480]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(action).toBeInViewport({ ratio: 1 });
+    await expect(action).toHaveText("Install older version 0.9.0");
+  }
   await action.screenshot({
     path: info.outputPath("older-stable-top-bar.png"),
   });
@@ -444,7 +462,7 @@ test("the top-bar update action fits narrow windows and restarts from the keyboa
   );
   await closeSettings(page);
   const action = button(page, READY);
-  for (const width of [1200, 760]) {
+  for (const width of [1200, 760, 480]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(action).toBeInViewport({ ratio: 1 });
     await expect(action).toHaveText("Update to 1.2.3");

@@ -35,7 +35,8 @@ function handle(version = "1.2.3", isOlder = false) {
   return { update, download, install };
 }
 
-let checks: ReturnType<typeof deferred<UpdateHandle | null>>[];
+type CheckResult = Awaited<ReturnType<UpdatePlatform["check"]>>;
+let checks: ReturnType<typeof deferred<CheckResult>>[];
 let platform: UpdatePlatform & {
   check: ReturnType<typeof vi.fn>;
   relaunch: ReturnType<typeof vi.fn>;
@@ -48,7 +49,7 @@ beforeEach(() => {
   platform = {
     desktop: true,
     check: vi.fn(() => {
-      const check = deferred<UpdateHandle | null>();
+      const check = deferred<CheckResult>();
       checks.push(check);
       return check.promise;
     }),
@@ -297,15 +298,23 @@ it("saves the channel, discards a ready update, and restores the choice on resta
   expect(platform.relaunch).not.toHaveBeenCalled();
   expect(platform.check).toHaveBeenCalledOnce();
 
+  const manual = updates.checkForUpdate();
+  (await check(1)).resolve({ blocked: true, version: "0.9.0" });
+  await manual;
+  expect(updates.snapshot()).toEqual({ state: "blocked", version: "0.9.0" });
+  await updates.installAndRelaunch();
+  expect(first.update.install).not.toHaveBeenCalled();
+  expect(platform.relaunch).not.toHaveBeenCalled();
+
   updates.dispose();
   updates = createUpdates(platform, host);
-  const next = await check(1);
+  const next = await check(2);
   expect(platform.check).toHaveBeenLastCalledWith("beta", false);
   next.resolve(null);
   await vi.advanceTimersByTimeAsync(0);
 });
 
-it.each(["found", "failed"])(
+it.each(["found", "failed", "blocked"])(
   "retires a %s check from the old channel and honors a new manual check",
   async (result) => {
     platform.channels = async () => channels;
@@ -315,6 +324,8 @@ it.each(["found", "failed"])(
     await updates.checkForUpdate();
     const stale = handle();
     if (result === "found") old.resolve(stale.update);
+    else if (result === "blocked")
+      old.resolve({ blocked: true, version: "0.9.0" });
     else old.reject(new Error("Old feed is offline"));
     const current = await check(1);
     expect(platform.check).toHaveBeenLastCalledWith("stable", true);
@@ -347,35 +358,6 @@ it("checks the same selected feed again with manual eligibility after a backgrou
   expect(platform.check).toHaveBeenLastCalledWith("stable", true);
   manual.resolve(null);
   await vi.waitFor(() => expect(state()).toBe("up-to-date"));
-});
-
-it("installs an older release only after saved data is ready", async () => {
-  const prepared = deferred();
-  platform.channels = async () => channels;
-  updates = createUpdates(
-    platform,
-    channelStorage().host,
-    () => prepared.promise,
-  );
-  (await check(0)).resolve(null);
-  await vi.advanceTimersByTimeAsync(0);
-  const manual = updates.checkForUpdate();
-  const older = handle("1.0.0", true);
-  (await check(1)).resolve(older.update);
-  older.download.resolve();
-  await manual;
-  await vi.waitFor(() => expect(state()).toBe("ready"));
-  const installation = updates.installAndRelaunch();
-  expect(state()).toBe("installing");
-  expect(older.update.install).not.toHaveBeenCalled();
-  prepared.reject(new Error("Could not save agent data"));
-  await installation;
-  expect(updates.snapshot()).toEqual({
-    state: "error",
-    message: "Could not save agent data",
-  });
-  expect(older.update.install).not.toHaveBeenCalled();
-  expect(platform.relaunch).not.toHaveBeenCalled();
 });
 
 it("keeps the channel fixed while downloading or installing", async () => {

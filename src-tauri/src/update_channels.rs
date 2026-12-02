@@ -60,10 +60,25 @@ pub(crate) async fn update_channel_check<R: tauri::Runtime>(
         .version
         .parse()
         .map_err(|_| "Updater returned an invalid version")?;
+    let is_older = current.cmp(&version).is_gt();
+    // Release numbers do not establish which data the source can read. The
+    // selected feed must confirm this before an older build gets a handle.
+    if is_older
+        && update
+            .raw_json
+            .get("preservesCalendarTimerHistory")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
+    {
+        return Ok(Some(serde_json::json!({
+            "blocked": true,
+            "version": update.version,
+        })));
+    }
     let mut metadata = serde_json::json!({
         "currentVersion": update.current_version,
         "version": update.version,
-        "isOlder": current.cmp(&version).is_gt(),
+        "isOlder": is_older,
         "body": update.body,
         "rawJson": update.raw_json,
     });

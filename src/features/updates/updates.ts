@@ -12,6 +12,7 @@ export type UpdateStatus =
   | { state: "idle" }
   | { state: "checking" }
   | { state: "up-to-date" }
+  | { state: "blocked"; version: string }
   | { state: "unavailable" }
   | { state: "available"; version: string }
   | { state: "downloading" }
@@ -27,10 +28,19 @@ export type UpdateHandle = {
   close(): Promise<void>;
 };
 
+type BlockedUpdate = { blocked: true; version: string };
+
+export function blockedUpdateMessage(version: string) {
+  return `Buzz can’t confirm that version ${version} will keep your Attention history. Check again for a compatible release.`;
+}
+
 export type UpdatePlatform = {
   desktop: boolean;
   channels?(): Promise<UpdateChannelConfig | null>;
-  check(channel?: string, allowOlder?: boolean): Promise<UpdateHandle | null>;
+  check(
+    channel?: string,
+    allowOlder?: boolean,
+  ): Promise<UpdateHandle | BlockedUpdate | null>;
   relaunch(): Promise<void>;
 };
 
@@ -53,9 +63,12 @@ const tauriPlatform: UpdatePlatform = {
   check: async (channel, allowOlder) => {
     if (channel) {
       const metadata = await invoke<
-        (ConstructorParameters<typeof Update>[0] & { isOlder?: boolean }) | null
+        | (ConstructorParameters<typeof Update>[0] & { isOlder?: boolean })
+        | BlockedUpdate
+        | null
       >("update_channel_check", { channel, allowOlder });
       if (!metadata) return null;
+      if ("blocked" in metadata) return metadata;
       const update = new Update(metadata);
       return metadata.isOlder
         ? Object.assign(update, { isOlder: true })
@@ -82,7 +95,6 @@ const isUpdaterUnavailable = (message: string) =>
 export function createUpdates(
   platform: UpdatePlatform = tauriPlatform,
   host: Window | undefined = typeof window === "undefined" ? undefined : window,
-  prepareDowngrade?: () => Promise<void>,
 ) {
   let status: UpdateStatus = { state: "idle" };
   let channelsLoaded = false;
@@ -145,7 +157,6 @@ export function createUpdates(
     installInFlight = true;
     try {
       setStatus({ ...status, state: "installing" });
-      if (status.isOlder) await prepareDowngrade?.();
       await current.install();
       update = null;
       await platform.relaunch();
@@ -219,10 +230,12 @@ export function createUpdates(
         ? platform.check(channel, allowOlder)
         : platform.check(undefined));
       if (disposed || started !== revision || needsManualCheck()) {
-        await found?.close();
+        if (found && !("blocked" in found)) await found.close();
         return;
       }
-      if (found) {
+      if (found && "blocked" in found) {
+        setStatus({ state: "blocked", version: found.version });
+      } else if (found) {
         update = found;
         setStatus({ state: "available", version: found.version });
         void download();

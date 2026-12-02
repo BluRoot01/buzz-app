@@ -284,31 +284,13 @@ function readRecord(
       };
       object = { ...stored, value: watch };
     }
-    // Older writers keep the skipped timer but drop its top-level metadata.
-    // Calendar-aware readers already strip timer_state before validation.
+    // A scheduled timer carries its run state, which an older writer keeps
+    // with the timer it cannot read while dropping the record's timers.
     if (object?.value?.type === "timer" && "timer_state" in object.value) {
       const { timer_state, ...timer } = object.value as typeof object.value & {
-        timer_state:
-          | (Partial<TimerState> & { history?: AttentionHistory })
-          | null;
+        timer_state: TimerState;
       };
-      if (timer_state && typeof timer_state === "object") {
-        const { history, armedAt, nextDue, used } = timer_state;
-        record = {
-          ...record,
-          ...(armedAt !== undefined &&
-            nextDue !== undefined &&
-            used !== undefined && {
-              timers: {
-                [slug]: { armedAt, nextDue, used },
-                ...record.timers,
-              },
-            }),
-          ...(history && {
-            attentionHistory: { [slug]: history, ...record.attentionHistory },
-          }),
-        };
-      }
+      record = { ...record, timers: { [slug]: timer_state, ...record.timers } };
       object = { ...object, value: timer };
     }
     const modifiedAt = Number.isSafeInteger(object?.modifiedAt)
@@ -480,26 +462,13 @@ export function recordText({ skipped, ...record }: AgentRecord) {
             return [slug, paused ? object : { ...object, value: interest }];
           }
           const state = record.timers?.[slug];
-          const history = record.attentionHistory?.[slug];
-          const sealedInterest = enveloped.has(slug);
-          // Keep the ordinary history for earlier calendar-aware readers.
-          // Stable preserves the copy carried with an otherwise skipped timer.
-          const carriedHistory = sealedInterest ? undefined : history;
           const carried =
-            value.type === "timer" &&
-            value.schedule &&
-            (state || carriedHistory)
-              ? {
-                  ...value,
-                  timer_state: {
-                    ...state,
-                    ...(carriedHistory && { history: carriedHistory }),
-                  },
-                }
+            value.type === "timer" && value.schedule && state
+              ? { ...value, timer_state: state }
               : value;
           return [
             slug,
-            sealedInterest
+            enveloped.has(slug)
               ? {
                   ...object,
                   value: {
@@ -511,7 +480,9 @@ export function recordText({ skipped, ...record }: AgentRecord) {
                       ...(sourceCompleted(record.sourceRuns, object) && {
                         completed: true,
                       }),
-                      ...(history && { history }),
+                      ...(record.attentionHistory?.[slug] && {
+                        history: record.attentionHistory[slug],
+                      }),
                     },
                   },
                 }
@@ -545,47 +516,6 @@ export async function writeRecord(storage: AgentStore, record: AgentRecord) {
   const text = recordText(record);
   const key = recordKey(record.pubkey);
   if (storage.get(key) !== text) await storage.set(key, text);
-}
-
-/** Protects history written before calendar timers carried a copy of it.
- * Keep the rest of the saved record intact. */
-export async function preserveCalendarTimerHistory(
-  storage: AgentStore,
-  key: AgentKey,
-) {
-  const storageKey = recordKey(key);
-  const saved = parsed(await storage.read(storageKey)) as
-    | AgentRecord
-    | undefined;
-  if (!saved?.attentionHistory) return;
-  const record = readRecord(key, saved);
-  if (!record) return;
-  const attention = { ...saved.attention };
-  let changed = false;
-  for (const [slug, { value }] of Object.entries(record.attention)) {
-    if (
-      value.type !== "timer" ||
-      !value.schedule ||
-      sealed(attention, value.interest_id)
-    )
-      continue;
-    const history = saved.attentionHistory[slug];
-    const object = attention[slug];
-    if (!object || !history || !record.attentionHistory?.[slug]) continue;
-    const timer = object.value as TimerWatch & {
-      timer_state?: Partial<TimerState> & { history?: AttentionHistory };
-    };
-    if (JSON.stringify(history) === JSON.stringify(timer.timer_state?.history))
-      continue;
-    const carried = {
-      ...timer,
-      timer_state: { ...timer.timer_state, history },
-    };
-    attention[slug] = { ...object, value: carried };
-    changed = true;
-  }
-  if (changed)
-    await storage.set(storageKey, JSON.stringify({ ...saved, attention }));
 }
 
 /** Replaces or deletes (`value: null`) one attention object, after validating it

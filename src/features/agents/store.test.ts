@@ -12,7 +12,6 @@ import {
   readRecords,
   recordKey,
   readTeams,
-  preserveCalendarTimerHistory,
   setAttention,
   removeRecord,
   splitLegacyRecords,
@@ -597,7 +596,7 @@ it("stores paused-interest watches fail-closed and restores their exact settings
   );
 });
 
-it("keeps a scheduled timer's run count and wake history when an older build rewrites the record", async () => {
+it("keeps a scheduled timer's used runs when an older build rewrites the record", async () => {
   const storage = memoryStorage();
   const timer = {
     type: "timer",
@@ -619,47 +618,18 @@ it("keeps a scheduled timer's run count and wake history when an older build rew
   saved = {
     ...saved,
     timers: { "watch/recap": { armedAt: 1, nextDue: 90_000, used: 2 } },
-    attentionHistory: {
-      "watch/recap": {
-        lastWokeAt: 86_400,
-        output: "Daily recap finished",
-        events: [
-          { at: 45_000, text: "First recap" },
-          { at: 86_400, text: "Second recap" },
-        ],
-      },
-    },
   };
   await writeRecord(storage, saved);
-  let raw = JSON.parse(storage.getItem(recordKey(pubkey)) ?? "{}");
-  // The normal history remains visible to earlier calendar-aware readers.
-  expect(raw.attentionHistory).toEqual(saved.attentionHistory);
-  expect(raw.attention["watch/recap"].value.timer_state.history).toEqual(
-    saved.attentionHistory?.["watch/recap"],
-  );
-  const currentHistory = { "watch/recap": { lastWokeAt: 90_000 } };
-  raw.attentionHistory = currentHistory;
-  storage.setItem(recordKey(pubkey), JSON.stringify(raw));
-  expect(readRecords(storage)[pubkey]?.attentionHistory).toEqual(
-    currentHistory,
-  );
-
-  // An existing Beta record may never have been saved by this build.
-  delete raw.attention["watch/recap"].value.timer_state.history;
-  storage.setItem(recordKey(pubkey), JSON.stringify(raw));
-  await preserveCalendarTimerHistory(storage, pubkey);
-  raw = JSON.parse(storage.getItem(recordKey(pubkey)) ?? "{}");
-
-  // Stable skips the timer and drops its top-level state and history on save.
+  const raw = JSON.parse(storage.getItem(recordKey(pubkey)) ?? "{}");
+  // An older build skips the timer it cannot read, keeps its value and drops
+  // the record's run state for it.
   expect(
     validateObject("watch/recap", raw.attention["watch/recap"].value),
   ).toMatch(/Unknown field/);
   delete raw.timers;
-  delete raw.attentionHistory;
   storage.setItem(recordKey(pubkey), JSON.stringify(raw));
   const restored = readRecords(storage)[pubkey];
   expect(restored?.timers).toEqual(saved.timers);
-  expect(restored?.attentionHistory).toEqual(currentHistory);
   expect(restored?.attention["watch/recap"]?.value).toEqual(timer);
 });
 

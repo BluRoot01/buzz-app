@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { Button } from "../../shared/design-system/ui/Button";
 import { ToastNotice } from "../../shared/design-system/ui/Toast";
-import type { Updates } from "./updates";
+import { blockedUpdateMessage, type Updates } from "./updates";
 
 /** Reports a failed install and its retry outside Settings; the top-bar action offers ready updates. */
 export function UpdateNotice({ updates }: { updates: Updates }) {
@@ -37,6 +37,7 @@ export function UpdateNotice({ updates }: { updates: Updates }) {
     "up-to-date": channel.selected
       ? "You're on the current version for your update channel."
       : "You're on the latest version.",
+    blocked: state === "blocked" ? blockedUpdateMessage(status.version) : "",
     unavailable:
       "Automatic updates aren't available on this build. Download the latest release manually.",
     error: "",

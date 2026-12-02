@@ -80,16 +80,18 @@ export function agentStorage(): AgentStore {
 export function executionStorage(fallback: AgentStore): AgentStore {
   if (!isTauri()) return fallback;
   if (loaded) return loaded;
-  const unavailable = async () => {
-    throw new Error(
-      "Native agent storage is unavailable. Restart Buzz and try again.",
-    );
-  };
   return Object.freeze({
     ...fallback,
-    read: unavailable,
-    scan: unavailable,
-    add: unavailable,
+    read: async () => {
+      throw new Error(
+        "Native agent storage is unavailable. Restart Buzz before running agents.",
+      );
+    },
+    add: async () => {
+      throw new Error(
+        "Native agent storage is unavailable. Restart Buzz before running agents.",
+      );
+    },
   });
 }
 

@@ -13,7 +13,7 @@ import { ArrowsClockwiseIcon } from "../../shared/design-system/icons";
 import { Header } from "../../shared/design-system/ui/Header";
 import { SettingsGroup } from "../../shared/design-system/ui/SettingsGroup";
 import { Select } from "../../shared/design-system/ui/Select";
-import type { Updates } from "./updates";
+import { blockedUpdateMessage, type Updates } from "./updates";
 
 export function UpdateSettings({
   updates,
@@ -87,6 +87,8 @@ export function UpdateSettings({
     "up-to-date": selected
       ? `You're on the current version for ${selected.label}.`
       : "You're on the latest version.",
+    blocked:
+      status.state === "blocked" ? blockedUpdateMessage(status.version) : "",
     unavailable:
       "Automatic updates aren't available on this build. Download the latest release manually.",
     available: "Preparing update…",
@@ -107,7 +109,9 @@ export function UpdateSettings({
         : "Update now"
       : status.state === "error"
         ? "Retry"
-        : status.state === "up-to-date" || status.state === "unavailable"
+        : status.state === "up-to-date" ||
+            status.state === "unavailable" ||
+            status.state === "blocked"
           ? "Check again"
           : "Check for updates";
   return (
