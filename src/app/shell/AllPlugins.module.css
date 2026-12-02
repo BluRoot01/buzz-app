@@ -59,6 +59,13 @@
 .row[data-dragging] {
   opacity: 0.4;
 }
+/* Pins mark what's pinned; an unpinned row's pin waits for the pointer or
+   keyboard, so a long list doesn't read as a column of pins. Touch keeps it. */
+@media (hover: hover) and (pointer: fine) {
+  .row:not(:hover, :focus-within) .actions[data-unpinned] {
+    opacity: 0;
+  }
+}
 .actions {
   display: inline-flex;
   min-height: var(--size-row);

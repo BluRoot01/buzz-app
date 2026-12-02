@@ -465,7 +465,11 @@ function PluginRow({
           selected={plugin.active}
           onClick={() => onOpen(plugin.key)}
         />
-        <span className={styles.actions} data-plugin-actions="">
+        <span
+          className={styles.actions}
+          data-plugin-actions=""
+          data-unpinned={!plugin.pinned || undefined}
+        >
           <IconButton
             aria-label={`${plugin.pinned ? "Unpin" : "Pin"} ${plugin.label}`}
             aria-pressed={plugin.pinned}
