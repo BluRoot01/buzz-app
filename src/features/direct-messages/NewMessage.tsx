@@ -336,6 +336,12 @@ export function NewMessage({
   // Once per sent message: this page and another mount can both see it
   // acknowledged, and a second pass would clear the draft that returned.
   const retired = useRef<string | undefined>(undefined);
+  const recipientVisit = useRef<AbortController | undefined>(undefined);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    recipientVisit.current = controller;
+    return () => controller.abort();
+  }, []);
   const retire = useCallback(
     (id: string) => {
       if (retired.current === id) return;
@@ -459,7 +465,12 @@ export function NewMessage({
   // they have their own, and otherwise returns with a new message.
   async function change(people: Recipient[], addressedAt?: number) {
     const chosen = addressedAt !== undefined;
-    if (locked || moving.current || attempt.current) return;
+    const lifetime = recipientVisit.current?.signal;
+    if (!lifetime || locked || moving.current || attempt.current) return;
+    const signal = visit?.signal
+      ? AbortSignal.any([lifetime, visit.signal])
+      : lifetime;
+    if (signal.aborted) return;
     const next = people.length || chosen ? people : draftFor;
     const to = draftKeyFor(next);
     const address = {
@@ -469,16 +480,17 @@ export function NewMessage({
     };
     try {
       const persist = (saved: boolean) => {
+        if (signal.aborted) return false;
         if (!saved) throw new Error("The current edit could not be kept.");
         if (
           to !== draftKey &&
           (!chosen || !draftFor.length) &&
           !written(keeping, to)
         ) {
-          const moved = moveDraft(keeping, draftKey, to, address);
+          const moved = moveDraft(keeping, draftKey, to, address, signal);
           if (moved) return moved.then(() => true);
         }
-        return writeDraftAddress(scope, address);
+        return writeDraftAddress(scope, address, signal);
       };
       const flushed = to === draftKey || flushPendingDraft(scope, draftKey);
       const saved =
@@ -490,14 +502,16 @@ export function NewMessage({
       if (!(saved instanceof Promise ? await saved : saved))
         throw new Error("The recipients could not be saved.");
     } catch {
-      setError("Your draft couldn’t be kept for its recipients. Try again.");
+      if (!signal.aborted)
+        setError("Your draft couldn’t be kept for its recipients. Try again.");
       return;
     } finally {
       if (moving.current) {
         moving.current = false;
-        setMovingDraft(false);
+        if (!lifetime.aborted) setMovingDraft(false);
       }
     }
+    if (signal.aborted) return;
     if (to !== draftKey) {
       draftEdited(undefined);
       setRestoredDraft(undefined);
@@ -916,6 +930,7 @@ function moveDraft(
   from: string,
   to: string,
   address?: Parameters<typeof writeDraftAddress>[1],
+  signal?: AbortSignal,
 ) {
   const { scope } = keeping;
   if (from === to || !written(keeping, from)) return;
@@ -923,7 +938,7 @@ function moveDraft(
   const source = keptFiles(keeping, from);
   const target = keptFiles(keeping, to);
   const empty = mentionDraft("");
-  const stored = moveDraftViews(scope, from, to, empty, address);
+  const stored = moveDraftViews(scope, from, to, empty, address, signal);
   if (stored)
     return stored.then((saved) => {
       if (!saved) throw new Error("The saved draft changed.");

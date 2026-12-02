@@ -275,11 +275,13 @@ export function createDraftStorage(
       scope: string,
       purge: string | null | undefined,
       records: readonly DraftRecord[],
+      signal?: AbortSignal,
     ) {
       const saved = await transaction<boolean>("readwrite", (drafts, done) => {
         const token = drafts.get([scope, purgeKey]);
         token.onsuccess = () => {
-          if (purge !== (token.result?.revision ?? null)) return done(false);
+          if (signal?.aborted || purge !== (token.result?.revision ?? null))
+            return done(false);
           for (const record of records) drafts.put(record);
           done(true);
         };
@@ -295,6 +297,7 @@ export function createDraftStorage(
       empty: string,
       retire: (record: DraftRecord) => DraftRecord,
       addresses: readonly DraftRecord[],
+      signal?: AbortSignal,
     ) {
       const keys = [from, `${from}:files`, to, `${to}:files`];
       const expected = keys.map(
@@ -311,6 +314,7 @@ export function createDraftStorage(
                 read.result ?? { scope, key: keys[index], revision: null },
             );
             if (
+              signal?.aborted ||
               purge !== (token.result?.revision ?? null) ||
               records.some(
                 (record, index) => record.revision !== expected[index],

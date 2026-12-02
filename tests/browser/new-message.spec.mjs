@@ -922,6 +922,73 @@ test.describe("Send while checking saved draft", () => {
   }
 });
 
+test("leaving New Message cancels a recipient change waiting on the draft save", async ({
+  page,
+  app,
+}) => {
+  await open(page, app);
+  await page.getByRole("option", { name: "Avery Chen", exact: true }).click();
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (record, ...args) {
+      const request = put.call(this, record, ...args);
+      if (record.revision?.includes("Keep the original DM draft")) {
+        IDBObjectStore.prototype.put = put;
+        const { transaction } = this;
+        const complete = transaction.oncomplete;
+        transaction.oncomplete = (event) => {
+          window.releaseRecipientDraftSave = () =>
+            complete.call(transaction, event);
+        };
+      }
+      return request;
+    };
+  });
+  await page
+    .getByRole("textbox", { name: "Message Avery Chen" })
+    .fill("Keep the original DM draft");
+  await page
+    .getByRole("combobox", { name: "Message recipients" })
+    .fill("Person 03");
+  await page.getByRole("option", { name: "Person 03", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => !!window.releaseRecipientDraftSave))
+    .toBe(true);
+  await openPage(page, "Workflows");
+  await expect(
+    page.getByRole("combobox", { name: "Message recipients" }),
+  ).toHaveCount(0);
+  await startNewMessage(page);
+  await expect(
+    page.getByRole("button", { name: "Remove Avery Chen" }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("combobox", { name: "Message recipients" })
+    .fill("Avery");
+  await page.getByRole("option", { name: "Avery Chen", exact: true }).click();
+  await page.getByRole("button", { name: "Remove Avery Chen" }).click();
+  await page.evaluate(async () => {
+    window.releaseRecipientDraftSave();
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+  });
+  await page.reload();
+  await expect(
+    page.getByRole("combobox", { name: "Message recipients" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Remove (Avery Chen|Person 03)$/ }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("combobox", { name: "Message recipients" })
+    .fill("Avery");
+  await page.getByRole("option", { name: "Avery Chen", exact: true }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Message Avery Chen" }),
+  ).toHaveText("Keep the original DM draft");
+});
+
 test("a moved DM draft reopens with its recipients when localStorage writes fail", async ({
   page,
   app,

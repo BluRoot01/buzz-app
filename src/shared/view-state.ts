@@ -132,7 +132,12 @@ function addressRecords(
   ];
 }
 
-export function writeDraftAddress(scope: string, address: DraftAddress) {
+export function writeDraftAddress(
+  scope: string,
+  address: DraftAddress,
+  signal?: AbortSignal,
+) {
+  if (signal?.aborted) return false;
   const storage = draftStorage;
   if (storage) {
     const save = () =>
@@ -141,6 +146,7 @@ export function writeDraftAddress(scope: string, address: DraftAddress) {
         scope,
         storage.purgeToken(scope),
         addressRecords(scope, address),
+        signal,
       );
     return draftsLoaded
       ? save()
@@ -160,6 +166,7 @@ export function moveDraftViews(
   to: string,
   empty: unknown,
   address?: DraftAddress,
+  signal?: AbortSignal,
 ) {
   if (
     from === to ||
@@ -179,6 +186,7 @@ export function moveDraftViews(
         ? record
         : { ...rememberRetirement(record, record.revision), revision: null },
     address ? addressRecords(scope, address) : [],
+    signal,
   );
 }
 
