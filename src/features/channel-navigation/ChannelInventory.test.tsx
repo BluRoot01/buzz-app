@@ -5049,6 +5049,82 @@ it("brings an expired row back under Active when a message leaves the order unch
   }
 });
 
+it("shows only conversations with unreads in an Unreads card, keeping a row you mark read", async () => {
+  const saved = {
+    sections: [{ id: "laptop", name: "Laptop", icon: "💻", order: 0 }],
+    assignments: { alpha: "laptop", beta: "laptop" },
+    starred: [],
+    muted: [],
+    filters: { "section:laptop": "unreads" as const },
+  };
+  const preferences = createSidebarPreferencesStore({
+    read: async () => saved,
+    available: true,
+    write: async () => saved,
+    writeStar: async () => [],
+  });
+  await preferences.queries.ensure();
+  const h = fixture(preferences.queries, "ready");
+  const unread = h.session.unread;
+  const beta = { kind: "channel" as const, channelId: "beta" };
+  // One stable snapshot, as the store gives, so subscribers settle.
+  const marked = { ...unread.snapshot(beta), manual: "local-only" as const };
+  const read = unread.snapshot(beta);
+  let betaUnread = true;
+  const listeners = new Set<() => void>();
+  // Read state that offers Mark as read in the row menu.
+  const sync = {
+    capability: "frontier-sync",
+    status: "reconciled",
+    completeness: "snapshot",
+  } as const;
+  h.session.unread = {
+    ...unread,
+    sync: () => sync,
+    snapshot: (target) =>
+      target.kind === "channel" && target.channelId === "beta"
+        ? betaUnread
+          ? marked
+          : read
+        : unread.snapshot(target),
+    subscribe: (target, listener) => {
+      if (target.kind !== "channel" || target.channelId !== "beta")
+        return unread.subscribe(target, listener);
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    markChannelRead: async (channelId) => {
+      if (channelId !== "beta") return unread.markChannelRead(channelId);
+      betaUnread = false;
+      act(() => {
+        for (const listener of listeners) listener();
+      });
+      return {
+        operationId: "read-beta",
+        durability: "saved",
+        sync: "local-only",
+      } as const;
+    },
+  };
+  try {
+    const user = userEvent.setup();
+    render(h.view("gamma"));
+    // Its row's name ends with its unread.
+    const row = await screen.findByRole("button", { name: /^beta/ });
+    expect(screen.queryByRole("button", { name: "alpha" })).toBeNull();
+    fireEvent.keyDown(row, { key: "ContextMenu" });
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Mark as read" }),
+    );
+    // Read now, it stays where you were until focus leaves it.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "beta" })).toHaveFocus(),
+    );
+  } finally {
+    preferences.dispose();
+  }
+});
+
 it("keeps a channel just moved into an Active card shown and focused until focus leaves it", async () => {
   const day = 86400;
   const now = Math.floor(Date.now() / 1000);
