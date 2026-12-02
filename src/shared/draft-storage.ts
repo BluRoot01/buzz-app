@@ -125,7 +125,8 @@ function openDatabase() {
 export function createDraftStorage(
   notify: (scope: string, key?: string) => void,
 ) {
-  const database = openDatabase();
+  let database: Promise<IDBDatabase> | undefined;
+  let ready: Promise<void> | undefined;
   const scopes = new Map<string, Map<string, DraftRecord>>();
   const channel =
     typeof BroadcastChannel === "undefined"
@@ -145,6 +146,7 @@ export function createDraftStorage(
     mode: IDBTransactionMode,
     run: (drafts: IDBObjectStore, done: (value: T) => void) => void,
   ) {
+    database ??= openDatabase();
     return database.then(
       (db) =>
         new Promise<T>((resolve, reject) => {
@@ -159,13 +161,6 @@ export function createDraftStorage(
         }),
     );
   }
-
-  const ready = transaction<DraftRecord[]>("readonly", (drafts, done) => {
-    const request = drafts.getAll();
-    request.onsuccess = () => done(request.result);
-  }).then((records) => {
-    for (const record of records) apply(record);
-  });
 
   async function refresh(scope: string, key?: string) {
     if (key !== undefined) {
@@ -209,7 +204,26 @@ export function createDraftStorage(
     };
 
   return {
-    ready,
+    get ready() {
+      ready ??= transaction<DraftRecord[]>("readonly", (drafts, done) => {
+        const request = drafts.getAll();
+        request.onsuccess = () => done(request.result);
+      }).then(
+        (records) => {
+          for (const record of records) apply(record);
+        },
+        (error: unknown) => {
+          void database?.then(
+            (db) => db.close(),
+            () => {},
+          );
+          ready = undefined;
+          database = undefined;
+          throw error;
+        },
+      );
+      return ready;
+    },
     record: (scope: string, key: string) => scopes.get(scope)?.get(key),
     entries: (scope: string) => scopes.get(scope)?.values() ?? [],
     purgeToken: (scope: string) =>

@@ -63,7 +63,8 @@ export function initializeDraftStorage() {
       await restoreDraftHandoffs();
     },
     () => {
-      /* Composer reports unavailable storage without writing a second copy. */
+      // The next explicit attempt can reopen IndexedDB without using localStorage.
+      initialDrafts = undefined;
     },
   );
   return initialDrafts;
@@ -724,14 +725,26 @@ export function clearViewScope(scope: string) {
   const purgeKey = viewScopePurgeKey(scope);
   const token = crypto.randomUUID();
   if (draftStorage) {
-    return draftStorage.purge(scope, token).then(() => {
-      clearScopedStorage(localStorage, `buzz-view.v1:${keyPrefix}`);
-      clearScopedStorage(localStorage, `${draftRetirementPrefix}${keyPrefix}`);
-      if (typeof sessionStorage !== "undefined")
+    const cleanups = [
+      draftStorage.purge(scope, token),
+      Promise.resolve().then(() => {
+        clearScopedStorage(localStorage, `buzz-view.v1:${keyPrefix}`);
         clearScopedStorage(
-          sessionStorage,
-          `${conflictDraftPrefix}${keyPrefix}`,
+          localStorage,
+          `${draftRetirementPrefix}${keyPrefix}`,
         );
+      }),
+      Promise.resolve().then(() => {
+        if (typeof sessionStorage !== "undefined")
+          clearScopedStorage(
+            sessionStorage,
+            `${conflictDraftPrefix}${keyPrefix}`,
+          );
+      }),
+    ];
+    return Promise.allSettled(cleanups).then((results) => {
+      const failure = results.find((result) => result.status === "rejected");
+      if (failure) throw failure.reason;
     });
   }
   let retry = false;
