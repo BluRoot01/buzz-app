@@ -92,12 +92,24 @@ export function Tour({
   const release = (event: PointerEvent<HTMLDivElement>) => {
     if (drag.current?.id === event.pointerId) drag.current = null;
   };
-  const page = pages[Math.min(index, pages.length - 1)];
-  if (!page) return null;
+  const tour = useRef<HTMLDivElement>(null);
+  // Focus was in the tour when the page changed, so a control the new page
+  // removes (Next, replaced by the choice) hands it on instead of dropping it.
+  const focused = useRef(false);
+  const accept = (button: HTMLButtonElement | null) => {
+    if (!button || !focused.current) return;
+    focused.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body) button.focus();
+  };
   const last = index >= pages.length - 1;
   const choice = last && declineLabel !== undefined;
-  const go = (next: number) =>
+  const page = pages[Math.min(index, pages.length - 1)];
+  if (!page) return null;
+  const go = (next: number) => {
+    focused.current = !!tour.current?.contains(document.activeElement);
     setIndex(Math.max(0, Math.min(pages.length - 1, next)));
+  };
   const change = (
     next: boolean,
     details: BasePopoverRoot.ChangeEventDetails,
@@ -132,7 +144,7 @@ export function Tour({
           if (event.key === "ArrowLeft") go(index - 1);
         }}
       >
-        <div data-buzz-ui="" className="buzz-tour">
+        <div ref={tour} data-buzz-ui="" className="buzz-tour">
           <span id={labelId} className="sr-only">
             {label}
           </span>
@@ -194,6 +206,7 @@ export function Tour({
                 {declineLabel}
               </Button>
               <Button
+                ref={accept}
                 variant="prominent"
                 size="sm"
                 onClick={() => onDismiss("finished")}

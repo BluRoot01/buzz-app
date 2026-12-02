@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -12,7 +13,7 @@ import { EducationHint } from "../../shared/design-system/ui/EducationHint";
 import { Button } from "../../shared/design-system/ui/Button";
 import { needsYou } from "./conversation-rows";
 import styles from "./Channels.module.css";
-import { sidebarTourKey, stayMessyKey, useSeen } from "./seen-context";
+import { sidebarTourKey, useSeen } from "./seen-context";
 import { tidyShow } from "./tidy-show";
 
 const never = () => () => {};
@@ -25,6 +26,9 @@ const sizesKey = "sidebar:card-sizes";
 const DEFAULT_SIZE = 7;
 /** The saved size of a card opened full. */
 const ALL = Number.MAX_SAFE_INTEGER;
+/** Whether a community's sidebar was already sized when the tour first came,
+ * kept so resizing during the tour doesn't change the answer. */
+const tourStartKey = "sidebar:tour-start";
 /** The grip's tip shows until the person resizes a card with it. */
 const gripTipKey = "buzz.channels/sidebar-grip-tip";
 
@@ -40,14 +44,25 @@ function savedSizes(scope: string): Record<string, number> {
     : {};
 }
 
+/** Whether this community came to the tour from the earlier sidebar: nothing
+ * in it was sized yet. Read once and kept, so sizing a card mid-tour doesn't
+ * change it. A community already sized on the new sidebar keeps its sizes,
+ * and its unsized cards stay at the default. */
+function fromEarlierSidebar(scope: string) {
+  const kept = readView<unknown>(scope, tourStartKey, undefined);
+  if (kept === "earlier" || kept === "sized") return kept === "earlier";
+  return Object.keys(savedSizes(scope)).length === 0;
+}
+
 /**
  * A card's size, remembered on this device: how many conversations it shows,
- * the same in a list or as icons, or full. Only the grip sets it. Toggling
- * opens a card full, and closes a full card back to the default.
+ * the same in a list or as icons, or full. Only the grip sets it, or the tour's
+ * "Stay messy", which saves it full. Toggling opens a card full, and closes a
+ * full card back to the default.
  *
- * A card never sized shows everything, like the earlier sidebar, until the
- * tour's "Tidy it up" trims it to the default. "Stay messy" keeps it full.
- * Solo was already trimmed before, so it keeps the default either way.
+ * A card never sized, in a community coming from the earlier sidebar, shows
+ * everything, like that sidebar did, until the tour is answered. Solo was
+ * already trimmed there, so it keeps the default.
  */
 export function useSidebarCardSize(scope: string, card: string) {
   const seen = useSeen();
@@ -55,30 +70,47 @@ export function useSidebarCardSize(scope: string, card: string) {
     (change) => subscribeView(scope, change),
     () => savedSizes(scope)[card],
   );
-  const untidy = useSyncExternalStore(
+  const unanswered = useSyncExternalStore(
     seen?.subscribe ?? never,
-    () =>
-      seen?.has(sidebarTourKey) === false || seen?.has(stayMessyKey) === true,
+    () => seen?.has(sidebarTourKey) === false,
   );
+  const earlier = useSyncExternalStore(
+    (change) => subscribeView(scope, change),
+    () => fromEarlierSidebar(scope),
+  );
+  // Keep the first answer while the tour is unanswered.
+  useEffect(() => {
+    if (!unanswered) return;
+    if (readView<unknown>(scope, tourStartKey, undefined) !== undefined) return;
+    writeView(scope, tourStartKey, earlier ? "earlier" : "sized");
+  }, [scope, unanswered, earlier]);
   const key = `${scope}/${card}`;
   const held = useSyncExternalStore(tidyShow.subscribe, () =>
     tidyShow.held(key),
   );
   // Full only because the tour is unanswered (or its show hasn't come here).
   const provisional =
-    saved === undefined && (untidy || held) && card !== "solo";
+    saved === undefined && card !== "solo" && ((unanswered && earlier) || held);
   const size = provisional ? ALL : saved;
-  const resize = (next: number | undefined) => {
-    const { [card]: _, ...rest } = savedSizes(scope);
-    writeView(
-      scope,
-      sizesKey,
-      next === undefined ? rest : { ...rest, [card]: next },
-    );
-  };
+  const resize = useCallback(
+    (next: number | undefined) => {
+      const { [card]: _, ...rest } = savedSizes(scope);
+      writeView(
+        scope,
+        sizesKey,
+        next === undefined ? rest : { ...rest, [card]: next },
+      );
+    },
+    [scope, card],
+  );
   // Closing full lands on the default explicitly, so it holds while untidy.
   const toggle = () => resize(size === ALL ? DEFAULT_SIZE : ALL);
-  return [size, resize, toggle, provisional ? key : undefined] as const;
+  // "Stay messy" saves the card full.
+  const tidy = useMemo(
+    () => (provisional ? { key, keep: () => resize(ALL) } : undefined),
+    [provisional, key, resize],
+  );
+  return [size, resize, toggle, tidy] as const;
 }
 
 /**
@@ -95,7 +127,7 @@ export function SidebarCardResize({
   size,
   onResize,
   onToggle,
-  tidyKey,
+  tidy,
   children,
 }: {
   label: string;
@@ -105,8 +137,9 @@ export function SidebarCardResize({
   onResize(size: number): void;
   /** Open full, or close full back to the default. */
   onToggle(): void;
-  /** Set while the card is full only until the tour's tidy: it may trim. */
-  tidyKey?: string | undefined;
+  /** Set while the card is full only until the tour is answered: it may trim,
+   * or be kept full. */
+  tidy?: { key: string; keep(): void } | undefined;
   children: ReactNode;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -128,9 +161,9 @@ export function SidebarCardResize({
   const [count, setCount] = useState(0);
   useEffect(() => {
     const rows = list.current;
-    if (!tidyKey || !rows || count <= DEFAULT_SIZE) return;
-    return tidyShow.register(tidyKey, rows, count - DEFAULT_SIZE);
-  }, [tidyKey, count]);
+    if (!tidy || !rows || count <= DEFAULT_SIZE) return;
+    return tidyShow.register(tidy.key, rows, count - DEFAULT_SIZE, tidy.keep);
+  }, [tidy, count]);
   // Rows the card shows now, for assistive technology.
   const [shown, setShown] = useState(0);
   // The size the card last settled on or was stepped to, ahead of any glide:
@@ -177,11 +210,12 @@ export function SidebarCardResize({
   );
   const saved = useRef(size);
   const seen = useSeen();
-  // Resizing with the grip is what its tip teaches, so doing it retires the
-  // tip; hovering or a plain click does not.
+  // Resizing with the grip is what its tip teaches, so a resize that shows
+  // more or fewer rows retires the tip; hovering, a plain click, or a
+  // double-click or drag that changes nothing does not.
   const learned = () => seen?.mark(gripTipKey);
   const toggle = () => {
-    learned();
+    if (shown < count || (size === ALL && count > DEFAULT_SIZE)) learned();
     onToggle();
   };
   // Apply the saved size before paint, and again whenever rows come, go,
@@ -482,10 +516,12 @@ export function SidebarCardResize({
                 );
                 stop.current?.();
                 if (!settles) return apply(rows, size);
-                learned();
                 const target = through(ends, end);
-                if (target === size) apply(rows, size);
-                else onResize(target);
+                // Back where it started: nothing to save or learn.
+                if (target === size || Math.min(target, count) === shown)
+                  return apply(rows, size);
+                learned();
+                onResize(target);
               };
               stop.current = () => {
                 stop.current = undefined;

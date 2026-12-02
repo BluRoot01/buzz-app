@@ -1,4 +1,9 @@
-import { useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import {
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { PreviewCard } from "./PreviewCard";
 
 /** What EducationHint needs from the host's Seen service. */
@@ -22,7 +27,7 @@ export function useUnseen(seen: SeenStore | undefined, key: string) {
  * A one-time tip about a feature, opened by hovering or focusing the control it
  * explains. It stays until the person uses the feature: the host marks
  * `seenKey` in Seen when they do, so hovering alone never retires it. Without
- * Seen, or once seen, only the control renders.
+ * Seen, or once seen, the tip never opens.
  */
 export function EducationHint({
   seen,
@@ -39,10 +44,15 @@ export function EducationHint({
   content: ReactNode;
   side?: "top" | "right" | "bottom" | "left";
 }) {
-  if (!useUnseen(seen, seenKey)) return children;
+  const unseen = useUnseen(seen, seenKey);
+  const [open, setOpen] = useState(false);
+  // The control keeps the same wrapper once the tip retires, so the use that
+  // retires it (a keyboard press, say) keeps focus on the control.
   return (
     <PreviewCard
       trigger={children}
+      open={unseen && open}
+      onOpenChange={setOpen}
       side={side}
       align="center"
       tone="inverse"

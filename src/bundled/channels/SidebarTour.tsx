@@ -1,9 +1,4 @@
-import {
-  useLayoutEffect,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import {
   SchematicCard,
   SchematicDropLine,
@@ -14,13 +9,8 @@ import {
 } from "../../shared/design-system/ui/Schematic";
 import { Tour, type TourPage } from "../../shared/design-system/ui/Tour";
 import { useTourTurn } from "../../features/tours/react";
-import {
-  sidebarTourKey,
-  stayMessyKey,
-  useSeen,
-  useTours,
-} from "./seen-context";
-import { runTidyShow, tidyShow } from "./tidy-show";
+import { sidebarTourKey, useTours } from "./seen-context";
+import { keepMessy, runTidyShow, tidyShow } from "./tidy-show";
 
 export const sidebarTourPages: readonly TourPage[] = [
   {
@@ -152,22 +142,25 @@ export function SidebarTour({
   /** Wait for the sidebar's layout so the card does not jump as it settles. */
   ready: boolean;
 }) {
-  const seen = useSeen();
   const tours = useTours();
-  const turn = useTourTurn(tours, sidebarTourKey, ready);
+  const shown = useOnScreen(listRef, ready);
+  const turn = useTourTurn(tours, sidebarTourKey, ready && shown);
   const [anchor, setAnchor] = useState<Element | null>(null);
-  // Ask about tidying only when some card would trim.
-  const trims = useSyncExternalStore(tidyShow.subscribe, tidyShow.pending);
+  // Whether to ask about tidying, decided once as the tour opens: only when
+  // some card would trim. A card crossing the default mid-tour doesn't add or
+  // drop the question.
+  const [asks, setAsks] = useState(false);
   useLayoutEffect(() => {
     if (!turn) return;
     setAnchor(listRef.current?.closest("aside") ?? null);
+    setAsks(tidyShow.pending());
   }, [listRef, turn]);
   if (!turn || !anchor) return null;
   return (
     <Tour
       open
       label="What’s new in the sidebar"
-      pages={trims ? sidebarTourPages : untidyPages}
+      pages={asks ? sidebarTourPages : untidyPages}
       anchor={anchor}
       backdrop={{
         src: "/tour-card-bg.mp4",
@@ -175,16 +168,35 @@ export function SidebarTour({
       }}
       side="right"
       align="center"
-      {...(trims && { finishLabel: "Tidy it up", declineLabel: "Stay messy" })}
+      {...(asks && { finishLabel: "Tidy it up", declineLabel: "Stay messy" })}
       onDismiss={(reason) => {
         const answer = () => tours?.end(sidebarTourKey);
-        // Only a yes trims; closing early leaves the sidebar as it was.
-        if (reason !== "finished") {
-          seen?.mark(stayMessyKey);
-          answer();
-        } else if (trims) void runTidyShow(answer);
-        else answer();
+        // Without the question there's nothing to decide: the tour just ends.
+        if (!asks) return answer();
+        // "Tidy it up" trims; "Stay messy", or closing early, keeps what shows.
+        if (reason === "finished") void runTidyShow(answer);
+        else keepMessy(answer);
       }}
     />
   );
+}
+
+/** Whether the sidebar can be seen: not hidden or tucked away, so a sidebar
+ * nobody sees never takes the day's tour. */
+function useOnScreen(ref: RefObject<HTMLElement | null>, ready: boolean) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (!ready || !element) return;
+    const check = () => setShown(!element.closest("[hidden], [inert]"));
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["hidden", "inert"],
+      subtree: true,
+    });
+    return () => observer.disconnect();
+  }, [ref, ready]);
+  return shown;
 }

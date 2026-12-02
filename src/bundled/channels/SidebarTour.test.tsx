@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { afterEach, beforeEach, expect, test } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi, type Mock } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import type { SeenStore } from "../../shared/design-system/ui/EducationHint";
 import type { Tours } from "../../features/tours/service";
 import { SeenContext, ToursContext } from "./seen-context";
 import { SidebarTour, sidebarTourPages } from "./SidebarTour";
-import { sidebarTourKey, stayMessyKey } from "./seen-context";
+import { sidebarTourKey } from "./seen-context";
 import { tidyShow } from "./tidy-show";
 
 const firstTitle = "Meet the new sidebar";
@@ -48,11 +48,17 @@ const tours: Tours = {
 };
 
 let unregister: (() => void) | undefined;
+let keep: Mock<() => void>;
 beforeEach(() => {
   marks = new Set();
+  keep = vi.fn<() => void>();
+  // Reduced motion: "Tidy it up" trims at once.
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
   unregister?.();
   unregister = undefined;
 });
@@ -61,11 +67,10 @@ afterEach(() => {
 function untidyCard() {
   const rows = document.createElement("div");
   document.body.append(rows);
-  unregister = tidyShow.register("scope/card", rows, 3);
+  unregister = tidyShow.register("scope/card", rows, 3, keep);
 }
 
-function mount(ready = true) {
-  const aside = document.createElement("aside");
+function mount(ready = true, aside = document.createElement("aside")) {
   const list = document.createElement("div");
   aside.append(list);
   document.body.append(aside);
@@ -96,7 +101,7 @@ test("sidebar tour waits for the layout, then shows its pages in order", async (
   expect(screen.getByText("Want a tidier sidebar?")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Tidy it up" }));
   expect(screen.queryByText("Want a tidier sidebar?")).toBeNull();
-  expect(marks.has(stayMessyKey)).toBe(false);
+  expect(keep).not.toHaveBeenCalled();
   expect(marks.has(sidebarTourKey)).toBe(true);
 });
 
@@ -109,7 +114,6 @@ test("sidebar tour ends on reordering, without the question, when no card would 
   expect(screen.getByText("Reorder workspaces")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Stay messy" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Got it" }));
-  expect(marks.has(stayMessyKey)).toBe(false);
   expect(marks.has(sidebarTourKey)).toBe(true);
 });
 
@@ -125,4 +129,57 @@ test("closing the sidebar tour also counts as seen", async () => {
   await user.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByText(firstTitle)).toBeNull();
   expect(marks.has(sidebarTourKey)).toBe(true);
+});
+
+test("closing early, with the question to come, keeps what shows", async () => {
+  const user = userEvent.setup();
+  untidyCard();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect(keep).toHaveBeenCalledOnce();
+  expect(marks.has(sidebarTourKey)).toBe(true);
+});
+
+test("Stay messy keeps what shows", async () => {
+  const user = userEvent.setup();
+  untidyCard();
+  mount();
+  for (let page = 0; page < sidebarTourPages.length - 1; page++)
+    await user.click(screen.getByRole("button", { name: "Next" }));
+  await user.click(screen.getByRole("button", { name: "Stay messy" }));
+  expect(keep).toHaveBeenCalledOnce();
+  expect(marks.has(sidebarTourKey)).toBe(true);
+});
+
+test("decides on the question as the tour opens", async () => {
+  const user = userEvent.setup();
+  mount();
+  // A card crossing the default mid-tour doesn't add the question.
+  act(untidyCard);
+  for (let page = 0; page < sidebarTourPages.length - 2; page++)
+    await user.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByRole("button", { name: "Got it" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect(keep).not.toHaveBeenCalled();
+});
+
+test("waits while the sidebar is hidden, so it doesn't take the day's turn", () => {
+  const aside = document.createElement("aside");
+  aside.hidden = true;
+  mount(true, aside);
+  expect(screen.queryByText(firstTitle)).toBeNull();
+  act(() => {
+    aside.hidden = false;
+  });
+  return screen.findByText(firstTitle);
+});
+
+test("hands focus to the answer when Next gives way to the question", async () => {
+  const user = userEvent.setup();
+  untidyCard();
+  mount();
+  screen.getByRole("button", { name: "Next" }).focus();
+  for (let page = 0; page < sidebarTourPages.length - 1; page++)
+    await user.keyboard("{Enter}");
+  expect(screen.getByRole("button", { name: "Tidy it up" })).toHaveFocus();
 });

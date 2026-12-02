@@ -15,5 +15,3 @@ export const useTours = () => useContext(ToursContext);
 /** The sidebar tour's key with the tours service, which Seen sets once it's
  * answered or closed. A later release uses a new key so it shows once more. */
 export const sidebarTourKey = "buzz.channels/sidebar-tour-workspaces-1";
-/** Set when the person keeps every card full rather than trimming them. */
-export const stayMessyKey = "buzz.channels/sidebar-stay-messy";
