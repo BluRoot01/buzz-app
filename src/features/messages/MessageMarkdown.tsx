@@ -45,7 +45,11 @@ import {
   remarkCachedTree,
   remarkSingletonGfm,
 } from "../markdown/parse-cache";
-import { AUTOLINK_LITERAL } from "../markdown/parse-cost";
+import {
+  AUTOLINK_LITERAL,
+  inlineWork,
+  MAX_INLINE_WORK,
+} from "../markdown/parse-cost";
 import { InlineText } from "../conversation/InlineText";
 import type { ChannelMessage, Profile } from "../relay/contracts";
 import {
@@ -1044,9 +1048,12 @@ const messageBudgets = recentResults<boolean>(
  * the conversation shows as text. Without GFM syntax, a CommonMark depth
  * scan decides; a preview's flatten reads that same scan. With GFM syntax,
  * GFM without literal autolinks decides, because their parse can take
- * seconds on crafted text. So when the body can hold a literal autolink,
- * the tree must leave a level for the link, and a body at the limit can show
- * as text here and as Markdown in the conversation. This does not find text
+ * seconds on crafted text. A preview binds a body that nobody opened, so it
+ * does not pay for a long inline parse either: past `MAX_INLINE_WORK`, the
+ * answer is "text", also where the conversation shows chips. When the body
+ * can hold a literal autolink, the tree must leave a level for the link, and
+ * a body at the limit can show as text here and as Markdown in the
+ * conversation. This does not find text
  * that GFM nests more than one level deeper: a `www.` or `http(s)://`
  * autolink takes the text up to the next space, also characters that would
  * start other inline syntax, such as a backtick, a backslash or a `[`. Then
@@ -1060,6 +1067,10 @@ export const fitsMessageBudget = (content: string) =>
       : MAX_MARKDOWN_DEPTH;
     if (!mayNestOrTabulate(content))
       return scanMarkdown(content).depth <= maxDepth;
+    // The flatten reads the CommonMark scan, but nothing else reads this
+    // parse. GFM also reads a footnote definition as text, where CommonMark
+    // can read a link definition with a title, so it can cost far more.
+    if (inlineWork(content) > MAX_INLINE_WORK) return false;
     const measured = measureGfmWithoutAutolinks(content, maxDepth);
     return (
       measured !== undefined &&

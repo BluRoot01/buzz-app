@@ -273,6 +273,25 @@ export const strikethroughWork = (content: string) => {
  * about 70 ms to one parse in Node. */
 export const MAX_STRIKETHROUGH_WORK = 500_000;
 
+/** A `*` or `_` run, or a `]`. Each one that can close emphasis or a link
+ * scans back through the events of its paragraph, heading or table cell for
+ * an opener. A `_` between letters or digits can neither open nor close, so it
+ * does not count. Runs that can only open count too, and so do runs in code. */
+const INLINE_CLOSER = /\*+|\]|(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu;
+
+/** The emphasis and link work of an inline parse: these runs times the text,
+ * in the blocks of `strikethroughWork`, so it never counts fewer than the
+ * parser resolves. Linear in the length. */
+export const inlineWork = (content: string) => {
+  let work = 0;
+  for (const block of content.split(TEXT_BREAK))
+    work += (block.match(INLINE_CLOSER)?.length ?? 0) * block.length;
+  return work;
+};
+/** At this limit, the slowest repeated text measured (`*a_ ` in a table cell)
+ * takes about 27 ms to parse in Node, and random mixes took up to 57 ms. */
+export const MAX_INLINE_WORK = 4_000_000;
+
 // GFM's block syntax without strikethrough, whose blocks are GFM's own:
 // strikethrough, autolinks and task list items change only inline text.
 const GFM_BLOCKS: Options = {

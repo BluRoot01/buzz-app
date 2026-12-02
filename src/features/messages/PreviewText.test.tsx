@@ -162,6 +162,17 @@ it("does not chip a body that its conversation shows as text past the depth limi
   expect(deep).toHaveTextContent("hey @tomb");
 });
 
+it("does not chip a body whose inline parse costs more than a preview pays", () => {
+  // GFM reads the title as footnote text, and each `*` and `_` scans back
+  // through it.
+  const footnote = (n: number) =>
+    `hey @tomb\n\n[^1]\n\n[^1]: x "${"*a_ ".repeat(n)}"`;
+  const over = preview(footnote(4_000), { mentions: [tomb] });
+  expect(chips(over)).toEqual([]);
+  expect(over).toHaveTextContent("hey @tomb");
+  expect(chips(preview(footnote(100), { mentions: [tomb] }))).toEqual(["tomb"]);
+});
+
 it("keeps a mention a search snippet cuts beside as a chip", () => {
   const body = `needle ${"foo ".repeat(42)}@tomb ${"bar ".repeat(30)}`;
   const full = messagePreview(body, { limit: 4000 });

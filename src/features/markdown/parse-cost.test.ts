@@ -3,8 +3,10 @@ import { MAX_MARKDOWN_DEPTH } from "./parse-cache";
 import {
   blockStrikethroughWork,
   containersTooCostly,
+  inlineWork,
   lineNestsTooDeep,
   MAX_CONTAINER_WORK,
+  MAX_INLINE_WORK,
   MAX_STRIKETHROUGH_WORK,
   strikethroughTooCostly,
 } from "./parse-cost";
@@ -234,5 +236,42 @@ describe("blockStrikethroughWork", () => {
     // GFM reads the first backtick as part of the link, so the rest is text.
     expect(strikethroughTooCostly(`www.a/${code}`)).toBe(true);
     expect(strikethroughTooCostly(`HTTPS://a/${code}`)).toBe(true);
+  });
+});
+
+describe("inlineWork", () => {
+  it("counts each emphasis run and each `]` once for each character of its block", () => {
+    expect(inlineWork("plain words")).toBe(0);
+    // `**` is one run.
+    expect(inlineWork("**a**")).toBe(2 * 5);
+    expect(inlineWork("*a_ ")).toBe(2 * 4);
+    expect(inlineWork("[a]")).toBe(1 * 3);
+    // Runs that can only open count too.
+    expect(inlineWork("*a")).toBe(1 * 2);
+    expect(inlineWork("`*`")).toBe(1 * 3);
+  });
+
+  it("does not count a `_` run between letters or digits", () => {
+    expect(inlineWork("snake_case_name")).toBe(0);
+    expect(inlineWork("a__1")).toBe(0);
+    expect(inlineWork("_a_")).toBe(2 * 3);
+    expect(inlineWork("a_b_")).toBe(1 * 4);
+    expect(inlineWork("a_.")).toBe(1 * 3);
+    expect(inlineWork("é_ü")).toBe(0);
+  });
+
+  it("counts each paragraph and list item on its own", () => {
+    expect(inlineWork("*a*\n*a*")).toBe(4 * 7);
+    expect(inlineWork("*a*\n\n*a*")).toBe(2 * (2 * 3));
+    expect(inlineWork("*a*\n- *a*")).toBe(2 * 3 + 2 * 5);
+  });
+
+  it("puts the limit between 705 and 706 repeats of the slowest text in a footnote", () => {
+    // 2n + 1 runs in 4n + 10 characters.
+    const footnote = (n: number) => `[^1]: x "${"*a_ ".repeat(n)}"`;
+    expect(inlineWork(footnote(705))).toBe(1_411 * 2_830);
+    expect(inlineWork(footnote(705))).toBeLessThanOrEqual(MAX_INLINE_WORK);
+    expect(inlineWork(footnote(706))).toBe(1_413 * 2_834);
+    expect(inlineWork(footnote(706))).toBeGreaterThan(MAX_INLINE_WORK);
   });
 });

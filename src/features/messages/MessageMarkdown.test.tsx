@@ -572,6 +572,21 @@ second
     }
   });
 
+  it("gives previews text past the inline work limit, without a GFM parse", () => {
+    // GFM reads the title as footnote text, and each `*` and `_` scans back
+    // through it: 16 KB can take most of a second to parse. CommonMark reads
+    // a link definition title.
+    const body = (n: number) =>
+      `Hello\n\n[^1]\n\n[^1]: x "${"*a_ ".repeat(n)}"\n\n**marker**`;
+    expect(fitsMessageBudget(body(705))).toBe(true);
+    expect(fitsMessageBudget(body(706))).toBe(false);
+    // The conversation still renders it.
+    expect(render(body(706))).toContain("<strong>marker</strong>");
+    const start = performance.now();
+    expect(fitsMessageBudget(body(4_000))).toBe(false);
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+
   it("bounds the depth of the text that protection binds, not only the signed text", () => {
     const star = "d".repeat(64);
     const options = {
