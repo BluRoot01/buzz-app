@@ -316,6 +316,64 @@ test.describe("Conversation draft recovery", () => {
     );
   });
 
+  test("a save completed during editing lets the suspended draft follow a peer update", async ({
+    page,
+    app,
+  }) => {
+    await open(page, app);
+    const peer = await page.context().newPage();
+    await open(peer, app);
+    const event = app.append("primary", "alpha", "Edit this message");
+    const row = page.locator(
+      `[data-channel-timeline] [data-message-id="${event.id}"]`,
+    );
+    await expect(row).toBeVisible();
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (record, ...args) {
+        const request = put.call(this, record, ...args);
+        if (record.revision?.includes("Saved while editing")) {
+          IDBObjectStore.prototype.put = put;
+          const { transaction } = this;
+          const complete = transaction.oncomplete;
+          transaction.oncomplete = (event) => {
+            window.acknowledgeSuspendedSave = () =>
+              complete.call(transaction, event);
+          };
+        }
+        return request;
+      };
+    });
+    await alphaComposer(page).fill("Saved while editing");
+    await hoverMessage(row);
+    await row.getByRole("button", { name: "More message actions" }).click();
+    await page
+      .getByRole("menuitem", { name: "Edit message", exact: true })
+      .click();
+    await expect(
+      page.getByRole("textbox", { name: "Edit message" }),
+    ).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => !!window.acknowledgeSuspendedSave))
+      .toBe(true);
+    await page.evaluate(() => window.acknowledgeSuspendedSave());
+    await expect(alphaComposer(peer)).toHaveJSProperty(
+      "value",
+      "Saved while editing",
+    );
+    await alphaComposer(peer).fill("Follow the newer saved draft");
+    await peer.getByRole("button", { name: "Beta", exact: true }).click();
+    await page.getByRole("textbox", { name: "Edit message" }).press("Escape");
+    await expect(alphaComposer(page)).toHaveJSProperty(
+      "value",
+      "Follow the newer saved draft",
+    );
+    await expect(
+      page.getByRole("button", { name: "Load saved draft" }),
+    ).toHaveCount(0);
+    await peer.close();
+  });
+
   for (const superseded of [false, true])
     test(`sending after an interrupted save retires the ${superseded ? "superseded" : "sent"} reload copy`, async ({
       page,

@@ -1596,7 +1596,7 @@ function Composer({
         revision.current = serialized;
         draftAtRevision.current = next;
         savedCursor.current = draftRetirementCursor(scope, draftKey);
-        if (next === valueRef.current) {
+        if (next === (beforeEdit.current?.value ?? valueRef.current)) {
           retireTextHandoff();
           if (!acceptedDraft) retireInheritedHandoff?.();
           forgetConflict();
