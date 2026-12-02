@@ -2595,6 +2595,13 @@
   .buzz-sidebar-navigation .navigation-item[data-multiline] {
     height: auto;
   }
+  .buzz-sidebar-navigation
+    .navigation-item[data-variant="row"]:has(
+      > .navigation-item-trailing [data-navigation-unread="true"]
+    )
+    > .navigation-item-label {
+    font-weight: var(--type-weight-semibold);
+  }
   .buzz-sidebar-navigation .navigation-item[data-variant="row"][data-selected] {
     --navigation-item-text: var(--text-row-selected);
   }
