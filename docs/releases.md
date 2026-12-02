@@ -67,9 +67,9 @@ only newer releases. When publishing a Beta build, follow the
 An unsupported or unreadable saved choice pauses checks until the user selects
 a supported channel. A failed save keeps the previous choice and shows an error.
 
-Before a Beta release ships this switch, its Stable destination must support
-recurring Attention timers. Builds that only support interval timers retain
-the calendar timer records but skip their scheduled runs.
+Stable builds that only support interval timers skip daily and weekly
+Attention runs. The track switch preserves calendar timer settings, run
+counts, and wake history for when you return to a build that supports them.
 
 ## Previews
 

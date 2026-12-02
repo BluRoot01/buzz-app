@@ -9,7 +9,7 @@ import {
 test.use({ historyCounts: { alpha: 0, beta: 0 } });
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
-const READY = "Update ready. Restart Buzz to install";
+const READY = "Update to 1.2.3. Buzz will restart.";
 
 // Native IPC is the boundary fixture; the updater plugin client, the
 // updates owner, Settings, the top-bar action and the toast are production
@@ -250,7 +250,12 @@ test("a manual check on Stable offers an older release for explicit installation
     page,
     "Install older version 0.9.0. Buzz will restart.",
   );
-  await expect(action).toHaveText("Install older version");
+  await page.setViewportSize({ width: 760, height: 800 });
+  await expect(action).toBeInViewport({ ratio: 1 });
+  await expect(action).toHaveText("Install older version 0.9.0");
+  await action.screenshot({
+    path: info.outputPath("older-stable-top-bar.png"),
+  });
   await action.click();
   await expect.poll(() => commands(page)).toContain("update_restart");
 });
@@ -361,7 +366,7 @@ test("update checks recover from failure, download, and restart from the top bar
     "Version 1.2.3 is ready to install. Buzz will restart.",
   );
   await closeSettings(page);
-  await expect(button(page, READY)).toHaveText("Update");
+  await expect(button(page, READY)).toHaveText("Update to 1.2.3");
   await expect(notices.getByRole("dialog")).toHaveCount(0);
   await button(page, READY).click();
   await expect
@@ -430,7 +435,7 @@ test("retry after a failed install releases native update resources before check
 test("the top-bar update action fits narrow windows and restarts from the keyboard", async ({
   page,
   app,
-}) => {
+}, info) => {
   await nativeUpdater(page, { checkResults: [true] });
   const status = await openUpdates(page, app);
   await page.evaluate(() => window.finishDownload());
@@ -442,7 +447,11 @@ test("the top-bar update action fits narrow windows and restarts from the keyboa
   for (const width of [1200, 760]) {
     await page.setViewportSize({ width, height: 800 });
     await expect(action).toBeInViewport({ ratio: 1 });
+    await expect(action).toHaveText("Update to 1.2.3");
   }
+  await action.screenshot({
+    path: info.outputPath("newer-update-top-bar.png"),
+  });
   await expect(
     page.getByRole("region", { name: "App notifications" }).getByRole("dialog"),
   ).toHaveCount(0);

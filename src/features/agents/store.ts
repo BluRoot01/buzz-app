@@ -284,13 +284,31 @@ function readRecord(
       };
       object = { ...stored, value: watch };
     }
-    // A scheduled timer carries its run state, which an older writer keeps
-    // with the timer it cannot read while dropping the record's timers.
+    // Older writers keep the skipped timer but drop its top-level metadata.
+    // Calendar-aware readers already strip timer_state before validation.
     if (object?.value?.type === "timer" && "timer_state" in object.value) {
       const { timer_state, ...timer } = object.value as typeof object.value & {
-        timer_state: TimerState;
+        timer_state:
+          | (Partial<TimerState> & { history?: AttentionHistory })
+          | null;
       };
-      record = { ...record, timers: { [slug]: timer_state, ...record.timers } };
+      if (timer_state && typeof timer_state === "object") {
+        const { history, armedAt, nextDue, used } = timer_state;
+        record = {
+          ...record,
+          ...(armedAt !== undefined &&
+            nextDue !== undefined &&
+            used !== undefined && {
+              timers: {
+                [slug]: { armedAt, nextDue, used },
+                ...record.timers,
+              },
+            }),
+          ...(history && {
+            attentionHistory: { [slug]: history, ...record.attentionHistory },
+          }),
+        };
+      }
       object = { ...object, value: timer };
     }
     const modifiedAt = Number.isSafeInteger(object?.modifiedAt)
@@ -462,13 +480,26 @@ export function recordText({ skipped, ...record }: AgentRecord) {
             return [slug, paused ? object : { ...object, value: interest }];
           }
           const state = record.timers?.[slug];
+          const history = record.attentionHistory?.[slug];
+          const sealedInterest = enveloped.has(slug);
+          // Keep the ordinary history for earlier calendar-aware readers.
+          // Stable preserves the copy carried with an otherwise skipped timer.
+          const carriedHistory = sealedInterest ? undefined : history;
           const carried =
-            value.type === "timer" && value.schedule && state
-              ? { ...value, timer_state: state }
+            value.type === "timer" &&
+            value.schedule &&
+            (state || carriedHistory)
+              ? {
+                  ...value,
+                  timer_state: {
+                    ...state,
+                    ...(carriedHistory && { history: carriedHistory }),
+                  },
+                }
               : value;
           return [
             slug,
-            enveloped.has(slug)
+            sealedInterest
               ? {
                   ...object,
                   value: {
@@ -480,9 +511,7 @@ export function recordText({ skipped, ...record }: AgentRecord) {
                       ...(sourceCompleted(record.sourceRuns, object) && {
                         completed: true,
                       }),
-                      ...(record.attentionHistory?.[slug] && {
-                        history: record.attentionHistory[slug],
-                      }),
+                      ...(history && { history }),
                     },
                   },
                 }
